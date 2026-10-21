@@ -6,6 +6,8 @@ pub enum EngineError {
     ActionLockUnavailable(String),
     #[error("invalid_step: {0}; nothing was sent")]
     InvalidStep(String),
+    #[error("system_action_outcome_unknown: dispatch authority was consumed ({0}); observe again before deciding what happened and do not replay")]
+    SystemOutcomeUnknown(String),
     #[error("native engine is available only on macOS")]
     UnsupportedPlatform,
     #[error("native application discovery failed: {0}")]

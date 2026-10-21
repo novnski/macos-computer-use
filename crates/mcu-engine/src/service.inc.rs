@@ -27,6 +27,12 @@ impl EngineService for LocalEngine {
                 EngineRequest::Applications => {
                     native::applications().map(EngineResponse::Applications)
                 }
+                EngineRequest::SystemRead(options) => self
+                    .system_read(options, &control)
+                    .map(EngineResponse::SystemRead),
+                EngineRequest::SystemAction(options) => self
+                    .system_action(options, &control)
+                    .map(EngineResponse::SystemAction),
                 EngineRequest::Observe(options) => self
                     .guarded_observe(options, &control)
                     .map(EngineResponse::Observe),
@@ -156,6 +162,15 @@ impl EngineService for LocalEngine {
             }
             Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
             Ok(EngineResponse::MenuList(listing)) => finish_menu_listing_span(span, listing),
+            Ok(EngineResponse::SystemRead(snapshot)) => {
+                span.count("windows", snapshot.windows.len() as u64);
+                span.count("displays", snapshot.displays.len() as u64);
+                span.finish(Outcome::Success, None);
+            }
+            Ok(EngineResponse::SystemAction(result)) => {
+                span.count("confirmed", u64::from(result.confirmed));
+                span.finish(if result.confirmed { Outcome::Success } else { Outcome::Unknown }, None);
+            }
             Ok(
                 EngineResponse::OperatorStatus(_)
                 | EngineResponse::TurnEnded(_)

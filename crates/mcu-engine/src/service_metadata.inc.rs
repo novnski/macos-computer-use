@@ -3,6 +3,8 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Snapshot => "engine.snapshot",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
+        EngineRequest::SystemRead(_) => "engine.system_read",
+        EngineRequest::SystemAction(_) => "engine.system_action",
         EngineRequest::Observe(_) => "engine.observe",
         EngineRequest::Blockers(_) => "engine.blockers",
         EngineRequest::Capture(_) => "engine.capture",
@@ -39,6 +41,7 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
         EngineRequest::Press(_)
             | EngineRequest::PressKey(_)
             | EngineRequest::MenuInvoke(_)
+            | EngineRequest::SystemAction(_)
             | EngineRequest::Click(_)
             | EngineRequest::MovePointer(_)
             | EngineRequest::Scroll(_)

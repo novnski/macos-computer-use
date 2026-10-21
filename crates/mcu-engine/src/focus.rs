@@ -121,6 +121,16 @@ impl FocusGuard {
         let previous = frontmost_pid()
             .filter(|pid| *pid > 0 && *pid != app.pid)
             .map(|pid| PreviousApp { pid });
+        self.begin_with_previous(session_id, app, previous, false)
+    }
+
+    fn begin_with_previous(
+        self: &Arc<Self>,
+        session_id: &str,
+        app: &RunningApplication,
+        previous: Option<PreviousApp>,
+        background_launch: bool,
+    ) -> FocusActionGuard {
         let mut state = self
             .state
             .lock()
@@ -139,7 +149,12 @@ impl FocusGuard {
         target.bundle_id.clone_from(&app.bundle_id);
         target.sessions.insert(session_id.to_string());
         if previous.is_some() {
+            target.previous = previous.clone();
+        }
+        if background_launch {
             target.previous = previous;
+            target.front_seen = false;
+            target.allowed_until = Instant::now();
         }
         target.in_flight = target.in_flight.saturating_add(1);
         target.causal_until = Instant::now() + CAUSAL_WINDOW;
@@ -167,6 +182,35 @@ impl FocusGuard {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(target) = state.targets.get_mut(&pid) {
             target.allowed_until = target.allowed_until.max(Instant::now() + duration);
+        }
+    }
+
+    /// Enrollment after LaunchServices resolves the new PID must use the pre-launch foreground,
+    /// because an app may activate before it appears in the workspace inventory.
+    pub(crate) fn track_background_launch(
+        self: &Arc<Self>,
+        session: &str,
+        app: &RunningApplication,
+        previous_pid: Option<i32>,
+    ) -> FocusActionGuard {
+        self.begin_with_previous(
+            session,
+            app,
+            previous_pid
+                .filter(|pid| *pid > 0 && *pid != app.pid)
+                .map(|pid| PreviousApp { pid }),
+            true,
+        )
+    }
+
+    pub(crate) fn confirm_explicit_activation(&self, pid: i32) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(target) = state.targets.get_mut(&pid) {
+            target.previous = None;
+            target.front_seen = true;
         }
     }
 

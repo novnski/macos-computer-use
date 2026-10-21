@@ -1,0 +1,81 @@
+import AppKit
+
+// Native, VM-only evidence owner. It exposes no automation bridge to the product.
+final class Delegate: NSObject, NSApplicationDelegate {
+    let statePath: String
+    var windows: [NSWindow] = []
+    var quitRequests = 0
+    var reopenRequests = 0
+    var denyQuit = false
+    var deferQuit = false
+    let instance = UUID().uuidString
+    var appliedCommand = ""
+    init(_ statePath: String) { self.statePath = statePath }
+    func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        if resizable { style.insert(.resizable) }
+        let window = NSWindow(contentRect: NSRect(origin: origin, size: NSSize(width: 300, height: 180)), styleMask: style, backing: .buffered, defer: false)
+        window.title = title
+        window.isReleasedWhenClosed = false
+        window.orderFront(nil)
+        windows.append(window)
+        return window
+    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let screen = NSScreen.screens.first!.visibleFrame
+        _ = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
+        let twins = NSPoint(x: screen.minX + 430, y: screen.maxY - 240)
+        let a = make("Twin A", twins)
+        let b = make("Twin B", twins)
+        a.setFrameOrigin(twins); b.setFrameOrigin(twins)
+        _ = make("Fixed", NSPoint(x: screen.minX + 70, y: screen.maxY - 480), resizable: false)
+        Timer.scheduledTimer(withTimeInterval: 0.025, repeats: true) { [weak self] _ in self?.tick() }
+        tick()
+    }
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        quitRequests += 1
+        tick()
+        return deferQuit ? .terminateLater : (denyQuit ? .terminateCancel : .terminateNow)
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        reopenRequests += 1
+        tick()
+        return false
+    }
+    func tick() {
+        let commandPath = statePath + ".cmd"
+        if let command = try? String(contentsOfFile: commandPath, encoding: .utf8), !command.isEmpty {
+            try? FileManager.default.removeItem(atPath: commandPath)
+            appliedCommand = command
+            if command == "rename" { windows[0].title = "changed-private-title-620174" }
+            if command == "deny-quit" { denyQuit = true }
+            if command == "allow-quit" { denyQuit = false }
+            if command == "defer-quit" { deferQuit = true }
+            if command == "cancel-quit" {
+                deferQuit = false
+                NSApp.reply(toApplicationShouldTerminate: false)
+            }
+        }
+        let height = NSScreen.screens.first!.frame.height
+        let rows: [[String: Any]] = windows.map { window in
+            let rect = window.frame
+            return ["title": window.title, "windowId": window.windowNumber,
+                    "x": rect.minX, "y": height - rect.maxY, "width": rect.width, "height": rect.height,
+                    "key": window.isKeyWindow]
+        }
+        let state: [String: Any] = ["pid": Int(getpid()), "instance": instance, "active": NSApp.isActive,
+                                   "quitRequests": quitRequests, "reopenRequests": reopenRequests,
+                                   "command": appliedCommand, "windows": rows]
+        if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
+        }
+    }
+}
+
+guard let resource = Bundle.main.path(forResource: "state-path", ofType: "txt"),
+      let statePath = try? String(contentsOfFile: resource, encoding: .utf8) else { exit(2) }
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)
+let delegate = Delegate(statePath.trimmingCharacters(in: .whitespacesAndNewlines))
+app.delegate = delegate
+app.run()

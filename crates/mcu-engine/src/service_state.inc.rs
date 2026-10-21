@@ -8,6 +8,7 @@ pub struct LocalEngine {
     foreground_policy: Arc<foreground::ForegroundPolicy>,
     distractions: Arc<distractions::DistractionTracker>,
     recordings: Arc<recording::RecordingRegistry>,
+    system_authorities: Arc<Mutex<HashMap<String, system::SystemAuthority>>>,
 }
 
 impl LocalEngine {
@@ -28,6 +29,7 @@ impl LocalEngine {
             foreground_policy: Arc::new(foreground::ForegroundPolicy::new()),
             distractions: Arc::new(distractions::DistractionTracker::default()),
             recordings: Arc::new(recording::RecordingRegistry::new()),
+            system_authorities: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 

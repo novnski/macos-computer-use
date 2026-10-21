@@ -1,0 +1,406 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createConnection } from "node:net";
+import { resolve } from "node:path";
+import { signForTests } from "./sign.js";
+
+export type Bounds = { X: number; Y: number; Width: number; Height: number };
+export type Window = {
+  id: string;
+  windowId: number | null;
+  title: string;
+  bounds: Bounds;
+  movable: boolean;
+  resizable: boolean;
+  raisable: boolean;
+  actionable: boolean;
+};
+export type Snapshot = {
+  observationId: string | null;
+  app: { pid: number; active: boolean } | null;
+  windows: Window[];
+  truncated: boolean;
+  displays: { displayId: number; bounds: Bounds }[];
+  unsupported: string[];
+};
+export type Reply = {
+  ok: boolean;
+  data?: { method: string; data: unknown };
+  error?: { code: string; outcome: string; message: string };
+};
+export type Fixture = {
+  pid: number;
+  instance: string;
+  active: boolean;
+  quitRequests: number;
+  reopenRequests: number;
+  command: string;
+  windows: {
+    title: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }[];
+};
+
+export async function eventually<T>(
+  read: () => Promise<T>,
+  test: (value: T) => boolean,
+  label: string,
+): Promise<T> {
+  const deadline = Date.now() + 8_000;
+  let value = await read();
+  while (!test(value) && Date.now() < deadline) {
+    await Bun.sleep(25);
+    value = await read();
+  }
+  assert(test(value), label);
+  return value;
+}
+
+export async function setup() {
+  if (
+    process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
+    execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+      encoding: "utf8",
+    }).trim() !== "1"
+  ) {
+    throw new Error(
+      "rust-system-lifecycle runs only in a verified VM via scripts/vm-e2e.ts",
+    );
+  }
+  const root = resolve(import.meta.dir, "..");
+  const artifact = resolve(
+    root,
+    `artifacts/rust-system-lifecycle-${Date.now()}`,
+  );
+  const privateDirectory = resolve(artifact, "private");
+  const bundlePath = resolve(artifact, "Rust System Lifecycle Fixture.app");
+  const binary = resolve(
+    bundlePath,
+    "Contents/MacOS/rust-system-lifecycle-fixture",
+  );
+  const fixturePath = resolve(privateDirectory, "fixture.json");
+  const socket = resolve(privateDirectory, "engine.sock");
+  const ready = resolve(privateDirectory, "ready");
+  const stop = resolve(privateDirectory, "stop");
+  const operator = resolve(privateDirectory, "operator.json");
+  const trace = resolve(privateDirectory, "trace.jsonl");
+  const bundleId =
+    "dev.novnski.macos-computer-use.fixture.rust-system-lifecycle";
+  await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+  await mkdir(resolve(bundlePath, "Contents/MacOS"), { recursive: true });
+  await mkdir(resolve(bundlePath, "Contents/Resources"), { recursive: true });
+  await writeFile(
+    resolve(bundlePath, "Contents/Resources/state-path.txt"),
+    fixturePath,
+  );
+  await writeFile(
+    resolve(bundlePath, "Contents/Info.plist"),
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Rust System Lifecycle Fixture</string><key>CFBundleExecutable</key><string>rust-system-lifecycle-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  );
+  execFileSync(
+    "xcrun",
+    [
+      "swiftc",
+      "-swift-version",
+      "5",
+      "-framework",
+      "AppKit",
+      "e2e/RustSystemLifecycleFixture.swift",
+      "-o",
+      binary,
+    ],
+    { cwd: root, stdio: "inherit" },
+  );
+  signForTests(bundlePath);
+  const injector = resolve(privateDirectory, "external-input");
+  execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
+    cwd: root,
+    stdio: "inherit",
+  });
+  signForTests(injector);
+  const host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+    cwd: root,
+    env: {
+      ...process.env,
+      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+      MACOS_COMPUTER_USE_READY_FILE: ready,
+      MACOS_COMPUTER_USE_STOP_FILE: stop,
+      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+      MACOS_COMPUTER_USE_TRACE_FILE: trace,
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+    detached: true,
+  });
+  let hostErrors = "";
+  let hostFailure: Error | undefined;
+  host.on("error", (error) => {
+    hostFailure = error;
+  });
+  host.stderr.on("data", (chunk) => {
+    hostErrors = `${hostErrors}${chunk}`.slice(-4000);
+  });
+  const hostExited = () =>
+    hostFailure !== undefined ||
+    host.exitCode !== null ||
+    host.signalCode !== null;
+  async function stopHost() {
+    if (hostFailure) throw hostFailure;
+    if (!hostExited()) {
+      await writeFile(stop, "stop\n");
+      try {
+        await eventually(
+          async () => hostExited(),
+          Boolean,
+          `engine stopped: ${hostErrors}`,
+        );
+      } catch (error) {
+        // The directly spawned child remains our identity until its exit is observed. Its
+        // detached group contains only suite-owned descendants; never signal an app by name.
+        if (!hostExited() && host.pid) process.kill(-host.pid, "SIGKILL");
+        await eventually(
+          async () => hostExited(),
+          Boolean,
+          "owned engine group reaped",
+        );
+        throw error;
+      }
+    }
+    assert.equal(host.exitCode, 0, `engine exit: ${hostErrors}`);
+    const remaining = execFileSync("/bin/ps", ["-axo", "pid=,pgid="], {
+      encoding: "utf8",
+    })
+      .trim()
+      .split("\n")
+      .map((row) => row.trim().split(/\s+/).map(Number))
+      .filter(([, group]) => group === host.pid)
+      .map(([pid]) => pid);
+    assert.deepEqual(
+      remaining,
+      [],
+      "no owned engine process-group descendants remain",
+    );
+  }
+  try {
+    await eventually(
+      async () => {
+        assert(!hostExited(), `engine exited before readiness: ${hostErrors}`);
+        return existsSync(socket) && existsSync(ready);
+      },
+      Boolean,
+      "engine host ready",
+    );
+  } catch (error) {
+    await stopHost();
+    throw error;
+  }
+  const receipts: {
+    id: string;
+    request: Record<string, unknown>;
+    session: string;
+    timeoutMs: number;
+    requestedAt: string;
+    cancelledAt: string | null;
+    observedAt: string;
+    reply: Reply;
+  }[] = [];
+  async function call(
+    request: Record<string, unknown>,
+    session = "system-a",
+    timeout = 10_000,
+    cancelAfter?: () => Promise<void>,
+  ): Promise<Reply> {
+    const id = randomUUID();
+    const requestedAt = new Date().toISOString();
+    let cancelledAt: string | null = null;
+    const reply = await new Promise<Reply>((done, reject) => {
+      const connection = createConnection(socket);
+      let response = "";
+      const timer = setTimeout(() => {
+        connection.destroy();
+        reject(new Error("bounded engine call timed out"));
+      }, timeout + 2_000);
+      connection.on("error", (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+      connection.on("connect", () => {
+        connection.write(
+          `${JSON.stringify({ op: "call", id, trace: { traceId: randomUUID(), spanId: randomUUID() }, timeout_ms: timeout, session_id: session, request })}\n`,
+        );
+        if (cancelAfter) {
+          void cancelAfter()
+            .then(
+              () =>
+                new Promise<void>((resolveCancel, rejectCancel) => {
+                  const cancellation = createConnection(socket);
+                  cancellation.setTimeout(2000, () =>
+                    cancellation.destroy(new Error("cancel timed out")),
+                  );
+                  cancellation.on("error", rejectCancel);
+                  cancellation.on("connect", () => {
+                    cancelledAt = new Date().toISOString();
+                    cancellation.end(
+                      `${JSON.stringify({ op: "cancel", id })}\n`,
+                    );
+                  });
+                  cancellation.on("close", () => resolveCancel());
+                }),
+            )
+            .catch((error) => {
+              clearTimeout(timer);
+              connection.destroy();
+              reject(error);
+            });
+        }
+      });
+      connection.on("data", (chunk) => {
+        response += String(chunk);
+        if (response.length > 2_000_000) {
+          clearTimeout(timer);
+          connection.destroy();
+          reject(new Error("engine reply exceeded E2E bound"));
+          return;
+        }
+        const newline = response.indexOf("\n");
+        if (newline >= 0) {
+          clearTimeout(timer);
+          connection.end();
+          try {
+            done(JSON.parse(response.slice(0, newline)));
+          } catch (error) {
+            reject(error);
+          }
+        }
+      });
+    });
+    receipts.push({
+      id,
+      request,
+      session,
+      timeoutMs: timeout,
+      requestedAt,
+      cancelledAt,
+      observedAt: new Date().toISOString(),
+      reply,
+    });
+    return reply;
+  }
+  const fixtureStarts = new Map<number, string>();
+  const processStart = (pid: number) =>
+    execFileSync("/bin/ps", ["-p", String(pid), "-o", "lstart="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  const readFixture = async () => {
+    const state = JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
+    if (!fixtureStarts.has(state.pid)) {
+      try {
+        fixtureStarts.set(state.pid, processStart(state.pid));
+      } catch {}
+    }
+    return state;
+  };
+  async function command(value: string) {
+    await writeFile(`${fixturePath}.cmd`, value);
+    return eventually(
+      readFixture,
+      (state) => state.command === value,
+      `fixture applied ${value}`,
+    );
+  }
+  async function operatorCommand(value: Record<string, unknown>) {
+    await writeFile(operator, JSON.stringify(value));
+    await eventually(
+      async () => !existsSync(operator),
+      Boolean,
+      "operator command consumed",
+    );
+  }
+  async function close() {
+    try {
+      // Also find an app whose launch committed before the first state file was written.
+      // This exact executable lives in this run's unique artifact directory.
+      const candidates = execFileSync("/bin/ps", ["-axo", "pid=,comm="], {
+        encoding: "utf8",
+      })
+        .split("\n")
+        .flatMap((row) => {
+          const match = /^\s*(\d+)\s+(.+)$/.exec(row);
+          return match?.[2] === binary ? [Number(match[1])] : [];
+        });
+      for (const pid of candidates) {
+        const expected = fixtureStarts.get(pid) ?? processStart(pid);
+        assert.equal(
+          expected,
+          processStart(pid),
+          "cleanup refuses a changed fixture start identity",
+        );
+        assert.equal(
+          execFileSync("/bin/ps", ["-p", String(pid), "-o", "comm="], {
+            encoding: "utf8",
+          }).trim(),
+          binary,
+          "cleanup refuses an unrelated fixture PID",
+        );
+        try {
+          process.kill(pid, "SIGTERM");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+        await eventually(
+          async () => {
+            try {
+              return processStart(pid) !== expected;
+            } catch {
+              return true;
+            }
+          },
+          Boolean,
+          "exact fixture process exited",
+        );
+      }
+    } finally {
+      try {
+        await stopHost();
+      } finally {
+        await writeFile(
+          resolve(privateDirectory, "receipts.json"),
+          JSON.stringify(receipts, null, 2),
+        );
+      }
+    }
+  }
+  return {
+    root,
+    artifact,
+    privateDirectory,
+    bundlePath,
+    bundleId,
+    binary,
+    fixturePath,
+    trace,
+    injector,
+    call,
+    readFixture,
+    command,
+    operatorCommand,
+    close,
+  };
+}
+
+export function data<T>(reply: Reply): T {
+  assert(reply.ok, JSON.stringify(reply.error));
+  return reply.data?.data as T;
+}
+export function refused(reply: Reply, code: string) {
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error?.code, code);
+}

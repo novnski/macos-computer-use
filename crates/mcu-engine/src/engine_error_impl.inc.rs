@@ -4,6 +4,7 @@ impl EngineError {
             Self::ActionBusy => "action_busy",
             Self::ActionLockUnavailable(_) => "action_lock_unavailable",
             Self::InvalidStep(_) => "invalid_step",
+            Self::SystemOutcomeUnknown(_) => "system_action_outcome_unknown",
             Self::UnsupportedPlatform => "unsupported_platform",
             Self::ApplicationDiscovery(_) => "application_discovery_failed",
             Self::ApplicationNotFound => "application_not_found",
@@ -151,6 +152,7 @@ impl EngineError {
             Self::ForegroundChanged => Outcome::Unknown,
             Self::ForegroundLeaseInterrupted(_) => Outcome::Unknown,
             Self::AccessibilityActionOutcomeUnknown(_)
+            | Self::SystemOutcomeUnknown(_)
             | Self::TypeTextOutcomeUnknown
             | Self::SubstitutionRestoreUnconfirmed
             | Self::SuccessorInterrupted(_)

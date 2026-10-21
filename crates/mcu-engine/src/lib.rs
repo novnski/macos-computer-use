@@ -32,6 +32,11 @@ mod blockers;
 pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
 mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
+mod system;
+pub use system::{
+    SystemAction, SystemActionOptions, SystemActionResult, SystemDisplay, SystemReadOptions,
+    SystemSnapshot, SystemWindow,
+};
 mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
 mod distractions;
@@ -457,6 +462,7 @@ include!("store_effect.inc.rs");
 include!("service_trait.inc.rs");
 include!("service_public.inc.rs");
 include!("service_state.inc.rs");
+include!("service_system.inc.rs");
 include!("service.inc.rs");
 include!("service_type_text.inc.rs");
 include!("service_telemetry.inc.rs");
@@ -485,6 +491,9 @@ mod intervention {
 #[cfg(target_os = "macos")]
 mod native {
     include!("native_base.inc.rs");
+    include!("native_system_reads.inc.rs");
+    include!("native_system_launch.inc.rs");
+    include!("native_system_actions.inc.rs");
     include!("native_keys.inc.rs");
     include!("native_menus.inc.rs");
     include!("native_menu_reads.inc.rs");

@@ -1,5 +1,14 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn system_resolve_target(_target: &super::AppTarget) -> Result<super::RunningApplication, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn system_read(_options: &super::SystemReadOptions, _control: &super::RequestControl) -> Result<(super::SystemSnapshot, Option<super::system::AppIdentity>, Option<super::system::LaunchIdentity>), super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn system_action(_authority: &super::system::SystemAuthority, _action: &super::SystemAction, _control: &super::RequestControl, _consume: impl FnOnce() -> Result<(), super::EngineError>, _checkpoint: impl Fn() -> Result<(), super::EngineError>, _launched: impl Fn(&super::RunningApplication)) -> Result<super::SystemActionResult, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
     use std::{collections::HashSet, time::Duration};
 
     use super::{
