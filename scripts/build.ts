@@ -6,8 +6,10 @@ import {
   mkdir,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
+  stat,
   writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -20,9 +22,89 @@ assert.ok(
       arguments_[1]),
   "usage: bun scripts/build.ts [--source-checkout PATH]",
 );
-const root = arguments_.length
+const selectedRoot = arguments_.length
   ? resolve(arguments_[1])
   : resolve(import.meta.dir, "..");
+const root = await realpath(selectedRoot);
+const topLevel = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
+  cwd: root,
+  stdout: "pipe",
+  stderr: "pipe",
+});
+assert.equal(topLevel.exitCode, 0, "build source must be a Git worktree root");
+assert.equal(
+  root,
+  await realpath(topLevel.stdout.toString().trim()),
+  "build source must be the Git worktree top level",
+);
+// Reject incomplete/unrelated roots before invalidating any manifest or creating build output.
+try {
+  const project = JSON.parse(
+    await readFile(resolve(root, "package.json"), "utf8"),
+  );
+  assert.equal(project.name, "macos-computer-use");
+  const workspace = await readFile(resolve(root, "Cargo.toml"), "utf8");
+  assert.match(workspace, /^\[workspace\]/m);
+  for (const directory of [
+    "native",
+    "src",
+    "extension",
+    "scripts",
+    ...[
+      "app",
+      "engine",
+      "gateway",
+      "protocol",
+      "server",
+      "substitution-guard",
+      "telemetry",
+    ].map((name) => `crates/mcu-${name}`),
+  ]) {
+    const path = resolve(root, directory);
+    assert.equal(await realpath(path), path);
+    assert.ok((await stat(path)).isDirectory());
+  }
+  for (const file of [
+    "Cargo.lock",
+    "bun.lock",
+    "tsconfig.json",
+    "scripts/icon.swift",
+    "native/Worker.swift",
+    "native/ObjCExceptions.h",
+    "native/ScriptRunner.swift",
+    "native/Clipboard.swift",
+    "native/ClipboardCore.swift",
+    ...[
+      "server",
+      "gateway",
+      "repl-worker",
+      "service-worker",
+      "browser-host",
+      "cli",
+    ].map((name) => `src/${name}.ts`),
+    ...["background.ts", "setup.ts", "manifest.json", "setup.html"].map(
+      (name) => `extension/${name}`,
+    ),
+    ...[
+      "app",
+      "engine",
+      "gateway",
+      "protocol",
+      "server",
+      "substitution-guard",
+      "telemetry",
+    ].map((name) => `crates/mcu-${name}/Cargo.toml`),
+    ...["app", "gateway", "server", "substitution-guard"].map(
+      (name) => `crates/mcu-${name}/src/main.rs`,
+    ),
+    ...["engine", "protocol", "telemetry"].map(
+      (name) => `crates/mcu-${name}/src/lib.rs`,
+    ),
+  ])
+    assert.ok((await stat(resolve(root, file))).isFile());
+} catch {
+  throw new Error("invalid build project layout; outputs were not changed");
+}
 const buildStarted = performance.now();
 const producerBytes = await readFile(import.meta.path);
 const producer = {

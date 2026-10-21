@@ -34,6 +34,11 @@ performance results as inputs. The existing `rust-capture --baseline` comparison
 9. Staging binds the plan to one named VM's current boot-session UUID. Another guest or a
    reboot must reject it before consuming the plan or compiling/launching native helpers.
    The existing exclusive per-guest claim still rejects a second attempt in the same boot.
+10. A selected source directory must resolve to its Git worktree's top level and contain the
+    required project manifests, native/Rust sources and build entrypoints. Nested copies,
+    symlink aliases to nested copies, and unrelated/incomplete repositories must refuse before
+    deleting an existing manifest or creating any build output. Correct top-level symlink aliases
+    resolve to the same source identity and remain valid.
 
 ## Central procedure
 
@@ -44,7 +49,11 @@ protocol version 2 additionally requires `sourceTree`, identical clean `sourcePr
 and `.after` snapshots, and the digest of the producer used for both builds. Legacy manifests
 must be rebuilt. Ordinary dirty developer builds remain possible but cannot pass this protocol.
 The producer removes any old manifest first and publishes a new one atomically only after
-source and product rechecks; source movement aborts publication. These are endpoint observations,
+source and product rechecks; source movement aborts publication. Before that first mutation,
+it resolves the selected path, requires equality with Git's resolved worktree top level, and
+checks the project identity, workspace, source directories and required build entrypoints.
+Invalid/nested source selections preserve existing manifests and create no build output.
+These are endpoint observations,
 not a continuous filesystem lock: keep both checkouts idle throughout the builds.
 
 From the clean candidate checkout, with the target test VM already running:
@@ -70,6 +79,9 @@ to drive the real comparison CLI through missing/mismatched/dirty build proof, a
 and already-consumed-plan refusals. Each must terminate in provenance with zero native setup
 and zero capture samples. It restores the original staging plan for the live comparison and
 writes `artifacts/rust-capture-perf-contract-<id>/result.json` plus child artifacts/logs.
+It also drives the actual builder CLI against a disposable clean outer repository: a nested
+copy, its symlink alias and an incomplete top-level project must all refuse with an unchanged
+sentinel manifest and no build directory. These rejection cases never reach compilation.
 
 `bun scripts/vm-e2e-suite-map.ts` lists ordinary suites as `name|command` for operator scripts.
 `--all` also lists `rust-capture-perf`, `rust-capture-perf-contract` and `rust-capture-displays`, which require explicit staging

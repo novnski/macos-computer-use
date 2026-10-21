@@ -10,6 +10,7 @@ import {
   mkdir,
   readFile,
   rename,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -109,7 +110,92 @@ const cases: {
     claimed: true,
   },
 ];
+async function sourceRootRejections() {
+  const outer = resolve(privateDirectory, "wrong-source-repository");
+  const nested = resolve(outer, "copied-source");
+  const alias = resolve(privateDirectory, "aliased-copy");
+  await mkdir(resolve(nested, "dist"), { recursive: true });
+  await mkdir(resolve(outer, "dist"));
+  await writeFile(resolve(outer, ".gitignore"), "copied-source/\ndist/\n");
+  await writeFile(
+    resolve(outer, "README.md"),
+    "Disposable wrong-root E2E repository.\n",
+  );
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: outer, stdio: "pipe" });
+  git("init", "--quiet");
+  git("add", ".gitignore", "README.md");
+  git(
+    "-c",
+    "user.name=Capture Contract Fixture",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "commit",
+    "--quiet",
+    "-m",
+    "Wrong-root fixture",
+  );
+  assert.equal(git("status", "--porcelain").toString().trim(), "");
+  await symlink(nested, alias, "dir");
+  for (const [name, selected, physical, expected] of [
+    [
+      "nested copy cannot inherit clean outer provenance",
+      nested,
+      nested,
+      /build source must be the Git worktree top level/,
+    ],
+    [
+      "symlink to nested copy cannot inherit clean outer provenance",
+      alias,
+      nested,
+      /build source must be the Git worktree top level/,
+    ],
+    [
+      "incomplete top-level repository refuses before output mutation",
+      outer,
+      outer,
+      /invalid build project layout/,
+    ],
+  ] as const) {
+    const manifestPath = resolve(physical, "dist/rust-build-manifest.json");
+    const original = Buffer.from('{"sentinel":"preserve-existing-manifest"}\n');
+    await writeFile(manifestPath, original);
+    const child = spawnSync(
+      process.execPath,
+      [resolve(root, "scripts/build.ts"), "--source-checkout", selected],
+      {
+        cwd: root,
+        env: process.env,
+        encoding: "utf8",
+        timeout: 10_000,
+        maxBuffer: 1024 * 1024,
+      },
+    );
+    const log = resolve(privateDirectory, `source-root-${evidence.length}.log`);
+    await writeFile(
+      log,
+      `${child.stdout ?? ""}${child.stderr ?? ""}${child.error ?? ""}`,
+    );
+    assert.equal(child.error, undefined, name);
+    assert.notEqual(child.status, 0, name);
+    assert.match(`${child.stdout}${child.stderr}`, expected, name);
+    assert.deepEqual(
+      await readFile(manifestPath),
+      original,
+      `${name}: existing manifest was changed`,
+    );
+    assert.equal(
+      existsSync(resolve(physical, "build")),
+      false,
+      `${name}: build output was created`,
+    );
+    evidence.push({ name, artifact: log });
+  }
+}
 try {
+  await sourceRootRejections();
   for (const scenario of cases) {
     const plan = structuredClone(original);
     plan.runId = randomUUID();
