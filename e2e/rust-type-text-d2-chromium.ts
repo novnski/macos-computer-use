@@ -74,7 +74,7 @@ function assertTrustedInput(
   id: string,
   text: string,
   label: string,
-  requireKeys = true,
+  route: "keys" | "value" = "keys",
 ) {
   const before = state.events.filter(
     (event) => event.type === "beforeinput" && event.id === id,
@@ -85,21 +85,31 @@ function assertTrustedInput(
   const keys = state.events.filter(
     (event) => ["keydown", "keyup"].includes(event.type) && event.id === id,
   );
-  requireTrue(
-    before.length > 0 && input.length === before.length,
-    `${label}: missing paired DOM input events`,
-  );
-  if (requireKeys)
+  if (route === "keys") {
+    requireTrue(
+      before.length > 0 && input.length === before.length,
+      `${label}: missing paired DOM input events`,
+    );
     requireTrue(
       keys.some((event) => event.type === "keydown") &&
         keys.some((event) => event.type === "keyup"),
       `${label}: missing DOM key events`,
     );
+  } else {
+    requireTrue(
+      input.length === 1,
+      `${label}: value route did not emit one input event`,
+    );
+    requireTrue(
+      before.length <= 1,
+      `${label}: value route emitted duplicate beforeinput`,
+    );
+  }
   requireTrue(
     before.concat(input, keys).every((event) => event.trusted),
     `${label}: untrusted renderer event`,
   );
-  if (!text.includes("\n") && !text.includes("\t"))
+  if (route === "keys" && !text.includes("\n") && !text.includes("\t"))
     requireTrue(
       input.reduce((sum, event) => sum + event.dataUnits, 0) === text.length,
       `${label}: duplicate or missing DOM text units`,
@@ -302,7 +312,7 @@ export async function runChromiumTypeTextD2(h: D2Context) {
           state.oneSelection.end === autoText.length,
         "Chrome auto caret mismatch",
       );
-      assertTrustedInput(state, "one", autoText, "Chrome auto", false);
+      assertTrustedInput(state, "one", autoText, "Chrome auto", "value");
       requireTrue(!state.hasFocus, "Chrome auto value route took page focus");
       assertUserFocusKept(h.userFront, "Chrome background auto value");
     });
