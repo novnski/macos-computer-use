@@ -1,0 +1,117 @@
+# Rust browser transport (RM-051)
+
+This migration foundation owns Chromium native-message framing, a private registry, authenticated
+loopback WebSockets and scoped CDP request/event delivery. It does not replace the production
+TypeScript browser host. RM-052 supplies fresh browser policy authority; RM-053 owns DOM/browser
+operations. Until those adapters exist, the executable permits only transport metadata, debugger
+setup and cleanup. It refuses page content, evaluation, input, navigation and arbitrary wrapper
+commands with `unsupported_api` before writing a native message.
+
+## Failure inventory (before implementation)
+
+The VM E2E must exercise the shipped Rust executables and their public caller API, with a framed
+extension peer, and retain a repeatable JSON artifact. No unit tests or host UI are used.
+
+1. Native headers arrive one byte at a time; bodies contain multibyte UTF-8; multiple frames arrive
+   together. EOF between frames is normal; truncated/zero/oversized frames and invalid JSON fail
+   closed before allocating an attacker-selected body.
+2. Native stdout contains only length-prefixed JSON. Native output is bounded to one MiB; protocol
+   2 large CDP packets use bounded base64 chunks. Slow native readers cannot grow a queue forever.
+3. A missing, malformed, non-ASCII or wrong-length token, an Origin header, a wrong WebSocket path,
+   malformed scope or duplicate headers cannot acquire a connection. A reset during a rejected
+   handshake must not kill the host. Authentication failures must not disclose the credential.
+4. Registry directories/files can be symlinks, broad-permission or foreign-owned. A stale record
+   can name a reused PID or another profile. Discovery requires private ownership, matching PID
+   filename and an authenticated live process/instance probe; normal exit removes only its own
+   record. Crash leftovers are ignored, never treated as live sessions.
+5. Multiple callers can reuse the same CDP id. Responses/events route only to the originating
+   connection; selected tabs and isolated profile owner tasks cannot be widened by request data.
+   Read-only tab inventory may enumerate a profile; CDP target operations stay in the selected tab.
+6. Responses can arrive out of order; peers can send ping/pong, malformed JSON, oversized messages,
+   unknown response ids, errors, event storms or a sudden close. Pending requests and event queues
+   remain bounded; lost events are surfaced by the bounded broadcast receiver.
+7. Cancellation/deadline before enqueue sends nothing. After enqueue, cancellation, timeout,
+   dropped futures and connection loss close the connection and report uncertainty. No command is
+   replayed or transparently reconnected. Queued commands are discarded when a client closes.
+8. Host stdin closes, native output fails, a caller drops or SIGTERM arrives. Connections close,
+   extension disconnect messages release attachments, and pending Rust requests terminate. A new
+   host has a fresh credential/instance; callers must rediscover explicitly.
+9. Telemetry must contain safe event labels/counts only: no URL, tab title, task/profile content,
+   token, request method supplied by a caller, argument, result, native error text or native packet.
+
+## Caller and extension contract
+
+`mcu-browser` is a standalone Rust library; `mcu-browser-host` speaks the existing extension's
+`hello`/`ready`, `scope`, `cdp`, `disconnect` protocol. The production native-messaging manifest is
+not changed by this migration. Registry records retain the existing shape, but discovery requires
+the Rust host's authenticated `/status` response to match both the PID and extension instance id.
+Legacy hosts without that identity proof are deliberately not selected by the Rust caller.
+
+`BrowserTransport` is object-safe and independent of `mcu-js`:
+
+```rust,ignore
+fn scope(&self) -> &BrowserScope;
+fn request(&self, request: BrowserRequest, control: BrowserControl) -> BrowserFuture<'_>;
+fn events(&self) -> tokio::sync::broadcast::Receiver<serde_json::Value>;
+fn close(&self);
+```
+
+`BrowserScope` fixes `task_id`, `tab_id` and `endpoint_id` at connection time. `BrowserRequest`
+contains `method`, JSON `params` and optional `session_id`; session/content dispatch is refused
+until the policy/browser owners are integrated. `BrowserControl` carries a whole-call `Duration`
+budget and `CancellationToken`. A synchronous JS isolate may call through its captured Tokio
+handle from a blocking thread, using the JS context's remaining deadline and cancellation token.
+Reset/close must cancel that context before replacing an adapter. No crate dependency is needed
+from `mcu-js` to this implementation.
+
+Requests canceled or expired before enqueue report `Cancelled`/`Timeout` without dispatch. After
+enqueue, canceled, timed-out, dropped or disconnected calls report `Uncertain` and poison the
+connection. There is no automatic replay or reconnect. Remote error text is not copied into Rust
+errors; `Remote { code }` retains its numeric identity. A terminal local
+`MacOSComputerUse.transportClosed` event tells subscribers to observe again. A broadcast `Lagged`
+error also requires a fresh observation.
+
+The initial allowlist is `Browser.getVersion`, `Browser.close`, `Target.getBrowserContexts`,
+`Target.getTargetInfo`, `Target.getTargets`, `Target.setDiscoverTargets`, `Target.setAutoAttach`,
+`Target.attachToTarget`, `Target.detachFromTarget`, `MacOSComputerUse.listTabs` and
+`MacOSComputerUse.endTask`. Both the public caller and native host enforce it. The host forwards
+only CDP `id`, `method` and `params`, never client/task identities supplied in a command. The
+extension remains responsible for resolving opaque CDP target ids within its fixed selected-tab
+scope. Only `Target.*` upstream events are routed by this transport-only stage.
+
+The listener is IPv4 loopback only. A fresh 256-bit bearer credential is read from a 0600 record
+under a 0700 directory; credentials are checked in headers, never URLs. Origin-bearing requests
+and duplicate authorization/task headers are refused. Task ids are local isolation handles for
+trusted same-user clients, not a sandbox against another process running as that same user.
+Isolated-profile discovery/connection requires its exact owner task; this crate does not create,
+launch or delete browser profiles.
+
+Bounds: 16 clients, 32 in-flight requests per client, 64 KiB metadata params, 16 KiB HTTP headers,
+four queued responses/events per host client, 64 broadcast events per Rust caller, 256 KiB caller
+event packets and two MiB host response/event packets. A slow peer is disconnected. Native input
+accepts at most 64 MiB; output frames are at most one MiB. The protocol-2 encoder supports future
+authorized CDP envelopes up to 80 MiB as 384 KiB base64 chunks. Partial native frames have a 30 s
+budget; initial hello 15 s, HTTP/WebSocket handshakes 5 s, caller connect 10 s. Every write/cleanup
+path is bounded. No timer polls browser policy or launches a worker in this stage.
+
+## Verification state
+
+VM command (orchestrator only):
+
+```sh
+"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
+  bun scripts/vm-e2e.ts run mcu-macos-27 rust-browser-transport
+```
+
+`e2e/rust-browser-transport.ts` launches the real Rust host and VM-guarded `mcu-browser-probe`.
+It writes `artifacts/rust-browser-transport-<stamp>/result.json` with one outcome per scenario;
+private registry/trace files stay under its 0700 `private/` directory. It covers malformed and
+partial frames (including a simultaneous HTTP accept), auth/origin rejection, unsupported/scope
+refusal, out-of-order replies, event isolation, cancellation/deadline/dropped futures, native v2
+chunks, profile ownership, registry permissions/symlinks, SIGKILL uncertainty, restart credentials,
+exit cleanup and payload-canary telemetry scanning.
+
+Static results are recorded below when complete. VM E2E is intentionally not run by the
+implementation session; the orchestrator owns lab execution. A framed fixture peer proves
+transport behavior, not real Chrome/extension DOM parity or the later policy/permission gates.
+RM-051 is not completion-certified until the VM artifact and real-extension gate are reviewed.
