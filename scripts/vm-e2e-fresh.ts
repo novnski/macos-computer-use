@@ -5,6 +5,6 @@ export function fresh(guest: (script: string) => string, guestRepo: string) {
       "unexpected guest repository path; refusing artifact cleanup",
     );
   guest(
-    `cd ${guestRepo} && test "$PWD" = "$HOME/macos-computer-use" && /bin/rm -rf -- ./artifacts && /bin/mkdir -- ./artifacts`,
+    `test ! -L "$HOME/macos-computer-use" && cd ${guestRepo} && test "$(pwd -P)" = "$(cd "$HOME" && pwd -P)/macos-computer-use" && /bin/rm -rf -- ./artifacts && /bin/mkdir -- ./artifacts`,
   );
 }
