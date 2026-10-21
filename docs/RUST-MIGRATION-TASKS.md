@@ -114,6 +114,16 @@ capture/D3/protected/intervention regressions pass in the split artifacts record
 [integration report](features/rust-rm044-integration.md). RM-044 remains pending because system UI,
 broader topology/lifecycle operations and production schema/catalog ownership are still open.
 
+Latest `RM-071` evidence on `mcu-macos-27b`: the exact-source telemetry gate
+`2026-10-21T17-25-40-560Z/summary.json` passes the failure, crash, rotation, ownership,
+diagnostics and correlation contract in 7s. Its `result.json` records emit p95 4.041 microseconds,
+bounded child-exits-before-drain FIFO cleanup in 2ms, and four-span gateway/server/app chains for
+wait, batch, workflow, menu, display capture, recording status and permissions. The exact-final
+13-suite regression passes completely at `2026-10-21T17-26-59-224Z/summary.json`. An earlier
+`mcu-macos-27` attempt is discarded as infrastructure-only because its Tart Guest Agent never
+answered and no suite ran. Final integration/E2E head is `db2b4f2`; comparative startup, gateway,
+resource and idle-performance evidence remains owned by `RM-072`.
+
 ## Tasks
 
 | ID | Status | Depends on | Work and completion gate | Evidence / commit |
@@ -138,7 +148,7 @@ broader topology/lifecycle operations and production schema/catalog ownership ar
 | RM-061 | pending | RM-013, RM-025 | Port onboarding, permission status, restart handling and setup scenes without host prompts during tests. | Gate: permissions/setup preview and restart E2Es pass. |
 | RM-062 | pending | RM-071 | Build `mcu-cli` doctor, diagnostics manifest, installers, direct worker commands and repair flows. | Gate: CLI/distribution E2Es and safe diagnostics artifact pass. |
 | RM-063 | pending | RM-014, RM-061, RM-062 | Finalize signing, bundle/helper placement, entitlements, update/install/uninstall and permission-preserving upgrades. | Gate: clean-VM distribution and upgrade/rollback evidence. |
-| RM-071 | pending | RM-010, RM-011 | Finish cross-process correlation, rotation/retention ownership, dropped-event accounting, crash terminal records and privacy-safe diagnostic summaries. | Gate: telemetry failure/crash/rotation E2E artifact. |
+| RM-071 | complete | RM-010, RM-011 | Finish cross-process correlation, rotation/retention ownership, dropped-event accounting, crash terminal records and privacy-safe diagnostic summaries. | [Rust telemetry](features/rust-telemetry.md); `db2b4f2`; focused VM pass `2026-10-21T17-25-40-560Z`; exact-final 13-suite regression `17-26-59-224Z`. |
 | RM-072 | pending | RM-080, RM-071 | Measure and meet build, startup, gateway overhead, idle CPU/wakeups, memory attribution and telemetry-overhead gates against the frozen baseline. | Gate: repeatable before/after VM performance report. |
 | RM-080 | pending | RM-024, RM-025, RM-037–RM-045, RM-050–RM-053 | Publish the production tool catalog and schemas from the Rust MCP server with no compatibility handler for covered tools. | Gate: schema, token-budget, direct MCP and Executor E2Es pass. |
 | RM-081 | pending | RM-014, RM-063, RM-080, RM-012 | Switch app, server and gateway production defaults to Rust with an explicit rollback path that cannot replay uncertain work. | Gate: installed product runs Rust by default on a clean VM. |

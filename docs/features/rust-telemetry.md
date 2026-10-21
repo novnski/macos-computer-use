@@ -129,11 +129,20 @@ target access or preference suspension. The telemetry probe remains a VM fixture
 outside the distributable product list. Central verification includes `rust-telemetry`,
 `rust-foundation`, `gateway-rust`, `rust-engine-ipc`, `rust-type-text-d3` and `rust-capture`.
 
-RM-071 stays pending until the integrated candidate has passing VM evidence. RM-072 depends on
-RM-080 and RM-071 and owns comparative startup, gateway, resource and telemetry-overhead gates;
-this suite's producer p95 check does not complete it. RM-084 depends on RM-082 and RM-071 and owns
-runner consumption of the versioned traces and correlated phase breakdowns in a smoke round.
-The diagnostic manifest API remains a dependency for RM-062, not a delivered doctor command.
+RM-071 is complete at integration/E2E head `db2b4f2`. The exact-source `mcu-macos-27b` telemetry
+gate passes in 7s at
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T17-25-40-560Z/summary.json`.
+Its repeatable `result.json` records schema 2, exact binary hashes, emit p95 4.041 microseconds,
+clean/error/panic terminal evidence, a 2ms child-exits-before-drain cleanup receipt, and four-span
+gateway/server/app correlation for observe, wait, batch, workflow, menu, display capture,
+recording status and permissions. The exact-final 13-suite transport/cancellation/native-route
+regression passes completely at `2026-10-21T17-26-59-224Z/summary.json`.
+
+RM-072 depends on RM-080 and RM-071 and still owns comparative startup, gateway, resource,
+idle-process and telemetry-overhead gates; this suite's producer p95 check does not complete it.
+RM-084 depends on RM-082 and RM-071 and owns runner consumption of the versioned traces and
+correlated phase breakdowns in a smoke round. The diagnostic manifest API remains a dependency
+for RM-062, not a delivered doctor command.
 
 ## Verification
 
@@ -150,5 +159,5 @@ bunx tsc -p eval --noEmit
 
 The subprocess fixture is compiled to `build/rust-telemetry-probe` and is not a distributable
 product. The suite checks the 250 microsecond producer p95 gate under an overflowing queue and
-leaves `result.json`, `diagnostics.json`, binary hashes and private traces. Authored coverage is not
-a passing runtime verdict; the orchestrator must run this suite before promotion.
+leaves `result.json`, `diagnostics.json`, binary hashes and private traces. The completion claim
+above comes from the retained VM artifacts, not from authored coverage alone.
