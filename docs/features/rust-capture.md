@@ -128,3 +128,20 @@ Its cancellation case aborts while a slow native AX read is in flight, verifies 
 no image and then proves a fresh capture recovers on the same client. The detached stdio request's
 terminal span is outside this suite's claim; late ScreenCaptureKit callback disposal remains
 source-reviewed rather than independently exercised by that case.
+
+## VM evidence (2026-10-21)
+
+The final functional gate passed all five suites on `mcu-macos-27b`:
+
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T09-01-11-923Z/summary.json`
+
+It records `rust-observe` 9s, `rust-capture` 18s, `capture-privacy` 22s,
+`rust-protected-target` 6s and `rust-blocklist` 10s. After extracting the readiness/refusal helpers
+to satisfy the authored-file size gate, the exact final `rust-capture` source passed again in 20s:
+
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T09-06-06-109Z/summary.json`
+
+The public Rust artifact reports p50 75.3 ms, p95 172.3 ms and 702 maximum metadata bytes across
+20 native samples. It labels that result `measured_only`; no alternating baseline, rotated/physical
+multi-display, whole-display or video/session pass is claimed. This completes `RM-025A`, not the
+parent `RM-025` task.

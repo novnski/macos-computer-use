@@ -22,8 +22,11 @@ SSD-backed Tart test VMs.
 
 ## Current resume point
 
-`RM-025` is `in_progress`; it is the next integration checkpoint. `RM-040D` is complete through
-`RM-040D3`. D1 owns observed AppKit insertion/replacement and bounded exact readback. D2 owns
+`RM-025B` is `in_progress`; it is the next integration checkpoint. `RM-025A` completes exact
+ScreenCaptureKit still-window capture, secure-field redaction, app/privacy refusal and real-pixel
+evidence. The parent remains open for whole-display and video/session capture, first-confirmation
+handling, physical multi-display/rotation and a provenance-bound performance comparison.
+`RM-040D` is complete through `RM-040D3`. D1 owns observed AppKit insertion/replacement and bounded exact readback. D2 owns
 AppKit key/control/focus delivery, foreground leases and Chromium's safe background-key refusal
 with same-observation value reuse. D3 adds app-domain substitution suspension, an independent
 crash owner, durable journal recovery, exact conditional restoration and privacy-safe reporting.
@@ -60,13 +63,24 @@ restoration and privacy matrix in 29s. The final integrated parent gate
 The final D3 implementation/E2E range is `0ac5ca7` through `4b0d424`; both test VMs were stopped
 after the gate.
 
+Latest `RM-025A` evidence on `mcu-macos-27b`: the canonical functional gate
+`2026-10-21T09-01-11-923Z/summary.json` passes `rust-observe` (9s), `rust-capture` (18s),
+`capture-privacy` (22s), `rust-protected-target` (6s) and `rust-blocklist` (10s). The exact
+post-helper-split `rust-capture` rerun passes in 20s at
+`2026-10-21T09-06-06-109Z/summary.json`. Its 20 native samples are measurement-only
+(p50 75.3 ms, p95 172.3 ms); no alternating baseline/performance pass or physical rotated display
+is claimed. Final still-capture implementation/E2E range is `f21a897` through `fa67c46`; both test
+VMs were stopped after the gate.
+
 ## Tasks
 
 | ID | Status | Depends on | Work and completion gate | Evidence / commit |
 |---|---|---|---|---|
 | RM-012 | pending | RM-080, RM-063 | Make the Rust gateway the production installer/CLI default, prove direct-client compatibility, then delete the TypeScript gateway. | Gate: production gateway/distribution E2E with no `gateway.js` child. |
 | RM-014 | pending | RM-060, RM-061, RM-063 | Replace the production Swift menu-bar/settings/setup shell with GPUI and the embedded Rust engine. | Gate: signed production identity launches and all interface/setup E2Es pass. |
-| RM-025 | in_progress | RM-023, RM-035 | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | Next: integrate the reviewed capture candidate, then run its build and native-fixture VM gate. |
+| RM-025 | in_progress | RM-025A, RM-025B | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | `RM-025A` complete; `RM-025B` owns remaining display/video/session and performance gates. |
+| RM-025A | complete | RM-023, RM-035 | Exact still-window ScreenCaptureKit pixels with privacy exclusions, secure-region masking, geometry/alpha/off-display validation, cancellation caller recovery and no replay. | `f21a897`–`fa67c46`; five-suite VM pass `2026-10-21T09-01-11-923Z`; exact-source focused pass `09-06-06-109Z`. |
+| RM-025B | in_progress | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | Next: implement against native fixtures; no runtime evidence yet. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1-D3 integrated gate `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-040D2 | complete | RM-040D1, RM-040C | Observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract/evidence](features/rust-type-text-d2.md); `5ea830e`; focused 23/23; touched regression plus final D1 pass; exact matrix 38/39 with pre-action fixture exception and isolated read-budget pass. |
