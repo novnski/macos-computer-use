@@ -9,7 +9,7 @@ import { saturateEngineConnections } from "./rust-workflows-wire.js";
 
 export type MenuProbeState = {
   invocations: { name: string; active: boolean }[];
-  menuEvents: { event: string }[];
+  menuEvents: { event: string; tracking?: boolean }[];
   menuProbeMode: string;
   menuProbeReads: number;
   menuProbeStarted: boolean;

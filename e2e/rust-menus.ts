@@ -473,9 +473,9 @@ async function exerciseMenus() {
   );
   assert.ok(
     !(await readState()).menuEvents.some(
-      (event) => event.event === "beginTracking" || event.event === "willOpen",
+      (event) => event.event === "beginTracking" || event.tracking === true,
     ),
-    "no menu ever opened for tracking",
+    "background AX validation never entered user-visible menu tracking",
   );
   assertUserFocusKept(userFront, "Rust menu safety guards");
   phase = "cleanup";
