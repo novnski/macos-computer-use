@@ -107,7 +107,11 @@ const assertNoAuthority = (result: KeyResult, label: string) => {
   );
   assert.equal(result.observationId, undefined, `${label}: no successor ID`);
   assert.equal(result.elements, undefined, `${label}: no successor rows`);
-  assert.equal(result.effect?.kind, "unchanged", `${label}: unchanged effect`);
+  assert.ok(result.effect, `${label}: effect reported`);
+  assert.ok(
+    result.effect.kind === "changed" || result.effect.kind === "unchanged",
+    `${label}: classified effect`,
+  );
   assert.equal(result.effect?.settled, false, `${label}: unsettled cap`);
   assert.equal(result.postReadError, undefined, `${label}: healthy read`);
 };

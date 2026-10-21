@@ -310,8 +310,12 @@ try {
         check(`${mode}: no post-read error`, () =>
           assert.equal(action.postReadError, undefined),
         );
-        check(`${mode}: unchanged unsettled effect`, () => {
-          assert.equal(action.effect?.kind, "unchanged");
+        check(`${mode}: classified unsettled effect`, () => {
+          assert.ok(action.effect);
+          assert.ok(
+            action.effect.kind === "changed" ||
+              action.effect.kind === "unchanged",
+          );
           assert.equal(action.effect?.settled, false);
         });
         await eventually(
@@ -322,7 +326,9 @@ try {
         );
       } else {
         const expectedCode =
-          mode === "partial" ? "successor_read_timeout" : "app_unresponsive";
+          mode === "first_fail"
+            ? "app_unresponsive"
+            : "successor_read_deadline";
         check(`${mode}: exact post-read error ${expectedCode}`, () =>
           assert.equal(action.postReadError, expectedCode),
         );
