@@ -108,6 +108,7 @@ impl MigrationServer {
                     result.observation_id = None;
                     result.expires_in_ms = None;
                     result.elements = None;
+                    result.effect = None;
                 }
                 let structured =
                     serde_json::to_value(&result).expect("Rust type-text result is serializable");
