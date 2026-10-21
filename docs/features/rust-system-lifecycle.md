@@ -125,7 +125,7 @@ original foreground app. The fixture's menu counter and socket receipts make eac
 
 `rust-system-lifecycle` drives the included AppKit fixture through the production engine socket.
 It refuses to start unless both the VM environment marker and hypervisor sysctl confirm a VM.
-Its 23 scenarios cover topology/unsupported output, redirected paths and changed launch metadata
+Its 24 scenarios cover topology/unsupported output, redirected paths and changed launch metadata
 (including executable mode changes), background-only bundles, refused document paths,
 background launch and replay, already-running/reopen refusal, ambiguous twins, session
 binding, exact move/resize readback, invalid/offscreen geometry, nonresizable windows, changed
@@ -155,7 +155,7 @@ required to verify this runtime result; no source-only timing verdict is claimed
 unchanged width and height; resize checks width and height plus unchanged X and Y. Setup failures
 after VM verification write a `phase:setup`, `ok:false` summary; RPC transport errors remain in the private receipts;
 assertion and cleanup failures are both recorded in the terminal summary. A successful summary
-requires all 23 scenarios. The activation case observes the native fixture's active flag only;
+requires all 24 scenarios. The activation case observes the native fixture's active flag only;
 independent Workspace/AX settled-stability evidence remains unproven, even though the product
 performs those checks. Cancellation during the final launch filesystem validation has no shipped
 observable synchronization boundary and remains unproven by deterministic E2E. No product test
@@ -174,7 +174,7 @@ Run only through the shared VM lock after the orchestrator builds the candidate:
 ```
 
 This branch was checked statically; the suite has not been executed here. The central run must
-produce the 23-scenario VM summary, then run the applicable regression/performance gates.
+produce the 24-scenario VM summary, then run the applicable regression/performance gates.
 Native runtime proof,
 MCP tool/schema integration, the broader Swift topology features, multi-display arrangements,
 Spaces, app-name launch discovery and production cutover remain open. Exact PID-reuse and

@@ -48,7 +48,7 @@ export type Fixture = {
   }[];
 };
 
-export const expectedSystemScenarios = 23;
+export const expectedSystemScenarios = 24;
 
 export async function eventually<T>(
   read: () => Promise<T>,

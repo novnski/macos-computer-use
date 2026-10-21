@@ -69,7 +69,7 @@ Build/compile and configured checks remain central prerequisites. Then run throu
   bun scripts/vm-e2e.ts run mcu-macos-27 rust-menus rust-system-lifecycle rust-workflows rust-foundation
 ```
 
-Retain menu `result.json`, lifecycle `summary.json` (`expected:23`), the lifecycle artifact's
+Retain menu `result.json`, lifecycle `summary.json` (`expected:24`), the lifecycle artifact's
 `private/rm044-transport.json` (native before/after state, original/altered wire receipts, errors,
 and cancellation trace), VM `summary.json` and logs. The direct-client oversized cases exercise
 the real receiver bound; the fallback cases emulate the host's wire error after actual delivery.

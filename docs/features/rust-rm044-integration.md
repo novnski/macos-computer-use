@@ -67,7 +67,7 @@ transport cancellation evidence against the retained RM-043 action-lock boundary
 regressions, then run the remaining applicable central gate and performance matrix.
 
 Required artifacts are the VM exchange `summary.json` and suite logs, menu `result.json`, and a
-lifecycle `summary.json` with `expected:23`, `count:23`, `ok:true`. Neither source branch supplied a
+lifecycle `summary.json` with `expected:24`, `count:24`, `ok:true`. Neither source branch supplied a
 VM verdict for these slices. A static pass is not a native runtime result.
 The lock-contention check additionally saves the before/after native fixture state under the
 lifecycle artifact's `private/lock-contention.json`; both `action_busy` replies are preserved in
