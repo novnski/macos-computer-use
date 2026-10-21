@@ -31,6 +31,14 @@ is focused and not an application/window container. Without a pin, the selector 
 text-editable roles over generic focused AX containers (which Chromium can report first). This
 does not replace live identity, focus, window, secure-field or text readback checks before input.
 
+For detected Chromium with explicit background keys while the target is not frontmost, D2
+prepares a PID-local synthetic key-focus on/off pair before consuming the observation. It posts
+focus-on only after post-consume target validation, keeps focus-off under RAII ownership across
+every key and readback, and settles for 40 ms with an operator/intervention checkpoint.
+The result records `keyRoute.syntheticFocus` and any frontmost drift; this envelope never
+activates the OS app, changes the foreground lease, uses the clipboard, or authorizes replay after
+an uncertain result. AppKit and foreground-lease key delivery do not use it.
+
 ## One-use and failure contract
 
 The engine reads and validates the focused element's identity, exact whole-value fingerprint and

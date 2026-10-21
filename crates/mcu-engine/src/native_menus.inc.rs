@@ -131,6 +131,7 @@
             menu_path: Some(prepared.path),
             target_was_background: prepared.target_was_background,
             frontmost_changed: prepared.front_before != super::focus::frontmost_pid(),
+            synthetic_focus: false,
         });
         Ok(result)
     }

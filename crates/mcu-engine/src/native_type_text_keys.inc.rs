@@ -32,6 +32,7 @@
         grid_cell: bool,
         grid_table: Option<AXUIElement>,
         route: TextDeliveryRoute,
+        focus_events: Option<(CGEvent, CGEvent)>,
     }
 
     struct TypeKeyProgress {
@@ -80,7 +81,8 @@
         if !type_key_editable(&target.element) {
             return Err(EngineError::ValueTargetUnsupported);
         }
-        let focus_policy = if matches!(pointer_app_kind(&target.app), PointerAppKind::Chromium)
+        let app_kind = pointer_app_kind(&target.app);
+        let focus_policy = if matches!(app_kind, PointerAppKind::Chromium)
             || target.observed.role.as_deref() == Some("AXLayoutArea")
         {
             TypeFocusPolicy::ObservedDescendant
@@ -140,6 +142,17 @@
         // Construct every down/up pair before authority consumption, so an allocation failure
         // cannot split a dispatched multi-segment plan.
         let plan = type_prepare_key_plan(type_key_plan(&options.text, route, grid_cell)?)?;
+        let focus_events = (matches!(app_kind, PointerAppKind::Chromium)
+            && matches!(options.delivery, KeyDelivery::Background)
+            && super::focus::frontmost_pid() != Some(target.app.pid))
+            .then(|| {
+                synthetic_focus_events(
+                    CGEventSource::new(CGEventSourceStateID::Private)
+                        .map_err(|()| EngineError::EventCreation)?,
+                    target.app.pid,
+                )
+            })
+            .transpose()?;
         Ok(PreparedKeyTypeText {
             started,
             focused_id: focused.id.clone(),
@@ -154,6 +167,7 @@
             grid_cell,
             grid_table: grid.table,
             route,
+            focus_events,
         })
     }
 
@@ -165,6 +179,7 @@
         previous_units: Option<usize>,
         started: Instant,
         front_before: Option<i32>,
+        synthetic_focus: bool,
     }
 
     impl TypeKeyResultContext<'_> {
@@ -183,6 +198,7 @@
             menu_path: None,
             target_was_background: !self.state.app.active,
             frontmost_changed: self.front_before != super::focus::frontmost_pid(),
+            synthetic_focus: self.synthetic_focus,
         });
         result.typing = Some(TypingResult {
             mode: self.options.mode,
