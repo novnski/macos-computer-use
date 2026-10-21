@@ -79,6 +79,7 @@ export const allSuites: Record<string, string> = {
   "rust-foreground-lease": "bun e2e/rust-foreground-lease.ts",
   "rust-key-window-lease": "bun e2e/rust-key-window-lease.ts",
   "rust-key-routing": "bun e2e/rust-key-routing.ts",
+  "rust-menus": "bun e2e/rust-menus.ts",
   "rust-pointer-routing": "bun e2e/rust-pointer-routing.ts",
   "rust-drag-routing": "bun e2e/rust-drag-routing.ts",
   "rust-drag-foreground": "bun e2e/rust-drag-foreground.ts",

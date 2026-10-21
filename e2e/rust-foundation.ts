@@ -55,6 +55,7 @@ try {
       "mcu_rust_display_screenshot",
       "mcu_rust_drag",
       "mcu_rust_insert_text",
+      "mcu_rust_menu",
       "mcu_rust_move",
       "mcu_rust_observe",
       "mcu_rust_operator_status",

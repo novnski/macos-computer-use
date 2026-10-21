@@ -65,6 +65,12 @@ impl EngineService for LocalEngine {
                 EngineRequest::PressKey(options) => self
                     .press_key_request(options, &control)
                     .map(EngineResponse::PressKey),
+                EngineRequest::MenuList(options) => self
+                    .menu_list_request(options, &control)
+                    .map(EngineResponse::MenuList),
+                EngineRequest::MenuInvoke(options) => self
+                    .menu_invoke_request(options, &control)
+                    .map(EngineResponse::MenuInvoke),
                 EngineRequest::Click(options) => self
                     .observed_click(options, &control)
                     .map(EngineResponse::Click),
@@ -149,6 +155,7 @@ impl EngineService for LocalEngine {
                 span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::MenuList(listing)) => finish_menu_listing_span(span, listing),
             Ok(
                 EngineResponse::OperatorStatus(_)
                 | EngineResponse::TurnEnded(_)
@@ -225,6 +232,7 @@ impl EngineService for LocalEngine {
             Ok(
                 EngineResponse::Press(result)
                 | EngineResponse::PressKey(result)
+                | EngineResponse::MenuInvoke(result)
                 | EngineResponse::Click(result)
                 | EngineResponse::MovePointer(result)
                 | EngineResponse::Scroll(result)
@@ -234,28 +242,7 @@ impl EngineService for LocalEngine {
                 | EngineResponse::SelectText(result)
                 | EngineResponse::InsertText(result)
                 | EngineResponse::TypeText(result),
-            ) => {
-                record_successor_telemetry(&self.telemetry, &trace, result);
-                span.count(
-                    "successorElements",
-                    result
-                        .elements
-                        .as_ref()
-                        .map_or(0, |elements| elements.len()) as u64,
-                );
-                if result
-                    .typing
-                    .as_ref()
-                    .is_some_and(|typing| !typing.verified)
-                {
-                    span.finish(
-                        Outcome::Unknown,
-                        Some(SafeLabel::from_static("text_readback_unconfirmed")),
-                    );
-                } else {
-                    span.finish(Outcome::Success, None);
-                }
-            }
+            ) => finish_action_span(span, &self.telemetry, &trace, result),
             Err(EngineError::ProtectedTarget(_) | EngineError::WorkerTarget) => span.finish(
                 Outcome::Refused,
                 Some(SafeLabel::from_static("protected_target_refused")),
@@ -293,6 +280,10 @@ impl EngineService for LocalEngine {
                 | EngineError::MenuItemDisabled(_)
                 | EngineError::MenuSearchIncomplete
                 | EngineError::MenuChanged
+                | EngineError::MenuItemNotFound
+                | EngineError::AmbiguousMenuItem
+                | EngineError::MenuItemNotCommand
+                | EngineError::MenuItemProtected
                 | EngineError::PointerFrameUnavailable
                 | EngineError::PointerWindowUnavailable
                 | EngineError::PointerOutsideWindow

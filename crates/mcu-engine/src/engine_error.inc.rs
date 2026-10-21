@@ -136,6 +136,14 @@ pub enum EngineError {
         "menu_changed: the matched menu command changed before dispatch; nothing was sent; retry from fresh state"
     )]
     MenuChanged,
+    #[error("menu_item_not_found: no menu item matches the exact path; nothing was sent")]
+    MenuItemNotFound,
+    #[error("ambiguous_menu_item: more than one sibling matches the path; nothing was sent")]
+    AmbiguousMenuItem,
+    #[error("menu_item_not_command: the path ends at a submenu; nothing was sent")]
+    MenuItemNotCommand,
+    #[error("menu_item_protected: system UI, Apple menu and app-menu submenus are protected; nothing was sent")]
+    MenuItemProtected,
     #[error(
         "pointer_frame_unavailable: the observed element has no finite non-empty frame; nothing was sent"
     )]

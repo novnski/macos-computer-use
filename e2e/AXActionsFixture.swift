@@ -112,6 +112,22 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
         moreMenu.addItem(item("Nested Command", #selector(nestedCommand(_:)), "n", [.command, .option], target: self))
         more.submenu = moreMenu
         actions.addItem(more)
+        // Opt-in Rust menu probes leave the legacy suite's menu contract unchanged.
+        if CommandLine.arguments.contains("--rust-menu-probes") {
+            for _ in 0..<2 { actions.addItem(item("Duplicate Command", #selector(delegateCommand(_:)), "", [], target: self)) }
+            let checked = item("Checked Command", #selector(delegateCommand(_:)), "", [], target: self)
+            checked.state = .on
+            actions.addItem(checked)
+            actions.addItem(item("Activating Command", #selector(activatingCommand(_:)), "", [], target: self))
+            let services = NSMenuItem(title: "Services localisés", action: nil, keyEquivalent: "")
+            let servicesMenu = NSMenu(title: "Services localisés")
+            servicesMenu.addItem(item("Protected Command", #selector(delegateCommand(_:)), "", [], target: self))
+            services.submenu = servicesMenu
+            appMenu.addItem(services)
+            #if MCU_RUST_MENU_PROBES
+            RustMenuProbes.shared.install(bar)
+            #endif
+        }
         actionsItem.submenu = actions
         bar.addItem(actionsItem)
         NSApp.mainMenu = bar
@@ -181,6 +197,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
         record()
     }
     @objc func delegateCommand(_ sender: Any?) { invoked("delegate", sender) }
+    @objc func activatingCommand(_ sender: Any?) {
+        invoked("activating", sender)
+        DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
+    }
     @objc func disabledCommand(_ sender: Any?) { invoked("disabled", sender) }
     @objc func arrowCommand(_ sender: Any?) { invoked("arrow", sender) }
     @objc func nestedCommand(_ sender: Any?) { invoked("nested", sender) }
@@ -207,6 +227,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     func menuNeedsUpdate(_ menu: NSMenu) { menuEvents.append(context().merging(["event": "needsUpdate", "menu": menu.title]) { a, _ in a }); scheduleRecord() }
     func menuWillOpen(_ menu: NSMenu) { menuEvents.append(context().merging(["event": "willOpen", "menu": menu.title]) { a, _ in a }); scheduleRecord() }
     func menuDidClose(_ menu: NSMenu) { menuEvents.append(context().merging(["event": "didClose", "menu": menu.title]) { a, _ in a }); scheduleRecord() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func scheduleRecord() {
         guard !pending else { return }
@@ -232,6 +253,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     let dx = parts.count > 1 ? CGFloat(Double(parts[1]) ?? 0) : 0
                     window.setFrameOrigin(NSPoint(x: window.frame.minX + dx, y: window.frame.minY))
                 case "clear": invocations.removeAll(); validations.removeAll(); menuEvents.removeAll()
+                case "menu-probe":
+                    #if MCU_RUST_MENU_PROBES
+                    RustMenuProbes.shared.arm(parts.dropFirst().first ?? "normal")
+                    #else
+                    break
+                    #endif
                 case "swap":
                     if parts.dropFirst().first == "arm" { swapArmed = true } else { swapArmed = false; swapItem.title = "Swap Command" }
                 default: break
@@ -252,7 +279,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
             "scroll": geometry(scroll), "plain": geometry(plain),
             "invocations": invocations, "validations": validations, "menuEvents": menuEvents,
         ]
-        if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
+        #if MCU_RUST_MENU_PROBES
+        let output = state.merging(RustMenuProbes.shared.state) { _, probe in probe }
+        #else
+        let output = state
+        #endif
+        if let bytes = try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text
         }

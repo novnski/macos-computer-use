@@ -13,6 +13,8 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::SessionDisconnected => "engine.session_disconnected",
         EngineRequest::Press(_) => "engine.press",
         EngineRequest::PressKey(_) => "engine.press_key",
+        EngineRequest::MenuList(_) => "engine.menu_list",
+        EngineRequest::MenuInvoke(_) => "engine.menu_invoke",
         EngineRequest::Click(_) => "engine.click",
         EngineRequest::MovePointer(_) => "engine.move_pointer",
         EngineRequest::Scroll(_) => "engine.scroll",
@@ -36,6 +38,7 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
         request,
         EngineRequest::Press(_)
             | EngineRequest::PressKey(_)
+            | EngineRequest::MenuInvoke(_)
             | EngineRequest::Click(_)
             | EngineRequest::MovePointer(_)
             | EngineRequest::Scroll(_)

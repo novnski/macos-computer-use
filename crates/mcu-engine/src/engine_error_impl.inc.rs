@@ -48,6 +48,10 @@ impl EngineError {
             Self::MenuItemDisabled(_) => "menu_item_disabled",
             Self::MenuSearchIncomplete => "menu_search_incomplete",
             Self::MenuChanged => "menu_changed",
+            Self::MenuItemNotFound => "menu_item_not_found",
+            Self::AmbiguousMenuItem => "ambiguous_menu_item",
+            Self::MenuItemNotCommand => "menu_item_not_command",
+            Self::MenuItemProtected => "menu_item_protected",
             Self::PointerFrameUnavailable => "pointer_frame_unavailable",
             Self::PointerWindowUnavailable => "pointer_window_unavailable",
             Self::PointerOutsideWindow => "outside_app_window",
@@ -124,6 +128,10 @@ impl EngineError {
             | Self::MenuItemDisabled(_)
             | Self::MenuSearchIncomplete
             | Self::MenuChanged
+            | Self::MenuItemNotFound
+            | Self::AmbiguousMenuItem
+            | Self::MenuItemNotCommand
+            | Self::MenuItemProtected
             | Self::PointerFrameUnavailable
             | Self::PointerWindowUnavailable
             | Self::PointerOutsideWindow

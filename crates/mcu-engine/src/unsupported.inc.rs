@@ -124,6 +124,41 @@ mod native {
 
     pub(super) struct PreparedMenuKey;
 
+    pub(super) struct PreparedMenuCommand;
+
+    pub(super) fn list_app_menu(
+        _app: &RunningApplication,
+        _options: &super::MenuListOptions,
+        _deadline: Instant,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<super::MenuListing, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn prepare_menu_command(
+        _app: &RunningApplication,
+        _path: &[String],
+        _deadline: Instant,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<PreparedMenuCommand, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn revalidate_menu_command(
+        _prepared: PreparedMenuCommand,
+        _deadline: Instant,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<PreparedMenuCommand, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn press_prepared_menu_command(
+        _prepared: PreparedMenuCommand,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<ActionResult, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
+
     pub(super) fn prepare_menu_key(
         _app: &super::RunningApplication,
         _key: &str,

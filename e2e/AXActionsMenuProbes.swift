@@ -1,0 +1,84 @@
+// Appended to AXActionsFixture.swift only by rust-menus, with MCU_RUST_MENU_PROBES defined.
+// Keeps all menu mutation/stall instrumentation out of the fixture's default build.
+import AppKit
+import Foundation
+
+final class MenuProbeItem: NSMenuItem {
+    override func accessibilityTitle() -> String? {
+        RustMenuProbes.shared.titleRead()
+        return super.accessibilityTitle()
+    }
+}
+
+final class RustMenuProbes {
+    static let shared = RustMenuProbes()
+    var mode = "normal"
+    var reads = 0
+    var started = false
+    var completed = false
+    var ancestor: NSMenuItem?
+    var replacedAncestor = false
+
+    var state: [String: Any] {
+        ["menuProbeMode": mode, "menuProbeReads": reads, "menuProbeStarted": started,
+         "menuProbeCompleted": completed, "menuProbeReplacedAncestor": replacedAncestor]
+    }
+
+    func arm(_ requested: String) {
+        mode = requested
+        reads = 0; started = false; completed = false; replacedAncestor = false
+        ancestor?.isEnabled = true
+    }
+
+    func install(_ bar: NSMenu) {
+        let guards = NSMenu(title: "Guard Probes")
+        guards.autoenablesItems = false
+        guards.delegate = Fixture.shared
+        let disabled = NSMenuItem(title: "Disabled Submenu", action: nil, keyEquivalent: "")
+        let disabledMenu = NSMenu(title: "Disabled Submenu")
+        disabledMenu.autoenablesItems = false
+        disabledMenu.addItem(Fixture.shared.item("Enabled Child", #selector(Fixture.delegateCommand(_:)), "", [], target: Fixture.shared))
+        disabled.submenu = disabledMenu
+        disabled.isEnabled = false
+        guards.addItem(disabled)
+        let probe = MenuProbeItem(title: "Stalled Command", action: #selector(Fixture.delegateCommand(_:)), keyEquivalent: "")
+        probe.target = Fixture.shared
+        guards.addItem(probe)
+        let parent = NSMenuItem(title: "Guard Probes", action: nil, keyEquivalent: "")
+        parent.submenu = guards
+        bar.addItem(parent)
+        ancestor = parent
+    }
+
+    func titleRead() {
+        guard mode != "normal" else { return }
+        reads += 1
+        let threshold = mode == "stall-second" ? 2 : 1
+        guard reads == threshold else { Fixture.shared.record(); return }
+        if mode == "replace-ancestor", let bar = NSApp.mainMenu,
+           let old = ancestor, let submenu = old.submenu {
+            let index = bar.index(of: old)
+            old.submenu = nil
+            let replacement = NSMenuItem(title: old.title, action: nil, keyEquivalent: "")
+            replacement.submenu = submenu
+            bar.removeItem(old)
+            bar.insertItem(replacement, at: index)
+            ancestor = replacement
+            replacedAncestor = true
+            Fixture.shared.record()
+            return
+        }
+        if mode == "disable-ancestor" {
+            NSApp.mainMenu?.autoenablesItems = false
+            ancestor?.isEnabled = false
+            Fixture.shared.record()
+            return
+        }
+        started = true
+        Fixture.shared.record()
+        // Deliberate native fixture fault, never a test synchronization sleep.
+        Thread.sleep(forTimeInterval: 4)
+        completed = true
+        Fixture.shared.record()
+    }
+}

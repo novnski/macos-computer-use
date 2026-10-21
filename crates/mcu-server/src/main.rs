@@ -4,10 +4,10 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{
     AppTarget, AxActionOptions, CaptureOptions, ClickOptions, DEFAULT_ENGINE_FRAME_BYTES,
     DragOptions, EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
-    InsertTextOptions, KeyDelivery, LocalEngine, MovePointerOptions, ObserveOptions,
-    ObservedAction, PointerButton, PointerRouteRequest, PressKeyOptions, PressOptions,
-    RequestControl, ScrollDirection, ScrollOptions, SelectTextOptions, SetValueOptions, TextRoute,
-    TextSelection, TypeTextMode, TypeTextOptions,
+    InsertTextOptions, KeyDelivery, LocalEngine, MenuInvokeOptions, MenuListOptions,
+    MovePointerOptions, ObserveOptions, ObservedAction, PointerButton, PointerRouteRequest,
+    PressKeyOptions, PressOptions, RequestControl, ScrollDirection, ScrollOptions,
+    SelectTextOptions, SetValueOptions, TextRoute, TextSelection, TypeTextMode, TypeTextOptions,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
@@ -492,6 +492,7 @@ include!("observe_presentation.inc.rs");
 include!("observe_blockers.inc.rs");
 include!("blocker_router.inc.rs");
 include!("permissions_router.inc.rs");
+include!("menu_router.inc.rs");
 include!("tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");
@@ -516,6 +517,7 @@ impl MigrationServer {
             + Self::display_capture_tool_router()
             + Self::recording_tool_router()
             + Self::permissions_tool_router()
+            + Self::menu_tool_router()
     }
 }
 
