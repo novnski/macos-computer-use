@@ -114,6 +114,35 @@ print("after \(describe(CGDisplayCopyDisplayMode(display)))")
  * AX probes, screencapture) has Terminal as its responsible app; Terminal and macOS Computer Use
  * Worker are the only apps that need the one-time grant. Waits for the script's DONE marker.
  */
+function stopTerminal(stamp: string) {
+  const command = `${shared}/out/${stamp}/run.command`;
+  const pattern = command.replace(".", "[.]");
+  guest(
+    `
+root=$(pgrep -f '^/bin/zsh ${pattern}$' | head -1)
+frontier="$root"; all="$root"
+while [[ -n "$frontier" ]]; do
+  next=""
+  for pid in \${(z)frontier}; do
+    kids=$(pgrep -P "$pid")
+    next="$next $kids"
+  done
+  frontier="$next"; all="$all $next"
+done
+extras=$(ps -axo pid=,command= | awk -v self=$$ '$1 != self && (index($0, "/macos-computer-use/build/") || index($0, "/macos-computer-use/artifacts/") || index($0, "/macos-computer-use/test-worker/") || index($0, "/macos-computer-use/dist/server.js") || index($0, "/macos-computer-use/dist/gateway.js")) { print $1 }')
+targets="$all $extras"
+for pid in \${(z)targets}; do
+  kill -TERM "$pid" 2>/dev/null || true
+done
+sleep 1
+for pid in \${(z)targets}; do
+  kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
+done
+`.trim(),
+    { allowFailure: true, timeoutMs: 10_000 },
+  );
+}
+
 async function terminal(stamp: string, body: string[], timeoutMs: number) {
   const dir = resolve(out, stamp);
   await mkdir(dir, { recursive: true });
@@ -131,12 +160,32 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
     ].join("\n"),
     { mode: 0o755 },
   );
-  guest(`open -a Terminal "${shared}/out/${stamp}/run.command"`);
-  const deadline = Date.now() + timeoutMs;
-  while (!existsSync(resolve(dir, "DONE"))) {
-    if (Date.now() > deadline)
-      throw new Error(`${stamp} did not finish in time`);
-    await Bun.sleep(5000);
+  let interrupted: NodeJS.Signals | undefined;
+  const interrupt = (signal: NodeJS.Signals) => {
+    if (interrupted) return;
+    interrupted = signal;
+    stopTerminal(stamp);
+  };
+  const sigint = () => interrupt("SIGINT");
+  const sigterm = () => interrupt("SIGTERM");
+  process.on("SIGINT", sigint);
+  process.on("SIGTERM", sigterm);
+  try {
+    guest(`open -a Terminal "${shared}/out/${stamp}/run.command"`);
+    const deadline = Date.now() + timeoutMs;
+    while (!existsSync(resolve(dir, "DONE"))) {
+      if (interrupted)
+        throw new Error(`${stamp} interrupted by ${interrupted}`);
+      if (Date.now() > deadline) {
+        stopTerminal(stamp);
+        throw new Error(`${stamp} did not finish in time`);
+      }
+      await Bun.sleep(5000);
+    }
+    if (interrupted) throw new Error(`${stamp} interrupted by ${interrupted}`);
+  } finally {
+    process.off("SIGINT", sigint);
+    process.off("SIGTERM", sigterm);
   }
   return dir;
 }
