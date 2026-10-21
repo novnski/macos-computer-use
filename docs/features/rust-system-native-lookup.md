@@ -21,6 +21,8 @@ this check. Launch returns the native handle already selected from its first-par
 read for final validation. Fresh observations may still use the bounded initial lookup. Handles
 remain request-local; no AppKit object is stored in cross-thread authority or given an unsafe
 Send wrapper. Final checkpoints, unknown outcomes and no-replay semantics remain unchanged.
+The retained path also evaluates category policy from that same handle's bundle URL, distinguishing
+an absent category from unavailable metadata. See [retained category policy](rust-retained-category-policy.md).
 
 ## Observed failure
 

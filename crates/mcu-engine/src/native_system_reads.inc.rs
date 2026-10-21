@@ -10,7 +10,7 @@ use super::{
 
 pub(super) fn system_resolve_target(target: &AppTarget) -> Result<RunningApplication, EngineError> {
     let app = resolve_target(target)?;
-    system_allowed(&app)?;
+        system_allowed(&app)?;
     Ok(app)
 }
 
@@ -62,7 +62,10 @@ fn system_identity(app: &RunningApplication) -> Result<AppIdentity, EngineError>
 
 fn system_identity_from_handle(native: &NSRunningApplication) -> Result<AppIdentity, EngineError> {
     let app = application(native).ok_or(EngineError::ApplicationNotFound)?;
-    system_allowed(&app)?;
+    ensure_retained_target_allowed(&app, native)?;
+    if is_system_ui_surface(&app) || app.activation_policy != ActivationPolicy::Regular {
+        return Err(EngineError::ProtectedTarget("unsupported_system_surface".to_string()));
+    }
     // Public NSRunningApplication.launchDate, sent dynamically to avoid broadening AppKit
     // feature flags. Retention keeps the NSDate alive through the timestamp read.
     let date: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =

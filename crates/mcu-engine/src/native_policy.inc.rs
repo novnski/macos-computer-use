@@ -87,17 +87,35 @@
     }
 
     fn ensure_target_allowed(app: &RunningApplication) -> Result<(), EngineError> {
+        ensure_target_unprotected(app)?;
+        if BLOCK_POLICY
+            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .blocks(app)
+        {
+            return Err(EngineError::UserBlocked);
+        }
+        Ok(())
+    }
+
+    fn ensure_target_unprotected(app: &RunningApplication) -> Result<(), EngineError> {
         if is_worker(app) {
             return Err(EngineError::WorkerTarget);
         }
         if let Some(kind) = protected_kind(app) {
             return Err(EngineError::ProtectedTarget(kind));
         }
+        Ok(())
+    }
+
+    fn ensure_retained_target_allowed(app: &RunningApplication, native: &NSRunningApplication) -> Result<(), EngineError> {
+        ensure_target_unprotected(app)?;
         if BLOCK_POLICY
             .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .blocks(app)
+            .blocks_retained(app, native)
         {
             return Err(EngineError::UserBlocked);
         }
@@ -215,6 +233,34 @@
         info.find(CFString::new("LSApplicationCategoryType"))
             .and_then(|value| value.downcast::<CFString>())
             .map(|value| value.to_string())
+    }
+
+    // This path never rediscovers a PID. Missing category is valid; unavailable/invalid metadata
+    // is distinct so an enabled category policy cannot silently become an allow decision.
+    fn retained_application_category(native: &NSRunningApplication) -> Result<Option<String>, ()> {
+        use std::io::Read;
+        use core_foundation::{data::CFData, propertylist};
+        let path = native.bundleURL().and_then(|url| url.path()).ok_or(())?.to_string();
+        let file = std::fs::File::open(Path::new(&path).join("Contents/Info.plist")).map_err(|_| ())?;
+        if !file.metadata().map_err(|_| ())?.is_file() { return Err(()); }
+        let mut bytes = Vec::new();
+        file.take(1_048_577).read_to_end(&mut bytes).map_err(|_| ())?;
+        if bytes.len() > 1_048_576 { return Err(()); }
+        let (raw, _) = propertylist::create_with_data(CFData::from_buffer(&bytes), propertylist::kCFPropertyListImmutable)
+            .map_err(|_| ())?;
+        // SAFETY: create_with_data returns a retained CF property list object.
+        let value = unsafe { CFType::wrap_under_create_rule(raw) };
+        let info = value.downcast::<CFDictionary>().ok_or(())?;
+        // SAFETY: property-list dictionary keys are strings and values are CF property lists.
+        let info: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_get_rule(info.as_concrete_TypeRef()) };
+        match info.find(CFString::new("LSApplicationCategoryType")) {
+            None => Ok(None),
+            Some(value) => {
+                let category = value.downcast::<CFString>().ok_or(())?;
+                if category.char_len() > 255 { return Err(()); }
+                Ok(Some(category.to_string()))
+            },
+        }
     }
 
     fn settings_domain() -> String {

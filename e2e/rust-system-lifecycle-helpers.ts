@@ -140,6 +140,7 @@ async function setupInVM(
   const stop = resolve(privateDirectory, "stop");
   const operator = resolve(privateDirectory, "operator.json");
   const trace = resolve(privateDirectory, "trace.jsonl");
+  const settingsDomain = `dev.novnski.macos-computer-use.lifecycle.${process.pid}.${Date.now()}`;
   const bundleId =
     "dev.novnski.macos-computer-use.fixture.rust-system-lifecycle";
   await mkdir(resolve(bundlePath, "Contents/MacOS"), { recursive: true });
@@ -184,6 +185,7 @@ async function setupInVM(
       MACOS_COMPUTER_USE_STOP_FILE: stop,
       MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
       MACOS_COMPUTER_USE_TRACE_FILE: trace,
+      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settingsDomain,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
     },
     stdio: ["ignore", "ignore", "pipe"],
@@ -435,6 +437,7 @@ async function setupInVM(
     binary,
     fixturePath,
     trace,
+    settingsDomain,
     injector,
     call,
     readFixture,
