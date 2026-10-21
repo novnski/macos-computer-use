@@ -124,19 +124,33 @@ export async function runNativeCancelledKeys(x: Context) {
   await x.check("native_key_cancellation_has_no_replay", async () => {
     await x.reset("field");
     await x.command("stall-key 7000");
-    const o = await x.observed("Primary one-line field");
+    // The preceding case injected external input. An observation made during
+    // its quiet window cannot authorize this action, even with a fresh ID.
+    const o = await eventually(
+      () => x.observed("Primary one-line field"),
+      (value) => value.intervention?.requiresRequery === false,
+      "intervention did not settle before key cancellation",
+    );
     const controller = new AbortController();
+    let settled = false;
     const pending = x
       .type(o, "CancelD2", { text_route: "keys" }, controller.signal)
       .then(
         () => "unexpected_success",
         (error: unknown) => String(error),
-      );
-    await eventually(
-      async () => existsSync(`${x.statePath}.key-stall-started`),
-      Boolean,
+      )
+      .finally(() => {
+        settled = true;
+      });
+    const dispatch = await eventually(
+      async () => ({
+        stalled: existsSync(`${x.statePath}.key-stall-started`),
+        settled,
+      }),
+      (value) => value.stalled || value.settled,
       "key stall did not begin",
     );
+    requireTrue(dispatch.stalled, "key call settled before its stall began");
     controller.abort();
     requireTrue(
       /abort|cancel/i.test(await pending),
