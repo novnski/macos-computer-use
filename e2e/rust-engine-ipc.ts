@@ -375,10 +375,18 @@ const mcpTraceIds = new Set(
     .map((event) => event.traceId)
     .filter((value): value is string => Boolean(value)),
 );
+const mcpEngineSpans = appEngineSpans.filter(
+  (event) =>
+    event.fields?.operation !== "engine.snapshot" &&
+    event.fields?.operation !== "engine.session_disconnected",
+);
+assert.equal(mcpEngineSpans.length, 4, JSON.stringify(mcpEngineSpans));
 assert.ok(
-  appEngineSpans
-    .filter((event) => event.fields?.operation !== "engine.snapshot")
-    .every((event) => event.traceId && mcpTraceIds.has(event.traceId)),
+  // Snapshot readiness and per-connection SessionDisconnected cleanup are host-internal
+  // operations, not children of an MCP tool span.
+  mcpEngineSpans.every(
+    (event) => event.traceId && mcpTraceIds.has(event.traceId),
+  ),
   "trace ids cross the server/app boundary",
 );
 await writeFile(
