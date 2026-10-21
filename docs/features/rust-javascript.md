@@ -98,33 +98,47 @@ stderr and trace paths for every constructed connection, including a peer whose
 handshake fails. Peer connections are registered for cleanup and diagnostics before
 their handshake starts. A failed startup is never reported as a completed cell run.
 
-## Current-main integration preparation
+## Integrated current-main checkpoint
 
-The RM-050 implementation, prepared integration and final audit commits through
-`6c0d781` are replayed in order onto main `232a91e`, after RM-043's workflow merge.
-The shared Cargo changes retain both ScreenCaptureKit and the substitution helper.
-Server startup handles `--substitution-guard` before initializing MCP or JavaScript,
-and the JavaScript isolate uses its own generation tokens within the connection's
-lifetime. Native engine requests and observations retain their existing ownership.
+The prepared RM-050 chain was replayed onto `e00fb41` and integrated through `a6786dc`.
+The shared Cargo changes retain ScreenCaptureKit, the substitution helper and telemetry schema 2.
+Server startup still dispatches `--substitution-guard` before MCP or JavaScript initialization.
+The JavaScript isolate uses generation/reset tokens inside the connection lifetime; stdin EOF now
+cancels that lifetime from the transport's own `AsyncRead` boundary before RMCP drains handlers.
+The engine's two `SessionDisconnected` cleanup paths and native ownership remain independent.
 
-The combined router and `rust-foundation` catalog assertion retain the native
-batch/wait/workflow tools alongside both JavaScript tools and D3's
-`disable_substitutions`. RM-043's admission deadline, cancellation and 65-second
-remote cap remain unchanged. A valid D3 option reaches stale-observation validation;
-an unknown option is still rejected before reaching the engine. The `rust-capture`
-suite now requires its exact native pixels after JavaScript timeout/reset and checks
-that captures preserve a JavaScript binding. The connected `rust-type-text-d3` suite
-uses observations acquired before each JavaScript timeout/reset for a real guarded
-insertion, exact fixture readback, exact preference restoration and journal cleanup.
-These additions are VM-only acceptance cases; this preparation does not claim a pass.
+Incoming MCP metadata parents fixed-label `mcp.rust_js` and `mcp.rust_js_reset` spans. The VM
+correlation case proves two concurrent success traces plus error, timeout and reset outcomes. The
+first integrated VM run exposed and fixed a leading-comment automatic-semicolon-insertion bug in
+the embedded bootstrap. A second failure exposed the old raw-FD stdin watcher: an active CPU cell
+fell through to the client's two-second forced teardown. The transport-owned EOF fix returns the
+cancelled cell and exits its server in 185ms. The final `rust-js` result contains 92 cases and no
+stderr across its main, correlation and peer connections.
 
-The central functional gate is `rust-js rust-foundation rust-workflows rust-observe rust-capture
-capture-privacy rust-protected-target rust-blocklist rust-type-text rust-type-text-d2
-rust-type-text-d3 rust-app gateway-rust`. Stage the D3 owner-protocol
-example as described in `rust-substitutions.md` before syncing the guest. Build and
-run the suites centrally; keep existing D3/RM-025A artifacts as historical evidence.
-An alternating same-VM main/candidate release performance run remains required by
-`evaluation.md` and `RUST-MIGRATION.md`; no latency or token improvement is claimed.
-RM-051 still owns browser transport, RM-052 browser site policy, RM-053 browser API
-parity and RM-080 the production catalog and binding integration. This branch keeps
-the explicit unsupported bridge and does not mark RM-050 complete.
+The combined router/catalog retain telemetry, menu, display/recording, workflow and D3 schemas
+alongside both JavaScript tools. Capture requires exact native pixels after JS timeout/reset and
+then proves its binding survived. Connected D3 uses observations acquired before each JS
+timeout/reset for guarded insertion, exact readback, exact preference restoration and journal
+cleanup. The exact-head core gate on `mcu-macos-27b` passes at
+`~/Library/Caches/mcu-vm/mcu-macos-27b/out/2026-10-21T18-42-55-161Z/summary.json`:
+`rust-js` 3s, `rust-telemetry` 9s, `rust-foundation` 0s and `gateway-rust` 64s.
+
+The wider native group at `18-01-55-301Z` passes telemetry, foundation, gateway, workflows,
+D1/D2/D3 and the app; its only zero-window observe fixture failure passes isolated at
+`18-07-22-236Z`. The capture/transport group at `18-08-39-402Z` passes nine of twelve suites.
+Its three pre-existing native publication/timing failures pass without code changes: capture at
+`18-12-58-810Z`, menus at `18-14-29-104Z`, and lifecycle after a cold guest boot at
+`18-18-19-843Z`. No single all-green combined artifact is claimed.
+
+Clean same-boot action performance runs use baseline `e00fb41` at `18-35-00-048Z` and candidate
+`a6786dc` at `18-39-00-902Z`, 105/105 passing samples each on VM boot
+`b7268294a05a13c0`. The checked-in same-contract gate passes with distinct server hashes. Candidate
+versus baseline wall p50/p95 changes in milliseconds are: immediate +1.6/-1.6, unchanged +2.9/+8.3,
+delayed +2.1/+4.9, hung-first +4.0/-4.6 and hung-later -1.3/-2.6. This is native-action
+non-regression evidence, not the startup/idle CPU/memory report owned by RM-072.
+
+RM-050 remains pending because these tools are still migration-only (`mcu_rust_js` and reset),
+the bridge intentionally returns `unsupported_api`, and the production `js` catalog is unchanged.
+RM-051 owns browser transport, RM-052 browser site policy, RM-053 browser API parity and RM-080
+production catalog/binding publication. Their absence is explicit and is not papered over by the
+passing embedded-runtime checkpoint.

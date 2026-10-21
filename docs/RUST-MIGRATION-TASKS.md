@@ -124,6 +124,18 @@ wait, batch, workflow, menu, display capture, recording status and permissions. 
 answered and no suite ran. Final integration/E2E head is `db2b4f2`; comparative startup, gateway,
 resource and idle-performance evidence remains owned by `RM-072`.
 
+Latest `RM-050` checkpoint on `mcu-macos-27b`: final exact-head core gate
+`2026-10-21T18-42-55-161Z/summary.json` passes `rust-js` (3s), `rust-telemetry` (9s),
+`rust-foundation` and `gateway-rust` (64s). The JS artifact covers 92 persistent, async,
+prototype-isolation, bridge-validation, cancellation and cleanup cases; a live CPU cell settles as
+cancelled and its server exits in 185ms. Native coexistence passes across workflows, D1/D2/D3,
+capture and the Rust app in the split artifacts recorded by the
+[integration report](features/rust-javascript.md). Clean same-boot performance evidence at
+`18-35-00-048Z` (baseline `e00fb41`) and `18-39-00-902Z` (candidate `a6786dc`) passes all 105
+samples per side and the same-contract gate with distinct product hashes. RM-050 remains pending:
+the migration-only catalog still exposes `mcu_rust_js`, and native/browser bindings plus production
+`js` publication remain owned by RM-051/RM-053/RM-080.
+
 ## Tasks
 
 | ID | Status | Depends on | Work and completion gate | Evidence / commit |
@@ -140,7 +152,7 @@ resource and idle-performance evidence remains owned by `RM-072`.
 | RM-043 | complete | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | [Rust native workflows](features/rust-native-workflows.md); `662af61`–`30f50c7`; canonical VM gate `2026-10-21T10-18-58-693Z`; split 36-suite regression recorded above. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | [Menu/lifecycle subset](features/rust-rm044-integration.md) integrated through `313e87d`; native domain gates pass. Full production schemas and remaining surfaces stay open. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
-| RM-050 | pending | RM-080 | Build `mcu-js`: persistent bindings, redeclaration, promises, exception compatibility, bounded output and cancellation. | Gate: runtime/cancellation suites pass without Node or Bun. |
+| RM-050 | pending | RM-080 | Build `mcu-js`: persistent bindings, redeclaration, promises, exception compatibility, bounded output and cancellation. | [Integrated checkpoint](features/rust-javascript.md) through `a6786dc`; runtime/cancellation, native coexistence and same-boot action performance pass. Production `js` publication and native/browser bridges stay open. |
 | RM-051 | pending | RM-050 | Build Rust native messaging, tab ownership and CDP transport with profile isolation and cleanup. | Gate: browser-host and transport E2Es pass. |
 | RM-052 | pending | RM-051, RM-035 | Port blocked-site normalization, policy refresh and mutation refusal into the Rust browser path. | Gate: browser blocked-site cases pass with the TypeScript host absent. |
 | RM-053 | pending | RM-051, RM-052 | Port browser tab API, screenshots/AX, Playwright-compatible locators, DOM CUA, dialogs, downloads, history, tracing and recording. | Gate: complete browser/features/Chromium E2E catalog passes. |
