@@ -124,17 +124,24 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
       (state) => state.count === 1,
       "remote input reached fixture",
     );
-    controller.abort();
-    assert.match(await cancellation, /abort|cancel/i);
-    await eventually(
-      h.actionLockAvailable,
-      Boolean,
-      "explicit remote cancellation released the action lock",
-      5000,
-    );
+    const releaseCancellationConnections =
+      await saturateEngineConnections(socket);
+    try {
+      controller.abort();
+      assert.match(await cancellation, /abort|cancel/i);
+      await eventually(
+        h.actionLockAvailable,
+        Boolean,
+        "saturated explicit remote cancellation released the action lock",
+        5000,
+      );
+    } finally {
+      releaseCancellationConnections();
+    }
     assert.equal((await h.readState()).count, 1);
     h.scenarios.push({
-      scenario: "explicit remote cancellation stops input and releases lock",
+      scenario:
+        "saturated explicit remote cancellation stops input and releases lock",
     });
 
     await h.reset();
