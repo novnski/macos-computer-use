@@ -124,14 +124,51 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
       (state) => state.count === 1,
       "remote input reached fixture",
     );
+    controller.abort();
+    assert.match(await cancellation, /abort|cancel/i);
+    await eventually(
+      h.actionLockAvailable,
+      Boolean,
+      "explicit remote cancellation released the action lock",
+      5000,
+    );
+    assert.equal((await h.readState()).count, 1);
+    h.scenarios.push({
+      scenario: "explicit remote cancellation stops input and releases lock",
+    });
+
+    await h.reset();
+    const disconnectedObservation = await h.observe(remote);
+    const disconnected = h
+      .call(remote, "mcu_rust_batch", {
+        observation_id: disconnectedObservation.observationId,
+        steps: [
+          { kind: "press", identifier: "batch.increment" },
+          {
+            kind: "wait",
+            condition: {
+              kind: "element_exists",
+              identifier: "missing.target",
+            },
+            timeout_ms: 10_000,
+          },
+          { kind: "press", identifier: "batch.increment" },
+        ],
+      })
+      .then(
+        () => "unexpected success",
+        (error: unknown) => String(error),
+      );
+    await eventually(
+      h.readState,
+      (state) => state.count === 1,
+      "remote input reached fixture before disconnect",
+    );
     const releaseConnections = await saturateEngineConnections(socket);
     try {
-      controller.abort();
-      assert.match(await cancellation, /abort|cancel/i);
-      // The pinned stdio SDK can reject locally before its cancellation notification is observed.
-      // Closing this client's active socket is the authoritative fail-closed transport signal.
       await h.terminateServer(remote);
       await remote.close().catch(() => {});
+      assert.match(await disconnected, /closed|disconnect|transport|cancel/i);
       await eventually(
         h.actionLockAvailable,
         Boolean,
@@ -170,7 +207,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     assert.equal(recovered.status, "completed");
     assert.equal((await h.readState()).count, 2);
     h.scenarios.push({
-      scenario: "saturated remote cancellation stops input and releases lock",
+      scenario: "saturated remote disconnect stops input and releases lock",
     });
     await recovery.close();
   } finally {

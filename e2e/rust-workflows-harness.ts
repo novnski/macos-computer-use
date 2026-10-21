@@ -5,6 +5,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { actionLockAvailable } from "./action-lock.js";
 import {
   assertUserFocusKept,
   frontmostApp,
@@ -212,28 +213,6 @@ export async function harness() {
           event.fields?.operation === "engine.batch"
         );
       }).length;
-  }
-  async function actionLockAvailable() {
-    try {
-      return (
-        execFileSync(
-          "/usr/bin/python3",
-          [
-            "-c",
-            [
-              "import fcntl, os",
-              "p=f'/private/tmp/macos-computer-use-rust-action-{os.getuid()}.lock'",
-              "f=open(p,'a+b')",
-              "fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)",
-              "print('available')",
-            ].join(";"),
-          ],
-          { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
-        ).trim() === "available"
-      );
-    } catch {
-      return false;
-    }
   }
   async function close(error?: unknown) {
     let outcome = error;

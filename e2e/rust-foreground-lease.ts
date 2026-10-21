@@ -11,6 +11,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { actionLockAvailable } from "./action-lock.js";
 import {
   assertUserFocusKept,
   type BackgroundApp,
@@ -387,6 +388,11 @@ try {
     async () => frontmostApp(),
     (front) => front.pid === userFront.pid,
     "cancelled lease restored previous app",
+  );
+  await eventually(
+    actionLockAvailable,
+    Boolean,
+    "cancelled lease released action lock",
   );
   const cancelledReplay = await client.callTool(
     {
