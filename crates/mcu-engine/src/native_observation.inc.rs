@@ -481,6 +481,11 @@
     }
 
     fn application(app: &NSRunningApplication) -> Option<RunningApplication> {
+        // NSWorkspace can retain a terminated entry after a same-bundle relaunch. Filter it
+        // here so lists, frontmost lookup and query/PID resolution share the same live set.
+        if app.isTerminated() {
+            return None;
+        }
         let activation_policy = match app.activationPolicy() {
             NSApplicationActivationPolicy::Regular => ActivationPolicy::Regular,
             NSApplicationActivationPolicy::Accessory => ActivationPolicy::Accessory,
@@ -488,7 +493,7 @@
         };
         let pid = app.processIdentifier();
         let name = app.localizedName()?.to_string();
-        if pid <= 0 || name.trim().is_empty() {
+        if pid <= 0 || name.trim().is_empty() || app.isTerminated() {
             return None;
         }
         Some(RunningApplication {
