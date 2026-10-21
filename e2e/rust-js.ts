@@ -18,6 +18,7 @@ import {
   createJsConnection,
   resultText as text,
 } from "./rust-js-connection.js";
+import { verifyJsCorrelation } from "./rust-js-correlation.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -61,12 +62,16 @@ const starts = async (tracePath = trace) =>
     .filter(
       (line) => line.includes('"span_start"') && line.includes('"mcp.rust_js"'),
     ).length;
-const waitStarts = async (count: number, tracePath = trace) => {
-  const deadline = Date.now() + 5000;
-  while ((await starts(tracePath)) < count) {
-    assert.ok(Date.now() < deadline, `server accepted ${count} JS calls`);
-    await Bun.sleep(10);
+const waitStarts = async (
+  connection: Client,
+  count: number,
+  tracePath = trace,
+) => {
+  for (let attempt = 0; attempt < 64; attempt++) {
+    if ((await starts(tracePath)) >= count) return;
+    await connection.callTool({ name: "mcu_migration_status", arguments: {} });
   }
+  assert.fail(`server accepted ${count} JS calls`);
 };
 try {
   await client.connect(transport);
@@ -80,6 +85,13 @@ try {
   );
   assert.equal(javascript.inputSchema.additionalProperties, false);
   assert.ok(catalog.tools.some((tool) => tool.name === "mcu_rust_js_reset"));
+  const correlation = createJsConnection(
+    "correlation",
+    binary,
+    resolve(artifact, "correlation-trace.jsonl"),
+  );
+  connections.push(correlation);
+  evidence.push({ correlation: await verifyJsCorrelation(correlation) });
   await ok("const number = 2; let bag = { n: 3 }; number + bag.n", /^5$/);
   await ok("let number = 7; const bag = { n: 4 }; number + bag.n", /^11$/);
   await ok("number + bag.n", /^11$/);
@@ -326,7 +338,7 @@ try {
       (result) => ({ result }),
       (error) => ({ error: String(error) }),
     );
-  await waitStarts(2, peer.tracePath);
+  await waitStarts(other, 2, peer.tracePath);
   const pid = peer.transport.pid;
   const closeStarted = Date.now();
   await other.close();
@@ -374,9 +386,9 @@ try {
         (result) => ({ result }),
         (error) => ({ error: String(error) }),
       );
-    await waitStarts(before + 1);
+    await waitStarts(client, before + 1);
     const queued = run("throw new Error('queued-forbidden')", 5000);
-    await waitStarts(before + 2);
+    await waitStarts(client, before + 2);
     if (mode === "reset")
       await client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
     if (mode === "cancel") controller.abort();
@@ -398,7 +410,7 @@ try {
     "await new Promise(r => setTimeout(r, 1000)); 'active-finished'",
     5000,
   );
-  await waitStarts(before + 1);
+  await waitStarts(client, before + 1);
   const controller = new AbortController();
   const queued = client
     .callTool(
@@ -412,7 +424,7 @@ try {
       (result) => ({ result }),
       (error) => ({ error: String(error) }),
     );
-  await waitStarts(before + 2);
+  await waitStarts(client, before + 2);
   controller.abort();
   const finished = await active;
   assert.notEqual(finished.isError, true, text(finished));

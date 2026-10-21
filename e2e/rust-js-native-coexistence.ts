@@ -30,7 +30,7 @@ async function changeJavascriptGeneration(
   }
 }
 
-export async function prepareCaptureJs(client: Client) {
+async function prepare(client: Client) {
   await changeJavascriptGeneration(client, "timeout");
   await changeJavascriptGeneration(client, "reset");
   const reply = await client.callTool({
@@ -40,7 +40,7 @@ export async function prepareCaptureJs(client: Client) {
   assert.notEqual(reply.isError, true, resultText(reply));
 }
 
-export async function verifyCaptureJs(client: Client, app: string) {
+async function verify(client: Client, app: string) {
   const focused = await client.callTool(
     { name: "mcu_rust_screenshot", arguments: { app } },
     { timeout: 15_000 },
@@ -63,6 +63,8 @@ export async function verifyCaptureJs(client: Client, app: string) {
     bindingAfterCapture: "preserved",
   };
 }
+
+export const captureJs = { prepare, verify };
 
 export async function verifySubstitutionSchema(client: Client) {
   const tools = await client.listTools();

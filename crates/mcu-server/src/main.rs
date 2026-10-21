@@ -17,7 +17,6 @@ use rmcp::{
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock},
     schemars, tool, tool_handler, tool_router,
-    transport::stdio,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;

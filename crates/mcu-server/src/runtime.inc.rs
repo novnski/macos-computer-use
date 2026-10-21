@@ -93,7 +93,6 @@ async fn main() -> ExitCode {
                 })
         })
         .unwrap_or_else(|| Uuid::new_v4().to_string());
-    install_stdin_hangup(lifetime.clone());
     let disconnect_engine = engine.clone();
     let disconnect_session = session_id.clone();
     let disconnect_lifetime = lifetime.clone();
@@ -105,6 +104,10 @@ async fn main() -> ExitCode {
     });
     let shutdown_engine = engine.clone();
     let shutdown_session = session_id.clone();
+    let stdin = LifetimeStdin {
+        inner: tokio::io::stdin(),
+        lifetime: lifetime.clone(),
+    };
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
         engine,
@@ -113,7 +116,7 @@ async fn main() -> ExitCode {
         lifetime,
         session_id,
     })
-    .serve(stdio())
+    .serve((stdin, tokio::io::stdout()))
     .await
     {
         Ok(value) => value,
@@ -157,29 +160,33 @@ async fn main() -> ExitCode {
     }
 }
 
-fn install_stdin_hangup(lifetime: CancellationToken) {
-    let _ = std::thread::Builder::new()
-        .name("mcu-stdio-hangup".to_string())
-        .spawn(move || {
-            let mut descriptor = libc::pollfd {
-                fd: libc::STDIN_FILENO,
-                events: libc::POLLHUP | libc::POLLERR,
-                revents: 0,
-            };
-            loop {
-                // SAFETY: descriptor points to one valid pollfd for the duration of the call.
-                let result = unsafe { libc::poll(&raw mut descriptor, 1, -1) };
-                if result > 0
-                    && descriptor.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
-                {
-                    lifetime.cancel();
-                    break;
-                }
-                if result < 0
-                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
-                {
-                    break;
-                }
-            }
-        });
+struct LifetimeStdin {
+    inner: tokio::io::Stdin,
+    lifetime: CancellationToken,
+}
+
+impl tokio::io::AsyncRead for LifetimeStdin {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        context: &mut std::task::Context<'_>,
+        buffer: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        let before = buffer.filled().len();
+        let had_capacity = buffer.remaining() > 0;
+        let result = tokio::io::AsyncRead::poll_read(
+            std::pin::Pin::new(&mut this.inner),
+            context,
+            buffer,
+        );
+        if matches!(result, std::task::Poll::Ready(Ok(())))
+            && had_capacity
+            && buffer.filled().len() == before
+        {
+            // Stdio EOF is the connection lifetime boundary. Cancel before rmcp drains active
+            // handlers so CPU-bound JavaScript and native calls settle instead of being detached.
+            this.lifetime.cancel();
+        }
+        result
+    }
 }

@@ -159,7 +159,9 @@ impl Isolate {
                     )?,
                 )?;
                 let source = format!(
-                    "(() => {{ {}\nreturn {}; }})()",
+                    // Parenthesize on the return line before bootstrap's leading comment. A
+                    // newline after a bare `return // ...` triggers ASI and yields undefined.
+                    "(() => {{ {}\nreturn (\n{}\n); }})()",
                     include_str!("hoist.js"),
                     include_str!("bootstrap.js")
                 );

@@ -7,6 +7,17 @@ struct RustJsParams {
     timeout_ms: Option<u64>,
 }
 
+fn js_error_outcome(code: &str) -> Outcome {
+    match code {
+        "cancelled" | "generation_invalidated" => Outcome::Cancelled,
+        "timeout" => Outcome::Timeout,
+        "invalid_input" | "queue_full" | "unsupported_api" | "background_work_refused" => {
+            Outcome::Refused
+        }
+        _ => Outcome::Error,
+    }
+}
+
 #[tool_router(router = js_tool_router)]
 impl MigrationServer {
     #[tool(
@@ -18,10 +29,10 @@ impl MigrationServer {
         Parameters(RustJsParams { code, timeout_ms }): Parameters<RustJsParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
-        let span = self.telemetry.span(
-            SafeLabel::from_static("mcp.rust_js"),
-            TraceContext::root().with_benchmark_env(),
-        );
+        let trace = request_trace();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_js"), trace);
         let result = self.javascript.execute(
             code,
             Duration::from_millis(timeout_ms.unwrap_or(30_000)),
@@ -29,7 +40,10 @@ impl MigrationServer {
         ).await;
         let mut content: Vec<_> = result.output.into_iter().map(ContentBlock::text).collect();
         if let Some(error) = result.error {
-            span.finish(Outcome::Error, Some(SafeLabel::from_static(error.code)));
+            span.finish(
+                js_error_outcome(error.code),
+                Some(SafeLabel::from_static(error.code)),
+            );
             content.push(ContentBlock::text(format!("{}: {}", error.code, error.message)));
             CallToolResult::error(content)
         } else {
@@ -47,7 +61,12 @@ impl MigrationServer {
         &self,
         Parameters(MigrationStatusParams {}): Parameters<MigrationStatusParams>,
     ) -> String {
+        let trace = request_trace();
+        let span = self
+            .telemetry
+            .span(SafeLabel::from_static("mcp.rust_js_reset"), trace);
         let generation = self.javascript.reset();
+        span.finish(Outcome::Success, None);
         format!("JavaScript runtime reset (generation {generation}); running and queued cells discarded")
     }
 }

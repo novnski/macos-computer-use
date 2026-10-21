@@ -9,7 +9,6 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
   assertUserFocusKept,
-  type BackgroundApp,
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
@@ -18,16 +17,14 @@ import {
   assertPrivateCapturePixels,
   type CaptureMetadata as Metadata,
 } from "./rust-capture-pixels.js";
+import type { CaptureFixture as Fixture } from "./rust-capture-readiness.js";
 import {
   eventually,
   waitForNativeCaptureTree,
   waitForNativeTarget,
 } from "./rust-capture-readiness.js";
 import { captureRefusal, windowNotFound } from "./rust-capture-refusals.js";
-import {
-  prepareCaptureJs,
-  verifyCaptureJs,
-} from "./rust-js-native-coexistence.js";
+import { captureJs } from "./rust-js-native-coexistence.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -51,14 +48,6 @@ execFileSync(
   { cwd: root, stdio: "inherit" },
 );
 signForTests(probe);
-type Fixture = {
-  process: BackgroundApp;
-  bundle: string;
-  state: string;
-  windowId: number;
-  overlappingWindowId: number;
-  accessibleWindowCount: number;
-};
 const fixtures: Fixture[] = [];
 const clients: Client[] = [];
 const failures: string[] = [];
@@ -166,7 +155,7 @@ try {
     "e2e/CapturePrivacyFixture.swift",
   );
   const connection = await client();
-  await prepareCaptureJs(connection);
+  await captureJs.prepare(connection);
   for (let index = 0; index < 20; index++) {
     const started = performance.now();
     const result = await capture(connection, bundleId, granted.windowId);
@@ -207,7 +196,7 @@ try {
       );
     }
   }
-  privacyRegressions.javascriptLifetime = await verifyCaptureJs(
+  privacyRegressions.javascriptLifetime = await captureJs.verify(
     connection,
     bundleId,
   );

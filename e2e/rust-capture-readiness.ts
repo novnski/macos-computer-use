@@ -1,6 +1,16 @@
 // Passive readiness for newly launched native fixtures. A depth-one observation waits for
 // NSRunningApplication publication without reaching fixture content or dispatching an action.
 import type { Client } from "@modelcontextprotocol/client";
+import type { BackgroundApp } from "./focus-guard.js";
+
+export type CaptureFixture = {
+  process: BackgroundApp;
+  bundle: string;
+  state: string;
+  windowId: number;
+  overlappingWindowId: number;
+  accessibleWindowCount: number;
+};
 
 export async function eventually(
   check: () => Promise<boolean>,
