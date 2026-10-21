@@ -79,7 +79,14 @@ The existing fixture then declines its deferred quit. No synthetic product check
 product build are used; the Rust example is a test-side caller of the ordinary public client.
 
 The menu suite separately arms an eight-second delay in the native fixture's press callback,
-strictly after its real command and persisted dispatch receipt. A raw stdio caller sends MCP
+strictly after its real command and persisted dispatch receipt. In the opt-in `dispatch-delay`
+mode only, the fixture synchronously sends the item's real selector to its real target through
+`NSApp.sendAction`, and requires exactly one recorded invocation before publishing `dispatchStarted`.
+It never also calls `super` in this mode: AppKit's normal accessibility press can return before
+selector delivery and would defer the actual command behind the delay. All other modes retain
+the ordinary `super` path. The existing E2E requires exactly one invocation both at the entry
+receipt and after callback completion, detecting missing delivery or a later duplicate.
+A raw stdio caller sends MCP
 cancellation after observing that receipt. rmcp removes an accepted cancellation's pending request
 and suppresses its eventual response, so neither SDK abort nor raw stdio can certify that public
 terminal envelope. The artifact instead correlates `mcp.rust_menu`'s terminal diagnostic and any

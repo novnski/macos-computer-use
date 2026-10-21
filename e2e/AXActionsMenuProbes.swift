@@ -5,16 +5,25 @@ import Foundation
 
 final class MenuProbeItem: NSMenuItem {
     override func accessibilityPerformPress() -> Bool {
-        let pressed = super.accessibilityPerformPress()
-        if RustMenuProbes.shared.mode == "dispatch-delay" {
-            RustMenuProbes.shared.dispatchStarted = true
-            Fixture.shared.record()
-            // VM fixture fault after the real command and receipt, never a product checkpoint.
-            Thread.sleep(forTimeInterval: 8)
-            RustMenuProbes.shared.dispatchCompleted = true
-            Fixture.shared.record()
+        guard RustMenuProbes.shared.mode == "dispatch-delay" else {
+            return super.accessibilityPerformPress()
         }
-        return pressed
+        // Super may enqueue selector delivery until this callback returns. In this opt-in
+        // mode, synchronously send the actual item's selector once; never also call super.
+        let before = invocations.count
+        guard let command = action,
+              NSApp.sendAction(command, to: target, from: self),
+              invocations.count == before + 1 else {
+            Fixture.shared.record()
+            return false
+        }
+        RustMenuProbes.shared.dispatchStarted = true
+        Fixture.shared.record()
+        // VM fixture fault after the real command and receipt, never a product checkpoint.
+        Thread.sleep(forTimeInterval: 8)
+        RustMenuProbes.shared.dispatchCompleted = true
+        Fixture.shared.record()
+        return true
     }
     override func accessibilityTitle() -> String? {
         RustMenuProbes.shared.titleRead()
