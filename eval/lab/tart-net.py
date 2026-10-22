@@ -7,6 +7,11 @@ State: ~/Library/Caches/mcu-vm/<vm>/ (sockets, gvproxy.log, tart.log)."""
 import json, os, signal, socket, subprocess, sys, time
 
 vm, ssh_port, extra = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+if vm not in ["mcu-macos-14", "mcu-macos-15", "mcu-macos-26", "mcu-macos-27"]:
+    sys.exit("Only canonical version VMs are allowed; no per-suite copies")
+inventory = json.loads(subprocess.check_output(["tart", "list", "--format", "json"]))
+if any(row["State"] == "running" for row in inventory):
+    sys.exit("Stop the running VM before starting benchmark networking")
 state = os.path.expanduser(f"~/Library/Caches/mcu-vm/{vm}")
 os.makedirs(state, exist_ok=True)
 gv_sock, vm_sock, api_sock = f"{state}/gv.sock", f"{state}/vm.sock", f"{state}/api.sock"
@@ -15,7 +20,8 @@ for path in (gv_sock, vm_sock, api_sock):
         os.unlink(path)
 # Each VM has its own gvproxy and network, with a static lease for this VM's own MAC: two lab VMs
 # may not share a MAC (Tart then gives one a new address, which would miss a fixed lease).
-mac = json.load(open(os.path.expanduser(f"~/.tart/vms/{vm}/config.json")))["macAddress"]
+tart_home = os.environ.get("TART_HOME", os.path.expanduser("~/.tart"))
+mac = json.load(open(f"{tart_home}/vms/{vm}/config.json"))["macAddress"]
 config = f"{state}/gvproxy.yaml"
 with open(config, "w") as out:
     out.write(f"""log-level: info
@@ -56,7 +62,7 @@ sock.connect(gv_sock)
 sock.send(b"VFKT")  # vfkit's greeting: gvproxy learns the VM side's address from it
 fd = sock.fileno()
 tart = subprocess.Popen(
-    ["tart", "run", vm, "--no-graphics", "--net-fd=3", *extra],
+    ["tart", "run", vm, "--no-graphics", "--no-clipboard", "--net-fd=3", *extra],
     pass_fds=(3,), preexec_fn=lambda: os.dup2(fd, 3),
     stdout=open(f"{state}/tart.log", "w"), stderr=subprocess.STDOUT)
 open(f"{state}/pids", "w").write(f"{os.getpid()} {tart.pid} {gvproxy.pid}\n")

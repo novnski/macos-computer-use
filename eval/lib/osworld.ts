@@ -20,7 +20,7 @@ export const harnessPython = (root: string) =>
 export const installHint = "bun eval/runner.ts setup-osworld";
 /** The MacArena commit the harness, the support list and the docs were checked against. */
 export const macarenaCommit = "dcdc7d366da12641578ab90f085d69db91651c58";
-const macarenaRepository = "https://github.com/MacPaw/MacArena.git";
+const macarenaRepository = "git@github.com:MacPaw/MacArena.git";
 
 /**
  * One-time host setup for the OSWorld port, idempotent: MacArena at the pinned commit in

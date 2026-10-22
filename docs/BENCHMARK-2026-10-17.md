@@ -1,5 +1,10 @@
 # Benchmark run, 2026-10-17
 
+> VM WORKFLOW SUPERSEDED on 2026-10-22: use [the reusable VM guide](features/reusable-vm.md).
+> The machine/ops/next-step descriptions below are historical. Never recreate the two-test-VM,
+> dedicated-lab, golden-copy or UTM layouts. Keep four version targets, one running at a time.
+> The paused full ordinary gate remains incomplete; this workflow change does not certify it.
+
 Main `db239d0` benched on public computer-use suites from MacArena UTM guests (macOS 15.6.1,
 Apple Virtualization, 8 GB) on an Apple M3 Max host (macOS 27.0.1). The model is Claude Sonnet 5.5
 through `eval/runner.ts`, with prompt caching, 15 steps per task (MacArena's own default) and the

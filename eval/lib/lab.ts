@@ -1,7 +1,5 @@
-// Lab VMs (docs/features/evaluation.md, "Lab VMs"): one long-lived headless Tart VM per benchmark
-// image, reused for every task, as upstream MacArena does (one VM, restarted between tasks; its
-// UTM provider never reverts a disk). Episode clones cost a boot, a DHCP lease and a UTM window
-// per task.
+// Benchmark family names alias ONE long-lived headless macOS 15 VM.
+// No episode, suite, golden or spare disks. See docs/features/reusable-vm.md.
 //
 // Networking is gvproxy's userspace stack (eval/lab/tart-net.py): the guest's Ethernet frames go
 // over a datagram socket to gvproxy, whose connections out are ordinary host sockets. A VPN that
@@ -13,13 +11,14 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
+import { assertOnlyTargetRunning } from "../../scripts/vm-policy.js";
 import {
   type Check,
-  defaultUtm,
   type Exec,
   execLocal,
   type Guest,
   guestReady,
+  labDefaults,
   type Provider,
   settleGuestScript,
   stageBuild,
@@ -29,37 +28,23 @@ export type Lab = {
   name: string;
   /** The Tart VM that runs the tasks. */
   vm: string;
-  /** Its pristine copy: `lab reset` clones it back. */
-  golden: string;
   sshPort: number;
   /** Host port forwarded to the guest's Chrome debugging port 9222 (OSWorld's Chrome steps). */
   chromiumPort: number;
 };
-/** Apple's Virtualization framework runs at most two macOS guests at once: two labs. */
+/** Benchmark names are aliases for one OS target, never separate disks. */
 export const labs: Record<string, Lab> = {
   macarena: {
     name: "macarena",
-    vm: "mcu-macarena",
-    golden: "mcu-macarena-golden",
-    sshPort: 2201,
-    chromiumPort: 19222,
-  },
-  osworld: {
-    name: "osworld",
-    vm: "mcu-osworld",
-    golden: "mcu-osworld-golden",
+    vm: "mcu-macos-15",
     sshPort: 2202,
     chromiumPort: 29222,
   },
-  // A second OSWorld guest for full rounds: it takes the MacArena lab's slot once MacArena is
-  // done and runs part of the OSWorld port beside the first. `lab reset osworld2` creates it
-  // (tart clone gives the copy its own MAC).
-  osworld2: {
-    name: "osworld2",
-    vm: "mcu-osworld2",
-    golden: "mcu-osworld-golden",
-    sshPort: 2203,
-    chromiumPort: 39222,
+  osworld: {
+    name: "osworld",
+    vm: "mcu-macos-15",
+    sshPort: 2202,
+    chromiumPort: 29222,
   },
 };
 /** gvproxy's static DHCP lease for each lab VM's own MAC (eval/lab/tart-net.py). */
@@ -71,7 +56,7 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 export function sshArgs(lab: Lab): string[] {
   return [
     "-i",
-    defaultUtm.keyPath,
+    labDefaults.keyPath,
     "-p",
     String(lab.sshPort),
     "-o",
@@ -90,7 +75,7 @@ export function sshArgs(lab: Lab): string[] {
     "ControlMaster=no",
     "-o",
     "ControlPath=none",
-    `${defaultUtm.user}@127.0.0.1`,
+    `${labDefaults.user}@127.0.0.1`,
   ];
 }
 /**
@@ -111,7 +96,7 @@ async function rsyncTo(lab: Lab, from: string, to: string): Promise<void> {
       "-e",
       `ssh ${sshArgs(lab).slice(0, -1).map(quote).join(" ")}`,
       from,
-      `${defaultUtm.user}@127.0.0.1:${to}`,
+      `${labDefaults.user}@127.0.0.1:${to}`,
     ],
     { timeoutMs: 1800000 },
   );
@@ -135,7 +120,17 @@ const alive = (pid: number) => {
 };
 export const labRunning = (lab: Lab) => {
   const [launcher] = launcherPids(lab);
-  return launcher !== undefined && alive(launcher);
+  if (!Number.isSafeInteger(launcher) || launcher <= 0 || !alive(launcher))
+    return false;
+  // PID files survive cold stops; a reused PID is not ownership of this VM/network.
+  const process = Bun.spawnSync(
+    ["ps", "-p", String(launcher), "-o", "command="],
+    { stdout: "pipe", stderr: "pipe", timeout: 5000 },
+  );
+  return (
+    process.exitCode === 0 &&
+    process.stdout.toString().includes(`tart-net.py ${lab.vm} `)
+  );
 };
 
 /**
@@ -176,6 +171,17 @@ async function expose(lab: Lab, local: number, remote: number) {
 
 /** Starts the lab headless (no window, no UTM) unless it runs, and waits for SSH. */
 export async function labUp(root: string, lab: Lab): Promise<void> {
+  assertOnlyTargetRunning(lab.vm);
+  const rows = JSON.parse(
+    (await execLocal("tart", ["list", "--format", "json"])).stdout,
+  ) as { Name: string; State: string }[];
+  if (
+    !labRunning(lab) &&
+    rows.some((row) => row.Name === lab.vm && row.State === "running")
+  )
+    throw new Error(
+      `${lab.vm} already runs in E2E mode; stop it before switching to benchmark networking`,
+    );
   if (!labRunning(lab)) {
     const child = spawn(
       "python3",
@@ -189,7 +195,12 @@ export async function labUp(root: string, lab: Lab): Promise<void> {
     );
     child.unref();
   }
-  await waitForLogin(lab, 180000);
+  try {
+    await waitForLogin(lab, 180000);
+  } catch (error) {
+    await execLocal("tart", ["stop", lab.vm], { timeoutMs: 60000 });
+    throw error;
+  }
   await expose(lab, lab.chromiumPort, 9222);
 }
 
@@ -274,13 +285,18 @@ export async function labSync(
   build: Build,
   log: (line: string) => void,
 ): Promise<void> {
-  const guestRoot = defaultUtm.guestRoot;
+  const guestRoot = labDefaults.guestRoot;
   await stageBuild(
     root,
     guestRoot,
     (command, timeoutMs) => labSsh(lab, command, timeoutMs ?? 600000),
     (from, to) => rsyncTo(lab, from, to),
     log,
+  );
+  await rsyncTo(
+    lab,
+    resolve(root, "eval/lab/refresh.sh"),
+    `${guestRoot}/refresh.sh`,
   );
   // The login environment, once (see inLoginEnv); a login shell, not this file, writes it.
   const env = await execLocal(
@@ -311,7 +327,7 @@ export async function labSync(
 /**
  * The guest's installed apps, as a fingerprint. Tasks can delete apps (1dac89be moved Chrome to
  * the Trash while "removing it from the Dock"), and in a reused VM that breaks every later task
- * that needs them; a changed fingerprint resets the lab to its golden copy before the next task.
+ * that needs them; a changed fingerprint restores missing apps from the file baseline.
  */
 const fingerprintCommand =
   "ls /Applications /Applications/Utilities /System/Applications /System/Applications/Utilities 2>/dev/null | md5";
@@ -330,23 +346,23 @@ async function drifted(lab: Lab): Promise<boolean> {
   );
 }
 
-/** Replaces the lab with a fresh APFS clone of its golden copy and syncs this build into it. */
+/** Restore the bounded application/user baseline in place, then reinstall the built product. */
 export async function labReset(
   root: string,
   lab: Lab,
   build: Build,
   log: (line: string) => void,
 ): Promise<void> {
-  await labDown(lab);
-  await execLocal("tart", ["delete", lab.vm]);
-  const clone = await execLocal("tart", ["clone", lab.golden, lab.vm], {
-    timeoutMs: 600000,
-  });
-  if (clone.code !== 0)
-    throw new Error(
-      `${lab.vm}: tart clone ${lab.golden} failed: ${clone.stderr}`,
-    );
   await labUp(root, lab);
+  await labSsh(lab, softResetScript, 60000);
+  const restored = await labSsh(
+    lab,
+    `bash ${quote(`${labDefaults.guestRoot}/refresh.sh`)} restore`,
+    600000,
+  );
+  if (restored.code !== 0)
+    throw new Error(`In-place restore failed: ${restored.stderr}`);
+  await labReboot(root, lab);
   await labSync(root, lab, build, log);
 }
 
@@ -354,7 +370,7 @@ export async function labReset(
 export async function labBuild(lab: Lab): Promise<Partial<Build>> {
   const read = await labSsh(
     lab,
-    `cat ${quote(`${defaultUtm.guestRoot}/BASE.json`)}`,
+    `cat ${quote(`${labDefaults.guestRoot}/BASE.json`)}`,
   );
   try {
     return JSON.parse(read.stdout) as Partial<Build>;
@@ -364,7 +380,7 @@ export async function labBuild(lab: Lab): Promise<Partial<Build>> {
 }
 
 function labGuest(lab: Lab, id: string): Guest {
-  const root = defaultUtm.guestRoot;
+  const root = labDefaults.guestRoot;
   const app = `${root}/macOS Computer Use Worker.app`;
   return {
     id,
@@ -437,17 +453,27 @@ export class LabProvider implements Provider {
       throw new Error(
         `${this.lab.vm}: reset failed: ${reset.stderr.slice(-300)}`,
       );
-    // A task can leave the guest so it boots locked (round 4: every capture and activation of the
-    // following tasks failed), and only the golden copy undoes that.
+    // Restore bounded settings/app state in this disk; unresolved readiness stops the run.
     const locked = await screenLocked(this.lab);
     if (this.expected && (locked || (await drifted(this.lab)))) {
       console.log(
-        `${this.lab.vm}: ${locked ? "screen still locked" : "installed apps changed"}; resetting to ${this.lab.golden}`,
+        `${this.lab.vm}: ${locked ? "screen still locked" : "installed apps changed"}; restoring the in-place baseline`,
       );
       await labReset(this.root, this.lab, this.expected, (line) =>
         console.log(line),
       );
+      if ((await screenLocked(this.lab)) || (await drifted(this.lab)))
+        throw new Error(
+          `${this.lab.vm}: recovery did not restore readiness; stopping this benchmark`,
+        );
     }
+    const settings = await labSsh(
+      this.lab,
+      "bash /Users/admin/mcu/refresh.sh settings",
+      120000,
+    );
+    if (settings.code !== 0)
+      throw new Error(`Benchmark settings reset failed: ${settings.stderr}`);
     const guest = labGuest(this.lab, `${this.lab.vm}-${episode}`);
     guest.dispose = async () => {
       await labSsh(

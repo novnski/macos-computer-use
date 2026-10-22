@@ -51,11 +51,21 @@ uuid = { version = "1.18.1", features = ["serde", "v4"] }
 [profile.dev]
 opt-level = 0
 incremental = true
+debug = "line-tables-only"
 
 # Product crates stay quick to rebuild; dependencies receive enough optimization that a dev
 # native-fixture run is representative. Release remains the only performance verdict.
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+# Opt in when inspecting local variables in LLDB; ordinary builds keep backtraces.
+[profile.debugging]
+inherits = "dev"
+debug = true
+
+[profile.debugging.package."*"]
+debug = true
 
 [profile.ci]
 inherits = "dev"

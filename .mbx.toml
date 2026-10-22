@@ -1,0 +1,4 @@
+# Compiler results are shared; mutable Cargo targets and incremental state stay private.
+incremental = true
+share_workspace_root = false
+share_out_dir = false

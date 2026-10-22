@@ -13,6 +13,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
+import { createSwiftCompilerCache } from "./swift-compiler-cache.js";
 
 const arguments_ = process.argv.slice(2);
 assert.ok(
@@ -179,7 +180,7 @@ const universal = process.env.MACOS_COMPUTER_USE_UNIVERSAL === "1";
 const slices = resolve(root, `build/slices-${process.pid}`);
 /** Every shipped binary runs on macOS 14.2 and later (LSMinimumSystemVersion). */
 const minimumTarget = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macos14.2`;
-async function swiftc(args: string[], output: string, target?: string) {
+async function compileSwift(args: string[], output: string, target?: string) {
   if (!universal) {
     await run([
       "xcrun",
@@ -211,6 +212,13 @@ async function swiftc(args: string[], output: string, target?: string) {
     await run(["xcrun", "lipo", output, "-verify_arch", arch]);
   await rm(slices, { recursive: true, force: true });
 }
+const swiftc = await createSwiftCompilerCache(
+  root,
+  producerBytes,
+  universal,
+  compileSwift,
+);
+
 await swiftc(
   [
     "-swift-version",
@@ -424,7 +432,8 @@ await chmod(resolve(root, "dist/cli.js"), 0o755);
 // production entrypoint. `--locked` makes the migration dependency graph as reproducible as Bun's
 // frozen lockfile; release mode is the only meaningful runtime-performance build.
 await run([
-  "cargo",
+  "python3",
+  resolve(root, "scripts/cargo.py"),
   "build",
   "--release",
   "--locked",

@@ -2,13 +2,13 @@
 // screen, leases, status menus, the Agent Desk display) never touch the host's desktop.
 //
 //   bun scripts/vm-e2e.ts prepare <vm>          start headless, sync this checkout, check the guest
-//   bun scripts/vm-e2e.ts grant <vm>            show the VM window for the one-time permission grant
+//   bun scripts/vm-e2e.ts session <vm> [suite...]  refresh and run; prefer bun run vm for auto-stop
 //   bun scripts/vm-e2e.ts approve <vm>          approve Terminal's monthly screen-capture alert
 //   bun scripts/vm-e2e.ts run <vm> [suite...]   run suites with MACOS_COMPUTER_USE_E2E_FOREGROUND=1
 //   bun scripts/vm-e2e.ts stop <vm>
 //
-// Nothing is downloaded into the guest: this checkout (with its signed build and node_modules),
-// the host's Bun and Node, and the host's Chrome for Testing are shared read-only and copied in.
+// Source, dependencies and the signed app sync incrementally over the Guest Agent. Bun, Node
+// and Chrome for Testing are shared read-only and copied in; no guest downloads are needed.
 // Build on the host first (`bun run build`); the worker keeps the host's signing identity, so its
 // permission grants survive rebuilds. Test-only fixtures use explicit VM-only ad-hoc signing;
 // developer private keys are never copied into a guest.
@@ -20,19 +20,31 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
 } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import {
+  acquireVmLease,
+  assertOnlyTargetRunning,
+  managedVm,
+} from "./vm-policy.js";
 
 export const root = resolve(import.meta.dir, "..");
 export const [command, vm, ...rest] = process.argv.slice(2);
 if (!command || !vm) {
   console.error(
-    "usage: bun scripts/vm-e2e.ts prepare|grant|approve|run|stop <vm> [suite...]",
+    "usage: bun scripts/vm-e2e.ts prepare|session|approve|run|stop <vm> [suite...]",
   );
   process.exit(2);
 }
+managedVm(vm);
+if (!["prepare", "run", "session", "approve", "stop"].includes(command))
+  throw new Error(
+    "Use prepare, run, session, approve or stop; interactive guest grants are retired",
+  );
+acquireVmLease(`vm-e2e ${command} ${vm}`);
 export const shared = "/Volumes/My Shared Files";
 export const guestRepo = "~/macos-computer-use";
 // One fixed exchange folder per VM, not per checkout: a running VM keeps the shares it started
@@ -103,11 +115,25 @@ function hostShares(): string[] {
   const node = selfContainedNodeRoot();
   const cache = resolve(homedir(), "Library/Caches/ms-playwright");
   const chromium = chromiumName();
+  const rustShares: string[] = [];
+  // This tooling suite compiles a tiny fixture in the guest. Share the public compiler
+  // read-only instead of installing another toolchain or copying Cargo's credentials/cache.
+  if (rest.includes("rust-build-cache")) {
+    const sysroot = execFileSync("rustc", ["--print", "sysroot"], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+    const tools = resolve(out, "rust-tools");
+    mkdirSync(tools, { recursive: true });
+    copyFileSync(resolve(homedir(), ".local/bin/mbx"), resolve(tools, "mbx"));
+    rustShares.push(`--dir=rust:${sysroot}:ro`, `--dir=mbx:${tools}:ro`);
+  }
   return [
     `--dir=bun:${bun}:ro`,
     `--dir=node:${node}:ro`,
     `--dir=pw:${resolve(cache, chromium)}:ro`,
     `--dir=out:${out}`,
+    ...rustShares,
   ];
 }
 
@@ -119,7 +145,7 @@ export function tart(
     return execFileSync("tart", args, {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: options.timeoutMs,
+      timeout: options.timeoutMs ?? 120_000,
     });
   } catch (error) {
     if (options.allowFailure) return "";
@@ -145,6 +171,7 @@ export function guest(
   return tart(["exec", vm, "/bin/zsh", "-lc", script], options);
 }
 export async function start(graphics: boolean) {
+  assertOnlyTargetRunning(vm);
   if (running()) return;
   await mkdir(out, { recursive: true });
   // No clipboard sharing: the guest agent would copy the suites' clipboard writes to the host
@@ -174,7 +201,11 @@ export const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$P
 
 /** Copies this checkout and the shared tools into the guest. */
 export function sync() {
+  const started = Date.now();
   mkdirSync(out, { recursive: true });
+  // An interrupted sync can leave one transfer behind. The workflow lease excludes live peers.
+  for (const name of readdirSync(out))
+    if (/^sync-\d+\.tar$/.test(name)) rmSync(resolve(out, name));
   // The marks suite also exercises Electron. Reuse only its matching host-cached macOS archive;
   // do not silently skip that feature or download/install anything inside the guest.
   let electronArchive: string | undefined;
@@ -199,6 +230,7 @@ export function sync() {
   }
   guest(
     [
+      'test ! -L "$HOME/macos-computer-use"',
       `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
       `rsync -a --delete "${shared}/bun/" ~/vm-tools/bun/`,
       `rsync -a --delete "${shared}/node/" ~/vm-tools/node/`,
@@ -213,40 +245,89 @@ export function sync() {
         : []),
     ].join(" && "),
   );
-  // The guest's virtiofs view of a running VM's share serves stale data for minutes after the
-  // host rewrites a file (a rebuilt worker arrived as the previous build). A tarball under a
-  // new name cannot be stale, so the checkout travels that way.
-  const tarball = `sync-${Date.now()}.tar`;
-  execFileSync("tar", [
-    "-cf",
-    resolve(out, tarball),
-    ...[
-      "./artifacts",
-      "./research",
-      "./.claude",
-      "./build/*.sock",
-      "./build/*.sock.lock",
-      "./build/gateway",
-      // Rust products are built and copied into dist/ on the host. Cargo's target directory is
-      // large, host-specific build state and must never be duplicated into the constrained guest.
-      "./target",
-    ].flatMap((pattern) => ["--exclude", pattern]),
-    "-C",
-    root,
-    ".",
-  ]);
-  try {
-    guest(
+  // Binary rsync over the public Guest Agent avoids virtiofs's stale-file cache and full
+  // checkout tarballs. Only changed files cross the socket, including node_modules updates.
+  const home = guest('printf "%s" "$HOME"', { timeoutMs: 10000 }).trim();
+  if (!/^\/Users\/[A-Za-z0-9._-]+$/.test(home))
+    throw new Error("Unexpected guest home");
+  const destination = `${home}/macos-computer-use`;
+  const shell =
+    "/bin/sh '" +
+    resolve(root, "scripts/tart-rsync.sh").replaceAll("'", "'\\''") +
+    "'";
+  const copy = (sources: string[], target: string, extra: string[] = []) =>
+    execFileSync(
+      "/usr/bin/rsync",
       [
-        "rm -rf ~/vm-sync && mkdir ~/vm-sync",
-        `tar -xf "${shared}/out/${tarball}" -C ~/vm-sync`,
-        `rsync -a --delete --exclude artifacts --exclude research --exclude .claude --exclude target --exclude 'build/*.sock' --exclude 'build/*.sock.lock' --exclude 'build/gateway' ~/vm-sync/ ${guestRepo}/`,
-        "rm -rf ~/vm-sync",
-      ].join(" && "),
+        "-a",
+        "--checksum",
+        "--delete",
+        "--rsync-path=/usr/bin/rsync",
+        "-e",
+        shell,
+        ...extra,
+        ...sources,
+        `${vm}:${target}`,
+      ],
+      { encoding: "utf8", timeout: 180000 },
     );
-  } finally {
-    execFileSync("rm", ["-f", resolve(out, tarball)]);
+  copy(
+    [`${root}/`],
+    `${destination}/`,
+    [
+      "/artifacts",
+      "/research",
+      "/.claude",
+      "/.codex",
+      ".git",
+      "/.worktrees",
+      "/.env*",
+      "/target",
+      "/build",
+      "/node_modules/.cache",
+      "/eval/vendor",
+      "/eval/.venv-*",
+    ].map((pattern) => `--exclude=${pattern}`),
+  );
+  guest(
+    'rm -rf "$HOME/macos-computer-use/.git" && mkdir -p "$HOME/macos-computer-use/build"',
+  );
+  // No trailing slash on the local .app: its spaced basename travels in rsync's binary
+  // protocol, while the remote shell's destination remains a simple fixed directory.
+  copy(
+    [resolve(root, "build/macOS Computer Use Worker.app")],
+    `${destination}/build/`,
+  );
+  if (
+    rest.some(
+      (name) =>
+        name === "rust-capture-perf" || name === "rust-capture-perf-contract",
+    )
+  ) {
+    const plan = JSON.parse(
+      readFileSync(resolve(root, "build/rust-capture-perf/plan.json"), "utf8"),
+    );
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(plan.runId))
+      throw new Error("Invalid paired capture staging run ID");
+    guest(
+      'rm -rf "$HOME/macos-computer-use/build/rust-capture-perf" && mkdir -p "$HOME/macos-computer-use/build/rust-capture-perf"',
+    );
+    copy(
+      [
+        resolve(root, "build/rust-capture-perf/plan.json"),
+        resolve(root, "build/rust-capture-perf", plan.runId),
+      ],
+      `${destination}/build/rust-capture-perf/`,
+    );
   }
+  console.log(
+    JSON.stringify({
+      phase: "sync",
+      vm,
+      transport: "tart-agent-rsync",
+      wallMs: Date.now() - started,
+    }),
+  );
 }
 
 export function status() {

@@ -1,11 +1,14 @@
-// These lanes require staged paired builds or a capable native display topology.
+// These lanes require explicit compiler shares, paired builds or a native display topology.
 export const explicitSuites = new Set([
+  "rust-build-cache",
   "rust-capture-perf",
   "rust-capture-perf-contract",
   "rust-capture-displays",
 ]);
 
 export const allSuites: Record<string, string> = {
+  "rust-build-cache": "python3 e2e/rust-build-cache.py",
+  "vm-workflow": "bun e2e/vm-workflow.ts",
   "benchmark-iteration": "bun e2e/benchmark-iteration.ts",
   // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
   // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.

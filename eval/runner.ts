@@ -1,27 +1,9 @@
-// Live MacArena runner (docs/features/evaluation.md, "Live MacArena runner"). Runs MacArena tasks
-// through this checkout's MCP server inside fresh clones of a prepared UTM image, with Claude driving
-// our tools, upstream binary grading, resumable progress, cost caps and per-episode artifacts.
-//
-//   bun eval/runner.ts keygen                       create the runner's SSH key (local only)
-//   bun eval/runner.ts preflight                    go/no-go checks for a real run (read-only)
-//   bun eval/runner.ts prepare-base --source <vm> --approved-vm [--wait-for-grant]   one-time base image
-//   bun eval/runner.ts run --suite macarena --max-usd 25 --approved [--limit N] [--resume <dir>]
-//       [--suite macarena|macosworld-port|osworld-port] [--tasks id,...] [--stop-after N] [--max-steps 15]
-//       [--max-usd-episode 1] [--effort medium] [--exclude-tools a,b] [--delay-scale 1] [--keep-clones]
-//       [--no-agent done|fail]   setup and grading only: every episode ends at once (no model, no spend)
-//   run --lab macarena|osworld: every episode in one long-lived lab VM (eval/lib/lab.ts) instead
-//       of a UTM clone per episode; bun eval/runner.ts lab up|down|sync|reset|status [lab...] runs them.
-//   bun eval/runner.ts setup-osworld               OSWorld port: MacArena clone and graders' venv (once)
-//   bun eval/runner.ts osworld-support             which OSWorld-port tasks run (host only, no VM)
-//   preflight, prepare-base and run take --vm-dir <folder> (or MCU_EVAL_VM_DIR): sources, bases and
-//       episode clones live there as APFS file clones, such as on an external SSD.
-//   bun eval/runner.ts mock [--policy click-increment|never-done] [--episodes N] [--max-usd X]
-//
-// Every command that starts a worker, the fixture or a VM runs through the shared lock:
-//   "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun eval/runner.ts ...
+// Benchmark runner: all families use ONE canonical macOS 15 VM, sequentially.
+// Use bun run vm bench 15 --suite <family> --max-usd <cap> --approved.
+// See docs/features/reusable-vm.md. UTM base/episode cloning is retired.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   buildFixture,
@@ -29,13 +11,9 @@ import {
   type RunningFixture,
   startFixture,
 } from "../e2e/native-fixture.js";
-import {
-  type Budget,
-  type EpisodeResult,
-  type EpisodeTask,
-  type Limits,
-  runEpisode,
-} from "./lib/agent.js";
+import { acquireVmLease } from "../scripts/vm-policy.js";
+import type { EpisodeTask, Limits } from "./lib/agent.js";
+import { execute } from "./lib/episodes.js";
 import {
   LabProvider,
   labBuild,
@@ -50,7 +28,6 @@ import {
   AnthropicModel,
   MockModel,
   type MockPolicy,
-  type ModelClient,
   NoAgentModel,
   prices,
 } from "./lib/models.js";
@@ -64,19 +41,25 @@ import {
   unsupportedTasks,
 } from "./lib/osworld.js";
 import { loadMacArena, type Task } from "./lib/tasks.js";
-import {
-  defaultUtm,
-  execLocal,
-  type Guest,
-  LocalProvider,
-  osworldBase,
-  type Provider,
-  UtmProvider,
-} from "./lib/vm.js";
+import { execLocal, LocalProvider, labDefaults } from "./lib/vm.js";
 
 const root = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
 const command = argv[0];
+if (command === "mock" && process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
+  throw new Error(
+    "Mock evaluation runs only inside a VM; use the session workflow",
+  );
+if (command === "prepare-base")
+  throw new Error(
+    "UTM base/episode cloning is retired. Use bun run vm and the canonical version VM; see docs/features/reusable-vm.md",
+  );
+if (command === "run" && !argv.includes("--lab"))
+  throw new Error(
+    "A reusable --lab macarena or --lab osworld is required; VM-per-episode runs are forbidden",
+  );
+if (command === "run" || command === "lab")
+  acquireVmLease(`benchmark ${argv.join(" ")}`);
 function flag(name: string): string | undefined {
   const index = argv.indexOf(`--${name}`);
   return index >= 0 ? argv[index + 1] : undefined;
@@ -110,188 +93,6 @@ async function hostBuild() {
   };
 }
 
-// ---------------------------------------------------------------- progress
-type Progress = { done: Map<string, EpisodeResult>; spentUsd: number };
-async function readProgress(directory: string): Promise<Progress> {
-  const text = await readFile(
-    resolve(directory, "progress.jsonl"),
-    "utf8",
-  ).catch(() => "");
-  const done = new Map<string, EpisodeResult>();
-  let spentUsd = 0;
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    const result = JSON.parse(line) as EpisodeResult;
-    done.set(result.task, result);
-    spentUsd += result.costUsd;
-  }
-  return { done, spentUsd };
-}
-function summaryMarkdown(
-  title: string,
-  plan: Record<string, unknown>,
-  results: EpisodeResult[],
-  stopped?: string,
-) {
-  const scored = results.filter((item) => item.status !== "infrastructure");
-  const passed = scored.filter((item) => item.score > 0).length;
-  const cost = results.reduce((sum, item) => sum + item.costUsd, 0);
-  const lines = [
-    `# ${title}`,
-    "",
-    `- Model: ${plan.model}; limits: ${JSON.stringify(plan.limits)}; run cap $${plan.maxUsd}.`,
-    `- Episodes: ${results.length} of ${(plan.tasks as string[]).length}; scored ${scored.length}; passed ${passed} (${scored.length ? Math.round((passed / scored.length) * 100) : 0} %); spend $${cost.toFixed(4)}${results.some((item) => item.usageEstimated) ? " (estimated: mock usage)" : ""}.`,
-    ...(stopped ? [`- Stopped: ${stopped}`] : []),
-    ...results
-      .filter((item) => item.systemDialogs?.length)
-      .map(
-        (item) =>
-          `- System dialog on screen at the end of ${item.task}: ${item.systemDialogs?.join("; ")}`,
-      ),
-    "",
-    "| Task | Status | Score | Steps | Tool calls (errors) | Input / cache read / cache write / output tokens | Cost USD | Wall s |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...results.map(
-      (item) =>
-        `| ${item.task} | ${item.status}${item.error ? ` (${item.error.slice(0, 80)})` : ""} | ${item.score} | ${item.steps} | ${item.toolCalls} (${item.toolErrors}) | ${item.usage.input} / ${item.usage.cacheRead} / ${item.usage.cacheWrite} / ${item.usage.output} | ${item.costUsd.toFixed(4)} | ${Math.round(item.wallMs / 100) / 10} |`,
-    ),
-  ];
-  return `${lines.join("\n")}\n`;
-}
-
-/** Runs the plan's unfinished episodes in order, one at a time, appending progress after each. */
-async function execute(options: {
-  directory: string;
-  title: string;
-  provider: Provider;
-  model: ModelClient;
-  tasks: (EpisodeTask & {
-    prepare?: () => Promise<{
-      task: EpisodeTask;
-      cleanup: () => Promise<void>;
-    }>;
-  })[];
-  limits: Limits;
-  maxUsd: number;
-  stopAfter?: number;
-  allowTool?: (name: string) => boolean;
-}) {
-  const { directory, provider, model, limits } = options;
-  await mkdir(directory, { recursive: true });
-  const planPath = resolve(directory, "plan.json");
-  const plan = existsSync(planPath)
-    ? JSON.parse(await readFile(planPath, "utf8"))
-    : {
-        createdAt: new Date().toISOString(),
-        provider: provider.name,
-        model: model.model,
-        client: model.name,
-        limits,
-        maxUsd: options.maxUsd,
-        build: await hostBuild(),
-        tasks: options.tasks.map((task) => task.id),
-      };
-  // Resuming with a wider selection (a pilot, then the suite) extends the recorded plan.
-  const added = options.tasks
-    .map((task) => task.id)
-    .filter((id) => !(plan.tasks as string[]).includes(id));
-  if (added.length) plan.tasks = [...plan.tasks, ...added];
-  if (!existsSync(planPath) || added.length)
-    await writeFile(planPath, JSON.stringify(plan, null, 2));
-  const progress = await readProgress(directory);
-  const budget: Budget = {
-    spentUsd: progress.spentUsd,
-    capUsd: options.maxUsd,
-  };
-  const results: EpisodeResult[] = [...progress.done.values()];
-  let stopped: string | undefined;
-  let ran = 0;
-  for (const planned of options.tasks) {
-    if (progress.done.has(planned.id)) continue;
-    if (options.stopAfter !== undefined && ran >= options.stopAfter) {
-      stopped = `--stop-after ${options.stopAfter}; resume with --resume ${directory}`;
-      break;
-    }
-    if (budget.spentUsd >= budget.capUsd) {
-      stopped = `run cost cap $${budget.capUsd} reached`;
-      break;
-    }
-    let result: EpisodeResult | undefined;
-    for (let attempt = 1; attempt <= 2; attempt++) {
-      const prepared = planned.prepare
-        ? await planned.prepare()
-        : { task: planned, cleanup: async () => {} };
-      const episodeDir = resolve(
-        directory,
-        "episodes",
-        planned.id,
-        attempt === 1 ? "" : `attempt-${attempt}`,
-      );
-      let guest: Guest | undefined;
-      try {
-        guest = await provider.start(`${planned.id.slice(0, 8)}-${attempt}`);
-        result = await runEpisode({
-          task: prepared.task,
-          guest,
-          model,
-          limits,
-          budget,
-          directory: episodeDir,
-          allowTool: options.allowTool,
-        });
-      } catch (error) {
-        result = {
-          task: planned.id,
-          status: "infrastructure",
-          score: 0,
-          steps: 0,
-          toolCalls: 0,
-          toolErrors: 0,
-          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-          usageEstimated: false,
-          costUsd: 0,
-          wallMs: 0,
-          model: model.model,
-          error: error instanceof Error ? error.message : String(error),
-          finishedAt: new Date().toISOString(),
-        };
-        await mkdir(episodeDir, { recursive: true });
-        await writeFile(
-          resolve(episodeDir, "summary.json"),
-          JSON.stringify(result, null, 2),
-        );
-      } finally {
-        await guest?.dispose().catch(() => undefined);
-        await prepared.cleanup().catch(() => undefined);
-      }
-      // An environment failure is retried once on a fresh clone; model outcomes never are.
-      if (result.status !== "infrastructure") break;
-    }
-    if (!result) continue;
-    ran++;
-    results.push(result);
-    await appendFile(
-      resolve(directory, "progress.jsonl"),
-      `${JSON.stringify(result)}\n`,
-    );
-    console.log(
-      `${result.task}: ${result.status} score ${result.score} steps ${result.steps} $${result.costUsd.toFixed(4)} (run $${budget.spentUsd.toFixed(4)})`,
-    );
-    if (result.status === "run_cost_cap") {
-      stopped = `run cost cap $${budget.capUsd} reached during ${result.task}`;
-      break;
-    }
-  }
-  await writeFile(
-    resolve(directory, "summary.md"),
-    summaryMarkdown(options.title, plan, results, stopped),
-  );
-  console.log(
-    JSON.stringify({ artifact: directory, episodes: results.length, stopped }),
-  );
-  return { results, stopped };
-}
-
 const defaultLimits = (): Limits => ({
   maxSteps: number("max-steps", 15),
   maxToolCalls: number("max-tool-calls", 45),
@@ -304,7 +105,7 @@ const stamp = () => new Date().toISOString().replace(/[:.]/g, "-");
 
 // ---------------------------------------------------------------- commands
 if (command === "keygen") {
-  const key = defaultUtm.keyPath;
+  const key = labDefaults.keyPath;
   if (existsSync(key)) console.log(`exists: ${key}`);
   else {
     await mkdir(resolve(key, ".."), { recursive: true, mode: 0o700 });
@@ -325,13 +126,9 @@ if (command === "keygen") {
   }
 } else if (command === "preflight") {
   const build = await hostBuild();
-  const utm = new UtmProvider({
-    ...defaultUtm,
-    vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
-    base: flag("base") ?? defaultUtm.base,
-    expectedBuild: build,
-  });
-  const checks = await utm.preflight();
+  const selected = labs[flag("lab") ?? "osworld"];
+  if (!selected) throw new Error("Use --lab macarena or --lab osworld");
+  const checks = await new LabProvider(root, selected, build).preflight();
   const sdk = existsSync(resolve(root, "eval/node_modules/@anthropic-ai/sdk"));
   checks.push({
     name: "Anthropic SDK",
@@ -367,40 +164,10 @@ if (command === "keygen") {
       : "\nNot ready: fix the NO-GO items above.",
   );
   process.exitCode = checks.every((check) => check.ok) ? 0 : 1;
-} else if (command === "prepare-base") {
-  if (!argv.includes("--approved-vm")) {
-    console.error(
-      "Refused: prepare-base clones and starts a UTM VM. Pass --approved-vm once the user has approved it.",
-    );
-    process.exit(2);
-  }
-  const source = flag("source");
-  if (!source)
-    throw new Error("--source <imported MacArena UTM VM name> is required");
-  // Each image gets its own base: osworld.utm (OSWorld and macOSWorld ports) or MacArena.utm.
-  const utm = new UtmProvider({
-    ...defaultUtm,
-    vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
-    base:
-      flag("base") ?? (/osworld/i.test(source) ? osworldBase : defaultUtm.base),
-  });
-  if (!existsSync(`${defaultUtm.keyPath}.pub`))
-    throw new Error("No runner SSH key: run `bun eval/runner.ts keygen` first");
-  // MacArena's disposable image ships with the password its own provider uses ("admin",
-  // desktop_env/providers/utm/provider.py); read from the environment, never from a flag.
-  const password = process.env.MACARENA_GUEST_PASSWORD ?? "admin";
-  await utm.prepareBase(
-    source,
-    root,
-    await hostBuild(),
-    (line) => console.log(line),
-    password,
-    argv.includes("--wait-for-grant"),
-  );
 } else if (command === "run") {
   if (!argv.includes("--approved")) {
     console.error(
-      "Refused: a real run starts UTM VMs and spends model credits. Pass --approved once the user has approved it.",
+      "Refused: a real run uses the canonical VM and spends model credits. Pass --approved once the user has approved it.",
     );
     process.exit(2);
   }
@@ -425,25 +192,13 @@ if (command === "keygen") {
         `eval/vendor/MacArena is at ${head}, not ${macarenaCommit}: run ${installHint}`,
       );
   }
-  // --lab <name>: every episode in one long-lived lab VM (eval/lib/lab.ts); otherwise a fresh UTM
-  // clone per episode.
-  const labName = flag("lab");
-  const lab = labName ? labs[labName] : undefined;
-  if (labName && !lab)
-    throw new Error(`--lab is ${Object.keys(labs).join(" or ")}`);
-  const utm = lab
-    ? undefined
-    : new UtmProvider({
-        ...defaultUtm,
-        vmDir: flag("vm-dir") ?? defaultUtm.vmDir,
-        base:
-          flag("base") ??
-          (suite === "macarena" ? defaultUtm.base : osworldBase),
-        expectedBuild: build,
-      });
-  const provider = lab
-    ? new LabProvider(root, lab, build)
-    : (utm as UtmProvider);
+  const labName = flag("lab") ?? "";
+  const lab = labs[labName];
+  if (!lab)
+    throw new Error(
+      "--lab is macarena or osworld (the same canonical macOS 15 VM)",
+    );
+  const provider = new LabProvider(root, lab, build);
   const checks = await provider.preflight();
   const blocking = checks.filter(
     (check) => !check.ok && check.name !== "leftover episode clones",
@@ -453,12 +208,6 @@ if (command === "keygen") {
       console.error(`NO-GO ${check.name}: ${check.detail}`);
     process.exit(1);
   }
-  // --keep-clones: another runner works next to this one (two macOS guests at once), so the other
-  // runner's episode clone is not a leftover.
-  const removed =
-    !utm || argv.includes("--keep-clones") ? [] : await utm.removeLeftovers();
-  if (removed.length)
-    console.log(`removed leftover clones: ${removed.join(", ")}`);
   const family =
     suite === "osworld-port"
       ? "osworld"
@@ -551,6 +300,7 @@ if (command === "keygen") {
   if (noAgent && noAgent !== "DONE" && noAgent !== "FAIL")
     throw new Error("--no-agent takes done or fail");
   await execute({
+    hostBuild,
     directory: flag("resume")
       ? resolve(flag("resume") as string)
       : resolve(
@@ -573,21 +323,22 @@ if (command === "keygen") {
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
 } else if (command === "lab") {
-  // bun eval/runner.ts lab up|down|sync|reset|status [macarena|osworld|osworld2 ...]
+  // Family names alias the same disk; deduplicate them for up/down/sync/reset/status.
   const [action = "status", ...names] = argv
     .slice(1)
     .filter((arg) => !arg.startsWith("--"));
-  // Without names, up, sync and reset take the two everyday labs: osworld2 (full rounds only) would
-  // be a third macOS guest, and Apple allows two.
-  const everyday = ["macarena", "osworld"];
+  const everyday = ["osworld"];
   const fallback =
     action === "status" || action === "down" ? Object.keys(labs) : everyday;
-  const chosen = (names.length ? names : fallback).map((name) => {
+  const chosenAliases = (names.length ? names : fallback).map((name) => {
     const lab = labs[name];
     if (!lab)
       throw new Error(`unknown lab ${name}: ${Object.keys(labs).join(", ")}`);
     return lab;
   });
+  const chosen = [
+    ...new Map(chosenAliases.map((lab) => [lab.vm, lab])).values(),
+  ];
   const log = (line: string) => console.log(line);
   for (const lab of chosen) {
     if (action === "up") {
@@ -603,6 +354,15 @@ if (command === "keygen") {
       await labSync(root, lab, await hostBuild(), log);
     } else if (action === "reset") {
       await labReset(root, lab, await hostBuild(), log);
+    } else if (action === "baseline") {
+      await labUp(root, lab);
+      const result = await (await import("./lib/lab.js")).labSsh(
+        lab,
+        `bash /Users/admin/mcu/refresh.sh capture`,
+        600000,
+      );
+      if (result.code !== 0) throw new Error(result.stderr);
+      log(result.stdout);
     } else if (action === "status") {
       const running = labRunning(lab);
       const held = running ? await labBuild(lab) : {};
@@ -668,8 +428,7 @@ if (command === "keygen") {
     }),
   );
 } else if (command === "mock") {
-  // Local fixture episodes with a scripted model: exercises the loop, grading, caps, progress and
-  // artifacts without a VM, a download or model spend.
+  // Guest-only fixture episodes with a scripted model; no model spend.
   const { stageTestWorker } = await import("../e2e/test-worker.js");
   const appPath = await stageTestWorker(root);
   const fixtureApp = await buildFixture(root);
@@ -728,6 +487,7 @@ if (command === "keygen") {
     delayScale: 0,
   };
   const outcome = await execute({
+    hostBuild,
     directory,
     title: `Runner mock episodes (${policy})`,
     provider: new LocalProvider(root, appPath),

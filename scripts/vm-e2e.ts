@@ -55,6 +55,8 @@ if mode == "provoke" {
       let filter = SCContentFilter(display: display, excludingWindows: [])
       let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: SCStreamConfiguration())
       print("captured \(image.width)x\(image.height)")
+      fflush(stdout)
+      exit(0) // Already granted: don't spend the entire 45-second alert budget on every run.
     } catch { print("capture failed: \(error)") }
     fflush(stdout)
   }
@@ -239,6 +241,7 @@ async function run(selected: string[]) {
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      `export MCU_VM_E2E_ARTIFACTS=${logs}`,
       `export MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT="${shared}/out/${stamp}/lifecycle-pre-fresh.json"`,
       ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
         ? [
@@ -352,27 +355,6 @@ async function run(selected: string[]) {
   if (!passed) process.exitCode = 1;
 }
 
-/**
- * Makes macOS list macOS Computer Use Worker and Terminal under Accessibility and Screen Recording,
- * then opens the Accessibility pane, so the user only switches four toggles in the VM window.
- */
-async function requestGrants() {
-  const stamp = `grant-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-  const request =
-    "import ApplicationServices; import CoreGraphics; _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary); _ = CGRequestScreenCaptureAccess()";
-  await terminal(
-    stamp,
-    [
-      `cd ${guestRepo}`,
-      `bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
-      `swift -e '${request}' || true`,
-      `open "$HOME/Library/Application Support/macos-computer-use/test-worker/macOS Computer Use Worker.app"`,
-      'open "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"',
-    ],
-    300_000,
-  );
-}
-
 /** Triggers Terminal's capture alert and approves it, then reports what was pressed. */
 async function approveConsent() {
   const stamp = `approve-${new Date().toISOString().replace(/[:.]/g, "-")}`;
@@ -438,29 +420,42 @@ async function terminalGrants() {
   return (await Bun.file(resolve(dir, "grants.txt")).text()).trim();
 }
 
-if (command === "stop") tart(["stop", vm], { allowFailure: true });
-else if (command === "grant") {
-  tart(["stop", vm], { allowFailure: true });
-  await start(true);
-  sync();
-  await requestGrants();
-  console.log(status());
-} else if (command === "prepare") {
-  await start(false);
-  sync();
-  console.log(status());
-  console.log(trust());
-  console.log(status());
-  console.log(await terminalGrants());
-  console.log(await approveConsent());
-} else if (command === "approve") {
-  await start(false);
-  console.log(await approveConsent());
-} else if (command === "run") {
+async function prepare() {
   if (!existsSync(resolve(root, "build/macOS Computer Use Worker.app")))
     throw new Error("Run bun run build on the host first");
   await start(false);
   sync();
+  guest(
+    `${tools}; cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
+  );
+  const sip = guest("csrutil status", { timeoutMs: 10000 });
+  if (/disabled/.test(sip)) console.log(trust());
+  const worker = status();
+  console.log(worker);
+  if (!worker.includes("worker accessibility=true screenRecording=true"))
+    throw new Error(
+      "Worker grants missing. Use the stopped-disk permission procedure in docs/features/reusable-vm.md; never change host TCC or clone the VM.",
+    );
+  const terminal = await terminalGrants();
+  console.log(terminal);
+  if (!terminal.includes("terminal accessibility=true screenRecording=true"))
+    throw new Error(
+      "Terminal grants missing; use the stopped-disk permission procedure.",
+    );
+  console.log(await approveConsent());
+}
+
+if (command === "stop") tart(["stop", vm], { allowFailure: true });
+else if (command === "prepare") {
+  await prepare();
+} else if (command === "approve") {
+  await start(false);
+  console.log(await approveConsent());
+} else if (command === "run" || command === "session") {
+  // Validate selections before boot or any guest mutation.
+  for (const name of rest)
+    if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
+  await prepare();
   await run(rest);
 } else {
   console.error(`Unknown command ${command}`);
