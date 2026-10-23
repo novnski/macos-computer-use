@@ -7,12 +7,9 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import {
-  assertUserFocusKept,
-  frontmostApp,
-  launchInBackground,
-} from "./focus-guard.js";
+import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { captureWindow as capture } from "./rust-capture-client.js";
+import { buildCaptureFixture } from "./rust-capture-fixture.js";
 import {
   assertPrivateCapturePixels,
   type CaptureMetadata as Metadata,
@@ -63,68 +60,21 @@ let performanceGate: Record<string, unknown> = {
 let outcome = "failed";
 const userFront = frontmostApp();
 
-async function fixture(
+const fixture = (
   name: string,
   bundle: string,
   source: string,
-  arguments_: string[] = [],
-): Promise<Fixture> {
-  const app = resolve(privateDirectory, `${name}.app`);
-  const binary = resolve(app, "Contents/MacOS/fixture");
-  const state = resolve(privateDirectory, `${name}.json`);
-  await mkdir(resolve(app, "Contents/MacOS"), { recursive: true });
-  execFileSync(
-    "xcrun",
-    [
-      "swiftc",
-      "-swift-version",
-      "5",
-      "-framework",
-      "AppKit",
-      source,
-      "-o",
-      binary,
-    ],
-    { cwd: root, stdio: "inherit" },
-  );
-  await writeFile(
-    resolve(app, "Contents/Info.plist"),
-    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
-  );
-  signForTests(app);
-  const process = await launchInBackground(
-    app,
-    [state, ...arguments_],
-    async () =>
-      existsSync(state)
-        ? (JSON.parse(await readFile(state, "utf8")) as { pid: number }).pid
-        : undefined,
-  );
-  const data = JSON.parse(await readFile(state, "utf8")) as {
-    windowNumber?: number;
-    overlappingWindowNumber?: number;
-    accessibleWindowCount?: number;
-    compositorReady?: boolean;
-  };
-  if (data.compositorReady !== undefined) {
-    await eventually(async () => {
-      const current = JSON.parse(await readFile(state, "utf8")) as {
-        compositorReady?: boolean;
-      };
-      return current.compositorReady === true;
-    }, `${name} did not reach the CoreGraphics on-screen list`);
-  }
-  const result = {
-    process,
+  args: string[] = [],
+) =>
+  buildCaptureFixture(
+    root,
+    privateDirectory,
+    fixtures,
+    name,
     bundle,
-    state,
-    windowId: data.windowNumber ?? 0,
-    overlappingWindowId: data.overlappingWindowNumber ?? 0,
-    accessibleWindowCount: data.accessibleWindowCount ?? 0,
-  };
-  fixtures.push(result);
-  return result;
-}
+    source,
+    args,
+  );
 
 async function client(): Promise<Client> {
   const result = new Client({ name: "rust-capture-e2e", version: "1" });
@@ -156,6 +106,12 @@ try {
   );
   const connection = await client();
   await captureJs.prepare(connection);
+  await waitForNativeTarget(connection, granted.process.pid, true);
+  await waitForNativeCaptureTree(
+    connection,
+    granted.process.pid,
+    "privacy-secret",
+  );
   for (let index = 0; index < 20; index++) {
     const started = performance.now();
     const result = await capture(connection, bundleId, granted.windowId);
@@ -396,6 +352,7 @@ try {
     "dev.novnski.macos-computer-use.fixture.capture-slow",
     "e2e/RustSlowReadFixture.swift",
   );
+  await waitForNativeTarget(connection, slow.process.pid, true);
   refusal(
     await capture(connection, String(slow.process.pid)),
     /capture_privacy_incomplete/,
@@ -409,7 +366,7 @@ try {
     "dev.novnski.macos-computer-use.fixture.capture-cancel-slow",
     "e2e/RustSlowReadFixture.swift",
   );
-  await waitForNativeTarget(connection, cancellationSlow.process.pid);
+  await waitForNativeTarget(connection, cancellationSlow.process.pid, true);
   const slowReadCountPath = `${cancellationSlow.state}.slow-read-count`;
   const slowReadCount = Number(
     await readFile(slowReadCountPath, "utf8").catch(() => "0"),
@@ -451,6 +408,12 @@ try {
       `--never-capture-domain=${domain}`,
       `--never-capture-arm=${captureRaceArm}`,
     ],
+  );
+  await waitForNativeTarget(connection, captureRace.process.pid, true);
+  await waitForNativeCaptureTree(
+    connection,
+    captureRace.process.pid,
+    "privacy-secret",
   );
   await writeFile(captureRaceArm, "armed");
   const raceResult = await capture(connection, captureRace.bundle);

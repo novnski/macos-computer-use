@@ -35,3 +35,15 @@ bun run vm verify --all
 folders are created and deleted. It does not lower compiler admission or storage limits.
 Only vanished descendant directories are tolerated; unrelated I/O failures remain fatal.
 All evidence is exported, verified and acknowledged before another fresh invocation.
+
+Session video advances its append clock for repeated frames as well as new frames,
+so stop does not add an already encoded idle span twice. Lifecycle hooks are installed
+after the recording is registered: startup pumps the run loop, and an earlier timer
+could otherwise cancel itself as idle. Native MP4 regressions retain the original
+duration bounds and verify automatic stopping. Frame-status mixes vary by OS and
+are recorded as diagnostics rather than required producer behavior. Recording state,
+frame operations, lifecycle manager and callback support live in separate modules.
+
+The marks fixture retains explicit Agent Desk coordinates instead of accepting AppKit’s initial primary-screen constraint. It remains invisible until its existing window-order safety check passes. Rendering, runtime setup, canvas assertions, distractions, Electron input and occlusion scenarios now live in separate modules; assertions and artifact names are preserved.
+
+Native capture fixtures now wait for owner-bound AX/CoreGraphics window publication before testing slow reads, cancellation and preference changes. Preference-race fixtures publish a complete unarmed privacy tree before the test arms them. Readiness uses passive observations; capture actions are never replayed. Unexpected refusal text is retained before assertions, including failed runs.

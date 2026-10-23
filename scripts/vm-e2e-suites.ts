@@ -36,6 +36,7 @@ export const allSuites: Record<string, string> = {
   "agent-desk": "bun e2e/agent-desk.ts",
   "agent-desk-crash": "bun e2e/agent-desk.ts crash",
   "agent-desk-guard": "bun e2e/agent-desk.ts guard",
+  "recording-idle-duration": "bun e2e/recording-idle-duration.ts",
   "lease-video": "bun e2e/lease-video.ts",
   "chromium-input": "bun e2e/chromium-input.ts",
   "setup-ui-preview": "bun e2e/setup-ui.ts preview",

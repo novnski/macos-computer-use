@@ -10,6 +10,8 @@ export function captureRefusal(failures: string[]) {
   return (result: ToolReply, code: RegExp) => {
     const text =
       result.content.find((item) => item.type === "text")?.text ?? "";
+    // Keep unexpected refusals in result.json even when the following assertion fails.
+    failures.push(text);
     assert.equal(result.isError, true, text);
     assert.match(text, code);
     assert.equal(
@@ -17,6 +19,5 @@ export function captureRefusal(failures: string[]) {
       false,
       "refusals never return pixels",
     );
-    failures.push(text);
   };
 }
