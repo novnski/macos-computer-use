@@ -31,6 +31,9 @@ macOS 15 hosts all three benchmark families sequentially; macOS 27 is the defaul
 The other existing version targets are retained for explicit compatibility checks. No new
 version is downloaded or provisioned by a test command.
 
+See [workflow maintenance](workflow-maintenance.md) for the three daily commands,
+source/build receipts, storage ownership and protected worktree retirement.
+
 ## Daily commands
 
 Finish a coherent feature/edit batch first. Then, from this checkout:

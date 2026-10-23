@@ -30,6 +30,8 @@ import {
   assertOnlyTargetRunning,
   managedVm,
 } from "./vm-policy.js";
+import { timedSync } from "./vm-timing.js";
+import { guestInputs } from "./workflow-plan.js";
 
 export const root = resolve(import.meta.dir, "..");
 export const [command, vm, ...rest] = process.argv.slice(2);
@@ -228,22 +230,24 @@ export function sync() {
   } catch {
     /* The suite reports a missing Electron binary as unverified. */
   }
-  guest(
-    [
-      'test ! -L "$HOME/macos-computer-use"',
-      `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
-      `rsync -a --delete "${shared}/bun/" ~/vm-tools/bun/`,
-      `rsync -a --delete "${shared}/node/" ~/vm-tools/node/`,
-      // The browser suites look for ms-playwright/chromium-<revision>, the host's own name.
-      `rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared`,
-      `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
-      ...(electronArchive
-        ? [
-            "mkdir -p ~/Library/Caches/electron/mcu-vm",
-            `cp "${shared}/out/electron-cache/${electronArchive}" ~/Library/Caches/electron/mcu-vm/`,
-          ]
-        : []),
-    ].join(" && "),
+  timedSync("tool-sync", () =>
+    guest(
+      [
+        'test ! -L "$HOME/macos-computer-use"',
+        `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
+        `rsync -a --delete "${shared}/bun/" ~/vm-tools/bun/`,
+        `rsync -a --delete "${shared}/node/" ~/vm-tools/node/`,
+        // The browser suites look for ms-playwright/chromium-<revision>, the host's own name.
+        `rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared`,
+        `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
+        ...(electronArchive
+          ? [
+              "mkdir -p ~/Library/Caches/electron/mcu-vm",
+              `cp "${shared}/out/electron-cache/${electronArchive}" ~/Library/Caches/electron/mcu-vm/`,
+            ]
+          : []),
+      ].join(" && "),
+    ),
   );
   // Binary rsync over the public Guest Agent avoids virtiofs's stale-file cache and full
   // checkout tarballs. Only changed files cross the socket, including node_modules updates.
@@ -271,32 +275,42 @@ export function sync() {
       ],
       { encoding: "utf8", timeout: 180000 },
     );
-  copy(
-    [`${root}/`],
-    `${destination}/`,
-    [
-      "/artifacts",
-      "/research",
-      "/.claude",
-      "/.codex",
-      ".git",
-      "/.worktrees",
-      "/.env*",
-      "/target",
-      "/build",
-      "/node_modules/.cache",
-      "/eval/vendor",
-      "/eval/.venv-*",
-    ].map((pattern) => `--exclude=${pattern}`),
+  timedSync("source-sync", () =>
+    copy(
+      [`${root}/`],
+      `${destination}/`,
+      [
+        "/artifacts",
+        "/research",
+        "/.claude",
+        "/.codex",
+        ".git",
+        "/.worktrees",
+        "/.env*",
+        "/target",
+        "/build",
+        "/node_modules/.cache",
+        "/eval/vendor",
+        "/eval/.venv-*",
+      ]
+        .map((pattern) => `--exclude=${pattern}`)
+        .concat(
+          guestInputs.map((name) => `--include=/${name}/***`),
+          guestInputs.map((name) => `--include=/${name}`),
+          ["--exclude=/*"],
+        ),
+    ),
   );
   guest(
     'rm -rf "$HOME/macos-computer-use/.git" && mkdir -p "$HOME/macos-computer-use/build"',
   );
   // No trailing slash on the local .app: its spaced basename travels in rsync's binary
   // protocol, while the remote shell's destination remains a simple fixed directory.
-  copy(
-    [resolve(root, "build/macOS Computer Use Worker.app")],
-    `${destination}/build/`,
+  timedSync("product-sync", () =>
+    copy(
+      [resolve(root, "build/macOS Computer Use Worker.app")],
+      `${destination}/build/`,
+    ),
   );
   if (
     rest.some(

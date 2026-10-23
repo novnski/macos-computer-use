@@ -24,99 +24,9 @@ import {
   tools,
   vm,
 } from "./vm-e2e-host.js";
-import { allSuites, explicitSuites } from "./vm-e2e-suites.js";
-
-/**
- * macOS 15+ asks once a month before an app may "bypass the system private window picker",
- * separately from the Screen Recording grant. In this disposable guest only, a helper started
- * from Terminal (which holds Accessibility) presses Allow on that one alert: `provoke` triggers
- * Terminal's own alert and approves it; `watch` approves any that appear while suites run.
- */
-const approveCapture = String.raw`import AppKit
-import ApplicationServices
-import ScreenCaptureKit
-
-func value(_ element: AXUIElement, _ name: String) -> AnyObject? {
-  var result: AnyObject?
-  return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
-}
-func walk(_ element: AXUIElement, _ depth: Int, _ texts: inout [String], _ buttons: inout [(String, AXUIElement)]) {
-  guard depth < 12 else { return }
-  let role = value(element, kAXRoleAttribute) as? String ?? ""
-  let title = value(element, kAXTitleAttribute) as? String ?? ""
-  if role == kAXButtonRole { buttons.append((title, element)) }
-  for name in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
-    if let text = value(element, name) as? String { texts.append(text) }
-  }
-  for child in value(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-    walk(child, depth + 1, &texts, &buttons)
-  }
-}
-let mode = CommandLine.arguments.dropFirst().first ?? "watch"
-if mode == "provoke" {
-  // ScreenCaptureKit is what raises the alert; screencapture(1) does not.
-  Task.detached {
-    do {
-      let content = try await SCShareableContent.current
-      guard let display = content.displays.first else { return print("no display") }
-      let filter = SCContentFilter(display: display, excludingWindows: [])
-      let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: SCStreamConfiguration())
-      print("captured \(image.width)x\(image.height)")
-      fflush(stdout)
-      exit(0) // Already granted: don't spend the entire 45-second alert budget on every run.
-    } catch { print("capture failed: \(error)") }
-    fflush(stdout)
-  }
-}
-let deadline = Date().addingTimeInterval(mode == "provoke" ? 45 : 4 * 3600)
-var approved = 0
-var lastApproval = Date.distantPast
-while Date() < deadline {
-  if mode == "provoke", approved > 0, Date().timeIntervalSince(lastApproval) > 5 { break }
-  for app in NSWorkspace.shared.runningApplications where app.bundleIdentifier == "com.apple.UserNotificationCenter" {
-    let process = AXUIElementCreateApplication(app.processIdentifier)
-    for window in value(process, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
-      var texts: [String] = []
-      var buttons: [(String, AXUIElement)] = []
-      walk(window, 0, &texts, &buttons)
-      guard let prompt = texts.first(where: { $0.contains("bypass the system private window picker") }),
-        let allow = buttons.first(where: { $0.0 == "Allow" })?.1
-      else { continue }
-      let result = AXUIElementPerformAction(allow, kAXPressAction as CFString)
-      print("\(ISO8601DateFormatter().string(from: Date())) pressed Allow (\(result.rawValue)): \(prompt)")
-      fflush(stdout)
-      approved += 1
-      lastApproval = Date()
-    }
-  }
-  usleep(500_000)
-}
-print("approved=\(approved)")
-`;
-
-/**
- * A headless guest boots at 1024x768 and jumps to the VM's configured display mode as soon as
- * another display appears (the Agent Desk's virtual display), which moves every window. Pinning
- * the configured mode first keeps the guest's display stable during the suites.
- */
-const pinDisplay = String.raw`import CoreGraphics
-import Foundation
-
-let display = CGMainDisplayID()
-let width = Int(CommandLine.arguments[1]) ?? 1920, height = Int(CommandLine.arguments[2]) ?? 1080
-let options = [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary
-let modes = (CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode]) ?? []
-func describe(_ mode: CGDisplayMode?) -> String { mode.map { "\($0.width)x\($0.height)@\($0.pixelWidth)x\($0.pixelHeight)" } ?? "none" }
-print("before \(describe(CGDisplayCopyDisplayMode(display)))")
-guard let mode = modes.filter({ $0.width == width && $0.height == height }).max(by: { $0.pixelWidth < $1.pixelWidth }) else {
-  print("no \(width)x\(height) mode among \(modes.map(describe))"); exit(0)
-}
-var config: CGDisplayConfigRef?
-CGBeginDisplayConfiguration(&config)
-CGConfigureDisplayWithDisplayMode(config, display, mode, nil)
-print("configure \(CGCompleteDisplayConfiguration(config, .permanently).rawValue)")
-print("after \(describe(CGDisplayCopyDisplayMode(display)))")
-`;
+import { allSuites, ordinarySuites } from "./vm-e2e-suites.js";
+import { approveCapture, pinDisplay } from "./vm-e2e-swift.js";
+import { timed, timedSync, vmPhases } from "./vm-timing.js";
 
 /**
  * Runs a script through the guest's Terminal, so every helper a suite starts (event injectors,
@@ -138,7 +48,7 @@ while [[ -n "$frontier" ]]; do
   done
   frontier="$next"; all="$all $next"
 done
-extras=$(ps -axo pid=,command= | awk -v self=$$ '$1 != self && (index($0, "/macos-computer-use/build/") || index($0, "/macos-computer-use/artifacts/") || index($0, "/macos-computer-use/test-worker/") || index($0, "/macos-computer-use/dist/server.js") || index($0, "/macos-computer-use/dist/gateway.js")) { print $1 }')
+extras=$(ps -axo pid=,command= | awk -v self=$$ '$1 != self && (index($0, "/Library/Caches/macos-computer-use/vm-helpers/") || index($0, "/macos-computer-use/build/") || index($0, "/macos-computer-use/artifacts/") || index($0, "/macos-computer-use/test-worker/") || index($0, "/macos-computer-use/dist/server.js") || index($0, "/macos-computer-use/dist/gateway.js")) { print $1 }')
 targets="$all $extras"
 for pid in \${(z)targets}; do
   kill -TERM "$pid" 2>/dev/null || true
@@ -163,6 +73,7 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
     [
       "#!/bin/zsh",
       tools,
+      "export MACOS_COMPUTER_USE_E2E_VM=1",
       ...body,
       `touch "${shared}/out/${stamp}/DONE"`,
       "exit",
@@ -182,9 +93,13 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
   try {
     guest(`open -a Terminal "${shared}/out/${stamp}/run.command"`);
     const deadline = Date.now() + timeoutMs;
+    let nextGuard = 0;
     while (!existsSync(resolve(dir, "DONE"))) {
       try {
-        await checkRunMetadata(dir);
+        if (Date.now() >= nextGuard) {
+          await checkRunMetadata(dir);
+          nextGuard = Date.now() + 5000;
+        }
       } catch (error) {
         stopTerminal(stamp);
         throw error;
@@ -195,7 +110,7 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
         stopTerminal(stamp);
         throw new Error(`${stamp} did not finish in time`);
       }
-      await Bun.sleep(5000);
+      await Bun.sleep(1000);
     }
     if (interrupted) throw new Error(`${stamp} interrupted by ${interrupted}`);
   } finally {
@@ -216,9 +131,7 @@ function configuredDisplay(): [number, number] {
 
 async function run(selected: string[]) {
   const [displayWidth, displayHeight] = configuredDisplay();
-  const names = selected.length
-    ? selected
-    : Object.keys(allSuites).filter((name) => !explicitSuites.has(name));
+  const names = selected.length ? selected : ordinarySuites();
   for (const name of names)
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -264,8 +177,8 @@ async function run(selected: string[]) {
         : []),
       // The browser suites read the native-messaging manifest a local install writes.
       `bun run install:browser > ${logs}/install-browser.log 2>&1`,
-      `xcrun swiftc -O ${logs}/approve.swift -o ${logs}/approve && { ${logs}/approve watch > ${logs}/approvals.log 2>&1 & }`,
-      `xcrun swiftc -O ${logs}/display.swift -o ${logs}/display && ${logs}/display ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1`,
+      `approve=$(bun scripts/vm-guest-helper.ts approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
+      `display=$(bun scripts/vm-guest-helper.ts display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
       ...names.map(
         (name) =>
           // Terminal stands in for the user's app: macOS 14 leaves no app in front once a
@@ -273,7 +186,7 @@ async function run(selected: string[]) {
           `open -a Terminal; sleep 1; start=$(date +%s); ${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
       ),
       `bun scripts/vm-artifacts.ts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
-      "pkill -f 'approve watch'",
+      "pkill -f 'vm-helpers/approve/helper watch'",
     ],
     4 * 3600_000,
   );
@@ -342,10 +255,14 @@ async function run(selected: string[]) {
   let artifactVerificationError: string | undefined;
   if (artifactExportExit === 0) {
     try {
-      await verifyArtifactSnapshot(dir);
-      const acknowledgement = guest(
-        `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
-        { timeoutMs: 120_000 },
+      await timed("host-artifact-verification", () =>
+        verifyArtifactSnapshot(dir),
+      );
+      const acknowledgement = timedSync("artifact-acknowledgement", () =>
+        guest(
+          `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
+          { timeoutMs: 120_000 },
+        ),
       );
       await writeFile(
         resolve(dir, "artifact-acknowledge.log"),
@@ -389,6 +306,7 @@ async function run(selected: string[]) {
         artifactExportExit: Number.isFinite(artifactExportExit)
           ? artifactExportExit
           : null,
+        phases: vmPhases,
         artifactHostVerified:
           artifactExportExit === 0 && !artifactVerificationError,
         artifactVerificationError,
@@ -412,8 +330,9 @@ async function approveConsent() {
   const dir = await terminal(
     stamp,
     [
-      `xcrun swiftc -O ${logs}/approve.swift -o ${logs}/approve`,
-      `${logs}/approve provoke > ${logs}/approvals.log 2>&1`,
+      `cd ${guestRepo}`,
+      `approve=$(bun scripts/vm-guest-helper.ts approve ${logs}/approve.swift ${logs}/helper-cache.jsonl)`,
+      `"$approve" provoke > ${logs}/approvals.log 2>&1`,
     ],
     300_000,
   );
@@ -462,9 +381,14 @@ async function terminalGrants() {
   const stamp = `check-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   const check =
     'import ApplicationServices; import CoreGraphics; print("terminal accessibility=\\(AXIsProcessTrusted()) screenRecording=\\(CGPreflightScreenCaptureAccess())")';
+  await mkdir(resolve(out, stamp), { recursive: true });
+  await writeFile(resolve(out, stamp, "grants.swift"), check);
   const dir = await terminal(
     stamp,
-    [`swift -e '${check}' > "${shared}/out/${stamp}/grants.txt" 2>&1`],
+    [
+      `cd ${guestRepo}`,
+      `helper=$(bun scripts/vm-guest-helper.ts grants "${shared}/out/${stamp}/grants.swift" "${shared}/out/${stamp}/helper-cache.jsonl") && "$helper" > "${shared}/out/${stamp}/grants.txt" 2>&1`,
+    ],
     300_000,
   );
   return (await Bun.file(resolve(dir, "grants.txt")).text()).trim();
@@ -474,26 +398,26 @@ async function prepare() {
   if (!existsSync(resolve(root, "build/macOS Computer Use Worker.app")))
     throw new Error("Run bun run build on the host first");
   await checkArtifactCapacity(out); // Capacity failure must happen before boot or guest mutation.
-  await start(false);
-  sync();
+  await timed("boot", () => start(false));
+  timedSync("sync", sync);
   guest(
     `${tools}; cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
   );
   const sip = guest("csrutil status", { timeoutMs: 10000 });
-  if (/disabled/.test(sip)) console.log(trust());
-  const worker = status();
+  if (/disabled/.test(sip)) console.log(timedSync("guest-grants", trust));
+  const worker = timedSync("worker-readiness", status);
   console.log(worker);
   if (!worker.includes("worker accessibility=true screenRecording=true"))
     throw new Error(
       "Worker grants missing. Use the stopped-disk permission procedure in docs/features/reusable-vm.md; never change host TCC or clone the VM.",
     );
-  const terminal = await terminalGrants();
+  const terminal = await timed("terminal-readiness", terminalGrants);
   console.log(terminal);
   if (!terminal.includes("terminal accessibility=true screenRecording=true"))
     throw new Error(
       "Terminal grants missing; use the stopped-disk permission procedure.",
     );
-  console.log(await approveConsent());
+  console.log(await timed("capture-readiness", approveConsent));
 }
 
 if (command === "stop") tart(["stop", vm], { allowFailure: true });
@@ -501,7 +425,7 @@ else if (command === "prepare") {
   await prepare();
 } else if (command === "approve") {
   await start(false);
-  console.log(await approveConsent());
+  console.log(await timed("capture-readiness", approveConsent));
 } else if (command === "run" || command === "session") {
   // Validate selections before boot or any guest mutation.
   for (const name of rest)

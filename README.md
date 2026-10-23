@@ -1,11 +1,23 @@
 # macOS Computer Use MCP
 
-Development: finish edits, then run `bun run vm run 27 vm-workflow native <touched-suite>`.
-This checks/builds first, refreshes one reusable headless VM, tests, saves evidence and stops it.
-See [the VM workflow and recovery guide](docs/features/reusable-vm.md). No per-feature VM copies.
+Daily development uses three commands:
+
+```sh
+bun run vm status                 # VMs, storage owners/budgets, last result
+bun run vm verify --plan          # inspect source identity and selected coverage
+bun run vm verify                 # checks, build, guest E2Es, evidence, stop
+bun run vm maintain --plan        # protected maintenance preview
+```
+
+Use `verify --suite <name>` for deliberate focused coverage, `--all` for the full ordinary
+release matrix and `--os 14` (or 15/26) for compatibility. Performance lanes require explicit
+approval and a cost cap. Each session retains immutable source/build receipts and timings.
+One reusable VM per OS serves every worktree; only one runs at a time.
+See [workflow maintenance](docs/features/workflow-maintenance.md) and
+[VM recovery](docs/features/reusable-vm.md).
 Rust edit loop: `python3 scripts/cargo.py check --locked -p <changed-crate>`.
 Linked worktrees share a bounded compiler cache and build queue, with private outputs.
-See [the Rust cache and storage guide](docs/features/rust-build-cache.md).
+See [Rust cache and storage](docs/features/rust-build-cache.md).
 
 A standalone macOS computer-use MCP server with a Swift app, persistent JavaScript
 runtime, and Chrome extension. It does not use Codex, ChatGPT, or LUNA at runtime.

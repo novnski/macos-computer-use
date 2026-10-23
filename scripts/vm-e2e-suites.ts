@@ -1,5 +1,8 @@
 // These lanes require explicit compiler shares, paired builds or a native display topology.
 export const explicitSuites = new Set([
+  "bench",
+  "rust-action-perf-main",
+  "rust-action-perf",
   "rust-build-cache",
   "rust-capture-perf",
   "rust-capture-perf-contract",
@@ -7,11 +10,11 @@ export const explicitSuites = new Set([
 ]);
 
 export const allSuites: Record<string, string> = {
+  "workflow-maintenance": "bun e2e/workflow-maintenance.ts",
   "rust-build-cache": "python3 e2e/rust-build-cache.py",
   "vm-workflow": "bun e2e/vm-workflow.ts",
   "benchmark-iteration": "bun e2e/benchmark-iteration.ts",
-  // The call benchmark for the speed gate (ops/gate.sh runs it for main and the candidate in turn;
-  // it is not part of the suite matrix). Writes artifacts/bench-vm/result.json.
+  // The manually approved call benchmark is excluded from ordinary coverage. Writes artifacts/bench-vm/result.json.
   // The folder is cleared first: a previous run's fixture-state.json named a dead fixture pid.
   bench:
     "rm -rf artifacts/bench-vm && bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
@@ -119,3 +122,38 @@ export const allSuites: Record<string, string> = {
   doctor: "bun run e2e:doctor",
   lifecycle: "bun scripts/install.ts && bun run e2e:lifecycle",
 };
+
+export const performanceSuites = new Set([
+  "bench",
+  "rust-action-perf-main",
+  "rust-action-perf",
+  "rust-capture-perf",
+  "rust-capture-perf-contract",
+]);
+export function ordinarySuites() {
+  return Object.keys(allSuites).filter((name) => !explicitSuites.has(name));
+}
+
+export const suiteDependencies: Record<string, string[]> = {
+  "rust-action-perf": ["rust-action-perf-main"],
+  "rust-action-perf-main": ["rust-action-perf"],
+  "rust-capture-perf": ["rust-capture-perf-contract"],
+  "rust-capture-perf-contract": ["rust-capture-perf"],
+};
+export function expandSuites(names: string[]) {
+  const result = new Set(names);
+  for (const name of result)
+    for (const dependency of suiteDependencies[name] ?? [])
+      result.add(dependency);
+  // Baseline must execute first in the paired action comparison.
+  const suites = [...result];
+  if (suites.includes("rust-action-perf-main")) {
+    suites.splice(suites.indexOf("rust-action-perf-main"), 1);
+    suites.splice(
+      suites.indexOf("rust-action-perf"),
+      0,
+      "rust-action-perf-main",
+    );
+  }
+  return suites;
+}

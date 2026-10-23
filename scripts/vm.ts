@@ -1,22 +1,50 @@
+import { maintain } from "./workflow-maintain.js";
+import {
+  sourceIdentity,
+  verificationPlan,
+  workflowRoot,
+} from "./workflow-plan.js";
+import { captureBuildProvenance, lastResult } from "./workflow-provenance.js";
+import { assertOwnedStorage, storageOverview } from "./workflow-storage.js";
 // Session gate: all host compilation finishes before a single headless guest starts.
 
 import { closeSync, openSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { checkRunMetadata, checkSessionCapacity } from "./vm-artifacts.js";
-import { allSuites } from "./vm-e2e-suites.js";
+import {
+  allSuites,
+  ordinarySuites,
+  performanceSuites,
+} from "./vm-e2e-suites.js";
 import {
   acquireVmLease,
   managedVm,
   recoverVmLease,
   vmInventory,
   vmState,
-  vmStorage,
 } from "./vm-policy.js";
 
-const root = resolve(import.meta.dir, "..");
-const [action = "help", version = "27", ...suites] = process.argv.slice(2);
-const help = `bun run vm status|check|recover
+const root = workflowRoot();
+let [action = "help", version = "27", ...suites] = process.argv.slice(2);
+let plan: (ReturnType<typeof verificationPlan> & { vm: string }) | undefined;
+if (action === "verify") {
+  const args = process.argv.slice(3);
+  const os = args.indexOf("--os");
+  version = os >= 0 ? args.splice(os, 2)[1] : "27";
+  plan = { ...verificationPlan(root, args), vm: managedVm(version) };
+  if (args.includes("--plan")) {
+    console.log(JSON.stringify(plan, null, 2));
+    process.exit(0);
+  }
+  action = "run";
+  suites = plan.suites;
+}
+const help = `bun run vm status                    # readiness, owned storage, latest result
+bun run vm verify [--plan] [--all] [--suite name] [--os version]
+bun run vm maintain --plan [--worktree path]
+bun run vm maintain --retire path --approved-sha256 digest
+bun run vm status|check|recover
 bun run vm run <14|15|26|27> [suite...]  # check/build, refresh, E2E, stop
 bun run vm refresh <version>           # reinstall existing build, verify grants, stop
 bun run vm bench 15 --suite macarena --max-usd 5 --approved
@@ -27,7 +55,9 @@ No routine command creates, copies or downloads a VM. See docs/features/reusable
 if (action === "help" || action === "--help") {
   console.log(help);
 } else if (action === "status") {
-  console.log(JSON.stringify(vmStorage(), null, 2));
+  console.log(JSON.stringify(await storageOverview(root), null, 2));
+} else if (action === "maintain") {
+  await maintain(root, process.argv.slice(3));
 } else if (action === "recover") {
   recoverVmLease();
   console.log("No live owner/VM; stale workflow lease removed.");
@@ -37,6 +67,15 @@ if (action === "help" || action === "--help") {
   )
     throw new Error(help);
   const vm = managedVm(version);
+  if (action === "run" && !suites.length) suites = ordinarySuites();
+  if (
+    action === "run" &&
+    suites.some((name) => performanceSuites.has(name)) &&
+    !plan?.approvedPerformance
+  )
+    throw new Error(
+      "Performance suites require explicit approval and cost cap through vm verify",
+    );
   if (action === "run")
     for (const suite of suites)
       if (!allSuites[suite]) throw new Error(`Unknown suite ${suite}`);
@@ -57,14 +96,24 @@ if (action === "help" || action === "--help") {
   }
   acquireVmLease(`${action} ${vm} ${suites.join(" ")}`);
   // Refuse before creating more session/build logs. Stop remains available at capacity.
-  if (action !== "stop")
+  if (action !== "stop") {
     await checkSessionCapacity(resolve(vmState, "sessions"));
+    assertOwnedStorage(root);
+  }
   const directory = resolve(
     vmState,
     "sessions",
     new Date().toISOString().replaceAll(/[:.]/g, "-"),
   );
   await mkdir(directory, { recursive: true });
+  const source = sourceIdentity(root);
+  await writeFile(
+    resolve(directory, "source-snapshot.json"),
+    JSON.stringify(source, null, 2),
+  );
+  let provenance:
+    | Awaited<ReturnType<typeof captureBuildProvenance>>
+    | undefined;
   const steps: { name: string; exit: number; ms: number; log: string }[] = [];
   let interrupted = false;
   let interruptChild: (() => void) | undefined;
@@ -120,6 +169,8 @@ if (action === "help" || action === "--help") {
       await step("eval-check", ["bunx", "tsc", "-p", "eval", "--noEmit"]);
       await step("build", ["bun", "run", "build"]);
     }
+    if (["run", "check", "bench", "baseline", "refresh"].includes(action))
+      provenance = await captureBuildProvenance(root, directory, source);
     if (action === "run" || action === "refresh")
       await step("guest", [
         "bun",
@@ -190,6 +241,8 @@ if (action === "help" || action === "--help") {
       }
     }
     const inventory = vmInventory();
+    if (sourceIdentity(root).digest !== source.digest)
+      failure ??= "Source changed during session; coverage receipt invalid";
     if (inventory.some((row) => row.Name === vm && row.State === "running"))
       failure ??= "Guest still running after stop";
     await writeFile(
@@ -197,6 +250,12 @@ if (action === "help" || action === "--help") {
       JSON.stringify(
         {
           vm,
+          source,
+          provenance,
+          coverage:
+            plan?.coverage ??
+            (action === "run" ? "explicit-selection" : "not-applicable"),
+          plan,
           action,
           suites,
           outcome: failure ? "failed" : "passed",
@@ -208,6 +267,13 @@ if (action === "help" || action === "--help") {
         2,
       ),
     );
+    await lastResult(resolve(directory, "result.json"), {
+      vm,
+      action,
+      outcome: failure ? "failed" : "passed",
+      sourceDigest: source.digest,
+      suites,
+    });
     console.log(resolve(directory, "result.json"));
     process.exitCode = failure ? 1 : 0;
   }
