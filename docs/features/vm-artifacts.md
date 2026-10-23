@@ -22,7 +22,8 @@ Earlier CAS runs and the `approve-`/`check-` helper directories also count. Lega
 artifact trees remain preserved outside these new budgets and need explicit cleanup.
 There is no age-based deletion: unique and failed evidence never expires automatically.
 At capacity export fails visibly, the session fails, and `.vm-export-pending` prevents the
-next invocation from clearing the guest artifacts. Review/export the retained evidence
+next invocation from clearing the guest artifacts. Export failures also flush the retained guest
+filesystem before shutdown. Review/export the retained evidence
 before resuming; never remove that marker to bypass a failed export. The shared `sessions/`
 root, including build/check logs, has a separate **2 GiB** ceiling across all OS versions
 (`MCU_ARTIFACT_SESSION_MAX_BYTES` can lower it). It is checked before creating a session
@@ -48,7 +49,18 @@ MACOS_COMPUTER_USE_E2E_VM=1 bun scripts/vm-artifacts.ts restore \
 ```
 
 Restore requires a new destination, verifies every content hash before writing, and refuses
-path traversal and escaping symlinks. Export records symlinks without following them.
+path traversal and escaping symlinks before creating any path. Export and host verification
+retain symlink target strings as inert metadata without following them, including absolute
+and escaping links deliberately left by negative fixtures. Such snapshots can be inspected
+and safely acknowledged; full restore refuses them until their link policy is explicitly reviewed.
+Manifest version 2 additionally records named-pipe (FIFO) and Unix socket nodes as path/mode/mtime metadata.
+Export never opens or drains their live streams. Guest restore recreates an empty FIFO with
+`mkfifo`, or an inactive socket inode with Python 3 (already used by the build guard). No listener,
+process state or in-flight stream bytes are restored. Choose a short restore destination for
+Unix sockets; macOS limits their absolute path to 103 bytes. Version 1
+manifests remain readable; file-only exports continue to use version 1. Other special nodes
+still fail closed, preserving the pending evidence rather than silently skipping it.
+
 These are evidence snapshots, not application backups: extended attributes, ACLs, ownership
 and resource forks are not transported. Never restore fixtures on the host. To rescue an
 unexported invocation, use `export "$HOME/macos-computer-use/artifacts" <new-shared-run>`

@@ -155,6 +155,81 @@ assert.equal(
 );
 assert.equal(await readlink(resolve(restored, "latest")), "result.json");
 await writeFile(pending, "quota must preserve this");
+// Native named pipes are metadata evidence, never streams to drain during export.
+const fifo = resolve(source, "telemetry-negative-case.fifo");
+const madeFifo = Bun.spawnSync(["mkfifo", "-m", "600", fifo]);
+assert.equal(madeFifo.exitCode, 0, madeFifo.stderr.toString());
+const socket = resolve(source, "closed.sock");
+const madeSocket = Bun.spawnSync([
+  "python3",
+  "-c",
+  "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1]); s.close()",
+  socket,
+]);
+assert.equal(madeSocket.exitCode, 0, madeSocket.stderr.toString());
+const fifoRun = resolve(output, "fifo-run");
+await cli(
+  [exporter, "export", source, fifoRun],
+  /artifact export complete/,
+  true,
+);
+await cli([exporter, "verify", fifoRun], /artifact snapshot verified/, true);
+const fifoManifest = JSON.parse(
+  await readFile(resolve(fifoRun, "artifacts.json"), "utf8"),
+);
+assert.equal(fifoManifest.version, 2);
+assert.equal(
+  fifoManifest.entries.find(
+    (entry: { path: string }) => entry.path === "telemetry-negative-case.fifo",
+  ).kind,
+  "fifo",
+);
+const fifoRestored = resolve(lab, "fifo-restored");
+await cli(
+  [exporter, "restore", resolve(fifoRun, "artifacts.json"), fifoRestored],
+  /artifact restore complete/,
+  true,
+);
+assert(
+  (await stat(resolve(fifoRestored, "telemetry-negative-case.fifo"))).isFIFO(),
+);
+assert.equal(
+  (await stat(resolve(fifoRestored, "telemetry-negative-case.fifo"))).mode &
+    0o777,
+  0o600,
+);
+assert((await stat(resolve(fifoRestored, "closed.sock"))).isSocket());
+// Archive unsafe fixture link text without following it; materialization still fails closed.
+const externalTarget = "/not-a-real-external-fixture-target";
+await symlink(externalTarget, resolve(source, "external-link"));
+const linkRun = resolve(output, "link-metadata-run");
+await cli(
+  [exporter, "export", source, linkRun],
+  /artifact export complete/,
+  true,
+);
+await cli([exporter, "verify", linkRun], /artifact snapshot verified/, true);
+const linkManifest = JSON.parse(
+  await readFile(resolve(linkRun, "artifacts.json"), "utf8"),
+);
+assert.equal(
+  linkManifest.entries.find(
+    (entry: { path: string }) => entry.path === "external-link",
+  ).target,
+  externalTarget,
+);
+const unsafeRestore = resolve(lab, "external-link-restore");
+await cli(
+  [exporter, "restore", resolve(linkRun, "artifacts.json"), unsafeRestore],
+  /unsafe artifact link/,
+);
+assert.equal(
+  await stat(unsafeRestore).catch((error) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }),
+  undefined,
+);
 await cli([exporter, "preflight", output], /artifact capacity available/, true);
 await cli([exporter, "verify", run1], /artifact budget exceeded: run/, false, {
   MCU_ARTIFACT_RUN_MAX_BYTES: "1",

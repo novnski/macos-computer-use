@@ -19,9 +19,14 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
+import {
+  restoreIpcNode,
+  validateArtifactDestination,
+} from "./vm-artifact-nodes.js";
+
 type Entry = {
   path: string;
-  kind: "directory" | "file" | "link";
+  kind: "directory" | "file" | "link" | "fifo" | "socket";
   mode: number;
   mtime: number;
   size?: number;
@@ -29,7 +34,7 @@ type Entry = {
   target?: string;
 };
 type Manifest = {
-  version: 1;
+  version: 1 | 2;
   store: "../_artifact-objects";
   entries: Entry[];
   addedBytes: number;
@@ -223,6 +228,7 @@ async function exportArtifacts(source: string, destination: string) {
   await directory(output);
   const lock = resolve(output, "_artifact-export.lock");
   await mkdir(lock); // Concurrent writers fail; never silently steal a crashed export lock.
+  let flushed = false;
   try {
     await markArtifactRun(destination);
     if ((await readdir(destination)).includes("artifacts.json"))
@@ -248,7 +254,11 @@ async function exportArtifacts(source: string, destination: string) {
             ? "directory"
             : stat.isFile()
               ? "file"
-              : "link",
+              : stat.isFIFO()
+                ? "fifo"
+                : stat.isSocket()
+                  ? "socket"
+                  : "link",
           mode: stat.mode & 0o777,
           mtime: stat.mtimeMs,
         };
@@ -264,7 +274,8 @@ async function exportArtifacts(source: string, destination: string) {
           entry.size = stat.size;
           entry.sha256 = await hash(file);
           objects.set(entry.sha256, { path: file, size: stat.size });
-        } else throw new Error(`unsupported artifact file: ${file}`);
+        } else if (!stat.isFIFO() && !stat.isSocket())
+          throw new Error(`unsupported artifact file: ${file}`);
       }
     }
     await scan(source);
@@ -314,7 +325,11 @@ async function exportArtifacts(source: string, destination: string) {
       addedBytes += object.size;
     }
     const manifest: Manifest = {
-      version: 1,
+      version: entries.some(
+        (entry) => entry.kind === "fifo" || entry.kind === "socket",
+      )
+        ? 2
+        : 1,
       store: "../_artifact-objects",
       entries,
       addedBytes,
@@ -327,6 +342,7 @@ async function exportArtifacts(source: string, destination: string) {
     );
     await checkArtifactCapacity(output);
     syncGuestFiles();
+    flushed = true;
     console.log(
       JSON.stringify({
         outcome: "passed",
@@ -340,21 +356,24 @@ async function exportArtifacts(source: string, destination: string) {
       }),
     );
   } finally {
-    await rm(lock, { recursive: true });
+    try {
+      if (!flushed) syncGuestFiles();
+    } finally {
+      await rm(lock, { recursive: true });
+    }
   }
 }
 
-async function validateManifest(path: string, destination: string) {
+async function validateManifest(path: string) {
   const manifest: Manifest = JSON.parse(await readFile(path, "utf8"));
   if (
-    manifest.version !== 1 ||
+    ![1, 2].includes(manifest.version) ||
     manifest.store !== "../_artifact-objects" ||
     !Array.isArray(manifest.entries) ||
     manifest.entries.length > maxEntries
   )
     throw new Error("unsupported artifact manifest");
   const store = resolve(dirname(path), manifest.store);
-  destination = resolve(destination);
   const seen = new Map<string, Entry["kind"]>();
   let logicalBytes = 0;
   const runBudget = limit("MCU_ARTIFACT_RUN_MAX_BYTES", 2 * 2 ** 30);
@@ -362,7 +381,12 @@ async function validateManifest(path: string, destination: string) {
     safePath(entry.path);
     if (seen.has(entry.path)) throw new Error("duplicate artifact path");
     if (
-      !["file", "directory", "link"].includes(entry.kind) ||
+      ![
+        "file",
+        "directory",
+        "link",
+        ...(manifest.version === 2 ? ["fifo", "socket"] : []),
+      ].includes(entry.kind) ||
       !Number.isInteger(entry.mode) ||
       entry.mode < 0 ||
       entry.mode > 0o777 ||
@@ -375,14 +399,7 @@ async function validateManifest(path: string, destination: string) {
     seen.set(entry.path, entry.kind);
     if (entry.kind === "link") {
       const target = entry.target;
-      if (
-        !target ||
-        isAbsolute(target) ||
-        target.includes("\0") ||
-        relative(destination, resolve(destination, parent, target)).startsWith(
-          "..",
-        )
-      )
+      if (!target || target.includes("\0"))
         throw new Error("unsafe artifact link");
     } else if (entry.kind === "file") {
       if (
@@ -417,10 +434,7 @@ export async function verifyArtifactSnapshot(
   directory = await realpath(directory);
   await checkRunMetadata(directory);
   const path = resolve(directory, "artifacts.json");
-  const manifest = await validateManifest(
-    path,
-    resolve(directory, "_validate-only"),
-  );
+  const manifest = await validateManifest(path);
   const capacity = await checkArtifactCapacity(dirname(directory));
   const verified = {
     version: 1,
@@ -468,8 +482,10 @@ async function acknowledgeArtifacts(source: string, manifestPath: string) {
 
 async function restoreArtifacts(path: string, destination: string) {
   destination = resolve(destination);
-  const manifest = await validateManifest(path, destination);
+  const manifest = await validateManifest(path);
   const store = resolve(dirname(path), manifest.store);
+  for (const entry of manifest.entries)
+    validateArtifactDestination(entry, destination);
   // No existing paths can be overwritten; validate every path and object before materializing.
   await directory(dirname(destination));
   await mkdir(destination);
@@ -477,6 +493,8 @@ async function restoreArtifacts(path: string, destination: string) {
     const file = resolve(destination, entry.path);
     if (entry.kind === "directory") await mkdir(file);
     else if (entry.kind === "link") await symlink(entry.target ?? "", file);
+    else if (entry.kind === "fifo" || entry.kind === "socket")
+      restoreIpcNode(entry.kind, file, entry.mode);
     else await copyFile(objectPath(store, entry.sha256 ?? ""), file);
   }
   for (const entry of [...manifest.entries].reverse()) {
