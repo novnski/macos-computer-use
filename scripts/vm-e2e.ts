@@ -1,6 +1,13 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import {
+  artifactPolicyEnvironment,
+  checkArtifactCapacity,
+  checkRunMetadata,
+  markArtifactRun,
+  verifyArtifactSnapshot,
+} from "./vm-artifacts.js";
 import { fresh } from "./vm-e2e-fresh.js";
 import {
   command,
@@ -176,6 +183,12 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
     guest(`open -a Terminal "${shared}/out/${stamp}/run.command"`);
     const deadline = Date.now() + timeoutMs;
     while (!existsSync(resolve(dir, "DONE"))) {
+      try {
+        await checkRunMetadata(dir);
+      } catch (error) {
+        stopTerminal(stamp);
+        throw error;
+      }
       if (interrupted)
         throw new Error(`${stamp} interrupted by ${interrupted}`);
       if (Date.now() > deadline) {
@@ -210,7 +223,7 @@ async function run(selected: string[]) {
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const exchangeDirectory = resolve(out, stamp);
-  await mkdir(exchangeDirectory, { recursive: true });
+  await markArtifactRun(exchangeDirectory);
   try {
     fresh(guest, guestRepo, `${shared}/out/${stamp}/lifecycle-pre-fresh.json`);
   } catch (error) {
@@ -241,6 +254,7 @@ async function run(selected: string[]) {
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      ...artifactPolicyEnvironment(),
       `export MCU_VM_E2E_ARTIFACTS=${logs}`,
       `export MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT="${shared}/out/${stamp}/lifecycle-pre-fresh.json"`,
       ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
@@ -258,7 +272,7 @@ async function run(selected: string[]) {
           // suite's fixture quits, and suites check that the user's app keeps the foreground.
           `open -a Terminal; sleep 1; start=$(date +%s); ${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
       ),
-      `rsync -a ${guestRepo}/artifacts/ ${logs}/artifacts/`,
+      `bun scripts/vm-artifacts.ts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
       "pkill -f 'approve watch'",
     ],
     4 * 3600_000,
@@ -317,7 +331,37 @@ async function run(selected: string[]) {
       return { ...row, reportedOutcome };
     }),
   );
+  const exportStatus = (
+    await Bun.file(resolve(dir, "artifact-export.exit"))
+      .text()
+      .catch(() => "missing")
+  ).trim();
+  const artifactExportExit = /^\d+$/.test(exportStatus)
+    ? Number(exportStatus)
+    : Number.NaN;
+  let artifactVerificationError: string | undefined;
+  if (artifactExportExit === 0) {
+    try {
+      await verifyArtifactSnapshot(dir);
+      const acknowledgement = guest(
+        `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
+        { timeoutMs: 120_000 },
+      );
+      await writeFile(
+        resolve(dir, "artifact-acknowledge.log"),
+        acknowledgement,
+      );
+    } catch (error) {
+      artifactVerificationError = String(error);
+      await writeFile(
+        resolve(dir, "artifact-verification-error.json"),
+        JSON.stringify({ error: artifactVerificationError }, null, 2),
+      );
+    }
+  }
   const complete =
+    artifactExportExit === 0 &&
+    !artifactVerificationError &&
     results.length === names.length &&
     results.every(
       (row, index) =>
@@ -342,6 +386,12 @@ async function run(selected: string[]) {
         vm,
         outcome: passed ? "passed" : "failed",
         complete,
+        artifactExportExit: Number.isFinite(artifactExportExit)
+          ? artifactExportExit
+          : null,
+        artifactHostVerified:
+          artifactExportExit === 0 && !artifactVerificationError,
+        artifactVerificationError,
         expectedSuites: names,
         results,
       },
@@ -423,6 +473,7 @@ async function terminalGrants() {
 async function prepare() {
   if (!existsSync(resolve(root, "build/macOS Computer Use Worker.app")))
     throw new Error("Run bun run build on the host first");
+  await checkArtifactCapacity(out); // Capacity failure must happen before boot or guest mutation.
   await start(false);
   sync();
   guest(

@@ -3,6 +3,7 @@
 import { closeSync, openSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { checkRunMetadata, checkSessionCapacity } from "./vm-artifacts.js";
 import { allSuites } from "./vm-e2e-suites.js";
 import {
   acquireVmLease,
@@ -55,6 +56,9 @@ if (action === "help" || action === "--help") {
       );
   }
   acquireVmLease(`${action} ${vm} ${suites.join(" ")}`);
+  // Refuse before creating more session/build logs. Stop remains available at capacity.
+  if (action !== "stop")
+    await checkSessionCapacity(resolve(vmState, "sessions"));
   const directory = resolve(
     vmState,
     "sessions",
@@ -85,11 +89,28 @@ if (action === "help" || action === "--help") {
       timeout: cleanup ? 60_000 : 4 * 3600_000,
     });
     interruptChild = () => child.kill("SIGTERM");
+    let metadataFailure: string | undefined;
+    while (!cleanup) {
+      const done = await Promise.race([
+        child.exited.then(() => true),
+        Bun.sleep(2000).then(() => false),
+      ]);
+      if (done) break;
+      try {
+        await checkRunMetadata(directory);
+      } catch (error) {
+        metadataFailure = String(error);
+        child.kill("SIGTERM");
+        break;
+      }
+    }
     const exit = await child.exited;
     closeSync(output);
     interruptChild = undefined;
     steps.push({ name, exit, ms: Date.now() - started, log });
+    if (metadataFailure) throw new Error(metadataFailure);
     if (exit !== 0) throw new Error(`${name}: exit ${exit}; see ${log}`);
+    if (!cleanup) await checkSessionCapacity(resolve(vmState, "sessions"));
   }
   let failure: string | undefined;
   try {

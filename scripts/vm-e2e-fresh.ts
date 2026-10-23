@@ -18,6 +18,6 @@ export function fresh(
       "unexpected pre-fresh evidence path; refusing artifact cleanup",
     );
   guest(
-    `test ! -L "$HOME/macos-computer-use" && cd ${guestRepo} && test "$(pwd -P)" = "$(cd "$HOME" && pwd -P)/macos-computer-use" && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" e2e/rust-system-lifecycle-prefresh.ts '${reportPath}' && /bin/rm -rf -- ./artifacts && /bin/mkdir -- ./artifacts`,
+    `test ! -L "$HOME/macos-computer-use" && cd ${guestRepo} && test "$(pwd -P)" = "$(cd "$HOME" && pwd -P)/macos-computer-use" && { test ! -e ./artifacts/.vm-export-pending || { echo 'Unexported artifacts retained; export them before another run' >&2; exit 1; }; } && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" e2e/rust-system-lifecycle-prefresh.ts '${reportPath}' && /bin/rm -rf -- ./artifacts && /bin/mkdir -- ./artifacts && /usr/bin/touch ./artifacts/.vm-export-pending && /bin/sync`,
   );
 }

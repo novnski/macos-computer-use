@@ -1,0 +1,65 @@
+# Bounded VM artifact retention
+
+New runs export `artifacts.json` instead of a loose `artifacts/` tree. It records every
+artifact path, file digest, mode, modification time and symlink target. File bytes live
+once per OS output root in `_artifact-objects/<prefix>/<sha256>.blob`; repeated fixtures,
+screenshots, logs and reports reuse identical objects. No exported app bundle is directly
+discoverable as an installed host application. Keep manifests **and their shared object
+store** together when moving evidence. Existing legacy exports are untouched.
+
+The object store has an **8 GiB** allocation budget per OS; each invocation accepts at
+most **2 GiB** of logical artifacts and 100,000 entries. The optional environment variables
+`MCU_ARTIFACT_STORE_MAX_BYTES` and `MCU_ARTIFACT_RUN_MAX_BYTES` may lower these limits.
+Managed result metadata has a separate **2 GiB per OS** ceiling and **256 MiB per run**
+ceiling, including manifests, suite logs and runner helpers. Lower these with
+`MCU_ARTIFACT_METADATA_MAX_BYTES` and `MCU_ARTIFACT_RUN_METADATA_MAX_BYTES`. Capacity is
+checked before boot, after export and during host verification. While a suite runs,
+the host samples its output directory every five seconds and stops the suite on an
+oversized log, a loose `.app` directory or redirected output. This is an admission and
+monitoring guard, not a filesystem quota; brief overshoot between samples is possible.
+New runs carry `artifact-format.json` from creation, so failed/incomplete runs count too.
+Earlier CAS runs and the `approve-`/`check-` helper directories also count. Legacy loose
+artifact trees remain preserved outside these new budgets and need explicit cleanup.
+There is no age-based deletion: unique and failed evidence never expires automatically.
+At capacity export fails visibly, the session fails, and `.vm-export-pending` prevents the
+next invocation from clearing the guest artifacts. Review/export the retained evidence
+before resuming; never remove that marker to bypass a failed export. The shared `sessions/`
+root, including build/check logs, has a separate **2 GiB** ceiling across all OS versions
+(`MCU_ARTIFACT_SESSION_MAX_BYTES` can lower it). It is checked before creating a session
+and after each step; active step logs are sampled every two seconds. A failed guard stops
+the owned step and still attempts guest shutdown. Stop/recovery remain available at capacity.
+Session reports are retained and not automatically expired. A failed/crashed
+export can leave unreferenced objects charged to the same cap. Inspect a stale
+`_artifact-export.lock` only after verifying no export is active.
+
+Export alone **does not clear** the pending marker. The host independently verifies every
+manifest object hash, validates paths and quotas, and rejects loose app bundles. It writes
+`artifacts-verified.json` bound to the exact manifest hash. Only then does the guest validate
+that receipt and the objects again, clear the marker and flush its filesystems. A changed
+manifest, corrupt/missing object or failed verification keeps the next fresh blocked. The
+pending marker is also flushed before suites begin. Cold-boot verification covers both
+creation/removal durability; a successful shell exit alone cannot authorize cleanup.
+
+To reconstruct a run inside the prepared guest, with its shared output mounted:
+
+```sh
+MACOS_COMPUTER_USE_E2E_VM=1 bun scripts/vm-artifacts.ts restore \
+  '/Volumes/My Shared Files/out/<stamp>/artifacts.json' /tmp/restored-evidence
+```
+
+Restore requires a new destination, verifies every content hash before writing, and refuses
+path traversal and escaping symlinks. Export records symlinks without following them.
+These are evidence snapshots, not application backups: extended attributes, ACLs, ownership
+and resource forks are not transported. Never restore fixtures on the host. To rescue an
+unexported invocation, use `export "$HOME/macos-computer-use/artifacts" <new-shared-run>`
+with the same guest-only environment. Then, on the host, run
+`bun scripts/vm-artifacts.ts verify <host-run-directory>`. Finally, in the guest, run
+`acknowledge "$HOME/macos-computer-use/artifacts" <shared-run>/artifacts.json` with the
+same guest-only environment. Never acknowledge an unverified snapshot. Normal VM session
+commands perform all three steps automatically. A read-only capacity check is available as
+`bun scripts/vm-artifacts.ts preflight <host-out-root>`. Archive evidence explicitly if a
+budget is full; no test command expires old results to make room.
+
+The existing Spotlight Search Privacy exclusion for
+`/Volumes/iulianT7/mcu-vm/mcu-macos-27/out` must remain in place for legacy outputs.
+Do not change host Spotlight settings as part of testing or artifact cleanup.

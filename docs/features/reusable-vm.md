@@ -87,6 +87,12 @@ timings are under `~/Library/Caches/mcu-vm/sessions/<stamp>/result.json`. The gu
 `summary.json`, suite logs and fixture artifacts remain outside its disk. A session always
 attempts to stop its guest, including on an interrupted or failed suite.
 
+### Bounded artifact export
+
+See [artifact retention, verification, recovery and quotas](vm-artifacts.md). New runs
+retain deduplicated file objects, never loose host app bundles. Capacity failures block
+new runs and preserve guest evidence until the host verifies and acknowledges export.
+
 ## Permissions and reinstall
 
 Ordinary refresh preserves TCC and toolchains. On the SIP-disabled development images,
