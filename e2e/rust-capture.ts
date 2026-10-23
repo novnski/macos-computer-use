@@ -385,11 +385,11 @@ try {
   assert.equal(
     existsSync(`${geometryArm}.restored`),
     false,
-    "the SCK geometry guard must refuse before the second privacy scan",
+    "the fixture must not restore geometry and mask this race",
   );
   privacyRegressions.transientWindowGeometry = {
     receipt: `${geometryArm}.resized`,
-    outcome: "refused_before_image_dispatch",
+    outcome: "refused_without_image",
   };
   const slow = await fixture(
     "Rust Capture Unreadable",

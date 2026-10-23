@@ -77,6 +77,8 @@ app.whenReady().then(() => {
     width: 900,
     height: 620,
     show: false,
+    // This explicitly non-activating fixture must accept input while inactive.
+    acceptFirstMouse: true,
     opacity: 0,
     title: "Marks Electron Fixture",
     webPreferences: {
@@ -97,6 +99,11 @@ app.whenReady().then(() => {
   });
   setTimeout(() => app.quit(), 15 * 60 * 1000);
   ipcMain.on("fixture", (_event, message) => {
+    if (message.type === "inputReceipt") {
+      state.inputReceipts ??= [];
+      state.inputReceipts.push(message);
+      state.inputReceipts = state.inputReceipts.slice(-100);
+    }
     if (message.type === "click") state.clicks.push(message.target);
     if (message.type === "counter") state.counter = message.value;
     if (message.type === "value") state.value = message.value;

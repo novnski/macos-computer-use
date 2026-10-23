@@ -10,6 +10,8 @@ export const explicitSuites = new Set([
 ]);
 
 export const allSuites: Record<string, string> = {
+  "build-accounting": "python3 e2e/build-accounting.py",
+  "marks-electron": "bun e2e/marks-electron.ts",
   "workflow-maintenance": "bun e2e/workflow-maintenance.ts",
   "rust-build-cache": "python3 e2e/rust-build-cache.py",
   "vm-workflow": "bun e2e/vm-workflow.ts",

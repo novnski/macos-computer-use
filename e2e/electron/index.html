@@ -38,6 +38,8 @@
     </div>
     <script>
       const send = (message) => window.fixture.send(message);
+      for (const type of ["mousedown", "mouseup", "click", "keydown", "input"])
+        document.addEventListener(type, event => send({ type: "inputReceipt", event: type, target: event.target.id, trusted: event.isTrusted }), true);
       let counter = 0;
       document.getElementById("increment").addEventListener("click", () => {
         counter += 1;

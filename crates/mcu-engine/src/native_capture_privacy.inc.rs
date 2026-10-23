@@ -94,12 +94,12 @@
                 .or_else(|| budget.read(root, || root.main_window()))
                 .or_else(|| budget.read(root, || root.windows()).and_then(|windows| {
                     (windows.len() == 1).then(|| windows.get(0).expect("one window").clone())
-                })).ok_or(EngineError::WindowNotFound)?;
+                }));
             capture_checkpoint(control)?;
-            if budget.exhausted() {
+            if budget.exhausted() || budget.timed_out() > 0 {
                 return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
             }
-            return Ok(window);
+            return window.ok_or(EngineError::WindowNotFound);
         };
         let bounds = capture_window_bounds(pid, id)?;
         let windows = budget.read(root, || root.windows()).ok_or(EngineError::WindowNotFound)?;

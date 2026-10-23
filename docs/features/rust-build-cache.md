@@ -19,6 +19,9 @@ inside a reusable VM; compilation itself may run on the host.
 - Cache collection may touch only this repository's disposable action store.
   Never adopt targets, change global Cargo settings, collect LUNA's cache, or
   delete source, applications, evidence or user data.
+- Compiler-created child directories may disappear during accounting. Ignore only those
+  ENOENT samples; roots disappearing during a sample, permissions and other read failures
+  still fail closed. Initially absent targets remain valid empty storage.
 - Invalid options, unknown cache versions, external paths, unreadable storage
   accounting, insufficient free space and exhausted budgets fail before building.
 - Bound aggregate storage over every registered worktree, reserve growth before

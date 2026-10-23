@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -6,6 +7,7 @@ import Foundation
 private var enhancedInterfaceRequested = Set<pid_t>()
 /// What each Chromium-family process answered (docs/features/marks.md, Electron).
 private var webAccessibilityAnswers: [pid_t: [String: Any]] = [:]
+private var webAccessibilityOwners: [pid_t: NSRunningApplication] = [:]
 
 extension Worker {
     /// Asks a Chromium-family app to publish its web accessibility tree.
@@ -18,12 +20,37 @@ extension Worker {
     /// The fallback is limited to apps detected as Chromium, because the enhanced-interface flag
     /// changes AppKit window behavior (animated AX-driven moves) in other apps.
     func enableWebAccessibility(_ root: AXUIElement, pid: pid_t) {
+        // Electron debounces enable requests; don't restart setup on every observation.
+        // https://github.com/electron/electron/blob/main/shell/browser/mac/electron_application.mm
+        if let owner = webAccessibilityOwners[pid] {
+            if !owner.isTerminated, webAccessibilityAnswers[pid] != nil { return }
+            webAccessibilityAnswers.removeValue(forKey: pid)
+            enhancedInterfaceRequested.remove(pid)
+            webAccessibilityOwners.removeValue(forKey: pid)
+        }
         let set = { AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue) }
         guard let manual = AXReadBudget.current.map({ $0.perform(root, set) }) ?? set() else { return }
         guard PointerPolicy.kind(runningApplication(pid)) == .chromium else { return }
+        webAccessibilityOwners[pid] = runningApplication(pid)
         var answer: [String: Any] = webAccessibilityAnswers[pid] ?? ["firstRequestedAt": ISO8601DateFormatter().string(from: Date())]
         answer["manualAccessibility"] = manual == .success ? "accepted" : "refused (AXError \(manual.rawValue))"
         defer { webAccessibilityAnswers[pid] = answer }
+        if manual == .success {
+            // Basic web nodes can appear before Electron's complete AX mode accepts actions.
+            // Bound the initial settle by the existing read budget. Electron's getter can
+            // remain false with additional mode bits, so readback is evidence, not proof of
+            // input readiness. Native effect checks still verify each requested action.
+            let started = Date()
+            let deadline = min(started.addingTimeInterval(3), AXReadBudget.current?.deadline ?? started.addingTimeInterval(3))
+            var ready = attribute(root, "AXManualAccessibility") as? Bool
+            while ready == false, Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.025)
+                ready = attribute(root, "AXManualAccessibility") as? Bool
+            }
+            answer["modeReadback"] = ready ?? false
+            answer["setupEvidence"] = ready == true ? "mode_reported_complete" : "request_accepted_readback_unverified"
+            answer["enableWaitMs"] = (Date().timeIntervalSince(started) * 1000).rounded()
+        }
         guard manual != .success, !enhancedInterfaceRequested.contains(pid) else { return }
         enhancedInterfaceRequested.insert(pid)
         let enhanced = AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)

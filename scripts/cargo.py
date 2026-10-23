@@ -36,6 +36,12 @@ def storage(path):
     if not path.exists():
         return 0
     def unreadable(error):
+        # A compiler can remove an enumerated temporary directory before scandir.
+        # Its bytes are gone; preserve fatal handling of roots and all other errors.
+        if (isinstance(error, FileNotFoundError) and error.filename
+                and Path(error.filename) != path
+                and Path(error.filename).is_relative_to(path)):
+            return
         raise error
 
     for directory, dirs, files in os.walk(path, followlinks=False, onerror=unreadable):

@@ -41,7 +41,10 @@ final class Fixture: NSObject, NSApplicationDelegate {
     }
 
     func writeState() {
-        let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive]
+        let id = CGWindowID(window.windowNumber)
+        let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]] ?? []
+        let published = rows.contains { ($0[kCGWindowOwnerPID as String] as? Int) == Int(getpid()) && ($0[kCGWindowIsOnscreen as String] as? Bool) == true }
+        let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive, "windowNumber": window.windowNumber, "compositorReady": published]
         if let data = try? JSONSerialization.data(withJSONObject: state) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
         }

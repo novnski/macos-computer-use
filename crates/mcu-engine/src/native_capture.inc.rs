@@ -94,6 +94,16 @@ pub fn capture(
     capture_checkpoint(control)?;
     capture_require_confirmation_answer()?;
     capture_checkpoint(control)?;
+    // AX providers may keep reporting the old frame during a real WindowServer resize.
+    // Revalidate the independent owner-bound CG row at the final pixel release boundary.
+    let current_bounds = capture_window_bounds(app.pid, window_id)?;
+    if (current_bounds.origin.x, current_bounds.origin.y, current_bounds.size.width, current_bounds.size.height)
+        != (bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height) {
+        return Err(EngineError::CapturePrivacyIncomplete(
+            "window geometry changed before image return".into(),
+        ));
+    }
+    capture_checkpoint(control)?;
     Ok(ScreenCapture {
         app,
         window_id,
