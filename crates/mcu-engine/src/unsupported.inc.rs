@@ -1,16 +1,61 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
-    pub(super) fn settings_domain()->String {"dev.novnski.macos-computer-use.worker".into()}
+    pub(super) fn structured_bundle_info(
+        _path: &std::path::Path,
+    ) -> Result<serde_json::Value, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn structured_bundle_path(
+        _identity: &str,
+    ) -> Result<std::path::PathBuf, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn structured_target(
+        _identity: &str,
+    ) -> Result<(super::RunningApplication, std::path::PathBuf, Vec<String>), super::EngineError>
+    {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn structured_authorize_installed(
+        _app: &super::RunningApplication,
+    ) -> Result<(), super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn structured_automation_prompt() -> bool {
+        false
+    }
+    pub(super) fn settings_domain() -> String {
+        "dev.novnski.macos-computer-use.worker".into()
+    }
     pub(super) fn browser_blocked_sites() -> Result<Vec<String>, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
-    pub(super) fn system_resolve_target(_target: &super::AppTarget) -> Result<super::RunningApplication, super::EngineError> {
+    pub(super) fn system_resolve_target(
+        _target: &super::AppTarget,
+    ) -> Result<super::RunningApplication, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
-    pub(super) fn system_read(_options: &super::SystemReadOptions, _control: &super::RequestControl) -> Result<(super::SystemSnapshot, Option<super::system::AppIdentity>, Option<super::system::LaunchIdentity>), super::EngineError> {
+    pub(super) fn system_read(
+        _options: &super::SystemReadOptions,
+        _control: &super::RequestControl,
+    ) -> Result<
+        (
+            super::SystemSnapshot,
+            Option<super::system::AppIdentity>,
+            Option<super::system::LaunchIdentity>,
+        ),
+        super::EngineError,
+    > {
         Err(super::EngineError::UnsupportedPlatform)
     }
-    pub(super) fn system_action(_authority: &super::system::SystemAuthority, _action: &super::SystemAction, _control: &super::RequestControl, _consume: impl FnOnce() -> Result<(), super::EngineError>, _checkpoint: impl Fn() -> Result<(), super::EngineError>, _launched: impl Fn(&super::RunningApplication)) -> Result<super::SystemActionResult, super::EngineError> {
+    pub(super) fn system_action(
+        _authority: &super::system::SystemAuthority,
+        _action: &super::SystemAction,
+        _control: &super::RequestControl,
+        _consume: impl FnOnce() -> Result<(), super::EngineError>,
+        _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+        _launched: impl Fn(&super::RunningApplication),
+    ) -> Result<super::SystemActionResult, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     use std::{
@@ -106,7 +151,10 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
-    pub fn capture(_options: &CaptureOptions, _control: &RequestControl) -> Result<ScreenCapture, EngineError> {
+    pub fn capture(
+        _options: &CaptureOptions,
+        _control: &RequestControl,
+    ) -> Result<ScreenCapture, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 

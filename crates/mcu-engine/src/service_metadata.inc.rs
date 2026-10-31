@@ -1,8 +1,15 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
-        EngineRequest::Activity{..} => "engine.activity",
-        EngineRequest::BrowserActivity{..} => "engine.browser_activity",
-        EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
+        EngineRequest::Structured(options) => match options.action.as_str() {
+            "script_run" => "engine.script_run",
+            "shortcut_run" => "engine.shortcut_run",
+            "shortcuts" => "engine.shortcuts",
+            "app_actions" => "engine.app_actions",
+            _ => "engine.structured_cancel",
+        },
+        EngineRequest::Activity { .. } => "engine.activity",
+        EngineRequest::BrowserActivity { .. } => "engine.browser_activity",
+        EngineRequest::BrowserClipboard { .. } => "engine.browser_clipboard",
         EngineRequest::Snapshot => "engine.snapshot",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
@@ -40,23 +47,24 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 }
 
 fn is_native_mutation(request: &EngineRequest) -> bool {
-    matches!(
-        request,
-        EngineRequest::BrowserClipboard{text:Some(_),..}
-            | EngineRequest::Press(_)
-            | EngineRequest::PressKey(_)
-            | EngineRequest::MenuInvoke(_)
-            | EngineRequest::SystemAction(_)
-            | EngineRequest::Click(_)
-            | EngineRequest::MovePointer(_)
-            | EngineRequest::Scroll(_)
-            | EngineRequest::Drag(_)
-            | EngineRequest::AxAction(_)
-            | EngineRequest::SetValue(_)
-            | EngineRequest::SelectText(_)
-            | EngineRequest::InsertText(_)
-            | EngineRequest::TypeText(_)
-            | EngineRequest::Batch(_)
-            | EngineRequest::Workflow(_)
-    )
+    matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
+        || matches!(
+            request,
+            EngineRequest::BrowserClipboard { text: Some(_), .. }
+                | EngineRequest::Press(_)
+                | EngineRequest::PressKey(_)
+                | EngineRequest::MenuInvoke(_)
+                | EngineRequest::SystemAction(_)
+                | EngineRequest::Click(_)
+                | EngineRequest::MovePointer(_)
+                | EngineRequest::Scroll(_)
+                | EngineRequest::Drag(_)
+                | EngineRequest::AxAction(_)
+                | EngineRequest::SetValue(_)
+                | EngineRequest::SelectText(_)
+                | EngineRequest::InsertText(_)
+                | EngineRequest::TypeText(_)
+                | EngineRequest::Batch(_)
+                | EngineRequest::Workflow(_)
+        )
 }

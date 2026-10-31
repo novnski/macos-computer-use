@@ -1,6 +1,7 @@
 #[derive(Clone)]
 pub struct LocalEngine {
-    presentation:Arc<presentation::Presentation>,
+    structured: Arc<structured::Registry>,
+    presentation: Arc<presentation::Presentation>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -22,7 +23,8 @@ impl LocalEngine {
         // before either can accept input; each new owner also recovers its locked domain.
         let _ = substitutions::recover_abandoned();
         Self {
-            presentation:Arc::new(presentation::Presentation::default()),
+            structured: Arc::new(structured::Registry::default()),
+            presentation: Arc::new(presentation::Presentation::default()),
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
             interventions: Arc::new(intervention::InterventionMonitor::new()),
@@ -36,12 +38,15 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
-        match &command {OperatorCommand::Pause|OperatorCommand::StopAll=>self.presentation.stop(None,None),OperatorCommand::StopTarget{key,..}=>self.presentation.stop(None,Some(key)),_=>{}}
+        match &command {
+            OperatorCommand::Pause | OperatorCommand::StopAll => self.presentation.stop(None, None),
+            OperatorCommand::StopTarget { key, .. } => self.presentation.stop(None, Some(key)),
+            _ => {}
+        }
         match command {
-            OperatorCommand::SetForegroundPolicy {
-                mode,
-                idle_seconds,
-            } => self.foreground_policy.set(mode, idle_seconds),
+            OperatorCommand::SetForegroundPolicy { mode, idle_seconds } => {
+                self.foreground_policy.set(mode, idle_seconds)
+            }
             other => self.operator.apply(other),
         }
         self.refresh_presentation();
@@ -49,9 +54,9 @@ impl LocalEngine {
 
     /// App-owned readback does not register the UI as an agent session.
     pub fn operator_overview(&self) -> OperatorStatus {
-        let mut status=self.operator.overview();
-        status.focus_guard=Some(self.focus_guard.overview());
-        status.foreground_policy=Some(self.foreground_policy.status());
+        let mut status = self.operator.overview();
+        status.focus_guard = Some(self.focus_guard.overview());
+        status.foreground_policy = Some(self.foreground_policy.status());
         status
     }
 }

@@ -39,45 +39,52 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, request) = match message {
-        EngineMessage::Cancel { id } => {
-            // Hold the registration guard until the pending cancel is recorded. Otherwise a
-            // call can register and check pending between these two operations, losing Stop.
-            let registered = controls
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(control) = registered.get(&id) {
-                control.cancel();
-            } else {
-                let mut pending = pending_cancels
+    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, request) =
+        match message {
+            EngineMessage::Cancel { id } => {
+                // Hold the registration guard until the pending cancel is recorded. Otherwise a
+                // call can register and check pending between these two operations, losing Stop.
+                let registered = controls
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if pending.len() >= 256 {
-                    pending.clear();
+                if let Some(control) = registered.get(&id) {
+                    control.cancel();
+                } else {
+                    let mut pending = pending_cancels
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if pending.len() >= 256 {
+                        pending.clear();
+                    }
+                    pending.insert(id);
                 }
-                pending.insert(id);
+                return;
             }
-            return;
-        }
-        EngineMessage::Call {
-            id,
-            trace,
-            timeout_ms,
-            deadline_monotonic_ns,
-            session_id,
-            input_wait_ms,
-            request,
-        } => (
-            id,
-            *trace,
-            timeout_ms,
-            deadline_monotonic_ns,
-            session_id,
-            input_wait_ms,
-            *request,
-        ),
+            EngineMessage::Call {
+                id,
+                trace,
+                timeout_ms,
+                deadline_monotonic_ns,
+                session_id,
+                input_wait_ms,
+                request,
+            } => (
+                id,
+                *trace,
+                timeout_ms,
+                deadline_monotonic_ns,
+                session_id,
+                input_wait_ms,
+                *request,
+            ),
+        };
+    let ceiling = if matches!(&request,EngineRequest::Structured(options) if options.action=="shortcut_run")
+    {
+        305_000
+    } else {
+        120_000
     };
-    let mut timeout = Duration::from_millis(timeout_ms.clamp(1, 120_000));
+    let mut timeout = Duration::from_millis(timeout_ms.clamp(1, ceiling));
     if let Some(deadline) = deadline_monotonic_ns {
         // An unavailable clock fails closed. Old clients without the optional field retain
         // their bounded relative timeout; new clients never gain budget while in transit.
@@ -86,9 +93,15 @@ fn handle_connection(
         ));
     }
     if input_wait_ms > 5_000 {
-        let _ = write_json_line(&mut stream, &EngineReply::failure(
-            id, "invalid_input", "input_wait_ms must be at most 5000".to_string(), Outcome::Refused,
-        ));
+        let _ = write_json_line(
+            &mut stream,
+            &EngineReply::failure(
+                id,
+                "invalid_input",
+                "input_wait_ms must be at most 5000".to_string(),
+                Outcome::Refused,
+            ),
+        );
         return;
     }
     let control = RequestControl::with_timeout_for_session(timeout, session_id)
@@ -148,7 +161,14 @@ fn handle_connection(
     }
     let reply = match engine.handle_controlled(request, trace, control) {
         Ok(response) => EngineReply::success(id, response),
-        Err(error) => EngineReply::failure(id, error.code(), error.to_string(), error.outcome()),
+        Err(error) => {
+            let mut reply =
+                EngineReply::failure(id, error.code(), error.to_string(), error.outcome());
+            if let Some(failure) = reply.error.as_mut() {
+                failure.details = error.details().cloned();
+            }
+            reply
+        }
     };
     controls
         .lock()
