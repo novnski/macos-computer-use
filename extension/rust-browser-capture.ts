@@ -30,33 +30,40 @@ export async function rustBrowserCapture(
   )
     throw new Refusal("invalid_input");
   if (params.fullPage === true && clip) throw new Refusal("invalid_input");
-  if (params.locator) {
-    const query = await selected.run("query", {
-      plan: params.locator,
-      limit: 2,
+  if (params.locator || params.ref) {
+    let ref = params.ref;
+    if (params.locator) {
+      const query = await selected.run("query", {
+        plan: params.locator,
+        limit: 2,
+      });
+      if (!query.ok) return query;
+      const rows = query.data?.elements as { ref: string }[];
+      if (rows.length !== 1)
+        throw new Refusal(
+          rows.length ? "strict_mode_violation" : "locator_not_found",
+        );
+      ref = rows[0].ref;
+    }
+    if (typeof ref !== "string") throw new Refusal("stale_ref");
+    const scroll = await selected.run("scroll", { ref });
+    if (!scroll.ok) return scroll;
+    const inspected = await selected.run("inspect", {
+      ref,
+      method: "boundingBox",
     });
-    if (!query.ok) return query;
-    const elements = query.data?.elements as {
-      ref: string;
-      bounds: { x: number; y: number; width: number; height: number };
-    }[];
-    if (elements.length !== 1)
-      throw new Refusal(
-        elements.length ? "strict_mode_violation" : "locator_not_found",
-      );
-    const scrolled = await selected.run("scroll", { ref: elements[0].ref });
-    if (!scrolled.ok) return scrolled;
-    const refreshed = await selected.run("query", {
-      plan: params.locator,
-      limit: 2,
-    });
-    if (!refreshed.ok) return refreshed;
-    const current = (refreshed.data?.elements as typeof elements)?.[0];
-    if (!current) throw new Refusal("locator_not_found");
-    const offset = await selected.offset();
-    const geometry = await main.run("geometry");
+    if (!inspected.ok) return inspected;
+    const bounds = inspected.data?.value as {
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+    } | null;
+    if (!bounds || bounds.width <= 0 || bounds.height <= 0)
+      throw new Refusal("element_not_visible");
+    const offset = await selected.offset(),
+      geometry = await main.run("geometry");
     if (!geometry.ok) return geometry;
-    const bounds = current.bounds;
     clip = {
       ...bounds,
       x: bounds.x + offset.x + Number(geometry.data?.scrollX),

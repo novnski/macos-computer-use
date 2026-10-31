@@ -1,5 +1,6 @@
 import type { LocatorPlan, Selector } from "./rust-document-locators";
 export type Rule = {
+  origin?: "legacy" | "settings";
   host: string;
   port: number | null;
   path: string;
@@ -7,7 +8,12 @@ export type Rule = {
   wwwAlias: boolean;
 };
 export type Input = {
+  legacyRead?: boolean;
+  reading?: boolean;
+  kind?: string;
+  headings?: boolean;
   capture?: { fullPage?: boolean; clip?: Rect };
+  expected?: { role: string; name: string };
   operation: string;
   task: string;
   ref?: string;
@@ -37,6 +43,8 @@ export type Snapshot = {
 };
 export type World = {
   documentId: string;
+  nodeRefs: WeakMap<Element, string>;
+  nextNode: number;
   snapshots: Map<string, Snapshot>;
   inputGeneration: number;
   lastInput: number;

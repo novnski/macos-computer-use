@@ -6,10 +6,33 @@ export function rustDocumentInspect(input: Input, node: Element) {
     element.matches(
       "input[type=password],input[autocomplete=current-password],input[autocomplete=new-password]",
     );
-  if (secure(node)) throw new Error("secure_field");
+  if (
+    secure(node) &&
+    ![
+      "boundingBox",
+      "isVisible",
+      "isHidden",
+      "isEnabled",
+      "isDisabled",
+      "isEditable",
+    ].includes(input.method ?? "")
+  )
+    throw new Error("secure_field");
   const disabled =
     node.matches(":disabled") || node.getAttribute("aria-disabled") === "true";
+  const rendered = () => {
+    const box = node.getBoundingClientRect(),
+      style = getComputedStyle(node);
+    return (
+      box.width > 0 &&
+      box.height > 0 &&
+      style.display !== "none" &&
+      style.visibility !== "hidden"
+    );
+  };
   const methods: Record<string, () => unknown> = {
+    isVisible: rendered,
+    isHidden: () => !rendered(),
     fileInput: () => {
       if (!(node instanceof HTMLInputElement) || node.type !== "file")
         throw new Error("not_file_input");

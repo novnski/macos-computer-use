@@ -9,6 +9,7 @@ export type Reply = {
 };
 export type BrowserContext = {
   sessions?: (tabId: number) => string[];
+  emit?: (method: string, params: Record<string, unknown>) => void;
   task: string;
   client: string;
   selected: Set<number>;

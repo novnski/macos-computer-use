@@ -25,6 +25,8 @@ import { rustBrowserInput } from "./rust-browser-input";
 import { validateRustBrowserParams } from "./rust-browser-options";
 import {
   allowedUrl,
+  legacyReadAllowed,
+  legacySiteMatch,
   Refusal,
   type Rule,
   parseRules as rules,
@@ -58,7 +60,7 @@ export function rustBrowserEvent(
   sessionId?: string,
 ) {
   browserActionEvent(tabId, method, params, sessionId);
-  browserServiceEvent(tabId, method, params);
+  browserServiceEvent(tabId, method, params, sessionId);
 }
 export { browserActionChildAttached };
 export function forgetRustBrowser(tabId: number) {
@@ -90,12 +92,14 @@ export async function rustBrowserOperation(
     const policy = rules(
       (params.policy as { rules?: unknown } | undefined)?.rules,
     );
+    const operation = validateRustBrowserParams(params),
+      allowLegacy = legacyReadAllowed(operation, params),
+      runtimeParams = { ...params, legacyRead: allowLegacy };
     const checkUrl = (url: string) => {
       if (!enabled) throw new Refusal("browser_policy_unavailable");
-      allowedUrl(url, policy);
-      allowedUrl(url, currentRules);
+      allowedUrl(url, policy, allowLegacy);
+      allowedUrl(url, currentRules, allowLegacy);
     };
-    const operation = validateRustBrowserParams(params);
     context.active();
     if (operation === "list_tabs") {
       const all = await chrome.tabs.query({});
@@ -125,6 +129,15 @@ export async function rustBrowserOperation(
       };
     }
     if (operation === "browser_surface") {
+      if (params.kind === "version")
+        return {
+          ok: true,
+          data: {
+            version:
+              navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] ??
+              navigator.userAgent,
+          },
+        };
       if (!["viewport", "visibility"].includes(String(params.kind)))
         throw new Refusal("invalid_input");
       dispatched = true;
@@ -137,6 +150,16 @@ export async function rustBrowserOperation(
       context.active();
       return { ok: true, data: data as Record<string, unknown> };
     }
+    if (operation === "user_tabs")
+      return {
+        ok: true,
+        data: (await surfaceCommand(
+          "MacOSComputerUse.userTabs",
+          {},
+          context.task,
+          context.selected,
+        )) as Record<string, unknown>,
+      };
     if (operation === "history") {
       const value = await surfaceCommand(
         "MacOSComputerUse.history",
@@ -198,6 +221,34 @@ export async function rustBrowserOperation(
     };
     const tab = await check();
     if (operation === "info") return { ok: true, data: { tab } };
+    if (operation === "sensitive_site") {
+      const rule = legacySiteMatch(tab.url ?? "about:blank", [
+        ...policy,
+        ...currentRules,
+      ]);
+      const legacy = (
+        params.policy as
+          | { legacy?: { file?: string; warnings?: string[] } }
+          | undefined
+      )?.legacy;
+      return {
+        ok: true,
+        data: {
+          url: tab.url ?? "about:blank",
+          sensitive: !!rule,
+          ...(rule
+            ? {
+                rule:
+                  rule.entry ??
+                  `${rule.host}${rule.port ? `:${rule.port}` : ""}${rule.path}`,
+                source: "user",
+              }
+            : {}),
+          ...(legacy?.file ? { file: legacy.file } : {}),
+          warnings: legacy?.warnings ?? [],
+        },
+      };
+    }
     if (operation === "mark") {
       if (params.mode !== "deliverable" && params.mode !== "handoff")
         throw new Refusal("invalid_input");
@@ -224,10 +275,14 @@ export async function rustBrowserOperation(
       dispatched = true;
       const scoped =
         Array.isArray(params.frame) && params.frame.length
-          ? await rustDocumentRuntime(params, tabId, context, send, checkUrl, [
-              ...policy,
-              ...currentRules,
-            ])
+          ? await rustDocumentRuntime(
+              runtimeParams,
+              tabId,
+              context,
+              send,
+              checkUrl,
+              [...policy, ...currentRules],
+            )
           : undefined;
       const result = await (scoped?.send ?? send)("Page.navigate", {
         url: params.url,
@@ -311,7 +366,7 @@ export async function rustBrowserOperation(
     let runtime: Awaited<ReturnType<typeof rustDocumentRuntime>> | undefined;
     const document = async () =>
       (runtime ??= await rustDocumentRuntime(
-        params,
+        runtimeParams,
         tabId,
         context,
         send,
@@ -523,7 +578,7 @@ export async function rustBrowserOperation(
         main =
           Array.isArray(params.frame) && params.frame.length
             ? await rustDocumentRuntime(
-                { ...params, frame: [] },
+                { ...runtimeParams, frame: [] },
                 tabId,
                 context,
                 send,
