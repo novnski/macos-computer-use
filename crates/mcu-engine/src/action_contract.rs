@@ -46,24 +46,47 @@ pub struct ActionContractOptions {
     pub options: CommonActionOptions,
 }
 
+pub(crate) type RestoreIntervention = (
+    std::sync::Arc<crate::intervention::InterventionMonitor>,
+    crate::InterventionStatus,
+);
+
 thread_local! {
+    static RESTORE_INTERVENTION: RefCell<Option<RestoreIntervention>> = const {RefCell::new(None)};
     static CURRENT: RefCell<Option<(CommonActionOptions, RequestControl)>> = const { RefCell::new(None) };
 }
 
-pub(crate) struct Scope(Option<(CommonActionOptions, RequestControl)>);
+pub(crate) struct Scope(
+    Option<(CommonActionOptions, RequestControl)>,
+    Option<RestoreIntervention>,
+);
 
 impl Scope {
-    pub(crate) fn enter(options: CommonActionOptions, control: RequestControl) -> Self {
-        Self(CURRENT.with(|current| current.replace(Some((options, control)))))
+    pub(crate) fn enter(
+        options: CommonActionOptions,
+        control: RequestControl,
+        intervention: Option<RestoreIntervention>,
+    ) -> Self {
+        Self(
+            CURRENT.with(|current| current.replace(Some((options, control)))),
+            RESTORE_INTERVENTION.with(|current| current.replace(intervention)),
+        )
     }
 }
 
 impl Drop for Scope {
     fn drop(&mut self) {
+        RESTORE_INTERVENTION.with(|current| {
+            current.replace(self.1.take());
+        });
         CURRENT.with(|current| {
             current.replace(self.0.take());
         });
     }
+}
+
+pub(crate) fn restore_intervention() -> Option<RestoreIntervention> {
+    RESTORE_INTERVENTION.with(|current| current.borrow().clone())
 }
 
 pub(crate) fn current() -> Option<(CommonActionOptions, RequestControl)> {
