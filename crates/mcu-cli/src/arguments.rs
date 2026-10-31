@@ -52,7 +52,8 @@ impl Arguments {
             "rollback" => (0, 0, "restart", "destination"),
             "uninstall" => (0, 0, "", "destination"),
             "gateway" => (0, 0, "status stop", ""),
-            "mcp" | "browsers" | "version" | "restart" => (0, 0, "", ""),
+            "mcp" | "worker-stdio" | "browsers" | "version" | "restart" | "stop" => (0, 0, "", ""),
+            "worker-daemon" => (1, 1, "", ""),
             _ => return Err(Failure::usage(format!("Unknown command {command}"))),
         };
         let mut result = Self {

@@ -283,6 +283,9 @@ fn recover(parent: &Path, destination: &Path, rollback: &Path) -> Result<()> {
     Ok(())
 }
 pub fn run(args: &Arguments) -> Result<Value> {
+    if args.command == "stop" {
+        return Ok(json!({"stopped":stop()?}));
+    }
     let destination = args
         .text("destination")
         .map(PathBuf::from)
@@ -341,7 +344,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     if args.command == "repair" && source == destination {
         let cli = link(&destination)?;
         return Ok(
-            json!({"repaired":destination,"cli":cli,"buildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?}),
+            json!({"repaired":destination,"cli":cli,"buildId":runtime::bundle_build_id(&destination)?,"sourceBuildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?}),
         );
     }
     if source == destination {
@@ -411,6 +414,6 @@ pub fn run(args: &Arguments) -> Result<Value> {
         runtime::launch(&destination)?;
     }
     Ok(
-        json!({"installed":destination,"buildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?,"rollback":if had_destination{Some(rollback)}else{None},"restarted":was_running||args.flag("restart"),"cli":cli}),
+        json!({"installed":destination,"buildId":runtime::bundle_build_id(&destination)?,"sourceBuildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?,"rollback":if had_destination{Some(rollback)}else{None},"restarted":was_running||args.flag("restart"),"cli":cli}),
     )
 }

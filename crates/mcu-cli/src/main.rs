@@ -49,18 +49,33 @@ impl From<serde_json::Error> for Failure {
 fn run(args: &Arguments) -> Result<(Value, u8)> {
     if args.command == "help" || args.flag("help") {
         println!(
-            "mcu — macOS Computer Use\n\npermissions, apps, observe, screenshot, click, type, set, key, scroll, wait, menu, layout\ndoctor [--passive] [--no-launch]\ninstall-client <claude|claude-desktop|codex|cursor|gemini|opencode|vscode> [--gateway] [--dry-run] [--force]\ninstall-skill [claude|codex|all] [--dry-run] [--force]\ninstall-browser [--browser ID ...|--all] [--replace] [--dry-run]\ninstall <SOURCE.app> [--destination PATH] [--restart]\nrepair [SOURCE.app] [--destination PATH]\nrollback [--destination PATH] [--restart]\nuninstall [--destination PATH]\nrestart, browsers, version, mcp, gateway [--status|--stop]\n\nEvery command accepts --json and --no-launch. Select one target with --role/--title/--label/--description/--value [--exact] [--nth N].\nExit: 0 success, 1 error, 2 unreachable, 3 outcome unknown (observe; never replay), 64 usage."
+            "mcu — macOS Computer Use\n\npermissions, apps, observe, screenshot, click, type, set, key, scroll, wait, menu, layout\ndoctor [--passive] [--no-launch]\ninstall-client <claude|claude-desktop|codex|cursor|gemini|opencode|vscode> [--gateway] [--dry-run] [--force]\ninstall-skill [claude|codex|all] [--dry-run] [--force]\ninstall-browser [--browser ID ...|--all] [--replace] [--dry-run]\ninstall <SOURCE.app> [--destination PATH] [--restart]\nrepair [SOURCE.app] [--destination PATH]\nrollback [--destination PATH] [--restart]\nuninstall [--destination PATH]\nrestart, stop, browsers, version, mcp, gateway [--status|--stop]\nworker-stdio, worker-daemon SOCKET\n\nEvery command accepts --json and --no-launch. Select one target with --role/--title/--label/--description/--value [--exact] [--nth N].\nExit: 0 success, 1 error, 2 unreachable, 3 outcome unknown (observe; never replay), 64 usage."
         );
         return Ok((Value::Null, 0));
     }
     match args.command.as_str() {
-        "mcp" | "gateway" => {
-            let binary = if args.command == "mcp" {
-                "mcu-server"
-            } else {
+        "mcp" | "gateway" | "worker-stdio" | "worker-daemon" => {
+            let binary = if args.command == "gateway" {
                 "mcu-gateway"
+            } else {
+                "mcu-server"
             };
+            if !args.flag("status") && !args.flag("stop") {
+                drop(runtime::Worker::connect(args)?);
+            }
             let mut command = Command::new(runtime::sibling(binary)?);
+            command.env("MACOS_COMPUTER_USE_ENGINE_SOCKET", runtime::socket_path());
+            command.env("MACOS_COMPUTER_USE_GATEWAY_RUNTIME", "rust");
+            command.env(
+                "MACOS_COMPUTER_USE_RUST_SERVER",
+                runtime::sibling("mcu-server")?,
+            );
+            if args.command == "worker-stdio" {
+                command.arg("--worker-stdio");
+            }
+            if args.command == "worker-daemon" {
+                command.args(["--daemon", args.positional[0].as_str()]);
+            }
             if args.flag("status") {
                 command.arg("--status");
             }
@@ -76,12 +91,12 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
             let exit = if value["ok"] == false { 1 } else { 0 };
             (value, exit)
         }),
-        "install" | "repair" | "rollback" | "uninstall" | "restart" => {
+        "install" | "repair" | "rollback" | "uninstall" | "restart" | "stop" => {
             installation::run(args).map(|value| (value, 0))
         }
         "doctor" => runtime::doctor(args),
         "version" => Ok((
-            json!({"version":env!("CARGO_PKG_VERSION"),"runtime":"rust","executable":std::env::current_exe()?,"app":runtime::app_path(),"socket":runtime::socket_path()}),
+            json!({"version":env!("CARGO_PKG_VERSION"),"runtime":"rust","layout":if runtime::enclosing_app().is_some(){"bundle"}else{"standalone"},"root":runtime::enclosing_app(),"executable":std::env::current_exe()?,"app":runtime::app_path(),"buildId":runtime::bundle_build_id(&runtime::app_path()).ok(),"sourceBuildId":runtime::plist(&runtime::app_path(),"MacOSComputerUseBuildID").ok(),"appBuildId":runtime::plist(&runtime::app_path(),"MacOSComputerUseBuildID").ok(),"socket":runtime::socket_path()}),
             0,
         )),
         _ => direct::run(args).map(|value| (value, 0)),

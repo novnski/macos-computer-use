@@ -1,6 +1,7 @@
 use crate::{Failure, Result, arguments::Arguments, direct, runtime::Worker};
-use mcu_engine::EngineRequest;
+use mcu_engine::{CaptureOptions, EngineRequest, EngineResponse};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeSet,
     time::{Duration, Instant},
@@ -81,7 +82,8 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
     }
     let started = Instant::now();
     let mut baseline_windows = None;
-    let mut last_observation = Value::Null;
+    let mut baseline_rows = std::collections::BTreeMap::new();
+    let mut last_pixels = None;
     let mut quiet_since = Instant::now();
     let mut file_samples = std::collections::BTreeMap::new();
     let mut checks = 0;
@@ -105,24 +107,47 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
         } else {
             Value::Null
         };
-        let windows: BTreeSet<String> = observation
+        let rows: std::collections::BTreeMap<_, _> = observation
             .as_ref()
             .map(|obs| {
                 obs.windows
                     .iter()
-                    .filter_map(|window| serde_json::to_value(window).ok())
-                    .map(|window| window.to_string())
+                    .filter_map(|window| {
+                        serde_json::to_value(window)
+                            .ok()
+                            .map(|value| (window.window_id.to_string(), value))
+                    })
                     .collect()
             })
             .unwrap_or_default();
+        let windows: BTreeSet<_> = rows.keys().cloned().collect();
+        if baseline_windows.is_none() {
+            baseline_rows = rows.clone();
+        }
         let initial = baseline_windows.get_or_insert_with(|| windows.clone());
-        let current = observation
-            .as_ref()
-            .map(|obs| json!({"elements":obs.elements,"windows":obs.windows}))
-            .unwrap_or(Value::Null);
-        if current != last_observation {
-            quiet_since = Instant::now();
-            last_observation = current;
+        if conditions
+            .iter()
+            .any(|condition| condition["kind"] == "visualSettle")
+        {
+            let capture = worker.request(
+                EngineRequest::Capture(CaptureOptions {
+                    target: direct::target(app.unwrap_or("")),
+                    window_id: None,
+                }),
+                false,
+            )?;
+            let EngineResponse::Capture(capture) = capture else {
+                return Err(Failure::new(
+                    "worker_protocol_error",
+                    "Visual settle returned no capture",
+                    1,
+                ));
+            };
+            let pixels = Sha256::digest(&capture.png);
+            if last_pixels.as_ref() != Some(&pixels) {
+                quiet_since = Instant::now();
+                last_pixels = Some(pixels);
+            }
         }
         let mut matched = Vec::new();
         for (index, condition) in conditions.iter().enumerate() {
@@ -161,8 +186,13 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
                     } else {
                         windows.difference(initial).collect::<Vec<_>>()
                     };
-                    changed.iter().any(|serialized| {
-                        let window: Value = serde_json::from_str(serialized).unwrap_or(Value::Null);
+                    changed.iter().any(|id| {
+                        let window = if condition["event"] == "closed" {
+                            baseline_rows.get(*id)
+                        } else {
+                            rows.get(*id)
+                        }
+                        .unwrap_or(&Value::Null);
                         condition["title"].as_str().is_none_or(|title| {
                             window["title"]
                                 .as_str()

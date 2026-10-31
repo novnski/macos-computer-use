@@ -6,10 +6,18 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { type BackgroundApp, launchInBackground } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
@@ -60,12 +68,14 @@ const env = {
 };
 type Data = {
   buildId: string;
+  appBuildId: string;
+  sourceBuildId: string;
   installed: string;
   rollback: string;
   restarted: boolean;
   status: string;
   pid: number;
-  checks: Record<string, { status: string }>;
+  checks: { id: string; status: string }[];
   elements: { title?: string; role?: string; id: string }[];
   path: string;
 };
@@ -90,7 +100,12 @@ async function mcu(
   ]);
   const result = JSON.parse(stdout);
   transcript.push({ args, exit, ms: Date.now() - started, result, stderr });
-  assert.equal(exit, expected, `${args.join(" ")}: ${stdout} ${stderr}`);
+  if (expected === -1)
+    assert.ok(
+      exit === 0 || exit === 1,
+      `${args.join(" ")}: ${stdout} ${stderr}`,
+    );
+  else assert.equal(exit, expected, `${args.join(" ")}: ${stdout} ${stderr}`);
   return result.data as Data;
 }
 async function engine(
@@ -154,9 +169,44 @@ try {
   assert.equal(old.installed, destination);
   assert.ok(old.buildId);
   checks.push("certificate-verified transactional fresh installation");
-  const doctor = await mcu(["doctor", "--passive"]);
-  assert.equal(doctor.status, "ok");
-  assert.equal(doctor.checks.signature.status, "ok");
+  const damaged = resolve(artifact, "Damaged.app");
+  await cp(candidate, damaged, { recursive: true });
+  await writeFile(
+    resolve(damaged, "Contents/MacOS/mcu-server"),
+    "corrupt signed component",
+  );
+  await mcu(["install", damaged, "--destination", destination], 1, sourceCli);
+  assert.equal((await mcu(["version"])).appBuildId, old.sourceBuildId);
+  const appDirectory = dirname(destination);
+  const stageName = `.macos-computer-use-stage-${randomUUID()}.app`;
+  const retiredName = `.macos-computer-use-retired-${randomUUID()}.app`;
+  const recoveryStage = resolve(appDirectory, stageName);
+  await cp(candidate, recoveryStage, { recursive: true });
+  await rename(
+    destination,
+    resolve(appDirectory, ".macos-computer-use-rollback.app"),
+  );
+  await writeFile(
+    resolve(appDirectory, ".macos-computer-use-install.json"),
+    JSON.stringify({ destination, stage: stageName, retired: retiredName }),
+    { mode: 0o600 },
+  );
+  await mcu(["repair", "--destination", destination], 0, sourceCli);
+  assert.equal(existsSync(recoveryStage), false);
+  assert.equal(
+    existsSync(resolve(appDirectory, ".macos-computer-use-install.json")),
+    false,
+  );
+  checks.push(
+    "damaged candidate refusal and recovery from interrupted filesystem replacement",
+  );
+  const doctor = await mcu(["doctor", "--passive"], -1);
+  assert.equal(
+    doctor.checks.find((check) => check.id === "signature")?.status,
+    "ok",
+  );
+  const activeDoctor = await mcu(["doctor"]);
+  assert.equal(activeDoctor.status, "ok");
   const before = await engine({ method: "lifecycle", action: "status" });
   assert.equal(typeof before.pid, "number");
   checks.push(
@@ -268,6 +318,11 @@ try {
     old.buildId,
     "Upgrade must install a different build",
   );
+  assert.notEqual(
+    upgraded.sourceBuildId,
+    old.sourceBuildId,
+    "Upgrade source must differ; resigning identical source does not establish upgrade coverage",
+  );
   const after = await engine({ method: "lifecycle", action: "status" });
   assert.notEqual(after.pid, before.pid);
   assert.equal(after.buildId, upgraded.buildId);
@@ -343,6 +398,13 @@ try {
   failure = error instanceof Error ? error.stack : String(error);
 } finally {
   pending?.destroy();
+  if (existsSync(destination)) {
+    try {
+      await mcu(["uninstall", "--destination", destination], 0, sourceCli);
+    } catch (error) {
+      failure ??= `Cleanup failed: ${String(error)}`;
+    }
+  }
   fixture?.kill();
   await fixture?.exited;
   const observations = await watch.stop();
