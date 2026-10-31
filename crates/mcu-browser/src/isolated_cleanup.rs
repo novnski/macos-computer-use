@@ -111,3 +111,13 @@ pub(crate) async fn wait(path: Option<&Path>, timeout: Duration) -> Result<(), B
 pub(crate) fn is_owned(path: &Path) -> bool {
     entries().lock().expect("isolated cleanup").get(path) == Some(&Phase::Owned)
 }
+
+pub(crate) fn externally_started(path: &Path) {
+    entries()
+        .lock()
+        .expect("isolated cleanup")
+        .insert(path.to_path_buf(), Phase::Cleaning);
+}
+pub(crate) fn externally_finished(path: &Path) {
+    entries().lock().expect("isolated cleanup").remove(path);
+}

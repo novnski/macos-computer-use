@@ -1,5 +1,5 @@
 //! Binary uploads are private, session-owned files. Navigation and cancellation revoke ownership.
-use crate::{BrowserControl, BrowserError, BrowserSession, BrowserTransport};
+use crate::{BrowserControl, BrowserError, BrowserSession};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +27,7 @@ pub(crate) struct UploadStore {
 }
 struct Reservation {
     handle: String,
+    resource_id: uuid::Uuid,
     bytes: usize,
     cancel: CancellationToken,
     directory: Mutex<Option<PathBuf>>,
@@ -64,7 +65,7 @@ impl Drop for Count<'_> {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
-struct Writer(Arc<UploadStore>);
+struct Writer(Arc<UploadStore>, crate::resources::LeaseWrite);
 impl Drop for Writer {
     fn drop(&mut self) {
         self.0.writers.fetch_sub(1, Ordering::AcqRel);
@@ -128,6 +129,7 @@ impl UploadStore {
         self: &Arc<Self>,
         id: String,
         handle: String,
+        resource_id: uuid::Uuid,
         bytes: usize,
         cancel: CancellationToken,
     ) -> Result<Arc<Reservation>, BrowserError> {
@@ -141,6 +143,7 @@ impl UploadStore {
         self.bytes.fetch_add(bytes, Ordering::AcqRel);
         let reservation = Arc::new(Reservation {
             handle,
+            resource_id,
             bytes,
             cancel,
             directory: Mutex::new(None),
@@ -175,6 +178,33 @@ impl UploadStore {
             if let Some(path) = record.directory.lock().expect("upload directory").take() {
                 self.remove(path);
             }
+        }
+    }
+    pub(crate) fn clear_resource(&self, id: uuid::Uuid) {
+        let ids = self
+            .records
+            .lock()
+            .expect("upload records")
+            .iter()
+            .filter(|(_, r)| r.resource_id == id)
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for id in ids {
+            self.discard(&id, None);
+        }
+    }
+    pub(crate) fn resource_busy(&self, id: uuid::Uuid) -> bool {
+        self.cleans.load(Ordering::Acquire) > 0
+            || self
+                .records
+                .lock()
+                .expect("upload records")
+                .values()
+                .any(|r| r.resource_id == id)
+    }
+    pub(crate) fn discard_event(&self, handle: &str, ids: &[Value]) {
+        for id in ids.iter().take(64).filter_map(Value::as_str) {
+            self.discard(id, Some(handle));
         }
     }
     pub(crate) fn clear(&self, handle: Option<&str>) {
@@ -222,30 +252,6 @@ impl UploadStore {
                 "staged upload cleanup is incomplete".into(),
             ))
         }
-    }
-    pub(crate) fn watch(self: &Arc<Self>, handle: String, client: &crate::BrowserClient) {
-        let mut events = client.events();
-        let store = self.clone();
-        tokio::spawn(async move {
-            loop {
-                match events.recv().await {
-                    Ok(event) if event["method"] == "Target.mcuUploadDiscarded" => {
-                        if let Some(ids) = event["params"]["ids"].as_array() {
-                            for id in ids.iter().take(64).filter_map(Value::as_str) {
-                                store.discard(id, Some(&handle));
-                            }
-                        }
-                    }
-                    Ok(event) if event["method"] == "MacOSComputerUse.transportClosed" => break,
-                    Ok(_) => {}
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                        store.clear(Some(&handle))
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-            store.clear(Some(&handle));
-        });
     }
 }
 fn remove_directory(path: &Path) -> Result<(), std::io::Error> {
@@ -375,9 +381,13 @@ impl BrowserSession {
         let binding = self.binding(&args.handle, generation)?;
         let id = uuid::Uuid::new_v4().to_string();
         let token = control.cancellation.child_token();
-        let reservation =
-            self.uploads
-                .reserve(id.clone(), args.handle, bytes.len(), token.clone())?;
+        let reservation = self.uploads.reserve(
+            id.clone(),
+            args.handle,
+            binding.resource.recovery.lease.resource_id,
+            bytes.len(),
+            token.clone(),
+        )?;
         let mut revoke = Revoke {
             store: self.uploads.clone(),
             id: id.clone(),
@@ -404,16 +414,22 @@ impl BrowserSession {
                 "upload staging authorization missing".into(),
             ));
         }
+        if token.is_cancelled() {
+            return Err(BrowserError::Cancelled);
+        }
+        let lease_write = binding.resource.begin_write()?;
+        let upload_scope = binding.resource.recovery.lease.resource_id;
         let store = self.uploads.clone();
         store.writers.fetch_add(1, Ordering::AcqRel);
-        let writer = Writer(store.clone());
+        let writer = Writer(store.clone(), lease_write);
         let file_id = id.clone();
         let staged_reservation = reservation.clone();
         let value=tokio::task::spawn_blocking(move||{
             let _writer=writer;
             sweep_stale()?;
             let metadata=json!({"kind":"upload","ownerPid":std::process::id(),"name":args.name,"mimeType":mime,"lastModified":modified,"id":file_id});
-            let mut value=crate::artifact::save_controlled("uploads",&args.name,&bytes,&metadata,&token,until)?;
+            let _global_quota=crate::artifact_budget::admit(&crate::artifact::root("uploads")?,bytes.len()as u64+1024*1024)?;
+            let mut value=crate::artifact::save_controlled(&format!("uploads/{upload_scope}"),&args.name,&bytes,&metadata,&token,until)?;
             let directory=Path::new(value["summaryPath"].as_str().ok_or_else(crate::artifact::error)?).parent().ok_or_else(crate::artifact::error)?.to_path_buf();
             let mut pending=PendingFile{store:store.clone(),directory:Some(directory.clone())};
             let records=store.records.lock().expect("upload records");

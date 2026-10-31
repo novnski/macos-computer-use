@@ -128,8 +128,42 @@ impl BrowserClient {
         if !endpoint.policy_ready {
             return Err(BrowserError::Policy("browser_policy_unavailable"));
         }
-        Self::connect_mode_session(endpoint, tab_id, task_id, true, session_id, Some(authority))
-            .await
+        Self::connect_mode_session(
+            endpoint,
+            tab_id,
+            task_id,
+            true,
+            session_id,
+            Some(authority),
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn connect_content_resource_scoped(
+        endpoint: &BrowserEndpoint,
+        tab_id: Option<i64>,
+        task_id: &str,
+        session_id: &str,
+        authority: &str,
+        resource: &str,
+    ) -> Result<Self, BrowserError> {
+        if endpoint.protocol_version < 4 || endpoint.cleanup_protocol_version != 1 {
+            return Err(BrowserError::Policy("extension_update_required"));
+        }
+        if !endpoint.policy_ready {
+            return Err(BrowserError::Policy("browser_policy_unavailable"));
+        }
+        Self::connect_mode_session(
+            endpoint,
+            tab_id,
+            task_id,
+            true,
+            session_id,
+            Some(authority),
+            Some(resource),
+        )
+        .await
     }
 
     async fn connect_mode(
@@ -138,7 +172,7 @@ impl BrowserClient {
         task_id: &str,
         content: bool,
     ) -> Result<Self, BrowserError> {
-        Self::connect_mode_session(endpoint, tab_id, task_id, content, task_id, None).await
+        Self::connect_mode_session(endpoint, tab_id, task_id, content, task_id, None, None).await
     }
 
     async fn connect_mode_session(
@@ -148,6 +182,7 @@ impl BrowserClient {
         content: bool,
         session_id: &str,
         authority: Option<&str>,
+        resource: Option<&str>,
     ) -> Result<Self, BrowserError> {
         if !valid_identity(session_id) {
             return Err(BrowserError::Scope("invalid operator session".into()));
@@ -192,6 +227,14 @@ impl BrowserClient {
                 authority
                     .parse()
                     .map_err(|_| BrowserError::Scope("invalid engine identity".into()))?,
+            );
+        }
+        if let Some(resource) = resource {
+            request.headers_mut().insert(
+                "x-macos-computer-use-resource",
+                resource
+                    .parse()
+                    .map_err(|_| BrowserError::Scope("invalid resource lease header".into()))?,
             );
         }
         request.headers_mut().insert(

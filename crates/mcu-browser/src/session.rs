@@ -15,7 +15,8 @@ use crate::{
 pub(crate) struct Binding {
     pub(crate) endpoint: BrowserEndpoint,
     pub(crate) client: Arc<BrowserClient>,
-    tab: Option<i64>,
+    pub(crate) tab: Option<i64>,
+    pub(crate) resource: Arc<crate::resources::ServerLease>,
 }
 pub(crate) struct State {
     pub(crate) generation: u64,
@@ -29,24 +30,29 @@ pub(crate) struct State {
 pub struct BrowserSession {
     pub(crate) owner: String,
     authority: Option<String>,
-    pub(crate) state: Mutex<State>,
+    pub(crate) state: Arc<Mutex<State>>,
     pub(crate) uploads: Arc<crate::uploads::UploadStore>,
+    pub(crate) resources: Arc<crate::resources::ResourceManager>,
 }
 
 impl BrowserSession {
     pub fn new(owner: String, socket: Option<&std::path::Path>) -> Self {
+        let uploads = Arc::new(crate::uploads::UploadStore::default());
+        let resources =
+            crate::resources::ResourceManager::new(owner.clone(), socket, uploads.clone());
         Self {
             owner,
             authority: socket.and_then(|path| mcu_engine::engine_socket_identity(path).ok()),
-            uploads: Arc::new(crate::uploads::UploadStore::default()),
-            state: Mutex::new(State {
+            uploads,
+            resources,
+            state: Arc::new(Mutex::new(State {
                 generation: 0,
                 task: String::new(),
                 bindings: HashMap::new(),
                 profiles: HashMap::new(),
                 launching: false,
                 artifacts: HashMap::new(),
-            }),
+            })),
         }
     }
     pub fn authority_identity(&self) -> Option<&str> {
@@ -65,13 +71,14 @@ impl BrowserSession {
         for (_, binding) in state.bindings.drain() {
             binding.client.close();
         }
+        self.resources.retire_all();
         state.profiles.clear();
         state.artifacts.clear();
         state.launching = false;
         state.generation = generation;
         state.task = format!("rust-{}", uuid::Uuid::new_v4());
     }
-    fn task(&self, generation: u64) -> Result<String, BrowserError> {
+    pub(crate) fn task(&self, generation: u64) -> Result<String, BrowserError> {
         let mut state = self.state.lock().expect("browser session");
         if generation < state.generation {
             return Err(BrowserError::Cancelled);
@@ -87,6 +94,7 @@ impl BrowserSession {
             for (_, binding) in state.bindings.drain() {
                 binding.client.close();
             }
+            self.resources.retire_all();
             state.profiles.clear();
             if generation != state.generation {
                 state.artifacts.clear();
@@ -113,61 +121,6 @@ impl BrowserSession {
                         .into(),
                 )
             })
-    }
-    async fn connect(
-        &self,
-        endpoint: BrowserEndpoint,
-        tab: Option<i64>,
-        generation: u64,
-    ) -> Result<String, BrowserError> {
-        let task = self.task(generation)?;
-        if endpoint
-            .isolated
-            .as_ref()
-            .is_some_and(|p| p.task_id != task)
-        {
-            return Err(BrowserError::Scope(
-                "isolated browser belongs to another task".into(),
-            ));
-        }
-        {
-            let mut state = self.state.lock().expect("browser session");
-            state
-                .bindings
-                .retain(|_, binding| !binding.client.is_closed());
-            if let Some((handle, _)) = state.bindings.iter().find(|(_, b)| {
-                b.endpoint.id == endpoint.id && b.tab == tab && !b.client.is_closed()
-            }) {
-                return Ok(handle.clone());
-            }
-            if state.bindings.len() >= 32 {
-                return Err(BrowserError::Busy);
-            }
-        }
-        let authority = self
-            .authority
-            .as_deref()
-            .ok_or(BrowserError::Policy("browser_requires_connected_engine"))?;
-        let client = Arc::new(
-            BrowserClient::connect_content_scoped(&endpoint, tab, &task, &self.owner, authority)
-                .await?,
-        );
-        let mut state = self.state.lock().expect("browser session");
-        if state.generation != generation || state.task != task {
-            client.close();
-            return Err(BrowserError::Cancelled);
-        }
-        let handle = uuid::Uuid::new_v4().to_string();
-        self.uploads.watch(handle.clone(), &client);
-        state.bindings.insert(
-            handle.clone(),
-            Binding {
-                endpoint,
-                client,
-                tab,
-            },
-        );
-        Ok(handle)
     }
     pub(crate) async fn rpc(
         &self,
@@ -296,7 +249,9 @@ impl BrowserSession {
                         generation,
                         task: task.clone(),
                     };
-                    let launched = crate::isolated::launch(task.clone(), &control).await;
+                    let launched =
+                        crate::isolated::launch(task.clone(), &control, self.resources.clone())
+                            .await;
                     {
                         let mut state = self.state.lock().expect("browser session");
                         if state.generation == generation && state.task == task {
