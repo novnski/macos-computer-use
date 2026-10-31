@@ -1,20 +1,43 @@
 impl LocalEngine {
     /// Operator UI reports only a completed, bounded fresh-process preflight. It never reports
     /// a grant merely because it opened Settings or requested permission.
-    pub fn operator_note_screen_access_probe(&self,granted:bool){
+    pub fn operator_note_screen_access_probe(&self, granted: bool) {
         self.capture_admission.note_fresh_grant(granted);
     }
-    fn guarded_worker_permissions(&self,recheck_screen_capture:bool,control:&RequestControl)->Result<serde_json::Value,EngineError>{
+    fn guarded_worker_permissions(
+        &self,
+        recheck_screen_capture: bool,
+        control: &RequestControl,
+    ) -> Result<serde_json::Value, EngineError> {
         control.check_before_dispatch()?;
-        let mut permissions=native::permissions_with_confirmation();
-        let probe=if recheck_screen_capture&&permissions.screen_recording{
+        let mut permissions = native::permissions_with_confirmation();
+        let probe = if recheck_screen_capture && permissions.screen_recording {
             Some(self.guarded_capture_probe(control)?)
-        }else{None};
-        if probe.is_some(){permissions=native::permissions_with_confirmation();}
-        let usable=if let Some(probe)=&probe{Some(probe.usable)}else if !permissions.screen_recording||permissions.screen_capture.unresolved{Some(false)}else if matches!(permissions.screen_capture.last_capture,CaptureConsentOutcome::Succeeded){Some(true)}else{None};
-        let pending=if permissions.screen_recording{Some(false)}else{self.capture_admission.fresh_grant()};
-        let settings=self.operator_capture_privacy()?;
-        let platform=native::snapshot()?.platform;
+        } else {
+            None
+        };
+        if probe.is_some() {
+            permissions = native::permissions_with_confirmation();
+        }
+        let usable = if let Some(probe) = &probe {
+            Some(probe.usable)
+        } else if !permissions.screen_recording || permissions.screen_capture.unresolved {
+            Some(false)
+        } else if matches!(
+            permissions.screen_capture.last_capture,
+            CaptureConsentOutcome::Succeeded
+        ) {
+            Some(true)
+        } else {
+            None
+        };
+        let pending = if permissions.screen_recording {
+            Some(false)
+        } else {
+            self.capture_admission.fresh_grant()
+        };
+        let settings = self.operator_capture_privacy()?;
+        let platform = native::snapshot()?.platform;
         control.check_before_dispatch()?;
         Ok(serde_json::json!({
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
