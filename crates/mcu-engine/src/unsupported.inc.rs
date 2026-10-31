@@ -1,5 +1,6 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn diagnostic_raise()->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn publish_interface_policy() -> Result<(), super::EngineError> { Err(super::EngineError::UnsupportedPlatform) }
     pub(super) fn warm_input_policy(_app:&super::RunningApplication,_control:&super::RequestControl)->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     #[derive(Clone)]pub(crate) struct DesktopSpaceBaseline;

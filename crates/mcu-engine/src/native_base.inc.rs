@@ -261,18 +261,9 @@
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
-        let workspace = NSWorkspace::sharedWorkspace();
-        let frontmost = workspace
-            .frontmostApplication()
-            .as_deref()
-            .and_then(application)
-            .filter(|app| protected_kind(app).is_none() && !is_worker(app));
-        let mut running = workspace
-            .runningApplications()
-            .iter()
-            .filter_map(|app| application(&app))
-            .filter(|app| protected_kind(app).is_none() && !is_worker(app))
-            .collect::<Vec<_>>();
+        let (inventory,foreground)=super::exception_boundary::applications()?;
+        let frontmost=foreground.as_deref().and_then(application).filter(|app|protected_kind(app).is_none()&&!is_worker(app));
+        let mut running=inventory.iter().filter_map(|app|application(&app)).filter(|app|protected_kind(app).is_none()&&!is_worker(app)).collect::<Vec<_>>();
         running.sort_by(|left, right| {
             left.name
                 .to_ascii_lowercase()

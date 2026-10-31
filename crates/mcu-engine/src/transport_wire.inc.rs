@@ -5,6 +5,7 @@ fn handle_connection(
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
 ) {
+    let received=std::time::Instant::now();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(35)));
     let frame = match read_frame(&mut stream, max_frame_bytes) {
@@ -78,6 +79,7 @@ fn handle_connection(
                 *request,
             ),
         };
+    let _work=if matches!(&request,EngineRequest::Health){None}else{match WorkPermit::acquire(){Some(permit)=>Some(permit),None=>{let _=write_reply(&mut stream,&EngineReply::failure(id,"engine_busy","engine work limit reached".into(),Outcome::Refused),max_frame_bytes);return;}}};
     let ceiling = if matches!(&request,EngineRequest::Structured(options) if options.action=="shortcut_run")
     {
         305_000
@@ -107,8 +109,9 @@ fn handle_connection(
         );
         return;
     }
+    if deadline_monotonic_ns.is_none(){timeout=timeout.saturating_sub(received.elapsed());}
     let control = RequestControl::with_timeout_for_session(timeout, session_id)
-        .with_input_wait(Duration::from_millis(input_wait_ms)).with_activity(activity_client.as_deref(),activity_summary.as_deref());
+        .with_input_wait(Duration::from_millis(input_wait_ms)).with_activity(activity_client.as_deref(),activity_summary.as_deref()).with_received_at(received);
     // Refuse before admission if this host cannot carry the bounded lifecycle reply.
     // Substituting a frame-size error after accepting stop would strand a stopping engine.
     if matches!(&request, EngineRequest::Lifecycle(crate::LifecycleRequest::ShutdownIfIdle { .. }))
@@ -208,9 +211,9 @@ fn write_reply(
     reply: &EngineReply,
     max_frame_bytes: usize,
 ) -> Result<(), ProtocolError> {
-    let mut encoded = serde_json::to_vec(reply)?;
+    let mut encoded = crate::safe_json::to_vec(reply)?;
     if encoded.len() > max_frame_bytes {
-        encoded = serde_json::to_vec(&EngineReply::failure(
+        encoded = crate::safe_json::to_vec(&EngineReply::failure(
             reply.id,
             "engine_reply_too_large",
             format!("engine reply exceeds {max_frame_bytes} bytes"),
