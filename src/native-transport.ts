@@ -318,3 +318,59 @@ function queryRustWorker(
     child.stdin.write(`${JSON.stringify({ id: 1, method })}\n`);
   });
 }
+
+/** Public lifecycle controls remain readable when an old owner is not ready for actions. */
+export async function queryWorkerStatus(path = workerSocket()) {
+  return rustLifecycleControl(path, "status");
+}
+export async function stopWorkerInstance(path: string, instanceId: string) {
+  return rustLifecycleControl(path, "stop", [
+    "--expected-instance",
+    instanceId,
+  ]);
+}
+async function rustLifecycleControl(
+  path: string,
+  command: string,
+  args: string[] = [],
+) {
+  const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+  const launch = productLaunch(root, "cli", {
+    ...process.env,
+    MACOS_COMPUTER_USE_APP_PATH: workerAppPath(),
+    MACOS_COMPUTER_USE_SOCKET_PATH: path,
+    MACOS_COMPUTER_USE_ENGINE_SOCKET: `${path}.engine`,
+  });
+  try {
+    const { stdout } = await promisify(execFile)(
+      launch.command,
+      [command, ...args, "--json", "--no-launch"],
+      {
+        env: launch.env,
+        timeout: 5000,
+        maxBuffer: 32768,
+      },
+    );
+    const reply = JSON.parse(stdout) as {
+      ok: boolean;
+      data?: Record<string, unknown>;
+      error?: { code: string; message: string };
+    };
+    if (!reply.ok || !reply.data)
+      throw new NativeError(
+        reply.error?.code ?? "worker_unreachable",
+        reply.error?.message ?? "Lifecycle control failed",
+      );
+    return reply.data;
+  } catch (error) {
+    const stdout = (error as { stdout?: string }).stdout;
+    if (stdout) {
+      const reply = JSON.parse(stdout) as {
+        error?: { code: string; message: string };
+      };
+      if (reply.error)
+        throw new NativeError(reply.error.code, reply.error.message);
+    }
+    throw error;
+  }
+}

@@ -21,9 +21,15 @@ export type WorkflowStep = {
   ms: number;
   log: string;
 };
-const checks = ["check", "rust-check", "eval-check", "build"] as const;
+const checks = [
+  "check",
+  "rust-check",
+  "eval-check",
+  "build",
+  "catalog-check",
+] as const;
 type Preparation = {
-  version: 1;
+  version: 2;
   checkout: string;
   sourceDigest: string;
   buildDigest: string;
@@ -145,7 +151,7 @@ export async function savePreparation(
   if (digest(current) !== digest(inputs))
     throw new Error("Dependencies/toolchain changed during preparation");
   const receipt: Preparation = {
-    version: 1,
+    version: 2,
     checkout: await realpath(root),
     sourceDigest: source.digest,
     buildDigest: digest(provenance),
@@ -173,7 +179,7 @@ export async function reusePreparation(
     );
   const receipt = JSON.parse(await readFile(path, "utf8")) as Preparation;
   if (
-    receipt.version !== 1 ||
+    receipt.version !== 2 ||
     receipt.checkout !== (await realpath(root)) ||
     !Array.isArray(receipt.checks) ||
     receipt.checks.length !== checks.length

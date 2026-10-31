@@ -21,8 +21,10 @@ import {
   endUnresponsiveDaemon,
   nativeRequestTimeout,
   queryWorker,
+  queryWorkerStatus,
   type Reply,
   refuseSharedSocketInTests,
+  stopWorkerInstance,
   type Transport,
   testGrantFlag,
   workerAppPath,
@@ -306,28 +308,37 @@ export class NativeWorker {
   }
   private checkedBuild = false;
   /**
-   * After an update the previous worker keeps running the old code. Restart it when it is idle;
-   * otherwise keep using it (other clients are working) and say so once.
+   * After an update, inspect the actual owner through the public lifecycle endpoint and stop only
+   * that idle instance. A busy owner stays running; production readiness refuses new stale actions.
    */
   private async replaceOutdatedWorker(app: string, path: string) {
     if (this.checkedBuild) return;
     this.checkedBuild = true;
     const expected = await bundleBuildId(app);
-    const running = await queryWorker("permissions", path).catch(
-      () => undefined,
-    );
+    const rust = productRuntime() === "rust";
+    const running = await (rust
+      ? queryWorkerStatus(path)
+      : queryWorker("permissions", path)
+    ).catch(() => undefined);
     if (!expected || !running || running.buildId === expected) return;
     try {
-      await queryWorker("shutdown_if_idle", path);
+      if (rust) {
+        if (typeof running.instanceId !== "string")
+          throw new Error("Lifecycle status omitted the owner instance");
+        await stopWorkerInstance(path, running.instanceId);
+      } else await queryWorker("shutdown_if_idle", path);
     } catch (error) {
       process.stderr.write(
-        `macos-computer-use: running worker build ${running.buildId} differs from ${expected} at ${app} and is busy (${error instanceof Error ? error.message : error}); using it until it is idle.\n`,
+        `macos-computer-use: running worker build ${running.buildId} differs from ${expected} at ${app} and could not stop while busy (${error instanceof Error ? error.message : error}); new calls remain blocked by product readiness.\n`,
       );
       return;
     }
     const deadline = Date.now() + 3000;
     while (Date.now() < deadline) {
-      const alive = await queryWorker("permissions", path).then(
+      const alive = await (rust
+        ? queryWorkerStatus(path)
+        : queryWorker("permissions", path)
+      ).then(
         () => true,
         () => false,
       );

@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
+import { privateEngineEnvironment } from "./rust-environment.js";
 import { fixtureCleanup } from "./rust-system-lifecycle-cleanup.js";
 import { signForTests } from "./sign.js";
 
@@ -177,17 +178,21 @@ async function setupInVM(
   signForTests(injector);
   const host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...process.env,
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
-      MACOS_COMPUTER_USE_TRACE_FILE: trace,
-      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settingsDomain,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...process.env,
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+        MACOS_COMPUTER_USE_READY_FILE: ready,
+        MACOS_COMPUTER_USE_STOP_FILE: stop,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+        MACOS_COMPUTER_USE_TRACE_FILE: trace,
+        MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settingsDomain,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["ignore", "ignore", "pipe"],
     detached: true,
   });

@@ -22,7 +22,12 @@ export function productRuntime(env: Environment = process.env): ProductRuntime {
 export function productAppPath(root: string, env: Environment = process.env) {
   return resolve(
     env.MACOS_COMPUTER_USE_APP_PATH ??
-      resolve(root, "build/macOS Computer Use Worker.app"),
+      resolve(
+        root,
+        productRuntime(env) === "legacy-baseline"
+          ? "build/legacy/macOS Computer Use Worker.app"
+          : "build/macOS Computer Use Worker.app",
+      ),
   );
 }
 export type RustBuildManifest = {
@@ -102,12 +107,21 @@ export function productLaunch(
     selected.MACOS_COMPUTER_USE_E2E_VM === "1" &&
     selected.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1" &&
     selected.MACOS_COMPUTER_USE_SOCKET_PATH
-  )
+  ) {
     selected.MACOS_COMPUTER_USE_PRIVATE_ENGINE = "1";
+    selected.MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN ??=
+      "dev.novnski.macos-computer-use.worker.e2e";
+  }
   selected.MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER = "1";
   selected.MACOS_COMPUTER_USE_MIGRATION_PROBE = "0";
   return {
-    command: productExecutable(root, "mcu", env),
+    command: productExecutable(root, "mcu", {
+      ...env,
+      MACOS_COMPUTER_USE_APP_PATH:
+        env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH ??
+        process.env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH ??
+        env.MACOS_COMPUTER_USE_APP_PATH,
+    }),
     args: kind === "cli" ? [] : [kind],
     env: selected,
   };

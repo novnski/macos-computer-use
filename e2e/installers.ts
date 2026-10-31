@@ -10,14 +10,20 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { productLaunch } from "../scripts/product-entrypoints.js";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { phase1 } from "./installers-phase-01.js";
 import { phase2 } from "./installers-phase-02.js";
 import { phase3 } from "./installers-phase-03.js";
 import { phase4 } from "./installers-phase-04.js";
 
 export const root = resolve(import.meta.dir, "..");
-export const cli = productLaunch(root, "cli").command;
+export const cli =
+  productRuntime() === "rust"
+    ? productLaunch(root, "cli").command
+    : resolve(root, "dist/cli.js");
 assert.ok(existsSync(cli), "Run bun run build");
 export const directory = resolve(
   root,

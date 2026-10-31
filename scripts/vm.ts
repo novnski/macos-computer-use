@@ -232,10 +232,11 @@ if (action === "help" || action === "--help") {
       ["run", "check", "prepare", "bench", "baseline"].includes(action)
     ) {
       const inputs = await preparationInputs(root);
-      await step("check", ["bun", "run", "check"]);
+      await step("check", ["bun", "run", "check:source"]);
       await step("rust-check", ["bun", "run", "check:rust"]);
       await step("eval-check", ["bun", "x", "tsc", "-p", "eval", "--noEmit"]);
       await step("build", ["bun", "run", "build"]);
+      await step("catalog-check", ["bun", "run", "check:catalog"]);
       provenance = await captureBuildProvenance(root, directory, source);
       preparation = await savePreparation(
         root,

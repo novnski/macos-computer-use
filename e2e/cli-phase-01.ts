@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { productRuntime } from "../scripts/product-entrypoints.js";
 import { launchInBackground } from "./focus-guard.js";
 import { socketPath } from "./socket-dir.js";
 export async function phase1(suiteContext: {
@@ -32,11 +33,15 @@ export async function phase1(suiteContext: {
     fixtureState,
   } = suiteContext;
 
+  const runtimeSocket =
+    productRuntime() === "rust" ? `${socket}.engine` : socket;
   // ------------------------------------------------------------- usage and reachability
   const usage = await mcu(["click"]);
   check(
     "usage error: missing argument exits 64 before any worker request",
-    usage.exit === 64 && code(usage) === "usage_error" && !existsSync(socket),
+    usage.exit === 64 &&
+      code(usage) === "usage_error" &&
+      !existsSync(runtimeSocket),
   );
   const badNumber = await mcu(["observe", "Finder", "--limit", "many"]);
   check("usage error: a bad number exits 64", badNumber.exit === 64);
@@ -45,7 +50,7 @@ export async function phase1(suiteContext: {
     "--no-launch with no worker exits 2 and launches nothing",
     down.exit === 2 &&
       code(down) === "worker_unreachable" &&
-      !existsSync(socket),
+      !existsSync(runtimeSocket),
     down.json,
   );
   const noApp = await mcu(["permissions"], {
@@ -68,7 +73,7 @@ export async function phase1(suiteContext: {
   const permissions = await mcu(["permissions"]);
   check(
     "permissions launches the worker through LaunchServices and reads it",
-    permissions.exit === 0 && existsSync(socket),
+    permissions.exit === 0 && existsSync(runtimeSocket),
     {
       accessibility: data(permissions).accessibility,
       screenRecording: data(permissions).screenRecording,

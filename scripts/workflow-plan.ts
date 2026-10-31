@@ -3,6 +3,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  legacyBaselineSuites,
+  productionAliases,
+} from "./retained-suite-coverage.js";
+import {
   allSuites,
   expandSuites,
   ordinarySuites,
@@ -142,6 +146,8 @@ export function verificationPlan(root: string, args: string[]) {
       const match = Object.entries(allSuites).filter(
         ([name, cmd]) =>
           !performanceSuites.has(name) &&
+          !legacyBaselineSuites.has(name) &&
+          !productionAliases.has(name) &&
           cmd.includes(path) &&
           path.startsWith("e2e/"),
       );

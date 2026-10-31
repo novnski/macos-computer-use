@@ -1,12 +1,20 @@
 import { rm } from "node:fs/promises";
 import { createServer } from "node:net";
+import { productRuntime } from "../scripts/product-entrypoints.js";
+import {
+  type CliDisconnectContext,
+  verifyRustCliDisconnect,
+} from "./cli-rust-disconnect.js";
 import { socketPath } from "./socket-dir.js";
-export async function phase3(suiteContext: {
-  fakeActs: typeof import("./cli.js").fakeActs;
-  mcu: typeof import("./cli.js").mcu;
-  check: typeof import("./cli.js").check;
-  code: typeof import("./cli.js").code;
-}) {
+export async function phase3(
+  suiteContext: CliDisconnectContext & {
+    fakeActs: typeof import("./cli.js").fakeActs;
+    mcu: typeof import("./cli.js").mcu;
+    check: typeof import("./cli.js").check;
+    code: typeof import("./cli.js").code;
+  },
+) {
+  if (productRuntime() === "rust") return verifyRustCliDisconnect(suiteContext);
   const { mcu, check, code } = suiteContext;
 
   // ------------------------------------------------------------- lost answer: exit 3, no retry
