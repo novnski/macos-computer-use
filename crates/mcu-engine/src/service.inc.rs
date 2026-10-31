@@ -31,6 +31,7 @@ impl EngineService for LocalEngine {
                 EngineRequest::Activity{limit}=>Ok(EngineResponse::Activity(self.activity_snapshot().into_iter().filter(|row|row.session==control.session_id()).rev().take(limit.min(200)).map(|mut row|{row.target=None;row.window_bounds=None;row}).collect())),
                 EngineRequest::BrowserActivity{browser_pid,operation,delivery}=>self.record_browser_activity(browser_pid,operation,delivery,control.session_id()).map(|()|EngineResponse::BrowserActivity),
                 EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
+                EngineRequest::WorkerPermissions{recheck_screen_capture}=>self.guarded_worker_permissions(recheck_screen_capture,&control).map(EngineResponse::WorkerPermissions),
                 EngineRequest::CaptureProbe=>self.guarded_capture_probe(&control).map(EngineResponse::CaptureProbe),
                 EngineRequest::Permissions => {
                     Ok(EngineResponse::Permissions(
