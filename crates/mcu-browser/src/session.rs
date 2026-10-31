@@ -12,7 +12,7 @@ use crate::{
 };
 
 #[derive(Clone)]
-struct Binding {
+pub(crate) struct Binding {
     endpoint: BrowserEndpoint,
     client: Arc<BrowserClient>,
     tab: Option<i64>,
@@ -21,6 +21,8 @@ struct State {
     generation: u64,
     task: String,
     bindings: HashMap<String, Binding>,
+    profiles: HashMap<String, crate::isolated::Profile>,
+    launching: bool,
 }
 
 pub struct BrowserSession {
@@ -33,6 +35,8 @@ pub struct BrowserSession {
 #[serde(deny_unknown_fields)]
 struct GetBrowser {
     id: Option<String>,
+    isolated: Option<bool>,
+    visible: Option<bool>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -58,6 +62,8 @@ impl BrowserSession {
                 generation: 0,
                 task: String::new(),
                 bindings: HashMap::new(),
+                profiles: HashMap::new(),
+                launching: false,
             }),
         }
     }
@@ -76,6 +82,8 @@ impl BrowserSession {
         for (_, binding) in state.bindings.drain() {
             binding.client.close();
         }
+        state.profiles.clear();
+        state.launching = false;
         state.generation = generation;
         state.task = format!("rust-{}", uuid::Uuid::new_v4());
     }
@@ -95,6 +103,8 @@ impl BrowserSession {
             for (_, binding) in state.bindings.drain() {
                 binding.client.close();
             }
+            state.profiles.clear();
+            state.launching = false;
             state.generation = generation;
             state.task = format!("rust-{}", uuid::Uuid::new_v4());
         }
@@ -124,8 +134,14 @@ impl BrowserSession {
         generation: u64,
     ) -> Result<String, BrowserError> {
         let task = self.task(generation)?;
-        if endpoint.isolated.is_some() {
-            return Err(BrowserError::Unsupported);
+        if endpoint
+            .isolated
+            .as_ref()
+            .is_some_and(|p| p.task_id != task)
+        {
+            return Err(BrowserError::Scope(
+                "isolated browser belongs to another task".into(),
+            ));
         }
         {
             let mut state = self.state.lock().expect("browser session");
@@ -165,7 +181,7 @@ impl BrowserSession {
         );
         Ok(handle)
     }
-    async fn rpc(
+    pub(crate) async fn rpc(
         &self,
         binding: &Binding,
         operation: &str,
@@ -233,9 +249,92 @@ impl BrowserSession {
         }
         match method {
             "browser.list" => Ok(self.list().await),
+            "browser.close" => {
+                let handle = args["handle"]
+                    .as_str()
+                    .ok_or_else(|| BrowserError::Scope("browser handle required".into()))?;
+                let binding = self.binding(handle, generation)?;
+                if binding.tab.is_some() {
+                    return Err(BrowserError::Scope("browser handle required".into()));
+                }
+                let profile = {
+                    let mut state = self.state.lock().expect("browser session");
+                    let profile = state.profiles.remove(&binding.endpoint.id).ok_or_else(|| {
+                        BrowserError::Scope("only an owned isolated browser can be closed".into())
+                    })?;
+                    state.bindings.retain(|_, b| {
+                        if b.endpoint.id == binding.endpoint.id {
+                            b.client.close();
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                    profile
+                };
+                profile.close().await?;
+                Ok(json!({"closed":true}))
+            }
             "browser.get" => {
                 let args: GetBrowser = serde_json::from_value(args)
                     .map_err(|_| BrowserError::Scope("getBrowser expects {id?}".into()))?;
+                if args.isolated == Some(true) {
+                    if args.id.is_some() || args.visible == Some(true) {
+                        return Err(BrowserError::Scope(
+                            "isolated browsers are headless and selected without id".into(),
+                        ));
+                    }
+                    let task = self.task(generation)?;
+                    let existing = {
+                        let mut state = self.state.lock().expect("browser session");
+                        if state.launching {
+                            return Err(BrowserError::Busy);
+                        }
+                        let existing = state.profiles.keys().next().cloned();
+                        if existing.is_none() {
+                            state.launching = true;
+                        }
+                        existing
+                    };
+                    if let Some(id) = existing {
+                        if let Some(endpoint) =
+                            discover(&task).await.into_iter().find(|e| e.id == id)
+                        {
+                            let handle = self.connect(endpoint.clone(), None, generation).await?;
+                            return Ok(
+                                json!({"handle":handle,"id":endpoint.id,"name":endpoint.name,"isolated":true}),
+                            );
+                        }
+                        return Err(BrowserError::Unavailable(
+                            "isolated browser disconnected; observe cleanup before launching again"
+                                .into(),
+                        ));
+                    }
+                    let launched = crate::isolated::launch(task.clone(), &control).await;
+                    {
+                        let mut state = self.state.lock().expect("browser session");
+                        if state.generation == generation && state.task == task {
+                            state.launching = false;
+                        }
+                    }
+                    let (profile, endpoint) = launched?;
+                    {
+                        let mut state = self.state.lock().expect("browser session");
+                        if state.generation != generation || state.task != task {
+                            return Err(BrowserError::Cancelled);
+                        }
+                        state.profiles.insert(endpoint.id.clone(), profile);
+                    }
+                    let handle = self.connect(endpoint.clone(), None, generation).await?;
+                    return Ok(
+                        json!({"handle":handle,"id":endpoint.id,"name":endpoint.name,"isolated":true}),
+                    );
+                }
+                if args.visible.is_some() {
+                    return Err(BrowserError::Scope(
+                        "visible is only an isolated-browser option".into(),
+                    ));
+                }
                 let endpoints = discover(&self.owner)
                     .await
                     .into_iter()
@@ -290,6 +389,28 @@ impl BrowserSession {
                     BrowserError::Scope("request expects {handle,operation,params?}".into())
                 })?;
                 if ![
+                    "locator",
+                    "evaluate",
+                    "input",
+                    "events",
+                    "route",
+                    "cdp",
+                    "frame_tree",
+                    "trace_start",
+                    "trace_stop",
+                    "trace_status",
+                    "network_start",
+                    "network_summary",
+                    "network_stop",
+                    "recording_start",
+                    "recording_stop",
+                    "recording_status",
+                    "recording_frame",
+                    "service_read",
+                    "download_media",
+                    "content_export",
+                    "clipboard_read_items",
+                    "clipboard_write_items",
                     "list_tabs",
                     "name_session",
                     "new_tab",
@@ -324,12 +445,19 @@ impl BrowserSession {
                 }
                 let binding = self.binding(&args.handle, generation)?;
                 let data = self
-                    .rpc(&binding, &args.operation, args.params, control)
+                    .rpc(&binding, &args.operation, args.params, control.clone())
                     .await?;
-                if args.operation == "download" {
-                    return tokio::task::spawn_blocking(move || crate::download::save(data))
-                        .await
-                        .map_err(|_| BrowserError::Uncertain("download writer failed".into()))?;
+                if matches!(
+                    args.operation.as_str(),
+                    "trace_stop"
+                        | "recording_stop"
+                        | "download_media"
+                        | "content_export"
+                        | "download"
+                ) {
+                    return self
+                        .finish_service(&binding, &args.operation, data, control)
+                        .await;
                 }
                 if args.operation == "close" {
                     binding.client.close();
