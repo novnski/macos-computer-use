@@ -5,3 +5,4 @@ Failure modes before implementation:
 4. Screenshot/recording frames must preserve secure-field redaction and reject incomplete privacy evidence; clocks, overlays, GIF delays, byte caps, auto-stop and final hashes must be verifiable.
 5. Clipboard reads/writes must retain engine authorization and typed representation limits.
 6. Lifecycle disposal must reject in-flight waiters, clear timers/streams, restore cursor hiding, and not disable CDP domains owned by other services.
+7. Binary file staging must not JSON-expand large payloads, alter file bytes/name/MIME/mtime metadata, expose caller-selected source paths, reclaim a lazily read File before its document ends, or retain private files after navigation/reset/disconnect. Reservations must cover pending writers, cancellation must revoke a late publication, lost expiry events must clear the scoped files, and cleanup failures must remain visible to the shutdown owner.

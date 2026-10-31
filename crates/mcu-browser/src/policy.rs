@@ -1,8 +1,9 @@
 use std::{
     fs::OpenOptions,
     io::Read,
-    os::unix::fs::{FileTypeExt, OpenOptionsExt},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
     path::PathBuf,
+    sync::{Mutex, OnceLock},
     time::Duration,
 };
 
@@ -18,6 +19,7 @@ use crate::BrowserError;
 pub enum SiteRuleOrigin {
     Legacy,
     #[default]
+    #[serde(other)]
     Settings,
 }
 
@@ -31,6 +33,20 @@ pub struct SiteRule {
     pub www_alias: bool,
     #[serde(default)]
     pub origin: SiteRuleOrigin,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyPolicyMetadata {
+    pub file: String,
+    pub warnings: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize)]
+pub struct PolicyBundle {
+    pub rules: Vec<SiteRule>,
+    pub legacy: LegacyPolicyMetadata,
 }
 
 fn rule(raw: &str, legacy: bool) -> Result<SiteRule, BrowserError> {
@@ -76,6 +92,7 @@ fn rule(raw: &str, legacy: bool) -> Result<SiteRule, BrowserError> {
         return Err(BrowserError::Policy("browser_policy_invalid"));
     }
     Ok(SiteRule {
+        entry: legacy.then(|| raw.clone()),
         host,
         port: explicit_port,
         path: parsed.path().trim_end_matches('/').to_owned(),
@@ -89,20 +106,26 @@ fn rule(raw: &str, legacy: bool) -> Result<SiteRule, BrowserError> {
     })
 }
 
-fn legacy_rules() -> Result<Vec<SiteRule>, BrowserError> {
+fn legacy_rules() -> Result<(Vec<SiteRule>, LegacyPolicyMetadata), BrowserError> {
     let path = std::env::var_os("MACOS_COMPUTER_USE_SENSITIVE_SITES")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join("Library/Application Support/macos-computer-use/sensitive-sites.txt")
         });
+    let mut legacy = LegacyPolicyMetadata {
+        file: path.to_string_lossy().into_owned(),
+        warnings: Vec::new(),
+    };
     let mut file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
+        .open(&path)
     {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), legacy));
+        }
         Err(_) => return Err(BrowserError::Policy("browser_policy_unavailable")),
     };
     let metadata = file
@@ -121,6 +144,27 @@ fn legacy_rules() -> Result<Vec<SiteRule>, BrowserError> {
     }
     let mut rules = Vec::new();
     let mut count = 0;
+    static WARNED: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+    let key = format!(
+        "{}:{}:{}:{}:{}",
+        path.display(),
+        metadata.ino(),
+        metadata.mtime(),
+        metadata.mtime_nsec(),
+        metadata.len()
+    );
+    let warn = {
+        let mut last = WARNED
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .expect("legacy policy warning");
+        let changed = last.as_ref() != Some(&key);
+        if changed {
+            *last = Some(key);
+        }
+        changed
+    };
+    let mut invalid = 0usize;
     for (index, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
@@ -136,13 +180,28 @@ fn legacy_rules() -> Result<Vec<SiteRule>, BrowserError> {
         }
         match rule(line, true) {
             Ok(parsed) => rules.push(parsed),
-            Err(_) => eprintln!(
-                "browser_policy_warning: ignored malformed legacy sensitive-site rule on line {}",
-                index + 1
-            ),
+            Err(_) => {
+                invalid += 1;
+                legacy.warnings.push(format!(
+                    "line {}: not a host[:port][/path] entry",
+                    index + 1
+                ));
+                if warn && invalid <= 16 {
+                    eprintln!(
+                        "browser_policy_warning: ignored malformed legacy sensitive-site rule on line {}",
+                        index + 1
+                    );
+                }
+            }
         }
     }
-    Ok(rules)
+    if warn && invalid > 16 {
+        eprintln!(
+            "browser_policy_warning: omitted {} additional malformed legacy rule warnings",
+            invalid - 16
+        );
+    }
+    Ok((rules, legacy))
 }
 
 #[derive(Clone)]
@@ -184,7 +243,7 @@ impl PolicyAuthority {
         task: &str,
         browser_pid: u32,
         expected: &str,
-    ) -> Result<Vec<SiteRule>, BrowserError> {
+    ) -> Result<PolicyBundle, BrowserError> {
         if self.identity().as_deref() != Some(expected) {
             return Err(BrowserError::Policy("browser_policy_changed"));
         }
@@ -219,15 +278,17 @@ impl PolicyAuthority {
                 .iter()
                 .map(|raw| rule(raw, false))
                 .collect::<Result<Vec<_>, _>>()?;
-            rules.extend(legacy_rules()?);
-            if serde_json::to_vec(&rules)
+            let (legacy_rules, legacy) = legacy_rules()?;
+            rules.extend(legacy_rules);
+            let bundle = PolicyBundle { rules, legacy };
+            if serde_json::to_vec(&bundle)
                 .map_err(|_| BrowserError::Policy("browser_policy_invalid"))?
                 .len()
-                > 512 * 1024
+                > 4 * 1024 * 1024
             {
                 return Err(BrowserError::Policy("browser_policy_invalid"));
             }
-            Ok(rules)
+            Ok(bundle)
         })
         .await
         .map_err(|_| BrowserError::Policy("browser_policy_unavailable"))??;

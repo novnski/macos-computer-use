@@ -8,6 +8,13 @@ use std::{
 impl BrowserSession {
     pub fn resource_state(&self) -> Value {
         let mut value = crate::isolated_cleanup::state();
+        value.as_object_mut().expect("resource state").extend(
+            self.uploads
+                .state()
+                .as_object()
+                .expect("upload state")
+                .clone(),
+        );
         value["profileStorageMonitors"] = json!(crate::profile_budget::monitors());
         value["connectionCleanupTasks"] = json!(crate::client::pending_connections());
         let state = self.state.lock().expect("browser session");
@@ -22,8 +29,12 @@ impl BrowserSession {
     }
     pub async fn wait_for_cleanup(&self, timeout: Duration) -> Result<Value, BrowserError> {
         let until = Instant::now() + timeout;
+        self.uploads.retry_cleanup()?;
         crate::isolated_cleanup::wait(None, timeout).await?;
-        while crate::client::pending_connections() > 0 || crate::profile_budget::monitors() > 0 {
+        while crate::client::pending_connections() > 0
+            || crate::profile_budget::monitors() > 0
+            || self.uploads.busy()
+        {
             if Instant::now() >= until {
                 return Err(BrowserError::Uncertain(
                     "browser connections are still closing".into(),
@@ -31,6 +42,7 @@ impl BrowserSession {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
+        self.uploads.retry_cleanup()?;
         Ok(self.resource_state())
     }
     pub async fn shutdown(&self) -> Result<Value, BrowserError> {
@@ -42,6 +54,8 @@ impl BrowserSession {
     }
 
     pub async fn turn_ended(&self) -> Result<Value, BrowserError> {
+        self.uploads.clear(None);
+        self.uploads.retry_cleanup()?;
         let (clients, profiles) = {
             let mut state = self.state.lock().expect("browser session");
             let mut clients = HashMap::new();
@@ -100,6 +114,7 @@ impl BrowserSession {
                 failed += 1;
             }
         }
+        self.uploads.wait(Duration::from_secs(10)).await?;
         if failed > 0 {
             return Err(BrowserError::Uncertain(format!(
                 "turn cleanup completed {endpoints} browser endpoints and {closed} isolated profiles; {failed} resources need readback"
