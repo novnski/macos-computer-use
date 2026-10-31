@@ -1,5 +1,51 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn contract_surfaces(
+        _pid: i32,
+        _control: &super::RequestControl,
+    ) -> Result<Vec<serde_json::Value>, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn contract_element(
+        _id: &str,
+        _pid: i32,
+        _read_value: bool,
+        _control: &super::RequestControl,
+    ) -> Result<serde_json::Value, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn prepare_start(
+        _options: &super::StartAppOptions,
+        _control: &super::RequestControl,
+    ) -> Result<super::lifecycle::StartPlan, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn start_application(
+        _plan: &super::lifecycle::StartPlan,
+        _control: &super::RequestControl,
+        _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+        _launched: impl Fn(&super::RunningApplication),
+    ) -> Result<super::RunningApplication, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn place_start_windows(
+        _app: &super::RunningApplication,
+        _display_id: u32,
+        _seen: &mut std::collections::HashSet<u32>,
+        _control: &super::RequestControl,
+    ) -> Result<(), super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn quit_application(
+        _options: &super::QuitAppOptions,
+        _app: &super::RunningApplication,
+        _control: &super::RequestControl,
+        _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+    ) -> Result<serde_json::Value, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+
+
     pub(super) fn structured_pending_prompt(_target:&super::RunningApplication)->Option<serde_json::Value>{None}
     pub(super) fn structured_bundle_info(
         _path: &std::path::Path,

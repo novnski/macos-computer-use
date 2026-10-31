@@ -1,6 +1,10 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    ActionContract(ActionContractOptions),
+    StartApp(StartAppOptions),
+    QuitApp(QuitAppOptions),
+    ObservationMenu {#[serde(rename="observationId")] observation_id:String,path:Vec<String>},
     Clipboard(ClipboardOptions),
     CompatibilityAction(CompatibilityActionOptions),
     CompatibilityWait(CompatibilityWaitOptions),
@@ -80,6 +84,10 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    ActionContract(serde_json::Value),
+    StartApp(serde_json::Value),
+    QuitApp(serde_json::Value),
+    ObservationMenu(ActionResult),
     Clipboard(ClipboardResult),
     CompatibilityAction(ActionResult),
     CompatibilityWait(CompatibilityWaitResult),

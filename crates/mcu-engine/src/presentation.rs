@@ -27,6 +27,8 @@ pub struct ActivityEntry {
     pub window_bounds: Option<ElementFrame>,
     pub delivery: String,
     pub error_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
 }
 struct Pending {
     entry: ActivityEntry,
@@ -306,6 +308,7 @@ impl LocalEngine {
             window_bounds: None,
             delivery,
             error_code: None,
+            summary: None,
         };
         self.presentation.begin(row);
         Ok(())
@@ -333,6 +336,17 @@ impl LocalEngine {
         request: &EngineRequest,
         control: &RequestControl,
     ) -> Option<String> {
+        let summary = match request {
+            EngineRequest::ActionContract(options) => options.options.summary.clone(),
+            EngineRequest::StartApp(options) => options.summary.clone(),
+            EngineRequest::QuitApp(options) => options.summary.clone(),
+            _ => None,
+        };
+        let request = if let EngineRequest::ActionContract(options) = request {
+            &*options.request
+        } else {
+            request
+        };
         if matches!(request, EngineRequest::BrowserClipboard { .. }) {
             return None;
         }
@@ -453,6 +467,7 @@ impl LocalEngine {
             window_bounds,
             delivery: "pending".into(),
             error_code: None,
+            summary,
         };
         Some(self.presentation.begin(entry))
     }

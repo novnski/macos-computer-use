@@ -82,6 +82,8 @@ pub enum EngineError {
     ActionPreparation(String),
     #[error("invalid_input: {0}; nothing was sent")]
     InvalidInput(String),
+    #[error("invalid_expectation: {0}; nothing was sent")]
+    InvalidExpectation(String),
     #[error(
         "app_unresponsive: the app timed out on {0} Accessibility reads and returned no usable elements; nothing was sent; wait and observe again"
     )]

@@ -1,0 +1,90 @@
+use crate::{EngineError, EngineRequest, RequestControl};
+use serde::{Deserialize, Serialize};
+use std::{cell::RefCell, time::Duration};
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CommonActionOptions {
+    pub expect: Option<serde_json::Value>,
+    pub settle_ms: Option<u64>,
+    pub effect: Option<String>,
+    #[serde(default)]
+    pub include_screenshot: bool,
+    pub lease_idle_ms: Option<u64>,
+    pub lease_timeout_ms: Option<u64>,
+    pub wait_for_input_ms: Option<u64>,
+    pub summary: Option<String>,
+}
+
+impl CommonActionOptions {
+    pub(crate) fn validate(&self) -> Result<(), EngineError> {
+        if self.settle_ms.is_some_and(|value| value > 5_000)
+            || self.effect.as_deref().is_some_and(|value| value != "full")
+            || self
+                .lease_idle_ms
+                .is_some_and(|value| !(250..=60_000).contains(&value))
+            || self.lease_timeout_ms.is_some_and(|value| value > 30_000)
+            || self.wait_for_input_ms.is_some_and(|value| value > 5_000)
+            || self
+                .summary
+                .as_ref()
+                .is_some_and(|value| value.chars().count() > 200)
+        {
+            return Err(EngineError::InvalidInput(
+                "invalid shared action option".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActionContractOptions {
+    pub request: Box<EngineRequest>,
+    #[serde(default)]
+    pub options: CommonActionOptions,
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<(CommonActionOptions, RequestControl)>> = const { RefCell::new(None) };
+}
+
+pub(crate) struct Scope(Option<(CommonActionOptions, RequestControl)>);
+
+impl Scope {
+    pub(crate) fn enter(options: CommonActionOptions, control: RequestControl) -> Self {
+        Self(CURRENT.with(|current| current.replace(Some((options, control)))))
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        CURRENT.with(|current| {
+            current.replace(self.0.take());
+        });
+    }
+}
+
+pub(crate) fn current() -> Option<(CommonActionOptions, RequestControl)> {
+    CURRENT.with(|current| current.borrow().clone())
+}
+
+pub(crate) fn settle_cap(default: Duration) -> Duration {
+    current().map_or(default, |(options, _)| {
+        options
+            .settle_ms
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| {
+                if options.expect.is_some() || options.effect.is_some() {
+                    Duration::from_millis(1_000)
+                } else {
+                    default
+                }
+            })
+    })
+}
+
+pub(crate) fn full_effect() -> bool {
+    current().is_some_and(|(options, _)| options.effect.is_some())
+}
