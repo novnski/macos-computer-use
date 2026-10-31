@@ -77,6 +77,8 @@ type Data = {
   pid: number;
   checks: { id: string; status: string }[];
   elements: { title?: string; role?: string; id: string }[];
+  windows: { windowId: number }[];
+  menuBar: { items: unknown[] };
   path: string;
 };
 const transcript: unknown[] = [];
@@ -245,10 +247,23 @@ try {
       pid: number;
       count: number;
       active: boolean;
+      name: string;
     };
   const fixturePid = String((await state()).pid);
   const observation = await mcu(["observe", fixturePid, "--limit", "1000"]);
   assert.ok(observation.elements.some((row) => row.title === "Increment"));
+  assert.ok(observation.windows.length > 0);
+  const scoped = await mcu([
+    "observe",
+    fixturePid,
+    "--window",
+    String(observation.windows[0].windowId),
+    "--menu-bar",
+    "--limit",
+    "1000",
+  ]);
+  assert.equal(scoped.windows.length, 1);
+  assert.ok(Array.isArray(scoped.menuBar.items));
   const count = (await state()).count;
   await mcu([
     "click",
@@ -269,6 +284,13 @@ try {
     1,
   );
   assert.equal((await state()).count, count + 1);
+  await mcu(["set", fixturePid, "CLI λ", "--role", "AXTextField"]);
+  await writeFile(`${fixtureState}.cmd.1`, "show_window");
+  await eventually(
+    state,
+    (value) => value.name === "CLI λ",
+    "native AX value set",
+  );
   const png = resolve(artifact, "fixture.png");
   await mcu(["screenshot", fixturePid, "--out", png]);
   assert.equal(
@@ -407,8 +429,16 @@ try {
   }
   fixture?.kill();
   await fixture?.exited;
+  await cp(
+    resolve(privateDir, "fixture.json"),
+    resolve(artifact, "fixture-state.json"),
+  ).catch(() => {});
   const observations = await watch.stop();
-  if (observations.prompts.length || observations.setupWindows.length)
+  if (
+    observations.prompts.length ||
+    observations.setupWindows.length ||
+    observations.frontmost.length
+  )
     failure ??=
       "Permission or worker setup windows appeared; see prompt-watch.json";
   await writeFile(
