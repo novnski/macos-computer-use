@@ -27,6 +27,7 @@ import {
   stopWorkerInstance,
   type Transport,
   testGrantFlag,
+  verifyRustDaemon,
   workerAppPath,
   workerSocket,
 } from "./native-transport.js";
@@ -201,7 +202,7 @@ export class NativeWorker {
     await this.replaceOutdatedWorker(app, path);
     try {
       const socket = await this.connect(path);
-      return this.install(socket, socket, () => socket.destroy());
+      return await this.daemonTransport(socket, rust);
     } catch (error) {
       if (
         !["ENOENT", "ECONNREFUSED"].includes(
@@ -250,7 +251,7 @@ export class NativeWorker {
             );
           try {
             const socket = await this.connect(path);
-            return this.install(socket, socket, () => socket.destroy());
+            return await this.daemonTransport(socket, rust);
           } catch (error) {
             if (
               !["ENOENT", "ECONNREFUSED"].includes(
@@ -289,7 +290,7 @@ export class NativeWorker {
       while (Date.now() < deadline) {
         try {
           const socket = await this.connect(path);
-          return this.install(socket, socket, () => socket.destroy());
+          return await this.daemonTransport(socket, rust);
         } catch {
           if (!owner && (await abandonedLock(lock))) {
             await rm(lock, { recursive: true, force: true });
@@ -305,6 +306,10 @@ export class NativeWorker {
     } finally {
       if (owner) await rm(lock, { recursive: true, force: true });
     }
+  }
+  private async daemonTransport(socket: Socket, rust: boolean) {
+    if (rust) await verifyRustDaemon(socket);
+    return this.install(socket, socket, () => socket.destroy());
   }
   private checkedBuild = false;
   /**

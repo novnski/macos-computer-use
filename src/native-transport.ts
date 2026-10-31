@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { createConnection, type Socket } from "node:net";
 import { homedir } from "node:os";
 import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -262,8 +262,12 @@ function queryRustWorker(
   const launch = productLaunch(root, "cli", {
     ...process.env,
     MACOS_COMPUTER_USE_APP_PATH: workerAppPath(),
-    MACOS_COMPUTER_USE_SOCKET_PATH: path,
-    MACOS_COMPUTER_USE_ENGINE_SOCKET: `${path}.engine`,
+    MACOS_COMPUTER_USE_SOCKET_PATH:
+      resolve(path) === sharedWorkerSocket() ? undefined : path,
+    MACOS_COMPUTER_USE_ENGINE_SOCKET:
+      resolve(path) === sharedWorkerSocket()
+        ? process.env.MACOS_COMPUTER_USE_ENGINE_SOCKET
+        : `${path}.engine`,
   });
   return new Promise((resolveReply, reject) => {
     const child = spawn(launch.command, ["worker-stdio", "--no-launch"], {
@@ -338,8 +342,12 @@ async function rustLifecycleControl(
   const launch = productLaunch(root, "cli", {
     ...process.env,
     MACOS_COMPUTER_USE_APP_PATH: workerAppPath(),
-    MACOS_COMPUTER_USE_SOCKET_PATH: path,
-    MACOS_COMPUTER_USE_ENGINE_SOCKET: `${path}.engine`,
+    MACOS_COMPUTER_USE_SOCKET_PATH:
+      resolve(path) === sharedWorkerSocket() ? undefined : path,
+    MACOS_COMPUTER_USE_ENGINE_SOCKET:
+      resolve(path) === sharedWorkerSocket()
+        ? process.env.MACOS_COMPUTER_USE_ENGINE_SOCKET
+        : `${path}.engine`,
   });
   try {
     const { stdout } = await promisify(execFile)(
@@ -373,4 +381,62 @@ async function rustLifecycleControl(
     }
     throw error;
   }
+}
+
+/** Refuse a stale legacy endpoint before the first real request on this same connection. */
+export function verifyRustDaemon(socket: Socket): Promise<void> {
+  return new Promise((resolveIdentity, rejectIdentity) => {
+    const lines = createInterface({ input: socket });
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      lines.close();
+      socket.removeListener("error", failed);
+      socket.removeListener("close", closed);
+      if (error) {
+        socket.destroy();
+        rejectIdentity(error);
+      } else resolveIdentity();
+    };
+    const failed = (error: Error) => finish(error);
+    const closed = () =>
+      finish(
+        new NativeError(
+          "worker_disconnected",
+          "Worker closed before identifying its runtime",
+        ),
+      );
+    const timer = setTimeout(
+      () =>
+        finish(
+          new NativeError(
+            "worker_timeout",
+            "Worker did not identify its runtime",
+          ),
+        ),
+      3000,
+    );
+    socket.once("error", failed);
+    socket.once("close", closed);
+    lines.once("line", (line) => {
+      try {
+        const reply = JSON.parse(line) as Reply;
+        if (
+          reply.id !== 0 ||
+          !reply.ok ||
+          reply.result?.runtime !== "rust" ||
+          reply.result?.transport !== "worker-json"
+        )
+          throw new NativeError(
+            "worker_runtime_mismatch",
+            "The socket did not identify as the production Rust JSON worker; a legacy endpoint cannot satisfy Rust acceptance",
+          );
+        finish();
+      } catch (error) {
+        finish(error instanceof Error ? error : new Error(String(error)));
+      }
+    });
+    socket.write(`${JSON.stringify({ id: 0, method: "ping" })}\n`, (error) => {
+      if (error) failed(error);
+    });
+  });
 }
