@@ -19,6 +19,7 @@ export function validateRustBrowserParams(
     browser_surface: ["kind", "width", "height", "reset", "visible"],
     locator: [
       "plan",
+      "expected",
       "method",
       "args",
       "frame",
@@ -39,12 +40,16 @@ export function validateRustBrowserParams(
       "asHandle",
       "handleId",
       "jobId",
+      "handles",
+      "kind",
+      "value",
       "backendNodeId",
       "loaderId",
       "method",
     ],
     input: [
       "kind",
+      "reading",
       "x",
       "y",
       "deltaX",
@@ -73,6 +78,8 @@ export function validateRustBrowserParams(
     cdp: ["method", "params", "origin"],
     frame_tree: ["frame"],
     ...serviceFields,
+    user_tabs: [],
+    sensitive_site: [],
     list_tabs: ["limit", "offset"],
     name_session: ["name"],
     new_tab: ["url", "visible", "sessionName"],
@@ -86,18 +93,18 @@ export function validateRustBrowserParams(
     dialog: [],
     resolve_dialog: ["id", "accept", "text"],
     logs: ["filter", "levels", "limit"],
-    screenshot: ["fullPage", "clip", "locator", "frame"],
-    snapshot: ["limit"],
+    screenshot: ["fullPage", "clip", "locator", "frame", "ref"],
+    snapshot: ["limit", "frame", "headings"],
     query: ["selector", "plan", "limit", "frame"],
-    click: ["ref"],
-    fill: ["ref", "text"],
-    type: ["ref", "text"],
-    select: ["ref", "text"],
-    check: ["ref"],
-    uncheck: ["ref"],
-    scroll: ["ref"],
-    keypress: ["ref", "key"],
-    download: ["ref", "timeoutMs"],
+    click: ["ref", "expected", "frame"],
+    fill: ["ref", "text", "expected", "frame"],
+    type: ["ref", "text", "expected", "frame"],
+    select: ["ref", "text", "expected", "frame"],
+    check: ["ref", "expected", "frame"],
+    uncheck: ["ref", "expected", "frame"],
+    scroll: ["ref", "expected", "frame"],
+    keypress: ["ref", "key", "expected", "frame"],
+    download: ["ref", "timeoutMs", "expected", "frame"],
     clipboard_read: [],
     clipboard_write: ["text"],
     history: ["queries", "from", "to", "limit"],
@@ -131,5 +138,12 @@ export function validateRustBrowserParams(
     )
       throw new Refusal("invalid_input");
   }
+  if (
+    params.reading !== undefined &&
+    (operation !== "input" ||
+      params.kind !== "wheel" ||
+      params.reading !== true)
+  )
+    throw new Refusal("invalid_input");
   return operation;
 }

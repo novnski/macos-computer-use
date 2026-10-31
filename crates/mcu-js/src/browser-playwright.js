@@ -81,11 +81,11 @@ function makeBrowserPlaywright(request,tab,helpers){
   const complete=async(result,scope=[])=>{if(!result.jobId)return result;const id=result.jobId,deadline=Date.now()+30000;do{await sleep(10);await pump();result=request('evaluate',{method:'poll',jobId:id,frame:scope});if(!result.pending)return result;}while(Date.now()<deadline);throw new Error('evaluation_timeout');};
   const evaluate=async(source,arg,extra={})=>{
     if(typeof source!=='function'&&typeof source!=='string')throw new TypeError('evaluate expects function or source');
-    const result=await complete(request('evaluate',{source:typeof source==='function'?Function.prototype.toString.call(source):source,arg,...extra}),extra.frame??[]);await pump();
+    const encoded=encodeBrowserHandleArgument(arg);const result=await complete(request('evaluate',{handles:encoded.handles,arg:encoded.arg,source:typeof source==='function'?Function.prototype.toString.call(source):source,...extra}),extra.frame??[]);await pump();
     return extra.asHandle?handle(result.handle,extra.frame??[]):decode(result);
   };
-  const decode=result=>result.unserializableValue==='NaN'?NaN:result.unserializableValue==='Infinity'?Infinity:result.unserializableValue==='-Infinity'?-Infinity:result.unserializableValue==='-0'?-0:result.value;
-  const handle=(info,scope)=>makeBrowserHandle(request,info,scope,{freeze,decode,complete,evaluate,options,pump,files});
+  const decode=result=>result.unserializableValue==='NaN'?NaN:result.unserializableValue==='Infinity'?Infinity:result.unserializableValue==='-Infinity'?-Infinity:result.unserializableValue==='-0'?-0:/^-?\d+n$/.test(result.unserializableValue??'')?BigInt(result.unserializableValue.slice(0,-1)):result.value;
+  const handle=(info,scope)=>makeBrowserHandle(request,info,scope,{freeze,decode,complete,evaluate,options,pump,files,frame:scope=>scope[0]?.id===request('frame_tree').tree.frame.id?page:frame(scope),screenshot,downloadMedia});
   const isModifier=value=>['Control','Meta','Alt','Shift'].includes(value);
   const held=new Set(),keyName=value=>({CTRL:'Control',CONTROL:'Control',META:'Meta',CMD:'Meta',COMMAND:'Meta',ALT:'Alt',OPTION:'Alt',SHIFT:'Shift'}[String(value).toUpperCase()]??value);
   const input=async(kind,params)=>{const result=request('input',{kind,keys:kind==='insertText'?[]:[...held],...params});await pump();return result;};
@@ -107,7 +107,7 @@ function makeBrowserPlaywright(request,tab,helpers){
     return addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files})});
   };
   page=frame([]);
-  Object.assign(page,{keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
+  Object.assign(page,{context:helpers.context,keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
     frame:selector=>frame([{...(typeof selector==='string'?{name:selector}:{...selector,url:selector.url instanceof RegExp?pattern(selector.url):selector.url}),deep:true}]),mainFrame:()=>page,frames:()=>{const tree=request('frame_tree').tree,all=[page];const walk=node=>{for(const child of node.childFrames??[]){all.push(frame([{id:child.frame.id,deep:true}]));walk(child);}};walk(tree);return all;},
     exposeBinding:async(name,callback,input)=>{options(input,['handle']);if(input?.handle)throw new Error('binding_handle_arguments_unavailable');if(typeof callback!=='function')throw new TypeError('exposeBinding expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:false});},
     exposeFunction:async(name,callback)=>{if(typeof callback!=='function')throw new TypeError('exposeFunction expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:true});},
@@ -118,5 +118,5 @@ function makeBrowserPlaywright(request,tab,helpers){
     unroute:async(matcher,callback)=>{for(let index=routes.length-1;index>=0;index--)if(String(routes[index].matcher)===String(matcher)&&(!callback||routes[index].original===callback))routes.splice(index,1);if(!routes.length)request('route',{action:'disable'});},unrouteAll:async()=>{routes.length=0;request('route',{action:'disable'});},
     setDefaultTimeout:timeout=>{if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');defaultTimeout=timeout;},setDefaultNavigationTimeout:timeout=>{if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');defaultNavigationTimeout=timeout;},
   });
-  return {page:freeze(Object.setPrototypeOf(page,null)),pump,evaluate,frame,cdp};
+  return {page:freeze(Object.setPrototypeOf(page,null)),pump,evaluate,frame,cdp,closed:()=>emit('close',page)};
 }

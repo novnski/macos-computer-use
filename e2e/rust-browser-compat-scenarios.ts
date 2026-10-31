@@ -3,6 +3,7 @@ import {
   browserFileResponse,
   verifyBrowserFileScenarios,
 } from "./rust-browser-file-scenarios";
+import { verifyBrowserHandleScenarios } from "./rust-browser-handle-scenarios";
 // Failure inventory written before the compatibility implementation. This helper runs only in
 // the VM's real Chrome/Rust API suite, whose repeatable JSON artifact retains every cell.
 // 1. Chaining escapes its parent; nth/filter order, regex, has/hasNot or shadow roots drift.
@@ -64,7 +65,7 @@ export async function browserCompatScenarios(
     `if(await cpw.getByTestId('row').filter({hasText:/Alpha/}).getByRole('button').textContent()!=='Add Alpha')throw new Error('regex chain');if(await cpw.getByTestId('row').filter({hasNotText:'Alpha'}).count()!==1)throw new Error('hasNotText');if(await cpw.getByRole('button',{name:'Shadow action'}).count()!==1)throw new Error('shadow');await cpw.getByTestId('row').nth(0).getByRole('button').click();if(await cpw.evaluate(()=>window.count)!==1)throw new Error('evaluate');`,
   );
   await cell(
-    `await cpw.getByLabel('Note',{exact:true}).fill('prefix selected suffix');var noteState=await compatTab.snapshot({emit:false});await compatTab.selectText(noteState.elements.find(e=>e.name==='Note').ref,'selected');await cpw.keyboard.insertText('replacement');if(await cpw.getByLabel('Note',{exact:true}).inputValue()!=='prefix replacement suffix')throw new Error('selection');await cpw.getByLabel('Choices').selectOption([{label:'Two'},{value:'one'}]);if((await cpw.getByLabel('Choices').evaluate(e=>Array.from(e.selectedOptions).map(o=>o.value))).join(',')!=='one,two')throw new Error('multi select');await cpw.getByLabel('Enabled').check();if(!(await cpw.getByLabel('Enabled').isChecked()))throw new Error('check');`,
+    `await cpw.getByLabel('Note',{exact:true}).fill('prefix selected suffix');var noteState=await compatTab.snapshotData({emit:false});await compatTab.selectText(noteState.elements.find(e=>e.name==='Note').ref,'selected');await cpw.keyboard.insertText('replacement');if(await cpw.getByLabel('Note',{exact:true}).inputValue()!=='prefix replacement suffix')throw new Error('selection');await cpw.getByLabel('Choices').selectOption([{label:'Two'},{value:'one'}]);if((await cpw.getByLabel('Choices').evaluate(e=>Array.from(e.selectedOptions).map(o=>o.value))).join(',')!=='one,two')throw new Error('multi select');await cpw.getByLabel('Enabled').check();if(!(await cpw.getByLabel('Enabled').isChecked()))throw new Error('check');`,
   );
   await cell(
     `await cpw.frameLocator('iframe[title=Child]').getByRole('button',{name:'Child action'}).click();await cpw.frameLocator('iframe[title=Child]').frameLocator('iframe[title=Nested]').getByRole('button',{name:'Nested action'}).click();if(await cpw.frameLocator('iframe[title=Child]').frameLocator('iframe[title=Nested]').getByRole('button').textContent()!=='Nested done')throw new Error('nested frame');`,
@@ -86,5 +87,6 @@ export async function browserCompatScenarios(
     /frame_not_found/,
   );
   await verifyBrowserFileScenarios(cell, url, artifact);
+  await verifyBrowserHandleScenarios(cell, rootUrl, artifact);
   await cell(`await compatTab.close();`);
 }
