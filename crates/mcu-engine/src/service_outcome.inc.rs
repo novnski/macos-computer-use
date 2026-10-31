@@ -1,5 +1,6 @@
 fn finish_engine_span(mut span:mcu_telemetry::Span,telemetry:&Telemetry,trace:&TraceContext,result:&Result<EngineResponse,EngineError>){
         match result {
+            Ok(EngineResponse::DesktopRead(_)|EngineResponse::DesktopAction(_)|EngineResponse::AgentDesk(_))=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::Clipboard(_))=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::CompatibilityWait(result))=>span.finish(if result.matched{Outcome::Success}else{Outcome::Timeout},None),
             Ok(EngineResponse::Structured(_))=>span.finish(Outcome::Success,None),

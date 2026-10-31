@@ -1,0 +1,274 @@
+#[derive(Default)]
+struct NativeAgentDesk {
+    display: Option<NativeVirtualDisplay>,
+    owners: HashSet<String>,
+    targets: HashMap<i32, NativeDeskTarget>,
+    journal_lock: Option<std::fs::File>,
+    events: std::collections::VecDeque<DesktopValue>,
+    last_recovery: Option<DesktopValue>,
+    recovery_pending: Vec<DeskJournalEntry>,
+    last_creation_error: Option<String>,
+    placement: DesktopValue,
+    slots: u32,
+}
+struct NativeDeskTarget {
+    identity: super::system::AppIdentity,
+    sessions: HashSet<String>,
+    windows: Vec<NativeDeskWindow>,
+    ignored: HashSet<u32>,
+    observer: Option<NativeDeskObserver>,
+    intervention: InterventionStatus,
+    _focus: super::focus::FocusActionGuard,
+}
+struct NativeDeskWindow {
+    element: AXUIElement,
+    id: u32,
+    original: WindowBounds,
+    placed: WindowBounds,
+    owners: HashSet<String>,
+    created: Instant,
+    reapplied: bool,
+}
+impl NativeAgentDesk {
+    fn display_id(&self) -> Option<u32> {
+        self.display.as_ref().map(|display| display.id)
+    }
+    fn event(&mut self, value: DesktopValue) {
+        if self.events.len() >= 100 {
+            self.events.pop_front();
+        }
+        self.events.push_back(value);
+    }
+    fn status(&self) -> DesktopValue {
+        let targets=self.targets.values().map(|target|json!({"pid":target.identity.app.pid,"bundleId":target.identity.app.bundle_id,"sessions":target.sessions,"observer":target.observer.is_some(),"windows":target.windows.iter().map(|window|json!({"windowId":window.id,"original":desktop_rect(window.original),"frame":desktop_rect(window.placed),"sessions":window.owners})).collect::<Vec<_>>()})).collect::<Vec<_>>();
+        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some()},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
+    }
+}
+impl DesktopOwner {
+    fn handle_desk(
+        &mut self,
+        options: AgentDeskOptions,
+        control: &RequestControl,
+    ) -> Result<DesktopValue, EngineError> {
+        if matches!(options.action, AgentDeskAction::Status) {
+            return Ok(self.desk.status());
+        }
+        self.allowed(control, None)?;
+        desktop_require_ax()?;
+        if matches!(options.action, AgentDeskAction::Enable) && self.desk.display.is_none() {
+            self.recover_desk();
+        }
+        match options.action {
+            AgentDeskAction::Status => Ok(self.desk.status()),
+            AgentDeskAction::Enable => {
+                let _lock = super::action_lock::ActionLock::acquire_controlled(control)?;
+                self.enable_desk(&options, control)
+            }
+            AgentDeskAction::Move | AgentDeskAction::AdoptLaunched => {
+                let _lock = super::action_lock::ActionLock::acquire_controlled(control)?;
+                self.move_to_desk(&options, control)
+            }
+            AgentDeskAction::Release | AgentDeskAction::Disable => {
+                let pid = options
+                    .target
+                    .as_ref()
+                    .map(resolve_target)
+                    .transpose()?
+                    .map(|app| app.pid);
+                let session = (!options.force).then(|| control.session_id());
+                let released = self.release_desk(session, pid, options.window_id);
+                if matches!(options.action, AgentDeskAction::Disable) {
+                    if options.force {
+                        self.desk.owners.clear();
+                    } else {
+                        self.desk.owners.remove(control.session_id());
+                    }
+                    if self.desk.owners.is_empty()
+                        && self
+                            .desk
+                            .targets
+                            .values()
+                            .all(|target| target.sessions.is_empty())
+                    {
+                        self.desk.display = None;
+                    }
+                }
+                let mut status = self.desk.status();
+                status["released"] = json!(released);
+                Ok(status)
+            }
+        }
+    }
+    fn enable_desk(
+        &mut self,
+        options: &AgentDeskOptions,
+        control: &RequestControl,
+    ) -> Result<DesktopValue, EngineError> {
+        self.acquire_desk_journal()?;
+        if self.desk.display.is_some() {
+            self.desk.owners.insert(control.session_id().into());
+            let mut status = self.desk.status();
+            status["created"] = json!(false);
+            return Ok(status);
+        }
+        if !self.desk.recovery_pending.is_empty()
+            || self
+                .desk
+                .last_recovery
+                .as_ref()
+                .is_some_and(|recovery| recovery["completed"] == false)
+        {
+            return Err(desktop_error("agent_desk_recovery_required"));
+        }
+        let width = options.width.unwrap_or(1920);
+        let height = options.height.unwrap_or(1080);
+        if !(640..=3840).contains(&width) || !(480..=2160).contains(&height) {
+            return Err(desktop_error("agent_desk_invalid_dimensions"));
+        }
+        let before = CGDisplay::active_displays()
+            .map_err(|_| desktop_error("display_inventory_unavailable"))?
+            .into_iter()
+            .map(|id| {
+                (
+                    id,
+                    CGDisplay::new(id).bounds(),
+                    CGDisplay::new(id).display_mode(),
+                )
+            })
+            .collect::<Vec<_>>();
+        control.check_before_dispatch()?;
+        let display =
+            match NativeVirtualDisplay::create(width, height, options.hi_dpi.unwrap_or(false)) {
+                Ok(display) => display,
+                Err(error) => {
+                    self.desk.last_creation_error = Some(error.to_string());
+                    return Err(error);
+                }
+            };
+        let online = Instant::now() + Duration::from_secs(3);
+        while !CGDisplay::new(display.id).is_online() && Instant::now() < online {
+            control.check_after_dispatch()?;
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if !CGDisplay::new(display.id).is_online() {
+            self.desk.last_creation_error = Some("agent_desk_not_online".into());
+            return Err(desktop_error("agent_desk_not_online"));
+        }
+        if CGDisplay::new(display.id).is_in_mirror_set() {
+            return Err(desktop_error("agent_desk_mirrored"));
+        }
+        let max_x = before
+            .iter()
+            .map(|(_, bounds, _)| bounds.origin.x + bounds.size.width)
+            .fold(0.0, f64::max);
+        let max_y = before
+            .iter()
+            .map(|(_, bounds, _)| bounds.origin.y + bounds.size.height)
+            .fold(0.0, f64::max);
+        desk_configure_origin(display.id, max_x as i32, max_y as i32)?;
+        // Attaching a VM display can change the user's existing display mode. Reapply the
+        // retained public mode with app-only configuration, never a persistent preference.
+        let mut modes = Vec::new();
+        for (id, _, mode) in &before {
+            let Some(mode) = mode else {
+                continue;
+            };
+            let display = CGDisplay::new(*id);
+            if display.display_mode().is_some_and(|current| {
+                current.width() == mode.width()
+                    && current.height() == mode.height()
+                    && current.pixel_width() == mode.pixel_width()
+                    && current.pixel_height() == mode.pixel_height()
+            }) {
+                continue;
+            }
+            let restored = display.begin_configuration().ok().is_some_and(|config| {
+                if display
+                    .configure_display_with_display_mode(&config, mode)
+                    .is_err()
+                {
+                    let _ = display.cancel_configuration(&config);
+                    false
+                } else {
+                    display
+                        .complete_configuration(
+                            &config,
+                            core_graphics::display::CGConfigureOption::ConfigureForAppOnly,
+                        )
+                        .is_ok()
+                }
+            });
+            modes.push(json!({"displayId":id,"restored":restored}));
+        }
+        let moved=before.iter().filter_map(|(id,bounds,_)|{let after=CGDisplay::new(*id).bounds();(!system_bounds_equal(desktop_cg_rect(*bounds),desktop_cg_rect(after))).then(||json!({"displayId":id,"before":desktop_rect(desktop_cg_rect(*bounds)),"after":desktop_rect(desktop_cg_rect(after))}))}).collect::<Vec<_>>();
+        self.desk.placement = json!({"userDisplaysMoved":moved,"userModesRestored":modes,"sckListsDisplay":null,"sckListsDisplayReason":"window capture is verified separately","requested":{"width":width,"height":height,"hiDPI":options.hi_dpi.unwrap_or(false)},"actual":desktop_display_json(display.id)});
+        self.desk.display = Some(display);
+        self.desk.owners.insert(control.session_id().into());
+        self.desk.last_creation_error = None;
+        let mut status = self.desk.status();
+        status["created"] = json!(true);
+        Ok(status)
+    }
+    fn release_desk(
+        &mut self,
+        session: Option<&str>,
+        pid: Option<i32>,
+        window_id: Option<u32>,
+    ) -> Vec<DesktopValue> {
+        let cleanup_control = RequestControl::with_timeout(Duration::from_secs(5))
+            .with_input_wait(Duration::from_secs(4));
+        let Ok(_lock) = super::action_lock::ActionLock::acquire_controlled(&cleanup_control) else {
+            return vec![json!({"restored":false,"code":"cleanup_action_lock_unavailable"})];
+        };
+        let desk_id = self.desk.display_id();
+        let mut results = Vec::new();
+        let pids = self.desk.targets.keys().copied().collect::<Vec<_>>();
+        for target_pid in pids {
+            if pid.is_some_and(|pid| pid != target_pid) {
+                continue;
+            }
+            let Some(target) = self.desk.targets.get_mut(&target_pid) else {
+                continue;
+            };
+            if let Some(session) = session {
+                if window_id.is_none() {
+                    target.sessions.remove(session);
+                }
+            } else if window_id.is_none() {
+                target.sessions.clear();
+            }
+            let same = desktop_same_process(&target.identity).is_ok();
+            target.windows.retain_mut(|window|{
+                if window_id.is_some_and(|id|id!=window.id){return true;}
+                if let Some(session)=session{if !window.owners.remove(session){return true;}}else{window.owners.clear();}
+                if !window.owners.is_empty(){return true;}
+                if !same{results.push(json!({"windowId":window.id,"restored":false,"code":"process_identity_changed_or_exited"}));return false;}
+                let destination=desk_restore_destination(window.original,desk_id);
+                let restored=desk_apply_frame(&window.element,destination).is_ok_and(|frame|system_bounds_equal(frame,destination));
+                results.push(json!({"windowId":window.id,"restored":restored,"original":desktop_rect(destination)}));
+                if restored{target.ignored.insert(window.id);}
+                !restored
+            });
+        }
+        self.desk
+            .targets
+            .retain(|_, target| !target.sessions.is_empty() || !target.windows.is_empty());
+        if session.is_some() && pid.is_none() && window_id.is_none() {
+            self.desk.owners.remove(session.unwrap_or_default());
+        }
+        if session.is_none() && pid.is_none() && window_id.is_none() {
+            self.desk.owners.clear();
+        }
+        let _ = self.write_desk_journal();
+        if self.desk.owners.is_empty()
+            && self
+                .desk
+                .targets
+                .values()
+                .all(|target| target.sessions.is_empty())
+        {
+            self.desk.display = None;
+        }
+        results
+    }
+}

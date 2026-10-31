@@ -1,5 +1,8 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::DesktopRead(_)=>"engine.desktop_read",
+        EngineRequest::DesktopAction(_)=>"engine.desktop_action",
+        EngineRequest::AgentDesk(_)=>"engine.agent_desk",
         EngineRequest::Clipboard(_)=>"engine.clipboard",
         EngineRequest::CompatibilityWait(_)=>"engine.compatibility_wait",
         EngineRequest::CompatibilityAction(_)=>"engine.compatibility_action",
@@ -56,7 +59,9 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
         || matches!(
             request,
-            EngineRequest::Clipboard(ClipboardOptions {operation:ClipboardOperation::Write{..}|ClipboardOperation::WriteText{..},..})
+            EngineRequest::DesktopAction(_)
+                | EngineRequest::AgentDesk(AgentDeskOptions{action:AgentDeskAction::Enable|AgentDeskAction::Move|AgentDeskAction::AdoptLaunched|AgentDeskAction::Release|AgentDeskAction::Disable,..})
+                | EngineRequest::Clipboard(ClipboardOptions {operation:ClipboardOperation::Write{..}|ClipboardOperation::WriteText{..},..})
                 | EngineRequest::CompatibilityAction(_)
                 | EngineRequest::BrowserClipboard { text: Some(_), .. }
                 | EngineRequest::Press(_)

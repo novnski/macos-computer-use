@@ -18,7 +18,7 @@ impl EngineService for LocalEngine {
             .span(SafeLabel::from_static(operation), trace.clone());
         let result = control.check_before_dispatch().and_then(|()| {
             let _action_lock = if is_native_mutation(&request)
-                && !matches!(&request, EngineRequest::Structured(_))
+                && !matches!(&request, EngineRequest::Structured(_) | EngineRequest::DesktopAction(_) | EngineRequest::AgentDesk(_))
             {
                 let started = Instant::now();
                 let acquired = action_lock::ActionLock::acquire_controlled(&control);
@@ -32,6 +32,9 @@ impl EngineService for LocalEngine {
             };
             self.presentation_acting(activity.as_deref());
             match request {
+                EngineRequest::DesktopRead(options)=>self.desktop.read(options,&control).map(EngineResponse::DesktopRead),
+                EngineRequest::DesktopAction(options)=>self.desktop.action(options,&control).map(EngineResponse::DesktopAction),
+                EngineRequest::AgentDesk(options)=>self.desktop.desk(options,&control).map(EngineResponse::AgentDesk),
                 EngineRequest::Clipboard(options)=>self.clipboard_request(options,&control).map(EngineResponse::Clipboard),
                 EngineRequest::CompatibilityWait(options)=>self.compatibility_wait(options,&control).map(EngineResponse::CompatibilityWait),
                 EngineRequest::CompatibilityAction(options)=>self.compatibility_action(options,&control).map(EngineResponse::CompatibilityAction),
@@ -108,6 +111,7 @@ impl EngineService for LocalEngine {
                     .stop(&recording_id, &control)
                     .map(EngineResponse::Recording),
                 EngineRequest::SessionDisconnected => {
+                    self.desktop.release_session(control.session_id());
                     self.recordings.disconnect(control.session_id());
                     Ok(EngineResponse::SessionDisconnected)
                 }
@@ -184,6 +188,7 @@ impl EngineService for LocalEngine {
                     Ok(EngineResponse::OperatorStatus(status))
                 }
                 EngineRequest::TurnEnded { session_id } => {
+                    self.desktop.release_session(&session_id);
                     self.focus_guard.release_session(&session_id);
                     self.distractions.forget(&session_id);
                     let mut status = self.operator.turn_ended(&session_id);

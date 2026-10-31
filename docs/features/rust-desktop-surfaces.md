@@ -1,0 +1,45 @@
+# Rust desktop surfaces
+
+The native owner serializes virtual display lifetime, retained AX windows and status-item
+authority. All coordinates are global CoreGraphics points, including negative origins.
+The existing Agent Desk, system UI and topology failure inventories remain the contract.
+
+## Failure inventory before implementation
+
+1. Missing private display classes/selectors: capability read is passive; enable fails.
+2. Attach refused, offline, mirrored or user geometry changed: release partial ownership,
+   report the actual state, restore saved public display modes where available.
+3. AX absent, ambiguous window, fullscreen/minimized, PID reused or process identity changed:
+   refuse the move; no app activation or ordinary-window display substitute.
+4. Journal lock held, symlink, invalid ownership, failed durable write: refuse adoption
+   before any AX write. Recovery checks process launch identity and exact CG window ID.
+5. User input or Pause/Stop: stop automatic adoption; restore managed windows. A window
+   deliberately moved off the desk after the settling grace is relinquished.
+6. Session release: release only its ownership. Last session, stop, disconnect and owner
+   shutdown restore windows before dropping the actual virtual display object.
+7. Window restoration fails: retain journal evidence for next recovery and report failure.
+8. Status-item list is stale, belongs to another session, truncated, or process/item changed:
+   refuse. Consume fresh authority once before dispatch, including uncertain outcomes.
+9. External input/foreground change while a menu is open: cancel the menu using AXCancel;
+   close on every exit and report an unconfirmed closure. Never replay AXPress.
+10. Notification/Dock reads: bounded AX traversal, no button presses, mark incomplete reads.
+11. Space SPI absent: report unavailable, preserve ordinary public topology information.
+12. Display rotation: report CGDisplayRotation readback; portrait geometry in a VM is not
+    evidence of hardware rotation. Multi-monitor and rotation acceptance require hardware.
+
+## Required verification
+
+Run Rust desktop E2Es only in the existing macOS VM workflow, recording JSON and PNGs.
+The suites must compare frontmost PID, pointer, non-target windows and physical display
+geometry through a complete enable/adopt/release cycle. Exercise new-window guarding,
+per-session release, one-shot menu selection, denied authority and SIGKILL recovery.
+Hardware-only acceptance remains explicit until a real multi-display/rotation run exists.
+
+## Private API provenance
+
+The virtual display bridge resolves the same CGVirtualDisplay classes and selectors used
+by `native/AgentDesk.swift`; provenance is Chromium
+`ui/display/mac/test/virtual_display_mac_util.mm`, DeskPad and BetterDisplay. These APIs
+are undocumented and checked at runtime. Display placement and mode restoration use
+public CoreGraphics with app-only configuration. Space membership reads resolve the
+existing SkyLight SLS/CGS read-only symbols used in `native/TopologyPrivate.swift`.
