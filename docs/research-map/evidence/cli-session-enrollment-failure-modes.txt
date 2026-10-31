@@ -1,0 +1,34 @@
+CLI canonical session enrollment — failure inventory before implementation
+
+1. A tool Worker sends work before SessionConnected has returned its matching acknowledgement,
+   so launch placement or another background job has no canonical process owner. Refuse work
+   until registration is acknowledged; one CLI process uses one UUID across per-call sockets.
+2. A lost, failed or mismatched registration reply leaves an enrolled session behind. Roll back
+   with an authenticated SessionDisconnected using a fresh cleanup control, while preserving
+   the original failure. Never replay enrollment-dependent tool work to recover an uncertain reply.
+3. A status, stop, lifecycle inspection or transport bootstrap registers a tool session and blocks
+   its own idle shutdown. Keep those existing control paths stateless and separate readiness
+   bootstrap from actual Worker enrollment.
+4. Disconnect substitutes a new session UUID or trusts a wire PID. Use the original UUID and
+   same CLI process; the engine authenticates kernel peer PID/UID/process start independently.
+   A foreign peer must not release another canonical owner.
+5. Drop times out, silently assumes cleanup finished, or detaches cleanup to a thread that dies
+   with the CLI. Send bounded cleanup synchronously with a fresh budget and report an unconfirmed
+   acknowledgement. The app's canonical closing lease, not the client, retains real work until
+   native jobs, controls and restoration have settled. No expiry or per-call EOF releases it.
+6. SIGKILL skips Drop and leaves a live lease forever. The app's kernel process-exit watcher must
+   close the authenticated dead owner; a later passive status eventually reports no owned session.
+7. Enrollment or request error handling drops boxed Failure.details, changes an unknown outcome
+   into success, or overwrites the original error with a secondary cleanup failure.
+8. A test uses a proxy PID or fabricated response as proof of real CLI ownership. Happy/exit tests
+   use the signed native CLI and real app socket directly. An explicitly identified transparent
+   fault proxy may drop a genuine registration reply only to prove fail-closed rollback; it is
+   never evidence of the CLI's kernel identity.
+9. A failed enrollment dispatches a tool request anyway, or cleanup replays one. The fault-proxy
+   receipt must contain only passive lifecycle probes, one registration and its same-session
+   disconnect, with no tool request dispatched after the missing acknowledgement.
+
+Focused VM artifact: cli-session-enrollment-evidence.json records real CLI process IDs,
+app instance/build identity, active/idle session readbacks, passive control counts, termination
+outcomes and fault-proxy method receipts. Root additionally gates native launch-placement and
+async cleanup scenarios against the lifecycle owner's canonical closing-lease implementation.
