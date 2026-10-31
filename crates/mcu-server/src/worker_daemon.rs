@@ -109,9 +109,11 @@ fn bind(path: &Path) -> Result<(tokio::net::UnixListener, SocketOwner), String> 
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err("worker daemon is already running".into());
     }
+    let start = super::worker_identity::process_start()
+        .ok_or("worker process start identity unavailable")?;
     lock.set_len(0).map_err(|error| error.to_string())?;
     lock.rewind().map_err(|error| error.to_string())?;
-    writeln!(lock, "{}", std::process::id()).map_err(|error| error.to_string())?;
+    writeln!(lock, "{} {}", std::process::id(), start).map_err(|error| error.to_string())?;
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
             if !metadata.file_type().is_socket() || metadata.uid() != uid {
@@ -150,19 +152,20 @@ pub(super) async fn run(factory: SessionFactory, path: PathBuf) -> Result<(), St
         signal_shutdown.cancel();
     });
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(64));
+    let readers = std::sync::Arc::new(tokio::sync::Semaphore::new(128));
     loop {
         tokio::select! {
             _=shutdown.cancelled()=>break,
             received=listener.accept()=>{
                 let(stream,_)=match received{Ok(stream)=>stream,Err(error)=>{failure=Some(error.to_string());break;}};
                 if stream.peer_cred().map(|peer|peer.uid()).ok()!=Some(unsafe{libc::geteuid()}){continue;}
-                let Ok(slot)=slots.clone().try_acquire_owned()else{continue;};
+                let Ok(reader)=readers.clone().try_acquire_owned()else{continue;};
                 let factory=factory.clone();let connection_shutdown=shutdown.clone();
+                let slots=slots.clone();
                 sessions.spawn(async move{
-                    let _slot=slot;
-                    let server=factory.create(uuid::Uuid::new_v4().to_string()).await?;
+                    let _reader=reader;
                     let(input,output)=stream.into_split();
-                    if super::worker_transport::serve(server,input,output,connection_shutdown.clone()).await?{connection_shutdown.cancel();}
+                    if super::worker_control::serve(factory,input,output,connection_shutdown.clone(),Some(slots),None).await?{connection_shutdown.cancel();}
                     Ok::<_,String>(())
                 });
             }

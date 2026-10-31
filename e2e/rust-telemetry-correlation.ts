@@ -12,6 +12,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { privateEngineEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 import { gatewayDir, socketPath } from "./socket-dir.js";
 
@@ -102,7 +103,7 @@ export async function telemetryCorrelation(
     [fixtureState],
     async () => JSON.parse(await readFile(fixtureState, "utf8")).pid as number,
   );
-  const env = {
+  const env = privateEngineEnvironment(root, {
     ...baseEnv,
     MACOS_COMPUTER_USE_TRACE_FILE: trace,
     MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
@@ -118,7 +119,7 @@ export async function telemetryCorrelation(
     // Deliberately unusable compatibility paths prove the real Rust session backend.
     MACOS_COMPUTER_USE_NODE_PATH: "/does-not-exist/node",
     MACOS_COMPUTER_USE_LEGACY_SERVER: "/does-not-exist/server.js",
-  };
+  });
   const app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     env,
     stdio: ["pipe", "pipe", "pipe"],

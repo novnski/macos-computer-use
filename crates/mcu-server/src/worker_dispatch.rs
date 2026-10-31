@@ -64,6 +64,11 @@ impl MigrationServer {
                 multiple,
             ));
         }
+        if method == "batch" {
+            return result_data(success(
+                self.public_data("native_batch", args, cancellation).await?,
+            ));
+        }
         if method == "activity"
             && args["operation"]
                 .as_str()
@@ -89,6 +94,12 @@ impl MigrationServer {
         let direct = match method {
             "clipboard" => Some(("clipboard", clipboard_args(&args)?)),
             "request_permissions" => Some(("request_permissions", json!({}))),
+            "e2e_nonfinite" => Some(("diagnostic", json!({"operation":"nonfinite"}))),
+            "e2e_raise" => Some(("diagnostic", json!({"operation":"objc_raise"}))),
+            "e2e_stall" => Some((
+                "diagnostic",
+                json!({"operation":"main_queue_stall","durationMs":args["ms"].as_u64().unwrap_or(0)}),
+            )),
             "keep_awake" => Some(("keep_awake", json!({"display":args["display"]}))),
             "focus_guard" => {
                 let mut request = args.clone();

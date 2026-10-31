@@ -17,7 +17,7 @@ impl NativeJsBridge {
         mut data: Value,
         control: &JsCallContext,
     ) -> Result<Value, JsError> {
-        let extracted = super::production_images::extract(&mut data)?;
+        let extracted = super::production_images::extract_js(&mut data)?;
         let mut images = self.images.lock().expect("JS images");
         images.retain(|image| image.generation == control.generation);
         let mut handles = Vec::new();
@@ -289,6 +289,27 @@ impl NativeJsBridge {
             .get_mut("data")
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
+        if method == "native.public_wait" && data["matched"] == false {
+            return Err(JsError::new(
+                "wait_timeout",
+                "No requested condition held within the wait deadline; nothing was changed",
+            )
+            .with_details(data));
+        }
+        if method == "native.quit_app"
+            && ["quit_blocked", "quit_timeout"].contains(&data["status"].as_str().unwrap_or(""))
+        {
+            let code = if data["status"] == "quit_blocked" {
+                "quit_blocked"
+            } else {
+                "quit_timeout"
+            };
+            return Err(JsError::new(
+                code,
+                "App did not quit; inspect the result and never replay automatically",
+            )
+            .with_details(data));
+        }
         if let Some(id) = data["observation"]["observationId"]
             .as_str()
             .or_else(|| data["observationId"].as_str())

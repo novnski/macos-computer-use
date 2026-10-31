@@ -41,9 +41,12 @@ mod production_recording;
 mod production_resources;
 mod production_shape;
 mod production_validation;
+mod production_windows;
 mod runtime_session;
+mod worker_control;
 mod worker_daemon;
 mod worker_dispatch;
+mod worker_identity;
 mod worker_transport;
 mod worker_waits;
 
@@ -98,8 +101,9 @@ impl MigrationServer {
         trace: TraceContext,
         cancellation: CancellationToken,
     ) -> Result<EngineResponse, EngineError> {
+        let deadline = REQUEST_DEADLINE.try_with(|deadline| *deadline).ok();
         self.engine_caller()
-            .call(request, trace, cancellation, None, Duration::ZERO)
+            .call(request, trace, cancellation, deadline, Duration::ZERO)
             .await
     }
 }
