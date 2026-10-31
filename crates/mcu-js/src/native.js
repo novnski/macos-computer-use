@@ -22,7 +22,8 @@ function nativeBindings(call, encode, capture, emitImage, write) {
   const entries=new Map();let count=0,documented=false;
   const documentation=()=>{if(!documented){if(call("native.configuration",{}).productionCompatibility===true)write(call("cua.rewriteDocumentation",[]));documented=true;}};
   const clone=value=>parse(encode(value));
-  const error=message=>{throw new Error(message);};
+  const ErrorType=Error;
+  const error=message=>{const failure=new ErrorType(message),prefix=message.split(":",1)[0];if(/^[a-z][a-z0-9_]+$/.test(prefix))failure.code=prefix;throw failure;};
   const options=(input,allowed)=>{
     const value=input===undefined?{}:clone(input);
     if(!value||typeof value!=="object"||isArray(value))throw new TypeError("options must be an object");
@@ -36,22 +37,26 @@ function nativeBindings(call, encode, capture, emitImage, write) {
   };
   const services=makeServices(call,encode,write,{options,emitOption,appTarget});
   const makeApp=identity=>{
-    let observed,lastResult,windows,screenshot,reference,refreshedFrom,requiresExplicitRead=false,production;
+    let observed,lastResult,windows,screenshot,reference,refreshedFrom,requiresExplicitRead=false,production,imageInvalid=false;
+    let readOptions={limit:500,max_depth:14,includeBlockers:false,includeMenuBar:false};
     const signature=(state,values)=>stringify([state.app.pid,state.windows.map(row=>[row.windowId,row.bounds]),state.elements.map(row=>[row.role,row.subrole,row.identifier,row.title,row.description,row.frame,...(values?[row.value,row.focused]:[])])]);
     const context={identity,options,emitOption,clone,appTarget:()=>appTarget(identity),
       current(){if(!observed)error("observation_required: read fresh state before acting; the previous authority was consumed");return observed;},
       production(){if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;return production;},
-      remember(state,image){observed=state;reference=state;refreshedFrom=undefined;requiresExplicitRead=false;if(image!==undefined)screenshot=image;},
+      remember(state,image){observed=state;reference=state;refreshedFrom=undefined;requiresExplicitRead=false;if(image!==undefined){screenshot=image;imageInvalid=false;}},
+      setReadOptions(value){readOptions=clone(value);delete readOptions.app;},
       refresh(){
         if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;
         if(!production)return;
         if(requiresExplicitRead)error("observation_required: the previous outcome is uncertain; explicitly read fresh state before continuing");
         const before=observed??reference;
-        const fresh=call("native.observe",{app:identity,limit:2000,max_depth:30,includeBlockers:false});
+        const fresh=call("native.observe",{app:identity,...readOptions});
         if(before&&before.app.pid!==fresh.app.pid)error("app_changed: explicitly read state before continuing");
         observed=fresh;reference=fresh;refreshedFrom=before;
       },
       image(){return screenshot;},
+      imageValid(){return !imageInvalid;},
+      invalidateImage(){imageInvalid=screenshot!==undefined;},
       last(){return lastResult===undefined?undefined:clone(lastResult);},
       finish(result){lastResult=clone(result);return result;},
       consume(){const state=context.current();observed=undefined;lastResult=undefined;return state;},
@@ -63,12 +68,13 @@ function nativeBindings(call, encode, capture, emitImage, write) {
           const previous=(refreshedFrom??state).elements[value];
           if(!integer(value)||value<0||!previous)throw new TypeError("element index is not in the preceding observation");
           if(!refreshedFrom)return {kind:"element",elementId:previous.id};
-          const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.frame]);
+          const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value,row.frame]);
           const expected=identity(previous),found=[];for(let i=0;i<state.elements.length;i++)if(identity(state.elements[i])===expected)found.push(state.elements[i]);
           if(found.length!==1)error("element_changed: read state and choose a fresh index; no action sent");
           return {kind:"element",elementId:found[0].id};
         }
         if(isArray(value)){
+          if(imageInvalid)error("screenshot_required: the previous capture failed; take a fresh screenshot before coordinate input");
           if(value.length!==2||!finite(value[0])||!finite(value[1]))throw new TypeError("coordinates must be [finite x, finite y]");
           if(screenshot?.observation&&signature(screenshot.observation,screenshot.actedSince===true)!==signature(state,screenshot.actedSince===true))error("screenshot_stale: capture fresh pixels before coordinate input; no action sent");
           if(screenshot?.authority===state.observationId)return {kind:"capture_point",x:value[0],y:value[1]};
@@ -81,7 +87,7 @@ function nativeBindings(call, encode, capture, emitImage, write) {
         if(refreshedFrom){
           const previous=refreshedFrom.elements.find(row=>value===`@${refreshedFrom.observationId}:${row.id}`||value===row.id);
           if(previous){
-            const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.frame]);
+            const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value,row.frame]);
             const expected=identity(previous),found=state.elements.filter(row=>identity(row)===expected);
             if(found.length!==1)error("element_changed: read state and choose a fresh ref; no action sent");
             return {kind:"element",elementId:found[0].id};
@@ -105,7 +111,8 @@ function nativeBindings(call, encode, capture, emitImage, write) {
         const args={action:kind,observationId:windows.observationId,...extra};
         if(!includes(["activate","quit"],kind)){
           const found=[];for(let i=0;i<windows.windows.length;i++){const row=windows.windows[i];if(config.windowId===undefined||row.id===string(config.windowId)||row.windowId===config.windowId)found.push(row);}
-          if(found.length!==1||!found[0].actionable)error("ambiguous_window: choose one actionable windowId from getWindows");args.windowId=found[0].id;
+          if(found.length!==1)error(`${config.windowId===undefined?"window_required":"window_not_found"}: choose one exact windowId from getWindows`);
+          if(!found[0].actionable)error("ambiguous_window: window authority is incomplete; read the window again");args.windowId=found[0].id;
         }
         if(config.allowSpaceSwitch!==undefined)args.allowSpaceSwitch=config.allowSpaceSwitch;
         if(config.displayId!==undefined)args.displayId=config.displayId;
@@ -137,7 +144,7 @@ function nativeBindings(call, encode, capture, emitImage, write) {
     app.exitFullScreen=async input=>context.windowAction("fullscreen",input,{enabled:false});
     app.setWindowFrame=async(frame,input)=>context.windowAction("set_frame",input,options(frame,["x","y","width","height"]));
     app.moveWindowToDisplay=async(displayId,input)=>context.windowAction("move_to_display",input,{displayId});
-    app.moveWindowToAgentDisplay=async input=>services.agentDesk({action:"move",app:identity,...options(input,["windowId","summary"])});
+    app.moveWindowToAgentDisplay=async input=>context.windowAction("move_to_agent_display",input);
     app.capabilities=freeze(keys(app));return freeze(setPrototype(app,null));
   };
   return freeze({services,documentation,

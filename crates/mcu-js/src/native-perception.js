@@ -26,9 +26,10 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
     if(state.intervention?.requiresRequery)text+="[User intervention: wait for quiet and observe again.]\n";
     return text;
   };
-  const acceptImage=(result,authority)=>{
+  const readOptions=config=>({limit:config.limit??500,max_depth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false,includeMenuBar:config.includeMenuBar??false,...(config.windowId===undefined?{}:{windowId:config.windowId})});
+  const acceptImage=(result,authority,config={})=>{
     const metadata=result.metadata;
-    if(metadata.observation)context.remember(metadata.observation,{...metadata,authority:authority?metadata.observation.observationId:undefined});
+    if(metadata.observation){context.remember(metadata.observation,{...metadata,authority:authority?metadata.observation.observationId:undefined});context.setReadOptions(readOptions(config));}
     return result;
   };
   const app={
@@ -36,20 +37,20 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
       const config=options(input,["emit","disableDiffing","limit","maxDepth","depth","includeBlockers","includeMenuBar","windowId"]);
       const args={app:context.identity,limit:config.limit??500,max_depth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false,includeMenuBar:config.includeMenuBar??false};
       if(config.windowId!==undefined)args.windowId=config.windowId;
-      context.clear();const state=call("native.observe",args);context.remember(state);const text=format(state,config);if(show(config))writeState(text);return text;
+      context.clear();const state=call("native.observe",args);context.remember(state);context.setReadOptions(args);const text=format(state,config);if(show(config))writeState(text);return text;
     },
     async getScreenshot(input){
       const config=options(input,["emit","windowId",...imageKeys]);context.clear();lastImageOptions=imageOptions(config);
-      const result=acceptImage(capture({nativePerceive:request(config,{captureAuthority:true})}),true);
+      let result;try{result=acceptImage(capture({nativePerceive:request(config,{captureAuthority:true})}),true,config);}catch(error){context.invalidateImage();throw error;}
       if(show(config))emitImage(result.bytes,result.mimeType);return result.bytes;
     },
     async getAXStateAndScreenshot(input){
       const config=options(input,["emit","disableDiffing","windowId",...imageKeys]);context.clear();lastImageOptions=imageOptions(config);
-      try{const result=acceptImage(capture({nativePerceive:request(config)}),false),state=format(result.metadata.observation,config);if(show(config)){writeState(state);emitImage(result.bytes,result.mimeType);}return {state,screenshot:result.bytes};}
-      catch(error){if(!String(error).includes("screen_recording_permission_required"))throw error;return {state:await app.getAXState({emit:show(config)})};}
+      try{const result=acceptImage(capture({nativePerceive:request(config)}),false,config),state=format(result.metadata.observation,config);if(show(config)){writeState(state);emitImage(result.bytes,result.mimeType);}return {state,screenshot:result.bytes};}
+      catch(error){context.invalidateImage();if(!String(error).includes("screen_recording_permission_required"))throw error;return {state:await app.getAXState({emit:show(config)})};}
     },
     async getPixel(x,y){
-      const image=context.image();if(!image||image.mimeType!=="image/png")await app.getScreenshot({...lastImageOptions,format:"png",emit:false});
+      const image=context.image();if(!image||!context.imageValid()||image.mimeType!=="image/png")await app.getScreenshot({...lastImageOptions,format:"png",emit:false});
       const pixel=call("native.pixel",{app:stringify(context.appTarget()),x,y});
       const byte=value=>value.toString(16).padStart(2,"0");return {...pixel,hex:`#${byte(pixel.r)}${byte(pixel.g)}${byte(pixel.b)}`};
     },
@@ -57,17 +58,21 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
       const allowed=["emit","disableDiffing","windowId","level","languages","languageCorrection","minConfidence","region","imageRegion","includeWords","structure","maxLines","maxChars","minTextHeight","timeoutMs"];
       const config=options(input,allowed),text={};for(const key of keys(config))if(!["emit","disableDiffing","windowId","region"].includes(key))text[key]=config[key];
       if(config.region!==undefined){const region=clone(config.region);text.imageRegion=Array.isArray(region)?{x:region[0],y:region[1],width:region[2],height:region[3]}:region;}
-      context.clear();const result=call("native.perceive",request(config,{text,includeScreenshot:false}));context.remember(result.observation);
+      context.clear();let result;try{result=call("native.perceive",request({...config,...lastImageOptions},{text,includeScreenshot:false}));}catch(error){context.invalidateImage();throw error;}
       const geometry=result.ocr.capture,sx=geometry.pixelWidth/geometry.bounds.width,sy=geometry.pixelHeight/geometry.bounds.height;
+      context.remember(result.observation,{...geometry,observation:result.observation,actedSince:false});
+      context.setReadOptions(readOptions(config));
       const mapped=box=>{const bounds=[(box.x-geometry.bounds.x)*sx,(box.y-geometry.bounds.y)*sy,box.width*sx,box.height*sy];return {bounds,center:[bounds[0]+bounds[2]/2,bounds[1]+bounds[3]/2]};};
       const lines=result.ocr.lines.map(row=>({...row,...mapped(row.bounds),...(row.words?{words:row.words.map(word=>({...word,...mapped(word.bounds)}))}:{})}));
-      const output={windowId:geometry.windowId,coordinateSpace:"screenshot-pixels",lines,truncated:result.ocr.truncated,blankCapture:result.ocr.blankCapture,structure:result.ocr.structure,timings:{elapsedMs:result.ocr.elapsedMs}};
+      const structure=value=>{if(Array.isArray(value))return value.map(structure);if(!value||typeof value!=="object")return value;const result={};for(const key of keys(value))result[key]=key==="bounds"&&value[key]&&typeof value[key].x==="number"?mapped(value[key]).bounds:structure(value[key]);return result;};
+      const output={windowId:geometry.windowId,coordinateSpace:"screenshot-pixels",lines,truncated:result.ocr.truncated,blankCapture:result.ocr.blankCapture,structure:structure(result.ocr.structure),timings:{elapsedMs:result.ocr.elapsedMs}};
       if(show(config))write(stringify(output));return output;
     },
     async getMarks(input){
       const config=options(input,["emit","windowId","maxMarks","minSize","sources","annotate","level","timeoutMs",...imageKeys]);
+      lastImageOptions=imageOptions(config);
       const marks={};for(const key of ["maxMarks","minSize","sources","annotate","level","timeoutMs"])if(config[key]!==undefined)marks[key]=config[key];
-      context.clear();const result=acceptImage(capture({nativePerceive:request(config,{marks})}),false),list=result.metadata.marks;
+      context.clear();let result;try{result=acceptImage(capture({nativePerceive:request(config,{marks})}),false,config);}catch(error){context.invalidateImage();throw error;}const list=result.metadata.marks;
       const image=result.metadata,sx=image.pixelWidth/image.bounds.width,sy=image.pixelHeight/image.bounds.height;
       const mappedMarks=list.marks.map(row=>{const bounds=[(row.bounds.x-image.bounds.x)*sx,(row.bounds.y-image.bounds.y)*sy,row.bounds.width*sx,row.bounds.height*sy];return {...row,bounds,center:[bounds[0]+bounds[2]/2,bounds[1]+bounds[3]/2]};});
       const output={...list,marks:mappedMarks,windowId:image.windowId,coordinateSpace:"screenshot-pixels"};

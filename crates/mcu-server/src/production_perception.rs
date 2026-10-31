@@ -193,10 +193,10 @@ impl MigrationServer {
                 image.mime_type,
             ));
         }
-        if let Some(output) = &mut result.structured_content {
-            if let Some(data) = output["data"].as_object_mut() {
-                data.extend(extras.as_object().unwrap().clone());
-            }
+        if let Some(output) = &mut result.structured_content
+            && let Some(data) = output["data"].as_object_mut()
+        {
+            data.extend(extras.as_object().unwrap().clone());
         }
         if !extras.as_object().unwrap().is_empty() {
             result.content.push(ContentBlock::text(extras.to_string()));

@@ -180,12 +180,11 @@ impl MigrationServer {
         if ["observe", "observe_with_screenshot", "wait"].contains(&method) {
             args["format"] = json!("json");
         }
-        if ["screenshot", "zoom"].contains(&method) {
-            if let Some(Value::Object(image)) =
+        if ["screenshot", "zoom"].contains(&method)
+            && let Some(Value::Object(image)) =
                 args.as_object_mut().and_then(|args| args.remove("image"))
-            {
-                args.as_object_mut().unwrap().extend(image);
-            }
+        {
+            args.as_object_mut().unwrap().extend(image);
         }
         if method == "window" && args["operation"].is_null() {
             args["operation"] = json!("get");
@@ -234,13 +233,12 @@ impl MigrationServer {
             }
             _ => return Err(PublicError::unsupported(&operation)),
         };
-        if operation == "context_menu" {
-            if let Some(value) = args
+        if operation == "context_menu"
+            && let Some(value) = args
                 .as_object_mut()
                 .and_then(|args| args.remove("menuMethod"))
-            {
-                args["method"] = value;
-            }
+        {
+            args["method"] = value;
         }
         let args = self
             .catalog
@@ -303,11 +301,12 @@ pub(super) fn result_data(result: CallToolResult) -> PublicResult<Value> {
         .filter(|item| item["type"] == "image")
         .collect::<Vec<_>>();
     restore_images(&mut data, &images);
-    if data.get("captureId").is_some() && data.get("screenshot").is_none() {
-        if let Some(image) = images.first() {
-            data["data"] = image["data"].clone();
-            data["mimeType"] = image["mimeType"].clone();
-        }
+    if data.get("captureId").is_some()
+        && data.get("screenshot").is_none()
+        && let Some(image) = images.first()
+    {
+        data["data"] = image["data"].clone();
+        data["mimeType"] = image["mimeType"].clone();
     }
     if result.is_error == Some(true) {
         return Err(PublicError{code:data["status"].as_str().unwrap_or("native_error").into(),message:"native action did not complete successfully; inspect details and never replay automatically".into(),details:data});
