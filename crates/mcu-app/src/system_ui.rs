@@ -146,7 +146,7 @@ impl Drop for SystemUi {
             unsafe {
                 NSWorkspace::sharedWorkspace()
                     .notificationCenter()
-                    .removeObserver((&*observer).as_ref());
+                    .removeObserver((*observer).as_ref());
             }
         }
     }
