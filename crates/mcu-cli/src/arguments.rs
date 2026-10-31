@@ -47,7 +47,7 @@ impl Arguments {
             "install-client" => (1, 1, "dry-run gateway force", "name"),
             "install-skill" => (0, 1, "dry-run force", ""),
             "install-browser" => (0, 0, "all replace dry-run", "browser"),
-            "install" => (1, 1, "restart", "destination"),
+            "install" => (0, 1, "restart", "destination"),
             "repair" => (0, 1, "restart", "destination"),
             "rollback" => (0, 0, "restart", "destination"),
             "uninstall" => (0, 0, "", "destination"),

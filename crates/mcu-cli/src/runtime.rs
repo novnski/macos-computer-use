@@ -50,6 +50,23 @@ pub fn sibling(name: &str) -> Result<PathBuf> {
         ))
     }
 }
+pub fn durable_executable(path: PathBuf) -> Result<PathBuf> {
+    let text = path.to_string_lossy();
+    if text.contains("/_npx/")
+        || text.contains("/fnm_multishells/")
+        || text.starts_with("/private/var/folders/")
+        || text.starts_with("/var/folders/")
+        || text.starts_with("/tmp/")
+        || text.starts_with("/private/tmp/")
+    {
+        return Err(Failure::new(
+            "runtime_ephemeral",
+            "This runtime is in a temporary/cache directory. Run mcu install first, then use ~/.local/bin/mcu to configure clients or browsers.",
+            1,
+        ));
+    }
+    Ok(path)
+}
 pub fn resources() -> Result<PathBuf> {
     if let Some(app) = enclosing_app() {
         return Ok(app.join("Contents/Resources/mcp"));

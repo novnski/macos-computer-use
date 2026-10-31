@@ -90,7 +90,7 @@ pub fn client(args: &Arguments) -> Result<Value> {
             "--name must contain letters, digits, _ or -",
         ));
     }
-    let command = env::current_exe()?.canonicalize()?;
+    let command = runtime::durable_executable(env::current_exe()?.canonicalize()?)?;
     let mode = if args.flag("gateway") {
         "gateway"
     } else {

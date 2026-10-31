@@ -336,7 +336,13 @@ pub fn run(args: &Arguments) -> Result<Value> {
         args.positional
             .first()
             .map(PathBuf::from)
-            .unwrap_or_else(runtime::app_path)
+            .unwrap_or_else(|| {
+                if args.command == "install" {
+                    runtime::enclosing_app().unwrap_or_else(runtime::app_path)
+                } else {
+                    runtime::app_path()
+                }
+            })
     };
     let source = source.canonicalize()?;
     let source_identity = verify(&source, true)?;
