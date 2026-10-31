@@ -26,7 +26,7 @@ pub(super) fn capture_probe(
         return Ok(refused("screen_recording_consent_required"));
     }
     control.check_before_dispatch()?;
-    let job = CaptureJob::begin(control)?;
+    let job = CaptureJob::begin(control, None)?;
     let attempted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let callback_attempted = attempted.clone();
     let geometry = std::sync::Arc::new(Mutex::new(None));

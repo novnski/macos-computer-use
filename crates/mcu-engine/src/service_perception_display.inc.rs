@@ -176,6 +176,8 @@ fn perception_display_image(
     let points =
         perception_state::screen_rect(bounds, source.pixel_width, source.pixel_height, crop);
     PerceptionImage {
+        annotated: None,
+        mark_count: None,
         capture_id: retained.id.clone(),
         display_id: Some(source.display.display_id),
         window_id: 0,

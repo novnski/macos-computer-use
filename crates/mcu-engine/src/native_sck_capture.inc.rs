@@ -25,6 +25,7 @@
 
     fn sck_window_rgba(
         pid: i32,
+        target_key:Option<String>,
         window_id: CGWindowID,
         expected_bounds: CGRect,
         control: &RequestControl,
@@ -35,7 +36,7 @@
         use objc2_screen_capture_kit::{
             SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
         };
-        let capture_job=CaptureJob::begin(control)?;
+        let capture_job=CaptureJob::begin(control,target_key)?;
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let callback_control = control.clone();
         let deadline = Instant::now() + Duration::from_secs(8);

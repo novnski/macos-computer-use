@@ -15,9 +15,13 @@ unsafe extern "C" {}
 static VISION_JOBS: AtomicUsize = AtomicUsize::new(0);
 static ACCURATE_READY: AtomicBool = AtomicBool::new(false);
 static FAST_READY: AtomicBool = AtomicBool::new(false);
+static ACCURATE_FAILED: AtomicBool = AtomicBool::new(false);
+static ACCURATE_WARMUP_STARTED: AtomicBool = AtomicBool::new(false);
 type CancelSlot = Arc<Mutex<Option<usize>>>;
-type VisionOwners =
-    std::collections::HashMap<String, std::collections::HashMap<u64, (RequestControl, CancelSlot)>>;
+type VisionOwners = std::collections::HashMap<
+    String,
+    std::collections::HashMap<u64, (RequestControl, CancelSlot, Option<String>)>,
+>;
 static VISION_OWNERS: std::sync::OnceLock<Mutex<VisionOwners>> = std::sync::OnceLock::new();
 static VISION_JOB_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn vision_owners() -> &'static Mutex<VisionOwners> {
@@ -68,17 +72,23 @@ pub(crate) fn cancel_session_jobs(session: &str) {
         .get(session)
         .map(|jobs| jobs.values().cloned().collect::<Vec<_>>())
         .unwrap_or_default();
-    for (control, slot) in jobs {
+    for (control, slot, _) in jobs {
         control.cancel();
         cancel_vision_slot(&slot);
     }
 }
-fn vision_job<T: Send + 'static>(
+fn start_vision_job<T: Send + 'static>(
     control: &RequestControl,
-    timeout_ms: u64,
-    cold: bool,
+    target: Option<String>,
     work: impl FnOnce(CancelSlot) -> Result<T, EngineError> + Send + 'static,
-) -> Result<T, EngineError> {
+) -> Result<
+    (
+        std::sync::mpsc::Receiver<Result<T, EngineError>>,
+        CancelSlot,
+    ),
+    EngineError,
+> {
+    control.check_before_dispatch()?;
     if VISION_JOBS
         .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
             (value < 2).then_some(value + 1)
@@ -98,7 +108,7 @@ fn vision_job<T: Send + 'static>(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .entry(control.session_id().into())
         .or_default()
-        .insert(id, (control.clone(), slot.clone()));
+        .insert(id, (control.clone(), slot.clone(), target));
     let job = VisionJob {
         id,
         control: control.clone(),
@@ -116,6 +126,7 @@ fn vision_job<T: Send + 'static>(
             *worker_slot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+            drop(job);
             let _ = sender.send(result);
         })
         .is_err()
@@ -125,6 +136,16 @@ fn vision_job<T: Send + 'static>(
             "Could not start the bounded Vision worker",
         ));
     }
+    Ok((receiver, slot))
+}
+fn vision_job<T: Send + 'static>(
+    control: &RequestControl,
+    timeout_ms: u64,
+    cold: bool,
+    target: Option<String>,
+    work: impl FnOnce(CancelSlot) -> Result<T, EngineError> + Send + 'static,
+) -> Result<T, EngineError> {
+    let (receiver, slot) = start_vision_job(control, target, work)?;
     let deadline = Instant::now() + std::time::Duration::from_millis(timeout_ms);
     let cancel = || cancel_vision_slot(&slot);
     loop {
@@ -184,9 +205,16 @@ fn vision_perform(image: &CGImage, request: &AnyObject) -> Result<(), EngineErro
         let mut native_error: *mut AnyObject = std::ptr::null_mut();
         let success: Bool = msg_send![&*handler,performRequests:&*requests,error:&mut native_error];
         if !success.as_bool() {
+            let detail = if native_error.is_null() {
+                "no native error".into()
+            } else {
+                let domain: Retained<NSString> = msg_send![&*native_error, domain];
+                let code: isize = msg_send![&*native_error, code];
+                format!("{} {code}", domain.to_string())
+            };
             return Err(error(
                 "ocr_failed",
-                "The public Vision request failed on this Mac",
+                &format!("The public Vision request failed ({detail})"),
             ));
         }
     }
@@ -228,4 +256,19 @@ fn stable_text_id(text: &str, frame: ElementFrame, window: ElementFrame) -> Stri
         (state ^ u32::from(value)).wrapping_mul(0x01000193)
     });
     format!("t{hash:08x}")
+}
+
+pub(crate) fn cancel_operator_jobs(target: Option<&str>) {
+    let jobs = vision_owners()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .flat_map(|jobs| jobs.values())
+        .filter(|(_, _, key)| target.is_none_or(|target| key.as_deref() == Some(target)))
+        .cloned()
+        .collect::<Vec<_>>();
+    for (control, slot, _) in jobs {
+        control.cancel();
+        cancel_vision_slot(&slot);
+    }
 }

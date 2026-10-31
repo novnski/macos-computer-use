@@ -1,4 +1,53 @@
 impl LocalEngine {
+    pub(crate) fn resolve_visual_element_id(
+        &self,
+        observation_id: &str,
+        visual_id: &str,
+        control: &RequestControl,
+    ) -> Result<Option<String>, EngineError> {
+        let stored = self.observation_store().get(observation_id)?;
+        self.require_operator(control, &stored.app)?;
+        self.interventions.validate(&stored.intervention)?;
+        let state = self
+            .perception
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let authority = state
+            .visual
+            .get(observation_id)
+            .filter(|value| value.owner == control.session_id())
+            .ok_or_else(|| {
+                perception::error(
+                    "visual_target_not_observed",
+                    "Visual targets belong to another or expired observation",
+                )
+            })?;
+        let intent = authority.intents.get(visual_id).ok_or_else(|| {
+            perception::error(
+                "visual_target_not_observed",
+                "This visual ID was not returned",
+            )
+        })?;
+        let Some(id) = intent["elementId"]
+            .as_str()
+            .filter(|_| intent["kind"] == "element")
+        else {
+            return Ok(None);
+        };
+        let element = stored
+            .elements
+            .iter()
+            .find(|element| element.id == id)
+            .ok_or(EngineError::ElementNotObserved)?;
+        if element.secure {
+            return Err(EngineError::SecureField);
+        }
+        if element.enabled == Some(false) {
+            return Err(EngineError::ElementDisabled);
+        }
+        Ok(Some(id.into()))
+    }
+
     pub(crate) fn describe_visual_intent(
         &self,
         observation_id: &str,
@@ -157,6 +206,23 @@ impl LocalEngine {
                 "No visual targets belong to this session and observation",
             )
         })?;
+        if let Some(id) = authority
+            .intents
+            .get(visual_id)
+            .and_then(|intent| intent["elementId"].as_str())
+        {
+            let element = stored
+                .elements
+                .iter()
+                .find(|element| element.id == id)
+                .ok_or(EngineError::ElementNotObserved)?;
+            if element.secure {
+                return Err(EngineError::SecureField);
+            }
+            if element.enabled == Some(false) {
+                return Err(EngineError::ElementDisabled);
+            }
+        }
         let frame = *authority.targets.get(visual_id).ok_or_else(|| {
             perception::error(
                 "visual_target_not_observed",

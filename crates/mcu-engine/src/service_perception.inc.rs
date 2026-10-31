@@ -52,6 +52,9 @@ impl LocalEngine {
         mut options: PerceptionOptions,
         control: &RequestControl,
     ) -> Result<PerceptionResult, EngineError> {
+        if options.window_id.is_none() {
+            options.window_id = options.observe.window_id;
+        }
         if options.window_id.is_some() {
             options.observe.window_id = options.window_id;
         }
@@ -78,7 +81,9 @@ impl LocalEngine {
         }
         let before = self.guarded_observe(options.observe.clone(), control)?;
         if !options.include_screenshot && options.text.is_none() && options.marks.is_none() {
+            let ax_quality = Some(ax_quality::report(&before, None));
             return Ok(PerceptionResult {
+                ax_quality,
                 observation: before,
                 screenshot: None,
                 ocr: None,
@@ -143,7 +148,16 @@ impl LocalEngine {
         let mut marks = options
             .marks
             .as_ref()
-            .map(|marks| perception_native::marks(&capture, &before, marks, control))
+            .map(|marks| {
+                perception_native::marks(
+                    &capture,
+                    &before,
+                    marks,
+                    &options.image,
+                    options.observe.window_id == Some(capture.window_id),
+                    control,
+                )
+            })
             .transpose()?;
         let crop = ElementFrame {
             x: 0.0,
@@ -151,7 +165,9 @@ impl LocalEngine {
             width: f64::from(capture.pixel_width),
             height: f64::from(capture.pixel_height),
         };
-        let prepared = if options.include_screenshot {
+        let prepared = if options.include_screenshot
+            && options.marks.as_ref().is_none_or(|marks| marks.annotate)
+        {
             let encoded = perception_native::encode(
                 &capture.png,
                 capture.pixel_width,
@@ -204,9 +220,10 @@ impl LocalEngine {
                     )
                 })?;
             let now = Instant::now();
+            let returned_image = prepared.is_some();
             let retained = Retained {
                 capture: capture.clone(),
-                id: if options.capture_authority {
+                id: if options.capture_authority && returned_image {
                     after_id.clone()
                 } else {
                     Uuid::new_v4().to_string()
@@ -250,7 +267,15 @@ impl LocalEngine {
                     );
                 }
             }
-            let screenshot = prepared.map(|encoded| perception_image(&retained, crop, encoded));
+            let screenshot = prepared.map(|encoded| {
+                let mut image = perception_image(&retained, crop, encoded);
+                if let Some(marks) = &marks {
+                    image.annotated = Some(true);
+                    image.mark_count = Some(marks.count);
+                }
+                image
+            });
+            let ax_quality = Some(ax_quality::report(&after, marks.as_ref()));
             control.check_before_dispatch()?;
             let mut state = self
                 .perception
@@ -272,7 +297,8 @@ impl LocalEngine {
                     created: now,
                     capture: capture.clone(),
                     window,
-                    capture_space: options.capture_authority.then_some((width, height)),
+                    capture_space: (options.capture_authority && returned_image)
+                        .then_some((width, height)),
                     targets,
                     intents,
                 },
@@ -283,6 +309,7 @@ impl LocalEngine {
             }
             state.prune();
             Ok(PerceptionResult {
+                ax_quality,
                 observation: after,
                 screenshot,
                 ocr: ocr.take(),
@@ -407,6 +434,8 @@ fn perception_image(
     let points =
         perception_state::screen_rect(source.frame, source.pixel_width, source.pixel_height, crop);
     PerceptionImage {
+        annotated: None,
+        mark_count: None,
         display_id: None,
         capture_id: retained.id.clone(),
         window_id: source.window_id,

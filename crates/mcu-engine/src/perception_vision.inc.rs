@@ -25,60 +25,70 @@ pub(crate) fn recognize(
     let capture = capture.clone();
     let options = options.clone();
     let worker_control = control.clone();
-    let result = vision_job(control, options.timeout_ms, cold, move |slot| {
-        let image = crop_image(
-            &image(&capture.png, capture.pixel_width, capture.pixel_height)?,
-            crop,
-        )?;
-        let result = recognize_image(
-            &capture,
-            &image,
-            crop,
-            &options,
-            &slot,
-            &options.level,
-            &worker_control,
-        );
-        let mut result = match result {
-            Ok(value) => value,
-            Err(ref failure) if options.level == "accurate" && failure.code() == "ocr_failed" => {
-                worker_control.check_before_dispatch()?;
-                let mut value = recognize_image(
-                    &capture,
-                    &image,
-                    crop,
-                    &options,
-                    &slot,
-                    "fast",
-                    &worker_control,
-                )?;
-                value.fallback = Some(
-                    "Accurate recognition failed on this Mac; fast recognition was used".into(),
-                );
-                value
+    let result = vision_job(
+        control,
+        options.timeout_ms,
+        cold,
+        crate::native::target_key(&capture.app),
+        move |slot| {
+            let image = crop_image(
+                &image(&capture.png, capture.pixel_width, capture.pixel_height)?,
+                crop,
+            )?;
+            let result = recognize_image(
+                &capture,
+                &image,
+                crop,
+                &options,
+                &slot,
+                &options.level,
+                &worker_control,
+            );
+            let mut result = match result {
+                Ok(value) => value,
+                Err(ref failure)
+                    if options.level == "accurate" && failure.code() == "ocr_failed" =>
+                {
+                    worker_control.check_before_dispatch()?;
+                    ACCURATE_FAILED.store(true, Ordering::Release);
+                    let mut value = recognize_image(
+                        &capture,
+                        &image,
+                        crop,
+                        &options,
+                        &slot,
+                        "fast",
+                        &worker_control,
+                    )?;
+                    value.fallback = Some(
+                        "Accurate recognition failed on this Mac; fast recognition was used".into(),
+                    );
+                    value
+                }
+                Err(error) => return Err(error),
+            };
+            result.level_fallback = result.fallback.clone();
+            result.model_state = if first_use { "first-use" } else { "loaded" }.into();
+            result.capture.image_width = returned_width;
+            result.capture.image_height = returned_height;
+            result.capture.returned_pixel_width = returned_width;
+            result.capture.returned_pixel_height = returned_height;
+            if options.region.is_some() || options.image_region.is_some() {
+                result.image_region = Some(ElementFrame {
+                    x: crop.x * f64::from(returned_width) / f64::from(capture.pixel_width),
+                    y: crop.y * f64::from(returned_height) / f64::from(capture.pixel_height),
+                    width: crop.width * f64::from(returned_width) / f64::from(capture.pixel_width),
+                    height: crop.height * f64::from(returned_height)
+                        / f64::from(capture.pixel_height),
+                });
             }
-            Err(error) => return Err(error),
-        };
-        result.level_fallback = result.fallback.clone();
-        result.model_state = if first_use { "first-use" } else { "loaded" }.into();
-        result.capture.image_width = returned_width;
-        result.capture.image_height = returned_height;
-        result.capture.returned_pixel_width = returned_width;
-        result.capture.returned_pixel_height = returned_height;
-        if options.region.is_some() || options.image_region.is_some() {
-            result.image_region = Some(ElementFrame {
-                x: crop.x * f64::from(returned_width) / f64::from(capture.pixel_width),
-                y: crop.y * f64::from(returned_height) / f64::from(capture.pixel_height),
-                width: crop.width * f64::from(returned_width) / f64::from(capture.pixel_width),
-                height: crop.height * f64::from(returned_height) / f64::from(capture.pixel_height),
-            });
-        }
-        result.capture.pixels_per_point = f64::from(returned_width) / capture.frame.width;
-        result.capture.pixels_per_point_y = f64::from(returned_height) / capture.frame.height;
-        result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
-        result.timings.insert("totalMs".into(), result.elapsed_ms);
-        Ok(result)
-    })?;
+            result.capture.pixels_per_point = f64::from(returned_width) / capture.frame.width;
+            result.capture.pixels_per_point_y = f64::from(returned_height) / capture.frame.height;
+            result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+            result.timings.insert("totalMs".into(), result.elapsed_ms);
+            Ok(result)
+        },
+    )?;
     Ok(result)
 }
 fn recognize_image(
@@ -408,4 +418,59 @@ fn perception_uniform(image: &CGImage) -> bool {
         }
         high.saturating_sub(low) <= 6
     })
+}
+
+fn warm_accurate_model(capture: &ScreenCapture, control: &RequestControl) {
+    if control.check_before_dispatch().is_err()
+        || ACCURATE_READY.load(Ordering::Acquire)
+        || ACCURATE_FAILED.load(Ordering::Acquire)
+        || ACCURATE_WARMUP_STARTED.swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    let capture = capture.clone();
+    let owner = control.detached_for_session();
+    let worker_control = owner.clone();
+    let started = start_vision_job(
+        &owner,
+        crate::native::target_key(&capture.app),
+        move |slot| {
+            let outcome = (|| {
+                worker_control.check_before_dispatch()?;
+                let image = image(&capture.png, capture.pixel_width, capture.pixel_height)?;
+                let options = TextReadOptions {
+                    max_lines: 1,
+                    max_chars: 2000,
+                    ..Default::default()
+                };
+                let crop = ElementFrame {
+                    x: 0.0,
+                    y: 0.0,
+                    width: f64::from(capture.pixel_width),
+                    height: f64::from(capture.pixel_height),
+                };
+                recognize_image(
+                    &capture,
+                    &image,
+                    crop,
+                    &options,
+                    &slot,
+                    "accurate",
+                    &worker_control,
+                )
+                .map(|_| ())
+            })();
+            if let Err(error) = &outcome {
+                if error.code() == "ocr_failed" {
+                    ACCURATE_FAILED.store(true, Ordering::Release);
+                } else {
+                    ACCURATE_WARMUP_STARTED.store(false, Ordering::Release);
+                }
+            }
+            outcome
+        },
+    );
+    if started.is_err() {
+        ACCURATE_WARMUP_STARTED.store(false, Ordering::Release);
+    }
 }

@@ -166,6 +166,23 @@ impl CaptureAdmission {
     }
 }
 impl LocalEngine {
+    pub(crate) fn operator_cancel_capture_work(&self, command: &crate::OperatorCommand) {
+        #[cfg(target_os = "macos")]
+        {
+            let target = match command {
+                crate::OperatorCommand::Pause | crate::OperatorCommand::StopAll => None,
+                crate::OperatorCommand::StopTarget { key, .. } => Some(key.as_str()),
+                _ => return,
+            };
+            crate::native::cancel_operator_capture_jobs(target);
+            crate::perception_native::cancel_operator_jobs(target);
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = command;
+        }
+    }
+
     pub fn operator_capture_confirmation_pending(&self) -> bool {
         #[cfg(target_os = "macos")]
         {

@@ -295,6 +295,7 @@ fn annotate(
 
 include!("perception_vision.inc.rs");
 include!("perception_marks.inc.rs");
+include!("perception_mark_fusion.inc.rs");
 include!("perception_document_grid.inc.rs");
 include!("perception_document.inc.rs");
 
