@@ -152,6 +152,22 @@ impl LocalEngine {
                 key,
                 background_modifier,
             } => {
+                if count == 1
+                    && duration_ms == 0
+                    && key.is_none()
+                    && matches!(button, PointerButton::Left)
+                {
+                    if let Some(result) = self.compatibility_simple_click(
+                        &stored,
+                        &observation_id,
+                        &element_id,
+                        delivery,
+                        pointer_route,
+                        control,
+                    )? {
+                        return Ok(result);
+                    }
+                }
                 stored.click_key = key;
                 stored.background_modifier = background_modifier;
                 self.click_with_stored(

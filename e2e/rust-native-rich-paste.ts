@@ -125,6 +125,23 @@ export async function verifyNativeRichPaste(
   );
   assert(element);
   const clicks = (await fixture()).compatibilityClicks;
+  const policyBefore = data<{
+    inputPolicy: {
+      jobsStarted: number;
+      jobsFinished: number;
+      readyHits: number;
+    };
+  }>(
+    await lab.call({
+      method: "worker_permissions",
+      recheckScreenCapture: false,
+    }),
+  ).inputPolicy;
+  assert(
+    policyBefore.jobsStarted === policyBefore.jobsFinished &&
+      policyBefore.jobsStarted >= 1,
+    "passive target read completed classification before input",
+  );
   const modifierRequest = {
     method: "compatibility_action",
     observationId: observation.observationId,
@@ -147,6 +164,28 @@ export async function verifyNativeRichPaste(
   );
   assert(shifted.compatibilityLastModifiers & (1 << 17));
   assert.equal(shifted.compatibilityGlobalModifiers, 0);
+  const policyAfter = data<{
+    inputPolicy: {
+      jobsStarted: number;
+      jobsFinished: number;
+      readyHits: number;
+    };
+  }>(
+    await lab.call({
+      method: "worker_permissions",
+      recheckScreenCapture: false,
+    }),
+  ).inputPolicy;
+  assert.equal(
+    policyAfter.jobsStarted,
+    policyBefore.jobsStarted,
+    "input launches no bundle-classification filesystem job",
+  );
+  assert.equal(policyAfter.jobsFinished, policyBefore.jobsFinished);
+  assert(
+    policyAfter.readyHits > policyBefore.readyHits,
+    "input uses the process-identity cache",
+  );
   pass("held click modifiers reach native events and release without replay");
   await lab.operatorCommand({
     action: "set_foreground_policy",

@@ -74,3 +74,23 @@ minimize/unminimize/close, actual guard state, and cancellation after a keydown 
 120-second hold. The artifact is `artifacts/rust-native-compatibility-*/summary.json`, with private
 native receipts in the same run directory. These scenarios require the parent's integrated build
 and canonical VM execution; static checks alone do not mark them passed.
+
+## Retained app routing failures
+
+- A cold, unreadable, incomplete, replaced-process or evicted classifier must never silently become
+  AppKit. Passive reads warm a bounded process-start cache; input reads only that cache and kernel
+  process metadata. Bundle directory/file reads run on two passive workers, with 32 queued jobs and
+  at most 512 cached process identities. An unresolved classification refuses before dispatch.
+- LibreOffice's VCL backend can use the hardware pointer instead of event coordinates. Background
+  pointer events must refuse; an observed enabled AXPress or settable text/cell focus can use its
+  actual Accessibility operation. A foreground pointer lease retains the normal pointer restoration
+  and cancellation owners. Do not infer real VCL correctness from a fake framework marker fixture.
+- GTK can route a covered-window coordinate to a different window of the same app. Check the live
+  ordered owned window list before dispatch and after consumption, including every drag segment.
+  Require an explicit raise and fresh observation; do not quietly raise inside a click or report a
+  successful action to the wrong window.
+- macOS 14 AppKit table/outline rows can ignore a background mouse click. The retained fallback
+  sets the exact hit row through AXSelectedRows once, confirms that row, and never follows an
+  uncertain write with a pointer retry. macOS 15+ stays on its measured pointer path.
+- Background Chromium drag remains guarded until real drag effects, no activation, and unchanged
+  hardware-pointer state have passed the canonical VM E2E. Dispatch alone is insufficient evidence.

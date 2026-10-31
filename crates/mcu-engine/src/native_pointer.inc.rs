@@ -16,6 +16,8 @@
         requested: PointerRouteRequest,
         selected: PointerRoute,
         app_kind: PointerAppKind,
+        global_pointer:bool,
+        gtk:bool,
         skylight_available: bool,
         skylight_aliases_core_graphics: bool,
     }
@@ -204,6 +206,14 @@
             options.pointer_route,
             options.delivery,
         )?;
+        pointer_policy_guard(&prepared,foreground,&[prepared.point])?;
+        let mut consume=Some(consume);
+        if let Some(row)=prepare_background_row(state,&prepared,options)? {
+            (consume.take().ok_or(EngineError::StaleObservation)?)()?;
+            revalidate_coordinate_target(state,&prepared)?;
+            select_background_row(&row,&mut checkpoint)?;
+            return Ok(action_result(prepared.app.clone(),&prepared.element_id,"AXSelectBackgroundRow",prepared.started));
+        }
         let (held_down,held_up,held_flags)=prepare_click_modifiers(state,options.delivery)?;
         prepared.modifiers|=held_flags;
         let source = CGEventSource::new(CGEventSourceStateID::Private)
@@ -224,7 +234,7 @@
                 )
             })
             .transpose()?;
-        consume()?;
+        (consume.take().ok_or(EngineError::StaleObservation)?)()?;
         revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)

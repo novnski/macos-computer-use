@@ -253,6 +253,7 @@
             expected.identifier.as_deref(),
             expected.title.as_deref(),
             expected.description.as_deref(),
+            (!expected.secure).then_some(expected.text.as_deref()).flatten(),
         ]
         .into_iter()
         .flatten()
@@ -308,6 +309,7 @@
             || current.identifier != expected.identifier
             || current.title != expected.title
             || current.description != expected.description
+            || current.text != expected.text
             || current.secure != expected.secure
             || current.settable != expected.settable
             || current.value != expected.value

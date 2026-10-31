@@ -3,7 +3,8 @@
         requested: PointerRouteRequest,
         delivery: KeyDelivery,
     ) -> Result<PointerPlan, EngineError> {
-        let app_kind = pointer_app_kind(app);
+        let policy=cached_input_policy(app)?;
+        let app_kind = policy.kind;
         let sky = skylight_pointer();
         let selected = if matches!(delivery, KeyDelivery::ForegroundLease) {
             if !matches!(requested, PointerRouteRequest::Auto) {
@@ -38,108 +39,11 @@
             requested,
             selected,
             app_kind,
+            global_pointer:policy.global_pointer,
+            gtk:policy.gtk,
             skylight_available: sky.is_some(),
             skylight_aliases_core_graphics: sky.is_some_and(|state| state.aliases_core_graphics),
         })
-    }
-
-    fn pointer_app_kind(app: &RunningApplication) -> PointerAppKind {
-        pointer_app_kind_checked(app).unwrap_or(PointerAppKind::Appkit)
-    }
-
-    fn chromium_helper_marker(path: &Path) -> Option<bool> {
-        let entries = match std::fs::read_dir(path) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
-            Err(_) => return None,
-        };
-        let mut incomplete = false;
-        for (index, entry) in entries.enumerate() {
-            if index >= 512 { return None; }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => { incomplete = true; continue; }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { incomplete = true; continue; };
-            if name.ends_with(".app") && name.contains("Helper (Renderer)") {
-                return Some(true);
-            }
-        }
-        (!incomplete).then_some(false)
-    }
-
-    fn chromium_versions_marker(path: &Path) -> Option<bool> {
-        let entries = match std::fs::read_dir(path) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
-            Err(_) => return None,
-        };
-        let mut incomplete = false;
-        for (index, entry) in entries.enumerate() {
-            if index >= 64 { return None; }
-            let version = match entry {
-                Ok(entry) => entry,
-                Err(_) => { incomplete = true; continue; }
-            };
-            match chromium_helper_marker(&version.path().join("Helpers")) {
-                Some(true) => return Some(true),
-                Some(false) => {}
-                None => incomplete = true,
-            }
-        }
-        (!incomplete).then_some(false)
-    }
-
-    fn pointer_app_kind_checked(app: &RunningApplication) -> Option<PointerAppKind> {
-        let native = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
-            .filter(|candidate| candidate.processIdentifier() == app.pid && !candidate.isTerminated())
-            .or_else(|| {
-                // The direct AppKit PID lookup can briefly be nil for a live app. Resolve the
-                // same PID from Workspace before classifying it as a non-Chromium target.
-                NSWorkspace::sharedWorkspace().runningApplications().iter()
-                    .find(|candidate| candidate.processIdentifier() == app.pid && !candidate.isTerminated())
-            })?;
-        let path = native.bundleURL().and_then(|url| url.path())?;
-        let frameworks = Path::new(&path.to_string()).join("Contents/Frameworks");
-        let entries = match std::fs::read_dir(&frameworks) {
-            Ok(entries) => entries,
-            // Many AppKit bundles have no Frameworks directory. Other filesystem failures
-            // do not prove an app is non-Chromium, so typed keys must fail closed.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Some(PointerAppKind::Appkit);
-            }
-            Err(_) => return None,
-        };
-        // A negative classification is trustworthy only after exhausting every bounded read.
-        // Keep scanning past unreadable entries: a later positive marker is still proof of
-        // Chromium. An incomplete/truncated negative stays unknown and fails typed keys closed.
-        let mut incomplete = false;
-        for (index, entry) in entries.enumerate() {
-            if index >= 512 { return None; }
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => { incomplete = true; continue; }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { incomplete = true; continue; };
-            if matches!(
-                name,
-                "Electron Framework.framework" | "Chromium Embedded Framework.framework"
-            ) || (name.ends_with(".app") && name.contains("Helper (Renderer)"))
-            {
-                return Some(PointerAppKind::Chromium);
-            }
-            if !name.ends_with(".framework") {
-                continue;
-            }
-            match chromium_versions_marker(&entry.path().join("Versions")) {
-                Some(true) => return Some(PointerAppKind::Chromium),
-                Some(false) => {}
-                None => incomplete = true,
-            }
-        }
-        (!incomplete).then_some(PointerAppKind::Appkit)
     }
 
     fn routed_mouse_event(

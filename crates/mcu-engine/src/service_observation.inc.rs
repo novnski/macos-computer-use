@@ -375,6 +375,7 @@ impl LocalEngine {
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
         self.focus_guard.note_read_target(control.session_id(),&resolved);
+        native::warm_input_policy(&resolved,control)?;
         let include_blockers = options.include_blockers;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },

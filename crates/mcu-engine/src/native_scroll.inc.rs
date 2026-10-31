@@ -61,6 +61,7 @@
             options.pointer_route,
             options.delivery,
         )?;
+        pointer_policy_guard(&prepared,foreground,&[prepared.point])?;
         let session = wheel_session();
         let (delta_x, delta_y) = wheel_deltas(options.direction, options.amount, session.inverted);
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)

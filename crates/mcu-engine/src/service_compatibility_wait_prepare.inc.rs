@@ -22,6 +22,7 @@ impl LocalEngine {
         if let Some(app) = &app {
             self.require_operator(control, app)?;
             self.focus_guard.note_read_target(control.session_id(),app);
+            native::warm_input_policy(app,control)?;
         }
         let intervention = app.as_ref().map(|app| {
             self.interventions

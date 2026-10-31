@@ -23,7 +23,12 @@ impl LocalEngine {
         // next result rather than silently dropping them during typed deserialization.
         let encoded = serde_json::to_value(&*result).ok();
         if let Some(mut wire) = encoded {
-            let value = serde_json::json!(events);
+            let mut combined = wire["data"]["focusGuardEvents"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            combined.extend(events.iter().cloned());
+            let value = serde_json::json!(combined);
             let screenshot = wire["data"]["screenshot"]["captureId"].as_str();
             let observation = wire["data"]["observation"]["observationId"].as_str();
             if screenshot.is_some() && screenshot == observation {
@@ -45,6 +50,12 @@ impl LocalEngine {
                     data.remove("focusGuardEvents");
                 }
                 if wire["data"]["observation"].is_object() {
+                    let mut combined = wire["data"]["observation"]["focusGuardEvents"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default();
+                    combined.extend(events.iter().cloned());
+                    let value = serde_json::json!(combined);
                     wire["data"]["observation"]["focusGuardEvents"] = value.clone();
                     if let Ok(decorated) = serde_json::from_value::<EngineResponse>(wire)
                         && serde_json::to_value(&decorated).ok().is_some_and(|wire| {

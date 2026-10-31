@@ -159,7 +159,7 @@ pub enum EngineError {
     )]
     PointerOutsideWindow,
     #[error(
-        "pointer_requires_foreground: this app does not honor a background drag without real hardware cursor/button state; nothing was sent; retry with foreground lease if policy allows"
+        "pointer_requires_foreground: this app requires foreground pointer ownership for this event route; nothing was sent; use an observed Accessibility action or an authorized foreground lease"
     )]
     PointerRequiresForeground,
     #[error(

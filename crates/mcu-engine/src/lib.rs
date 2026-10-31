@@ -540,6 +540,7 @@ include!("service_keys.inc.rs");
 include!("service_menus.inc.rs");
 include!("service_pointer.inc.rs");
 include!("service_compatibility_input.inc.rs");
+include!("service_accessible_click.inc.rs");
 include!("service_rich_paste.inc.rs");
 include!("service_compatibility_wait.inc.rs");
 include!("service_waits.inc.rs");
@@ -572,6 +573,10 @@ mod native {
     include!("native_pointer_window.inc.rs");
     include!("native_input_status.inc.rs");
     include!("native_pointer_routes.inc.rs");
+    include!("native_input_policy.inc.rs");
+    include!("native_input_classification.inc.rs");
+    include!("native_pointer_policy_guards.inc.rs");
+    include!("native_background_rows.inc.rs");
     include!("native_coordinate_pointer.inc.rs");
     include!("native_click_modifiers.inc.rs");
     include!("native_scroll.inc.rs");

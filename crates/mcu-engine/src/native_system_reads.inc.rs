@@ -429,6 +429,7 @@ pub(super) fn system_read(
         SystemReadOptions::App { target } => {
             let app = system_resolve_target(target)?;
             let identity = system_identity(&app)?;
+            warm_input_policy(&app,control)?;
             let (windows, _, truncated) = system_windows(app.pid, control)?;
             system_same_process(&identity)?;
             (Some(app), Some(identity), None, windows, truncated)
