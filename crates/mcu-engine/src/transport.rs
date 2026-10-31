@@ -22,7 +22,12 @@ use crate::{
 };
 
 pub const DEFAULT_ENGINE_FRAME_BYTES: usize = mcu_protocol::DEFAULT_MAX_FRAME_BYTES;
-const MAX_CLIENTS: usize = 8;
+// Independent readers retain genuine health/cancellation admission under seventy waiting peers.
+const MAX_CLIENTS: usize = 128;
+static ACTIVE_WORK:AtomicUsize=AtomicUsize::new(0);
+struct WorkPermit;
+impl WorkPermit {fn acquire()->Option<Self>{ACTIVE_WORK.fetch_update(Ordering::AcqRel,Ordering::Acquire,|count|(count<8).then_some(count+1)).ok().map(|_|Self)}}
+impl Drop for WorkPermit {fn drop(&mut self){ACTIVE_WORK.fetch_sub(1,Ordering::AcqRel);}}
 
 // CLOCK_MONOTONIC has the same epoch in every local process. Carry the deadline across the
 // socket instead of restarting its remaining duration after a queued frame is accepted.

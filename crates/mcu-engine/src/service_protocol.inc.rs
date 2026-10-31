@@ -1,6 +1,8 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    Health,
+    Diagnostic(Diagnostic),
     Feedback,
     RequestPermissions,
     Consent {classify:Vec<String>},
@@ -111,6 +113,8 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    Health(WorkerHealth),
+    Diagnostic(DiagnosticReply),
     Feedback(serde_json::Value),
     RequestPermissions(serde_json::Value),
     Consent(serde_json::Value),

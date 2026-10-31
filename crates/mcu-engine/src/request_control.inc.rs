@@ -4,6 +4,7 @@ pub struct RequestControl {
     deadline: Option<Instant>,
     session_id: Arc<str>,
     input_wait: Duration,
+    received_at:Option<Instant>,
     activity_client:Option<Arc<str>>,
     activity_summary:Option<Arc<str>>,
 }
@@ -15,6 +16,7 @@ impl RequestControl {
             deadline: None,
             session_id: Arc::from("embedded"),
             input_wait: Duration::ZERO,
+            received_at:None,
             activity_client:None,activity_summary:None,
         }
     }
@@ -25,6 +27,7 @@ impl RequestControl {
             deadline: None,
             session_id: Arc::from(session_id.into()),
             input_wait: Duration::ZERO,
+            received_at:None,
             activity_client:None,activity_summary:None,
         }
     }
@@ -35,6 +38,7 @@ impl RequestControl {
             deadline: Some(Instant::now() + timeout),
             session_id: Arc::from("embedded"),
             input_wait: Duration::ZERO,
+            received_at:None,
             activity_client:None,activity_summary:None,
         }
     }
@@ -45,6 +49,7 @@ impl RequestControl {
             deadline: Some(Instant::now() + timeout),
             session_id: Arc::from(session_id.into()),
             input_wait: Duration::ZERO,
+            received_at:None,
             activity_client:None,activity_summary:None,
         }
     }
@@ -60,6 +65,8 @@ impl RequestControl {
     pub fn activity_client(&self)->Option<&str>{self.activity_client.as_deref()}
     pub fn activity_summary(&self)->Option<&str>{self.activity_summary.as_deref()}
 
+    pub fn with_client_name(self,client:Option<&str>)->Self {let summary=self.activity_summary().map(str::to_owned);self.with_activity(client,summary.as_deref())}
+    fn with_received_at(mut self,received:Instant)->Self {self.received_at=Some(received);self}
     /// Opt-in bounded contention waiting; existing callers keep immediate refusal.
     pub fn with_input_wait(mut self, timeout: Duration) -> Self {
         self.input_wait = timeout.min(Duration::from_secs(5));

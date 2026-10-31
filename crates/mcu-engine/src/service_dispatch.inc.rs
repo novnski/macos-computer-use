@@ -5,6 +5,8 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::Health=>Ok(EngineResponse::Health(self.worker_health())),
+            EngineRequest::Diagnostic(operation)=>self.diagnostic(operation,control).map(EngineResponse::Diagnostic),
             request @ (EngineRequest::Feedback|EngineRequest::RequestPermissions|EngineRequest::Consent{..}|EngineRequest::Activity{..}|EngineRequest::KeepAwake{..}|EngineRequest::BrowserActivity{..})=>self.presentation_request(request,control),
             EngineRequest::Lifecycle(_) => unreachable!("lifecycle handled before admission"),
             EngineRequest::SessionConnected => { self.capture_admission.connect_session(control.session_id())?; Ok(EngineResponse::SessionConnected) },

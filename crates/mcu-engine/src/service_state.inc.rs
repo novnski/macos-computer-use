@@ -1,5 +1,6 @@
 #[derive(Clone)]
 pub struct LocalEngine {
+    health: Arc<health::HealthState>,
     structured: Arc<structured::Registry>,
     presentation: Arc<presentation::Presentation>,
     workflows: Arc<saved_workflow::WorkflowRegistry>,
@@ -41,6 +42,7 @@ impl LocalEngine {
             foreground_policy.clone(),
         ));
         Self {
+            health: health::HealthState::new(),
             structured: Arc::new(structured::Registry::default()),
             presentation: Arc::new(presentation::Presentation::default()),
             workflows: Arc::new(saved_workflow::WorkflowRegistry::default()),
