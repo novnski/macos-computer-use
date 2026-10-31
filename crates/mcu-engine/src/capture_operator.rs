@@ -64,6 +64,16 @@ impl CaptureAdmission {
     }
 }
 impl LocalEngine {
+    pub fn operator_capture_confirmation_pending(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            crate::native::pending_capture_confirmation()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
     pub fn operator_capture_lifecycle(&self) -> CaptureLifecycleStatus {
         let state = self
             .capture_admission
@@ -72,7 +82,9 @@ impl LocalEngine {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let background_work = self.recordings.has_active();
         #[cfg(target_os = "macos")]
-        let background_work = background_work || crate::perception_native::has_jobs();
+        let background_work = background_work
+            || crate::perception_native::has_jobs()
+            || crate::native::pending_capture_jobs() > 0;
         CaptureLifecycleStatus {
             active_requests: state.active,
             stopping: state.restarting,
@@ -151,7 +163,10 @@ impl LocalEngine {
                 return false;
             }
             #[cfg(target_os = "macos")]
-            if crate::perception_native::has_jobs() {
+            if crate::perception_native::has_jobs()
+                || crate::native::pending_capture_jobs() > 0
+                || crate::native::pending_capture_confirmation()
+            {
                 return false;
             }
             true

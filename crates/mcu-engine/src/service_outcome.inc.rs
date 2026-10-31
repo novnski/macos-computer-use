@@ -36,7 +36,7 @@ fn finish_engine_span(mut span:mcu_telemetry::Span,telemetry:&Telemetry,trace:&T
             ) => {
                 span.finish(Outcome::Success, None);
             }
-            Ok(EngineResponse::Recording(_) | EngineResponse::SessionDisconnected) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Recording(_) | EngineResponse::Recordings(_) | EngineResponse::SessionDisconnected) => span.finish(Outcome::Success, None),
             Ok(EngineResponse::Observe(observation)) => {
                 span.count("elements", observation.elements.len() as u64);
                 if let Some(scan) = observation.blocker_scan {

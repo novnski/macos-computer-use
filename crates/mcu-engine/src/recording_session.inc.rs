@@ -59,6 +59,9 @@ pub(crate) fn start(
             "fps must be 1–30, duration 1–1800 seconds, bytes 65536–4294967296",
         ));
     }
+    let duration_ms=options.max_duration_ms.unwrap_or(u64::from(options.max_duration_seconds)*1000);
+    if !(500..=1_800_000).contains(&duration_ms){return Err(failure("invalid_recording_bounds","maxDurationMs must be 500–1800000"));}
+    if options.label.as_ref().is_some_and(|label|label.len()>1024||label.contains('\0')){return Err(failure("invalid_input","Recording label is too long or invalid"));}
     // Reject a known session/capacity conflict before SCK dispatch. The same check repeats under
     // the insertion lock after the initial capture because another caller can win that interval.
     {
@@ -90,7 +93,8 @@ pub(crate) fn start(
         max_redactions: 0,
         pixel_width: first.pixel_width,
         pixel_height: first.pixel_height,
-        max_duration_seconds: options.max_duration_seconds,
+        max_duration_seconds: duration_ms.div_ceil(1000) as u16,
+        max_duration_ms:duration_ms,
         max_bytes: options.max_bytes,
         stop_reason: None,
         error_code: None,
@@ -103,7 +107,7 @@ pub(crate) fn start(
         status: Mutex::new(status),
         stop: Mutex::new(None),
         control: RequestControl::with_timeout_for_session(
-            Duration::from_secs(u64::from(options.max_duration_seconds)),
+            Duration::from_millis(duration_ms),
             control.session_id(),
         ),
         settled: std::sync::atomic::AtomicBool::new(false),
@@ -115,7 +119,7 @@ pub(crate) fn start(
         if entries.len() >= 32 {
             entries.retain(|_, value| recording_active(value));
         }
-        output = files::Output::new(&id)?;
+        output = files::Output::new(&id,options.directory.as_deref(),options.label.as_deref())?;
         entries.insert(id.clone(), entry.clone());
     }
     let worker = entry.clone();
@@ -215,7 +219,8 @@ fn run(
     let stream=if options.engine!="sampled_asset_writer"&&options.fps>5 {Some(crate::native::ScreenStream::new(&first,options.fps,&entry.control)?)}else{None};
     let mut frame = Some(first);
     let mut slots = 0;
-    let reason = loop {
+    let mut previous_redactions=0;
+    let reason = 'recording: loop {
         if let Some(reason) = *entry.stop.lock().unwrap() {
             break reason;
         }
@@ -273,6 +278,19 @@ fn run(
         if entry.stop.lock().unwrap().is_some() || owner.exited() {
             continue;
         }
+        let target_slot=if stream.is_some(){(started.elapsed().as_secs_f64()*f64::from(options.fps)).floor() as u64}else{slots};
+        while slots>0&&slots<target_slot {
+            // A held frame is already redacted; reuse it to retain wall-clock duration while
+            // native/privacy work drops incoming frames. Never duplicate an unvalidated buffer.
+            if entry.stop.lock().unwrap().is_some()||owner.exited(){break;}
+            engine.require_operator(&entry.control,&app)?;
+            if let Err(error)=writer.repeat_last(slots,&entry.control){
+                if control_interruption(&error){if entry.stop.lock().unwrap().is_some(){break;}if entry.control.remaining().is_some_and(|remaining|remaining.is_zero()){break 'recording "max_duration";}}return Err(error);
+            }
+            slots+=1;
+            let mut status=entry.status.lock().unwrap();status.frames=slots;status.redacted_frames+=u64::from(previous_redactions>0);status.max_redactions=status.max_redactions.max(previous_redactions);status.duration_seconds=slots as f64/f64::from(options.fps);
+        }
+        if entry.stop.lock().unwrap().is_some()||owner.exited(){continue;}
         if let Err(error) =
             objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &entry.control))
         {
@@ -291,6 +309,7 @@ fn run(
             return Err(error);
         }
         slots += 1;
+        previous_redactions=capture.redactions;
         output.make_private()?;
         {
             let mut status = entry.status.lock().unwrap();
@@ -335,6 +354,13 @@ fn run(
             "recording_no_frames",
             "No privacy-validated frame reached the encoder",
         ));
+    }
+    if stream.is_some(){
+        let elapsed_ms=(started.elapsed().as_millis() as u64).min(entry.status.lock().unwrap().max_duration_ms);
+        let target_slots=(elapsed_ms*u64::from(options.fps)).div_ceil(1000).max(slots);
+        let hold_control=RequestControl::with_timeout_for_session(Duration::from_secs(3),entry.owner.clone());
+        engine.require_operator(&hold_control,&app)?;crate::native::recording_publication_allowed(&app,&hold_control)?;
+        while slots<target_slots{engine.require_operator(&hold_control,&app)?;writer.repeat_last(slots,&hold_control)?;slots+=1;let mut status=entry.status.lock().unwrap();status.frames=slots;status.redacted_frames+=u64::from(previous_redactions>0);status.duration_seconds=slots as f64/f64::from(options.fps);}
     }
     writer.finish(slots)?;
     let bytes = output.flush(options.max_bytes)?;
