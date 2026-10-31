@@ -1,6 +1,6 @@
 // Dispatch uses the entrypoint's live ownership maps and lifecycle callbacks.
 import { endTask, leaseTab, markTab, updateCursor } from "./activity";
-import { rustBrowserOperation } from "./rust-browser";
+import { disposeRustBrowser, rustBrowserOperation } from "./rust-browser";
 import { assertTabAllowed, assertUrlAllowed } from "./site-policy";
 import { runtimeContexts, surfaceCommand } from "./surfaces";
 import {
@@ -87,10 +87,18 @@ export function createCommandHandler(context: CommandContext) {
         selected: scopes.get(clientId) ?? new Set(),
         active: () => assertClientActive(clientId),
         attach: (tab) => attach(tab, clientId),
-        send: (tabId, method, data) =>
-          sendTrackedCommand(clientId, { tabId }, method, data) as Promise<
-            Record<string, unknown>
-          >,
+        sessions: (tabId) =>
+          [...nested].filter(([, id]) => id === tabId).map(([id]) => id),
+        send: (tabId, method, data, sessionId) => {
+          if (sessionId && nested.get(sessionId) !== tabId)
+            throw new Error("browser_scope_denied");
+          return sendTrackedCommand(
+            clientId,
+            { tabId, ...(sessionId ? { sessionId } : {}) },
+            method,
+            data,
+          ) as Promise<Record<string, unknown>>;
+        },
       });
     }
     if (message.sessionId) {
@@ -286,6 +294,7 @@ export function createCommandHandler(context: CommandContext) {
         );
       }
       case "MacOSComputerUse.endTask":
+        await disposeRustBrowser({ task: taskId ?? clientId });
         if (taskId) await cancelTaskDownloads(taskId);
         await endTask(tasks.get(clientId) ?? clientId);
         if (taskId) stoppedTasks.delete(taskId);
