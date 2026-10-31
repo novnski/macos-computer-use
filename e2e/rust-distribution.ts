@@ -77,7 +77,12 @@ type Data = {
   status: string;
   pid: number;
   checks: { id: string; status: string }[];
-  elements: { title?: string; role?: string; id: string }[];
+  elements: {
+    title?: string;
+    role?: string;
+    id: string;
+    frame?: { x: number; y: number; width: number; height: number };
+  }[];
   windows: { windowId: number }[];
   menuBar: { items: unknown[] };
   error?: { code: string };
@@ -282,6 +287,31 @@ try {
     (value) => value.count === expectedCount,
     "one real native click",
   );
+  const button = observation.elements.find(
+    (row) => row.role === "AXButton" && row.title === "Increment",
+  )?.frame;
+  const axWindow = observation.elements.find(
+    (row) => row.role === "AXWindow" && row.title === "Batch Fixture",
+  )?.frame;
+  assert.ok(
+    button && axWindow,
+    "Actual AX frames are required for the window-local coordinate test",
+  );
+  await mcu([
+    "click",
+    fixturePid,
+    "--x",
+    String(button.x + button.width / 2 - axWindow.x),
+    "--y",
+    String(button.y + button.height / 2 - axWindow.y),
+  ]);
+  expectedCount++;
+  await eventually(
+    state,
+    (value) => value.count === expectedCount,
+    "CLI window-local points bind to real AX origin exactly once",
+  );
+  assert.equal((await state()).active, false);
   await mcu(
     ["click", fixturePid, "--title", "a target which does not exist"],
     1,
