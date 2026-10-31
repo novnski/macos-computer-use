@@ -10,6 +10,7 @@ import { verifyRustGateway } from "./rust-gateway-native.js";
 import { resultText } from "./rust-js-connection.js";
 import { verifyJsInputWait } from "./rust-js-input-wait.js";
 import { verifyProductionCatalog } from "./rust-production-catalog.js";
+import { verifyProductionWorker } from "./rust-production-worker.js";
 import { harness } from "./rust-workflows-harness.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -233,6 +234,12 @@ try {
     h.fixture.pid,
     resolve(h.privateDir, "production-catalog.json"),
     async () => (await h.readState()).count,
+  );
+  await verifyProductionWorker(
+    h.root,
+    socket,
+    h.fixture.pid,
+    resolve(h.privateDir, "production-worker.json"),
   );
   h.scenarios.push({
     scenario: "Rust gateway sessions use no Node/legacy runtime",

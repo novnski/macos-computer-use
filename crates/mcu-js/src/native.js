@@ -85,12 +85,13 @@ function nativeBindings(call, encode, capture, emitImage, write) {
         }
         if(config.allowSpaceSwitch!==undefined)args.allowSpaceSwitch=config.allowSpaceSwitch;
         if(config.displayId!==undefined)args.displayId=config.displayId;
+        if(config.summary!==undefined)args.summary=config.summary;
         context.clear();return context.finish(call("native.system.action",args));
       },
     };
     const app={};
     const perception=extendPerception(call,encode,capture,emitImage,write,context);
-    const actions=extendActions(call,encode,write,context);
+    const actions=extendActions(call,encode,capture,emitImage,write,context);
     for(const fragment of [perception,actions])for(const key of keys(fragment))app[key]=fragment[key];
     app.getLastResult=async()=>context.last();
     app.getMenu=async input=>{
@@ -98,12 +99,12 @@ function nativeBindings(call, encode, capture, emitImage, write) {
       const result=call("native.menu.list",args);let text="";for(let i=0;i<result.items.length;i++){const row=result.items[i];text+=`${row.path.join(" > ")}${row.enabled?"":" disabled"}${row.checked?" checked":""}\n`;}
       if(emitOption(config))write(text);return text;
     };
-    app.invokeMenu=async(path,input)=>{options(input,["summary"]);context.clear();return context.finish(call("native.menu.invoke",{app:identity,path:typeof path==="string"?path.split(" > "):clone(path)}));};
+    app.invokeMenu=async(path,input)=>{const config=options(input,["summary","expect","settleMs","effect","includeScreenshot"]);context.clear();return context.finish(call("native.menu.invoke",{app:identity,path:typeof path==="string"?path.split(" > "):clone(path),...config}));};
     app.getBlockers=async input=>{const config=options(input,["emit"]),result=call("native.blockers",{app:identity});if(emitOption(config))write(stringify(result));return result.blockers;};
     app.getWindows=async input=>{const config=options(input,["emit","disableDiffing"]);windows=call("native.system.read",{kind:"app",target:appTarget(identity)});if(emitOption(config))write(stringify(windows));return clone(windows.windows);};
     app.activate=async input=>context.windowAction("activate",input);
     app.background=()=>{};
-    app.quit=async input=>{const config=options(input,["force","timeoutMs","summary"]);if(config.force)error("unsupported_api: force quit is unavailable; no action sent");const args={};if(config.summary!==undefined)args.summary=config.summary;return context.windowAction("quit",args);};
+    app.quit=async input=>{const config=options(input,["force","timeoutMs","summary"]);context.clear();return context.finish(call("native.quit_app",{app:identity,...config}));};
     app.raiseWindow=async input=>context.windowAction("raise",input);
     app.closeWindow=async input=>context.windowAction("close",input);
     app.minimizeWindow=async input=>context.windowAction("minimize",input);

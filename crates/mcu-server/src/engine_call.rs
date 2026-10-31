@@ -16,6 +16,7 @@ pub(super) struct EngineCaller {
     pub lifetime: CancellationToken,
     pub session_id: String,
     pub telemetry: Telemetry,
+    pub client_label: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl EngineCaller {
@@ -45,6 +46,9 @@ impl EngineCaller {
             (Some(requested), Some(remaining)) => Some(requested.min(remaining)),
             (requested, remaining) => requested.or(remaining),
         };
+        let summary=serde_json::to_value(&request).ok().and_then(|value|{
+            value.get("summary").or_else(||value.get("options").and_then(|value|value.get("summary"))).or_else(||value.get("args").and_then(|value|value.get("summary"))).and_then(serde_json::Value::as_str).map(str::to_owned)
+        });
         let control = budget
             .map_or_else(
                 || RequestControl::for_session(self.session_id.clone()),
@@ -52,7 +56,8 @@ impl EngineCaller {
                     RequestControl::with_timeout_for_session(timeout, self.session_id.clone())
                 },
             )
-            .with_input_wait(input_wait);
+            .with_input_wait(input_wait)
+            .with_activity(self.client_label.lock().expect("client label").as_deref(),summary.as_deref());
         let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();

@@ -7,6 +7,7 @@ repository.workspace = true
 
 [dependencies]
 base64.workspace = true
+libc.workspace = true
 mcu-engine = { path = "../mcu-engine" }
 mcu-browser = { path = "../mcu-browser" }
 mcu-js = { path = "../mcu-js" }

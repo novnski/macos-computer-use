@@ -14,7 +14,7 @@ function nativeServicesBindings(call,encode,write,helpers){
     return {listId:list.listId,itemId:found[0].itemId};
   };
   const services={
-    async launch(identity,input){const config=options(input,["open","placement","onAgentDesk","summary"]),args={kind:"launch",bundlePath:identity,...config};const plan=call("native.system.read",args);if(!plan.observationId)throw new Error("launch_not_ready: inspect state before retrying");return call("native.system.action",{action:"start",observationId:plan.observationId});},
+    async launch(identity,input){const config=options(input,["open","placement","onAgentDesk","summary"]);return call("native.start_app",{app:identity,...config});},
     async getActivity(input){const config=options(input,["limit","emit"]),result=call("native.activity",{limit:config.limit??50});return show(result,config);},
     keepDisplayAwake(display=true){if(typeof display!=="boolean")throw new TypeError("keepDisplayAwake takes a boolean");return call("native.keep_awake",{display});},
     async getLayout(input){const config=options(input,["emit","limit"]);return show(call("native.desktop.read",{kind:"topology",limit:config.limit??200}),config);},
@@ -32,7 +32,7 @@ function nativeServicesBindings(call,encode,write,helpers){
       async run(name,input){const config=options(input,["emit","text","json","files","outputPath","outputType","timeoutMs","maxOutputBytes","summary"]);return show(structured("shortcut_run",{name,...withoutEmit(config)}),config);},
       async appActions(app,input){const config=options(input,["emit","includeHidden"]),args=withoutEmit(config);if(app!==undefined)args.app=app;return show(structured("app_actions",args),config);},
     }),
-    async runScript(app,script,input){const config=options(input,["emit","language","timeoutMs","maxOutputBytes","allowAutomationPrompt","summary"]);return show(structured("script_run",{app,script,...withoutEmit(config)}),config);},
+    async runScript(app,script,input){const config=options(input,["emit","language","timeoutMs","maxOutputBytes","allowAutomationPrompt","summary"]),args={app,script,...withoutEmit(config)};let result;try{result=structured("script_run",args);}catch(error){if(!String(error).includes("app_not_running"))throw error;await services.launch(app);result=structured("script_run",args);}return show(result,config);},
     workflows:freeze({
       async record(name,input){const config=options(input,["description","keepValues","overwrite"]);return workflow("record",{name,...config});},
       async stop(input){return workflow("stop",options(input,["save","overwrite"]));},

@@ -44,6 +44,8 @@ fn operation(method: &str, args: &Value) -> Option<&'static str> {
         "content_export" => Some("browser.content_export"),
         "download_media" => Some("browser.download_media"),
         "clipboard_write_items" => Some("browser.clipboard_write"),
+        "download_arm" | "download_cancel" => Some("browser.download"),
+        "download_artifact" if ["delete","save_as"].contains(&args["params"]["action"].as_str().unwrap_or(""))=>Some("browser.download_artifact"),
         _ => None,
     }
 }

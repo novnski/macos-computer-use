@@ -12,6 +12,7 @@ pub const CORE: &[&str] = &[
 
 pub struct Catalog {
     tools: Vec<Tool>,
+    all_tools:Vec<Tool>,
 }
 
 impl Catalog {
@@ -30,12 +31,13 @@ impl Catalog {
             let chunk: Vec<Tool> = serde_json::from_str(source).map_err(|error| error.to_string())?;
             tools.extend(chunk);
         }
+        let all_tools=tools.clone();
         tools.retain(|tool| match profile.as_str() {
             "core" | "" => CORE.contains(&tool.name.as_ref()),
             "js-only" => ["js", "js_reset", "turn_ended"].contains(&tool.name.as_ref()),
             _ => true,
         });
-        Ok(Self { tools })
+        Ok(Self { tools,all_tools })
     }
 
     pub fn tool(&self, name: &str) -> Option<Tool> {
@@ -50,7 +52,7 @@ impl Catalog {
     }
 
     pub fn normalize(&self, name: &str, args: Value) -> Result<Value, String> {
-        let tool = self.tool(name).ok_or_else(|| format!("unknown tool: {name}"))?;
+        let tool = self.all_tools.iter().find(|tool|tool.name==name).ok_or_else(|| format!("unknown tool: {name}"))?;
         super::production_validation::normalize(args, &Value::Object((*tool.input_schema).clone()))
     }
 }
