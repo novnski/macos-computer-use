@@ -208,6 +208,7 @@ impl SessionRegistry {
                 "The resource generation does not match",
             ));
         }
+        if resource.guardian.as_ref()==Some(guardian) {return self.resource_status(parent,id,instance);}
         if resource
             .guardian
             .as_ref()
@@ -235,6 +236,7 @@ impl SessionRegistry {
         instance: Uuid,
     ) -> Result<SessionResourceStatus, EngineError> {
         if let Some((_, released)) = self.released_resources.get(&(parent.to_owned(), id, token)) {
+            if released.owner!=*owner {return Err(error("session_owner_mismatch","Another kernel process owns the released resource"));}
             return Ok(released.clone());
         }
         let lease = self.sessions.get_mut(parent).ok_or_else(|| {
@@ -262,7 +264,7 @@ impl SessionRegistry {
             ));
         }
         resource.close_requested = true;
-        resource.phase = SessionResourcePhase::Closing;
+        if resource.phase!=SessionResourcePhase::Unknown {resource.phase=SessionResourcePhase::Closing;}
         self.resource_status(parent, id, instance)
     }
     pub fn ack_scope(
@@ -352,6 +354,10 @@ impl SessionRegistry {
         parent: &str,
         instance: Uuid,
     ) -> Vec<SessionResourceRecovery> {
+        let available = 4_usize.saturating_sub(self.active_recoveries);
+        if available == 0 {
+            return Vec::new();
+        }
         let Some(socket) = self.engine_socket.clone() else {
             return Vec::new();
         };
@@ -367,20 +373,18 @@ impl SessionRegistry {
                     && !resource.recovery_started
             })
             .map(|(id, _)| *id)
+            .take(available)
             .collect();
         let mut output = Vec::new();
         for id in resources {
             let Ok(status) = self.resource_status(parent, id, instance) else {
                 continue;
             };
-            let resource = self
-                .sessions
-                .get_mut(parent)
-                .expect("validated session")
-                .resources
-                .get_mut(&id)
-                .expect("validated resource");
+            let lease = self.sessions.get_mut(parent).expect("validated session");
+            lease.recovery_jobs += 1;
+            let resource = lease.resources.get_mut(&id).expect("validated resource");
             resource.recovery_started = true;
+            self.active_recoveries += 1;
             output.push(SessionResourceRecovery {
                 engine_socket: socket.clone(),
                 lease: status,

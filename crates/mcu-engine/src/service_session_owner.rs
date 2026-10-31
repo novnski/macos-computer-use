@@ -241,54 +241,29 @@ impl LocalEngine {
         if std::thread::Builder::new()
             .name("mcu-resource-recovery".into())
             .spawn(move || {
-                let result = engine.run_resource_recovery(&recovery);
+                let active = engine.capture_admission.enter_session();
+                let result = match &active {
+                    Ok(_) => engine.run_resource_recovery(&recovery),
+                    Err(_) => Err(error(
+                        "session_recovery_unavailable",
+                        "Recovery could not retain shared admission",
+                    )),
+                };
                 if result.is_err() {
                     engine.resource_recovery_failed(&recovery);
                 }
-                engine.session_cleanup_changed(&recovery.lease.parent_session_id);
+                engine.finish_resource_recovery(&recovery);
+                drop(active);
             })
             .is_err()
         {
             self.resource_recovery_failed(&failure);
+            self.finish_resource_recovery(&failure);
         }
     }
     fn run_resource_recovery(&self, recovery: &SessionResourceRecovery) -> Result<(), EngineError> {
         use std::io::Write;
-        use std::os::unix::fs::MetadataExt;
         use std::process::{Command, Stdio};
-        let current = std::env::current_exe().map_err(|_| {
-            error(
-                "session_recovery_unavailable",
-                "Cannot locate the app-owned browser recovery helper",
-            )
-        })?;
-        let helper = current
-            .parent()
-            .ok_or_else(|| {
-                error(
-                    "session_recovery_unavailable",
-                    "The app executable has no helper directory",
-                )
-            })?
-            .join("mcu-browser-host");
-        let metadata = std::fs::symlink_metadata(&helper).map_err(|_| {
-            error(
-                "session_recovery_unavailable",
-                "The app-owned browser recovery helper is unavailable",
-            )
-        })?;
-        // The installed bundle's signer/seal is verified by the installer. Refuse a
-        // replaced helper path or writable/unowned source before executing that sibling.
-        if !metadata.is_file()
-            || metadata.uid() != unsafe { libc::geteuid() }
-            || metadata.mode() & 0o022 != 0
-            || helper.canonicalize().ok().as_deref() != Some(helper.as_path())
-        {
-            return Err(error(
-                "session_recovery_unavailable",
-                "The browser recovery helper has no verified app-owned path",
-            ));
-        }
         let bytes = serde_json::to_vec(recovery).map_err(|_| {
             error(
                 "session_recovery_unavailable",
@@ -301,78 +276,116 @@ impl LocalEngine {
                 "Recovery descriptor exceeds its bound",
             ));
         }
-        let mut child = Command::new(helper)
-            .arg("--recover-session-resource")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| {
+        let helper = crate::startup_admission::verified_recovery_helper()?;
+        let result = (|| {
+            let mut child = Command::new(helper.path())
+                .arg("--recover-session-resource")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|_| {
+                    error(
+                        "session_recovery_unavailable",
+                        "Cannot launch the app-owned recovery helper",
+                    )
+                })?;
+            let write_result = child
+                .stdin
+                .take()
+                .ok_or_else(|| {
+                    error(
+                        "session_recovery_unavailable",
+                        "Recovery helper input is unavailable",
+                    )
+                })
+                .and_then(|mut input| {
+                    input
+                        .write_all(&bytes)
+                        .and_then(|()| input.write_all(b"\n"))
+                        .map_err(|_| {
+                            error(
+                                "session_recovery_unavailable",
+                                "Recovery helper input failed",
+                            )
+                        })
+                });
+            // Reap our own child even after a failed stdin write. It may acknowledge cleanup
+            // only through its adopted kernel identity; stdout never releases ownership.
+            let status = child.wait().map_err(|_| {
                 error(
                     "session_recovery_unavailable",
-                    "Cannot launch the app-owned recovery helper",
+                    "Cannot reap the recovery helper",
                 )
             })?;
-        let write_result = child
-            .stdin
-            .take()
-            .ok_or_else(|| {
-                error(
-                    "session_recovery_unavailable",
-                    "Recovery helper input is unavailable",
-                )
-            })
-            .and_then(|mut input| {
-                input
-                    .write_all(&bytes)
-                    .and_then(|()| input.write_all(b"\n"))
-                    .map_err(|_| {
-                        error(
-                            "session_recovery_unavailable",
-                            "Recovery helper input failed",
-                        )
+            write_result?;
+            if !status.success() {
+                return Err(error(
+                    "session_recovery_unconfirmed",
+                    "The helper did not confirm actual resource cleanup",
+                ));
+            }
+            let acknowledged = self.capture_admission.with_sessions(|state| {
+                state
+                    .sessions
+                    .get(&recovery.lease.parent_session_id)
+                    .is_none_or(|lease| {
+                        lease
+                            .resources
+                            .get(&recovery.lease.resource_id)
+                            .is_none_or(|resource| resource.token != recovery.lease.lease_token)
                     })
             });
-        // Reap our own child even after a failed stdin write. It may acknowledge cleanup
-        // only through its adopted kernel identity; stdout never releases ownership.
-        let status = child.wait().map_err(|_| {
-            error(
-                "session_recovery_unavailable",
-                "Cannot reap the recovery helper",
-            )
-        })?;
-        write_result?;
-        if !status.success() {
-            return Err(error(
-                "session_recovery_unconfirmed",
-                "The helper did not confirm actual resource cleanup",
-            ));
-        }
-        let acknowledged = self.capture_admission.with_sessions(|state| {
-            state
-                .sessions
-                .get(&recovery.lease.parent_session_id)
-                .is_none_or(|lease| !lease.resources.contains_key(&recovery.lease.resource_id))
-        });
-        if !acknowledged {
-            return Err(error(
-                "session_recovery_unconfirmed",
-                "The helper exited without a resource cleanup acknowledgment",
-            ));
-        }
-        Ok(())
+            if !acknowledged {
+                return Err(error(
+                    "session_recovery_unconfirmed",
+                    "The helper exited without a resource cleanup acknowledgment",
+                ));
+            }
+            Ok(())
+        })();
+        // Snapshot deletion and owned-child reaping are part of shared admission too.
+        helper.cleanup()?;
+        result
     }
     fn resource_recovery_failed(&self, recovery: &SessionResourceRecovery) {
         self.capture_admission.with_sessions(|state| {
-            if let Some(resource) = state
-                .sessions
-                .get_mut(&recovery.lease.parent_session_id)
-                .and_then(|lease| lease.resources.get_mut(&recovery.lease.resource_id))
-                .filter(|resource| resource.token == recovery.lease.lease_token)
-            {
-                resource.phase = crate::SessionResourcePhase::Unknown;
+            if let Some(lease) = state.sessions.get_mut(&recovery.lease.parent_session_id) {
+                if let Some(resource) = lease
+                    .resources
+                    .get_mut(&recovery.lease.resource_id)
+                    .filter(|resource| resource.token == recovery.lease.lease_token)
+                {
+                    resource.phase = crate::SessionResourcePhase::Unknown;
+                } else {
+                    lease.cleanup_failed = true;
+                    lease.phase = LeasePhase::Unknown;
+                }
             }
         });
         self.refresh_presentation();
+    }
+    fn finish_resource_recovery(&self, recovery: &SessionResourceRecovery) {
+        let pending = self.capture_admission.with_sessions(|state| {
+            state.active_recoveries = state.active_recoveries.saturating_sub(1);
+            if let Some(lease) = state.sessions.get_mut(&recovery.lease.parent_session_id) {
+                lease.recovery_jobs = lease.recovery_jobs.saturating_sub(1);
+            }
+            state
+                .sessions
+                .iter()
+                .filter(|(_, lease)| {
+                    lease.phase != LeasePhase::Live
+                        || lease
+                            .resources
+                            .values()
+                            .any(|resource| resource.close_requested)
+                })
+                .map(|(session, _)| session.clone())
+                .collect::<Vec<_>>()
+        });
+        for session in pending {
+            self.session_cleanup_changed(&session);
+        }
     }
 }

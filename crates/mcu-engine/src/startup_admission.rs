@@ -16,6 +16,7 @@ struct PinnedExecutable {
     identity: FileIdentity,
     sha256: String,
     mapped: Option<StartupMappedImageEvidence>,
+    recovery_helper: Result<crate::recovery_attestation::RecoveryHelperIdentity, String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -277,7 +278,8 @@ fn pinned_executable() -> Result<&'static PinnedExecutable, EngineError> {
             }
             let sha256 = hash_executable(&mut file)?;
             if file_identity(&file)? != identity { return Err(failure("startup_executable_replaced", "The executable changed while its loaded identity was being pinned")); }
-            Ok(PinnedExecutable { path, _file: file, identity, sha256, mapped })
+            let recovery_helper=crate::recovery_attestation::capture(&path).map_err(|error|error.to_string());
+            Ok(PinnedExecutable { path, _file: file, identity, sha256, mapped, recovery_helper })
         };
         pin().map_err(|error| (error.code().to_owned(), error.to_string()))
     }).as_ref().map_err(|(code, message)| failure(code, message))
@@ -287,6 +289,16 @@ fn pinned_executable() -> Result<&'static PinnedExecutable, EngineError> {
 /// It is captured once before startup lock waiting and never hashes a replacement path.
 pub(crate) fn loaded_executable_sha256() -> Result<&'static str, EngineError> {
     Ok(pinned_executable()?.sha256.as_str())
+}
+pub(crate) fn verified_recovery_helper()
+-> Result<crate::recovery_snapshot::VerifiedRecoveryHelper, EngineError> {
+    let identity = pinned_executable()?.recovery_helper.as_ref().map_err(|_| {
+        failure(
+            "session_recovery_untrusted",
+            "The loaded app has no authenticated recovery helper manifest",
+        )
+    })?;
+    crate::recovery_snapshot::prepare(identity)
 }
 
 fn bundle_install_lock(executable: &Path) -> Option<PathBuf> {
