@@ -12,7 +12,7 @@ pub(crate) struct Expectation {
     pub window: Option<WindowExpectation>,
     pub wait: Option<serde_json::Value>,
     #[serde(default)]
-    pub timeout_ms: u64,
+    pub timeout_ms: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -37,7 +37,8 @@ impl Expectation {
             + usize::from(value.window.is_some())
             + usize::from(value.wait.is_some())
             != 1
-            || value.timeout_ms > 10_000
+            || !value.timeout_ms.is_finite()
+            || !(0.0..=10_000.0).contains(&value.timeout_ms)
         {
             return Err(invalid());
         }
