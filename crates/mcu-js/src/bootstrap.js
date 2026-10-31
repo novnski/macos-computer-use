@@ -116,11 +116,11 @@
   const background = value => { backgroundErrors++; write(`[background error] ${error(value)}`); };
   // Encode data descriptors directly: JSON hooks/getters must not hide invalid input or run
   // arbitrary serialization code. Bound traversal before recursion or bridge dispatch.
-  const encode = value => {
+  const encode = (value, maxBytes = 1024 * 1024) => {
     let json = "";
     const seen = new Seen();
     const append = text => {
-      if (json.length + text.length > 1024 * 1024) throw new InputError("not JSON");
+      if (json.length + text.length > maxBytes) throw new InputError("not JSON");
       json += text;
     };
     const visit = (item, depth) => {
@@ -161,10 +161,18 @@
     if (typeof method !== "string" || !method.length || method.length > 256)
       throw new InputError("invalid_input: binding method must be a nonempty string of at most 256 UTF-8 bytes");
     let json;
+    // Consult only data descriptors; validating a budget cannot invoke application getters.
+    const data = (object,key) => {
+      if (!object || typeof object !== "object") return undefined;
+      const property=descriptor(object,key);return property&&hasOwn(property,"value")?property.value:undefined;
+    };
     try {
-      json = encode(args);
+      const operation=data(args,"operation");
+      const richClipboard=method==="browser.request"&&(operation==="clipboard_read_items"||operation==="clipboard_write_items")||
+        method==="native.clipboard"&&(data(operation,"kind")==="read"||data(operation,"kind")==="write");
+      json = encode(args,richClipboard?16*1024*1024:1024*1024);
     } catch {
-      throw new InputError("invalid_input: binding arguments must be finite, acyclic JSON data without getters, at most 64 levels and 1 MiB");
+      throw new InputError("invalid_input: binding arguments must be finite, acyclic JSON data without getters, at most 64 levels and within the method byte limit");
     }
     return parse(bridge(method, json));
   };
