@@ -26,10 +26,13 @@ impl LocalEngine {
             .require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
-        native::capture(&CaptureOptions {
+        let capture = native::capture(&CaptureOptions {
             target: AppTarget::Pid { pid: app.pid },
             window_id: options.window_id,
-        }, control)
+        }, control)?;
+        self.require_operator(control, &app)?;
+        control.check_before_dispatch()?;
+        Ok(capture)
     }
 
     fn action_successor(

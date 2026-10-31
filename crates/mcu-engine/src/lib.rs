@@ -86,6 +86,11 @@ pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAcc
 mod distractions;
 pub use distractions::Distraction;
 mod capture;
+mod perception;
+mod perception_state;
+#[cfg(target_os = "macos")]
+mod perception_native;
+pub use perception::{ImageOptions, ImageSize, TextReadOptions, MarkOptions, PerceptionOptions, ZoomOptions, PerceptionImage, OcrWord, OcrLine, OcrResult, VisualMark, MarksResult, PerceptionResult};
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
 mod capture_consent;
@@ -510,9 +515,11 @@ include!("service_system.inc.rs");
 include!("service.inc.rs");
 include!("service_type_text.inc.rs");
 include!("service_telemetry.inc.rs");
+include!("service_outcome.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
 include!("service_display_capture.inc.rs");
+include!("service_perception.inc.rs");
 include!("service_successor_worker.inc.rs");
 include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
@@ -564,6 +571,7 @@ mod native {
     include!("native_display_composition.inc.rs");
     include!("native_sck_capture.inc.rs");
     include!("native_capture_privacy.inc.rs");
+    include!("native_perception_policy.inc.rs");
     include!("native_capture_consent.inc.rs");
     include!("native_recording_policy.inc.rs");
     include!("native_capture_confirmation_probe.inc.rs");

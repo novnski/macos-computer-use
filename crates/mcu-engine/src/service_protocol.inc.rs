@@ -13,6 +13,8 @@ pub enum EngineRequest {
     Observe(ObserveOptions),
     Blockers(BlockerOptions),
     Capture(CaptureOptions),
+    Perceive(PerceptionOptions),
+    Zoom(ZoomOptions),
     CaptureDisplay(DisplayCaptureOptions),
     RecordingStart(RecordingOptions),
     RecordingStatus {
@@ -66,6 +68,8 @@ pub enum EngineResponse {
     Observe(Observation),
     Blockers(BlockerSnapshot),
     Capture(ScreenCapture),
+    Perception(PerceptionResult),
+    Image(PerceptionImage),
     CaptureDisplay(DisplayCapture),
     Recording(RecordingStatus),
     SessionDisconnected,

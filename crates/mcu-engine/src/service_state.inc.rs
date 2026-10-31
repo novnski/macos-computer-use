@@ -9,6 +9,7 @@ pub struct LocalEngine {
     foreground_policy: Arc<foreground::ForegroundPolicy>,
     distractions: Arc<distractions::DistractionTracker>,
     recordings: Arc<recording::RecordingRegistry>,
+    perception: Arc<Mutex<perception_state::PerceptionState>>,
     system_authorities: Arc<Mutex<HashMap<String, system::SystemAuthority>>>,
 }
 
@@ -31,11 +32,18 @@ impl LocalEngine {
             foreground_policy: Arc::new(foreground::ForegroundPolicy::new()),
             distractions: Arc::new(distractions::DistractionTracker::default()),
             recordings: Arc::new(recording::RecordingRegistry::new()),
+            perception: Arc::new(Mutex::new(perception_state::PerceptionState::default())),
             system_authorities: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }) {
+            let mut state=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.generation=state.generation.wrapping_add(1);
+            state.retained.clear();
+            state.visual.clear();
+        }
         match &command {OperatorCommand::Pause|OperatorCommand::StopAll=>self.presentation.stop(None,None),OperatorCommand::StopTarget{key,..}=>self.presentation.stop(None,Some(key)),_=>{}}
         match command {
             OperatorCommand::SetForegroundPolicy {
