@@ -280,7 +280,7 @@ pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
                 .and_then(|request| worker.value(request, false));
             checks.insert("screen_recording".into(),match probe{
                 Ok(probe)=>json!({"status":if probe["usable"]==true{"ok"}else{"fail"},"summary":if probe["usable"]==true{"Allowed; a 2x2-pixel ScreenCaptureKit probe succeeded"}else{"Allowed in Settings, but the guarded capture probe did not succeed; inspect confirmation evidence"},"detail":{"stored":true,"captureAttempted":probe["captureAttempted"],"screenCapture":probe["confirmation"],"outcome":probe["outcome"]}}),
-                Err(error)=>json!({"status":"fail","summary":"Capture probe unavailable or failed","detail":{"stored":true,"captureAttempted":false,"code":error.code}}),
+                Err(error)=>json!({"status":"fail","summary":"Capture probe unavailable or failed","detail":{"stored":true,"captureAttempted":if error.code=="capture_probe_unavailable"{json!(false)}else{Value::Null},"code":error.code}}),
             });
         }
     }
