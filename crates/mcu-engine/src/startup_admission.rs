@@ -32,6 +32,7 @@ pub struct StartupMappedImageEvidence {
     pub vnode_offset: usize,
     pub vnode_path_offset: usize,
     pub region_contains_header: bool,
+    pub loaded_header_bytes: usize,
 }
 
 #[derive(Serialize)]
@@ -183,6 +184,14 @@ fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> 
         ));
     }
     let address = header as usize as u64;
+    // SAFETY: dyld's main-image pointer above names a live Mach-O header, not file input.
+    if unsafe { (*header).magic } != libc::MH_MAGIC_64 {
+        return Err(failure(
+            "startup_identity_unavailable",
+            "The loaded main image is not a supported 64-bit Mach-O executable",
+        ));
+    }
+    let header_bytes = size_of::<libc::mach_header_64>();
     let mut info = std::mem::MaybeUninit::<RegionWithPath>::zeroed();
     // SAFETY: the public kernel query writes at most the supplied live buffer size. Only
     // an exact successful structure result is initialized/read below; the query is self-only.
@@ -204,7 +213,12 @@ fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> 
     // SAFETY: the successful exact-size proc_pidinfo result initialized this structure.
     let info = unsafe { info.assume_init() };
     if address < info.region.address
-        || address >= info.region.address.saturating_add(info.region.size)
+        || info.region.size < header_bytes as u64
+        || address
+            > info
+                .region
+                .address
+                .saturating_add(info.region.size.saturating_sub(header_bytes as u64))
         || info.vnode.vip_vi.vi_stat.vst_ino == 0
     {
         return Err(failure(
@@ -224,6 +238,7 @@ fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> 
         vnode_offset: std::mem::offset_of!(RegionWithPath, vnode),
         vnode_path_offset: std::mem::offset_of!(libc::vnode_info_path, vip_path),
         region_contains_header: true,
+        loaded_header_bytes: header_bytes,
     })
 }
 
