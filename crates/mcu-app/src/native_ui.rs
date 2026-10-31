@@ -3,7 +3,7 @@ use futures::{
     StreamExt,
     channel::mpsc::{self, UnboundedSender},
 };
-use gpui::{App, AppContext, Global};
+use gpui::{App, BorrowAppContext, Global};
 use mcu_engine::{EngineSnapshot, LocalEngine, OperatorCommand, Permissions};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{NSBackingStoreType, NSScrollView, NSWindow, NSWindowStyleMask};
@@ -137,16 +137,18 @@ impl NativeUi {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                rect(0., 0., 840., 660.),
-                NSWindowStyleMask::Titled
-                    | NSWindowStyleMask::Closable
-                    | NSWindowStyleMask::Resizable
-                    | NSWindowStyleMask::Miniaturizable,
-                NSBackingStoreType::Buffered,
-                false,
-            );
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(mtm),
+                    rect(0., 0., 840., 660.),
+                    NSWindowStyleMask::Titled
+                        | NSWindowStyleMask::Closable
+                        | NSWindowStyleMask::Resizable
+                        | NSWindowStyleMask::Miniaturizable,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
             unsafe {
                 window.setReleasedWhenClosed(false);
             }

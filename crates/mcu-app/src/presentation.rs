@@ -1,6 +1,6 @@
 use crate::{cursors::Cursors, journal::Journal};
 use futures::{FutureExt, StreamExt};
-use gpui::{App, AppContext, BorrowAppContext, Global};
+use gpui::{App, BorrowAppContext, Global};
 use mcu_engine::LocalEngine;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 pub struct SharedUi {

@@ -47,19 +47,15 @@ impl MenuDelegate {
         sender: UnboundedSender<Action>,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
-        unsafe {
-            msg_send![
-                Self::alloc(mtm).set_ivars(MenuState {
-                    engine,
-                    sender,
-                    targets: RefCell::new(Vec::new()),
-                    open: Cell::new(false),
-                    updated: Cell::new(Instant::now()),
-                    menu: RefCell::new(None),
-                }),
-                init
-            ]
-        }
+        let this = Self::alloc(mtm).set_ivars(MenuState {
+            engine,
+            sender,
+            targets: RefCell::new(Vec::new()),
+            open: Cell::new(false),
+            updated: Cell::new(Instant::now()),
+            menu: RefCell::new(None),
+        });
+        unsafe { msg_send![super(this), init] }
     }
     pub fn menu(&self) -> Retained<NSMenu> {
         let menu = NSMenu::new(MainThreadMarker::new().expect("main thread"));

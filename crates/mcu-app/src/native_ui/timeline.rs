@@ -1,5 +1,5 @@
 use super::*;
-use objc2::{AnyThread, DefinedClass, define_class, msg_send, runtime::AnyObject};
+use objc2::{DefinedClass, define_class, msg_send, runtime::AnyObject};
 use objc2_app_kit::{
     NSAccessibility, NSSavePanel, NSTableColumn, NSTableView, NSTableViewDataSource,
 };
@@ -19,7 +19,7 @@ define_class!(
         fn count(&self, _table: &NSTableView) -> NSInteger {
             self.ivars().rows.len() as NSInteger
         }
-        #[unsafe(method(tableView:objectValueForTableColumn:row:))]
+        #[unsafe(method_id(tableView:objectValueForTableColumn:row:))]
         fn value(
             &self,
             _table: &NSTableView,
@@ -111,8 +111,10 @@ impl NativeUi {
             })
             .collect();
         let mtm = MainThreadMarker::new().expect("native UI main thread");
-        let source: Retained<TableSource> =
-            unsafe { msg_send![TableSource::alloc(mtm).set_ivars(Rows { rows: data }), init] };
+        let source: Retained<TableSource> = {
+            let this = TableSource::alloc(mtm).set_ivars(Rows { rows: data });
+            unsafe { msg_send![super(this), init] }
+        };
         let table = NSTableView::initWithFrame(NSTableView::alloc(mtm), rect(0., 0., 548., 360.));
         for (index, title, width) in [
             (0, "Action", 140.),
@@ -121,7 +123,7 @@ impl NativeUi {
             (3, "Delivery", 190.),
         ] {
             let column = NSTableColumn::initWithIdentifier(
-                NSTableColumn::alloc(),
+                NSTableColumn::alloc(mtm),
                 &NSString::from_str(&index.to_string()),
             );
             column.setTitle(&NSString::from_str(title));
