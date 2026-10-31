@@ -111,7 +111,11 @@ export function rustLocatorNodes(
         case "role": {
           if (
             tools.role(node) !== query.value ||
-            (!query.includeHidden && !tools.visible(node))
+            (!query.includeHidden &&
+              (node.closest('[aria-hidden="true"]') !== null ||
+                !node.getBoundingClientRect().width ||
+                !node.getBoundingClientRect().height ||
+                getComputedStyle(node).visibility === "hidden"))
           )
             return false;
           if (

@@ -137,7 +137,7 @@ const transport = new StdioClientTransport({
 });
 async function cell(code: string, error?: RegExp) {
   const result = await client.callTool(
-    { name: "mcu_rust_js", arguments: { code, timeout_ms: 20000 } },
+    { name: "js", arguments: { code, timeout_ms: 20000 } },
     { timeout: 30000 },
   );
   assert.equal(result.isError === true, !!error, resultText(result));
@@ -356,12 +356,12 @@ try {
   await cell("await tab.recording.stop()", /browser_/);
   await writeFile(operator, JSON.stringify({ action: "resume" }));
   await new Promise((resolveWait) => setTimeout(resolveWait, 700));
-  await client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+  await client.callTool({ name: "js_reset", arguments: {} });
   const delivered = await cell(
     `var browser=await cua.getBrowser(); var tab=await browser.tabs.new({url:${JSON.stringify(url)}}); await tab.snapshot({emit:false}); await tab.markDeliverable(); nodeRepl.write(JSON.stringify({id:tab.providerTabId}));`,
   );
   const deliveredId = Number(JSON.parse(resultText(delivered)).id);
-  await client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+  await client.callTool({ name: "js_reset", arguments: {} });
   await new Promise((resolveWait) => setTimeout(resolveWait, 500));
   const retained = await worker.evaluate(
     async (id) => Boolean(await chrome.tabs.get(id).catch(() => undefined)),
