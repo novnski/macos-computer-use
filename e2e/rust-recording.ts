@@ -26,6 +26,7 @@ import {
 } from "./rust-capture-readiness.js";
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
+import { publicRecordingEvidence } from "./rust-recording-public.js";
 import { recordingRaceEvidence } from "./rust-recording-races.js";
 import { continuousRecordingEvidence } from "./rust-recording-stream.js";
 import { signForTests } from "./sign.js";
@@ -111,6 +112,7 @@ async function session() {
         ),
       ),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+      MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: domain,
       MACOS_COMPUTER_USE_RECORDING_DIRECTORY: recordings,
       MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
@@ -357,6 +359,17 @@ try {
     await data(connection, "stop", { recording_id: completed.recordingId }),
     completed,
   );
+  checks.push({
+    name: "public_recording_contract",
+    evidence: await publicRecordingEvidence(
+      connection.client,
+      args.app,
+      args.window_id,
+      probe,
+      query,
+      artifact,
+    ),
+  });
   checks.push({
     name: "caller_start_cancellation",
     evidence: await recordingCancellationEvidence(
