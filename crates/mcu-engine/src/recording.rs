@@ -97,6 +97,23 @@ impl RecordingRegistry {
             entries: Mutex::new(HashMap::new()),
         }
     }
+    pub(crate) fn has_active(&self) -> bool {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|entry| {
+                matches!(
+                    entry
+                        .status
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .state
+                        .as_str(),
+                    "starting" | "recording" | "finishing"
+                )
+            })
+    }
     fn entry(&self, id: &str, control: &RequestControl) -> Result<Arc<Entry>, EngineError> {
         self.entries
             .lock()

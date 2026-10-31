@@ -7,6 +7,7 @@ impl EngineService for LocalEngine {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
+        let _capture_request=self.capture_admission.enter()?;
         if matches!(&request,EngineRequest::SessionDisconnected){self.presentation.stop(Some(control.session_id()),None);}
         if let EngineRequest::TurnEnded{session_id}=&request{self.presentation.stop(Some(session_id),None);}
         self.perception_lifecycle(&request, &control);

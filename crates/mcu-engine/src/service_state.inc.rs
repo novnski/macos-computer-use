@@ -10,6 +10,7 @@ pub struct LocalEngine {
     distractions: Arc<distractions::DistractionTracker>,
     recordings: Arc<recording::RecordingRegistry>,
     perception: Arc<Mutex<perception_state::PerceptionState>>,
+    capture_admission: Arc<capture_operator::CaptureAdmission>,
     system_authorities: Arc<Mutex<HashMap<String, system::SystemAuthority>>>,
 }
 
@@ -33,6 +34,7 @@ impl LocalEngine {
             distractions: Arc::new(distractions::DistractionTracker::default()),
             recordings: Arc::new(recording::RecordingRegistry::new()),
             perception: Arc::new(Mutex::new(perception_state::PerceptionState::default())),
+            capture_admission: Arc::new(capture_operator::CaptureAdmission::default()),
             system_authorities: Arc::new(Mutex::new(HashMap::new())),
         }
     }
