@@ -1,6 +1,7 @@
 // Bounded single-fetch collection; the parent retains policy and dispatch ownership.
 
 import { Refusal } from "./rust-browser-policy";
+import { stashBrowserBytes } from "./rust-browser-streams";
 import type { BrowserContext, Reply } from "./rust-browser-types";
 import { armDownload, cancelDownload, readDownload } from "./transfers";
 export async function collectRustDownload(
@@ -53,7 +54,7 @@ export async function collectRustDownload(
       throw new Error("invalid download identity");
     const chunks: string[] = [];
     let bytes = 0;
-    for (let i = 0; i < 256; i++) {
+    for (let i = 0; i < 512; i++) {
       await check();
       const part = (await readDownload(tabId, context.client, info.id)) as {
         data?: string;
@@ -67,7 +68,7 @@ export async function collectRustDownload(
         : new TextEncoder().encode(part.data);
       const length = binary.length;
       bytes += length;
-      if (bytes > 16 * 1024 * 1024) throw new Error("download_too_large");
+      if (bytes > 64 * 1024 * 1024) throw new Error("download_too_large");
       let text = "";
       for (let at = 0; at < length; at += 8192)
         text +=
@@ -81,7 +82,7 @@ export async function collectRustDownload(
           data: {
             filename: info.filename ?? "download",
             url: info.url ?? "",
-            chunks,
+            stream: stashBrowserBytes(tabId, context, chunks, bytes),
             bytes,
             delivery: "delivered_unverified",
           },

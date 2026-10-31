@@ -9,13 +9,18 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+mod artifact;
 mod client;
 mod download;
+mod gif;
+mod hash;
 pub mod host;
 mod image;
+mod isolated;
 pub mod native;
 pub mod policy;
 mod registry;
+mod services;
 mod session;
 pub use image::BrowserImage;
 pub use session::BrowserSession;
