@@ -10,6 +10,7 @@ mod compiler;
 mod demonstrate;
 mod demonstration_control;
 mod digest;
+mod lifecycle;
 mod recorder;
 pub(crate) mod replay;
 pub(crate) mod resolve;
@@ -45,6 +46,15 @@ pub(crate) fn number(value: &Value, key: &str, fallback: u64) -> u64 {
     value.get(key).and_then(Value::as_u64).unwrap_or(fallback)
 }
 impl LocalEngine {
+    pub fn has_live_workflow_ownership_for_session(&self, session: &str) -> bool {
+        self.workflows
+            .recordings
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(session)
+            || self.teach.has_ownership_for_session(session)
+            || self.demo_has_ownership_for_session(session)
+    }
     pub fn has_live_workflow_ownership(&self) -> bool {
         !self
             .workflows
@@ -74,6 +84,7 @@ impl LocalEngine {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(control.session_id());
+                self.session_cleanup_changed(control.session_id());
                 Ok(json!({"cancelled":removed.is_some()}))
             }
             "status" => Ok(self.workflow_status(control)),
@@ -138,6 +149,7 @@ impl LocalEngine {
             .remove(session);
         self.teach.close_session(session, "cancelled");
         self.refresh_presentation();
+        self.session_cleanup_changed(session);
     }
 }
 pub(crate) fn bind(workflow: &Value, supplied: &Value) -> Result<Vec<Value>, EngineError> {

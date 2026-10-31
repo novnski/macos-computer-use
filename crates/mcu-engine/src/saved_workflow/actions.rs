@@ -37,7 +37,7 @@ pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, 
     }
 }
 impl LocalEngine {
-    fn workflow_dispatch(
+    pub(super) fn workflow_dispatch(
         &self,
         request: EngineRequest,
         step: &Value,
@@ -109,65 +109,7 @@ impl LocalEngine {
             query: text(step, "app").into(),
         };
         if ["launch", "activate", "window"].contains(&kind) {
-            let read = if kind == "launch" {
-                SystemReadOptions::Launch {
-                    bundle_path: step["launch"]["bundlePath"]
-                        .as_str()
-                        .or(step["launch"]["path"].as_str())
-                        .unwrap_or(text(step, "app"))
-                        .into(),
-                }
-            } else {
-                SystemReadOptions::App { target: app }
-            };
-            let snapshot = self.system_read(read, control)?;
-            let id = snapshot
-                .observation_id
-                .ok_or_else(|| fail("stale_observation", "No lifecycle authority was issued"))?;
-            let mut wire = step["window"]["args"]
-                .as_object()
-                .cloned()
-                .unwrap_or_default();
-            wire.insert("observationId".into(), json!(id));
-            wire.insert(
-                "action".into(),
-                json!(if kind == "launch" {
-                    "start"
-                } else if kind == "activate" {
-                    "activate"
-                } else {
-                    text(&step["window"], "operation")
-                }),
-            );
-            let request: SystemActionOptions = serde_json::from_value(Value::Object(wire))
-                .map_err(|_| fail("workflow_invalid", "Invalid window action"))?;
-            let expected = self.prepare_workflow_expectation(step, None, options, control)?;
-            let result = self.handle_controlled(
-                EngineRequest::SystemAction(request),
-                TraceContext::root(),
-                control.clone(),
-            )?;
-            let focus_guard_events = contract_focus(&result);
-            focus_sink.extend(focus_guard_events.clone());
-            if !matches!(
-                result,
-                EngineResponse::SystemAction(SystemActionResult {
-                    confirmed: true,
-                    ..
-                })
-            ) {
-                return Err(EngineError::Remote {
-                    code: "action_failed".into(),
-                    message: "Lifecycle action was not confirmed; observe and do not replay".into(),
-                    outcome: Outcome::Unknown,
-                });
-            }
-            return Ok(StepOutcome {
-                resolved: None,
-                effect: None,
-                verified: self.finish_workflow_expectation(expected, control)?,
-                focus_guard_events,
-            });
+            return self.workflow_lifecycle_step(step, options, control, focus_sink);
         }
         if kind == "menu" {
             let observation =

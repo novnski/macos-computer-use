@@ -23,6 +23,32 @@ impl LocalEngine {
             return Some(candidate);
         }
         let mut wire = serde_json::to_value(request).ok()?;
+        if let EngineRequest::StartApp(options) = request {
+            let mut step = json!({"do":"launch","app":options.app,"launch":{"open":options.open,"onAgentDesk":options.on_agent_desk,"placement":options.placement}});
+            if let Some(summary) = options.summary.as_ref() {
+                step["label"] = json!(summary.chars().take(200).collect::<String>());
+            }
+            return Some(Candidate {
+                step,
+                before: self.recording_before(
+                    AppTarget::Query {
+                        query: options.app.clone(),
+                    },
+                    control,
+                ),
+            });
+        }
+        if let EngineRequest::ObservationMenu {
+            observation_id,
+            path,
+        } = request
+        {
+            let stored = self.observation_store().get(observation_id).ok()?;
+            return Some(Candidate {
+                step: json!({"do":"menu","app":stored.app.bundle_id.as_deref().unwrap_or(&stored.app.name),"menuPath":path}),
+                before: stored.elements,
+            });
+        }
         if let EngineRequest::SystemAction(options) = request {
             let authority = self
                 .system_authorities
@@ -33,6 +59,7 @@ impl LocalEngine {
             let app = authority.snapshot.app.as_ref()?;
             let mut step = json!({"app":app.bundle_id.as_deref().unwrap_or(&app.name)});
             match &options.action {
+                SystemAction::Quit => return None,
                 SystemAction::Start => {
                     step["do"] = json!("launch");
                     step["launch"] = json!({"bundlePath":authority.launch.as_ref()?.path});
@@ -42,12 +69,20 @@ impl LocalEngine {
                     step["do"] = json!("window");
                     let mut args = serde_json::to_value(&options.action).ok()?;
                     let operation = args.as_object_mut()?.remove("action")?;
-                    step["window"] = json!({"operation":operation,"args":args});
+                    let window_title = args["windowId"]
+                        .as_str()
+                        .and_then(|id| authority.snapshot.windows.iter().find(|w| w.id == id))
+                        .map(|w| w.title.clone());
+                    if window_title.is_some() {
+                        args.as_object_mut()?.remove("windowId");
+                    }
+                    step["window"] =
+                        json!({"operation":operation,"args":args,"title":window_title});
                 }
             }
             return Some(Candidate {
                 step,
-                before: Vec::new(),
+                before: self.recording_before(AppTarget::Pid { pid: app.pid }, control),
             });
         }
         if let EngineRequest::MenuInvoke(options) = request {
@@ -196,5 +231,27 @@ impl LocalEngine {
             step,
             before: stored.elements,
         })
+    }
+}
+impl LocalEngine {
+    fn recording_before(
+        &self,
+        target: AppTarget,
+        control: &RequestControl,
+    ) -> Vec<ObservedElement> {
+        let Ok(observation) =
+            self.guarded_observe(ObserveOptions::bounded(target, 2000, 32), control)
+        else {
+            return Vec::new();
+        };
+        self.observation_store().retire(&observation.observation_id);
+        if observation.truncated
+            || observation.truncated_by_time
+            || observation.app_unresponsive.is_some()
+        {
+            Vec::new()
+        } else {
+            observation.elements
+        }
     }
 }
