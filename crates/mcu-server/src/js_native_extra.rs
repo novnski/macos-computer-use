@@ -100,7 +100,7 @@ impl NativeJsBridge {
         }
         let response = self.extra_request(engine_method,args,control,operation)?;
         let mut response = serde_json::to_value(response).map_err(|_|JsError::new("runtime_failure","cannot encode native result; do not replay"))?;
-        let mut data = response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
+        let data = response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
         if method=="native.public_wait"&&data["matched"]==false{return Err(JsError::new("wait_timeout","No requested condition held within the wait deadline; nothing was changed").with_details(data));}
         if method=="native.quit_app"&&["quit_blocked","quit_timeout"].contains(&data["status"].as_str().unwrap_or("")){
             let code=if data["status"]=="quit_blocked"{"quit_blocked"}else{"quit_timeout"};return Err(JsError::new(code,"App did not quit; inspect the result and never replay automatically").with_details(data));
