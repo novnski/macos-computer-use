@@ -20,8 +20,8 @@ pub fn observe(worker: &Worker, app: &str, args: &Arguments) -> Result<Observati
     match worker.request(
         EngineRequest::Observe(ObserveOptions::bounded(
             target(app),
-            args.integer("limit", 1, 2000, 500)? as usize,
-            args.integer("depth", 1, 30, 14)? as usize,
+            args.number("limit")? as usize,
+            args.number("depth")? as usize,
         )),
         false,
     )? {
@@ -108,9 +108,7 @@ fn selected<'a>(observation: &'a Observation, args: &Arguments) -> Result<&'a Ob
             "--element IDs belong to a single connection; select attributes instead",
         ));
     }
-    let has_selector = ["role", "title", "description", "label", "value"]
-        .iter()
-        .any(|key| args.text(key).is_some());
+    let has_selector = args.has_selector();
     if !has_selector && args.command != "scroll" {
         return Err(Failure::usage(
             "Select a target with --role/--title/--label/--description/--value",
@@ -127,12 +125,8 @@ fn selected<'a>(observation: &'a Observation, args: &Arguments) -> Result<&'a Ob
             }
         })
         .collect();
-    if let Some(nth) = args.text("nth") {
-        let nth = nth
-            .parse::<usize>()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| Failure::usage("--nth must be a positive integer"))?;
+    if args.text("nth").is_some() {
+        let nth = args.number("nth")? as usize;
         return found.get(nth - 1).copied().ok_or_else(|| {
             Failure::new(
                 "element_not_found",
@@ -177,6 +171,9 @@ fn observation_value(observation: Observation) -> Result<Value> {
     Ok(value)
 }
 pub fn run(args: &Arguments) -> Result<Value> {
+    let wait = (args.command == "wait")
+        .then(|| crate::waits::prepare(args))
+        .transpose()?;
     let worker = Worker::connect(args)?;
     let app = args.positional.first().map(String::as_str).unwrap_or("");
     let delivery = if args.flag("foreground") {
@@ -202,7 +199,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
         "observe" => {
             let mut observation = observe(&worker, app, args)?;
             if args.text("window").is_some() {
-                let id = args.integer("window", 1, u32::MAX as u64, 1)? as u32;
+                let id = args.number("window")? as u32;
                 let window = observation
                     .windows
                     .iter()
@@ -238,7 +235,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
             }
             let mut value = observation_value(observation)?;
             if args.flag("menu-bar") {
-                value["menuBar"]=worker.value(typed_request(json!({"method":"menu_list","target":target(app),"menu":null,"depth":args.integer("depth",1,30,6)?.min(6),"limit":args.integer("limit",1,2000,500)?}))?,false)?;
+                value["menuBar"]=worker.value(typed_request(json!({"method":"menu_list","target":target(app),"menu":null,"depth":args.number("depth")?.min(6),"limit":args.number("limit")?}))?,false)?;
             }
             Ok(value)
         }
@@ -264,7 +261,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 ));
             }
             let request = typed_request(
-                json!({"method":"capture","target":target(app),"windowId":args.text("window").map(|_|args.integer("window",1,u32::MAX as u64,1)).transpose()?}),
+                json!({"method":"capture","target":target(app),"windowId":args.text("window").map(|_|args.number("window")).transpose()?}),
             )?;
             let EngineResponse::Capture(capture) = worker.request(request, false)? else {
                 return Err(Failure::new("capture_failed", "Worker returned no PNG", 1));
@@ -276,30 +273,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
         }
         "click" | "scroll" | "set" => {
             let observation = observe(&worker, app, args)?;
-            if args.text("x").is_some() || args.text("y").is_some() {
-                if [
-                    "role",
-                    "title",
-                    "description",
-                    "label",
-                    "value",
-                    "element",
-                    "nth",
-                ]
-                .iter()
-                .any(|key| args.flag(key))
-                {
-                    return Err(Failure::usage("Use a selector or --x/--y, not both"));
-                }
-                let coordinate = |key: &str| {
-                    args.text(key)
-                        .and_then(|value| value.parse::<f64>().ok())
-                        .filter(|value| value.is_finite())
-                        .ok_or_else(|| {
-                            Failure::usage("--x and --y must both be finite coordinates")
-                        })
-                };
-                let (x, y) = (coordinate("x")?, coordinate("y")?);
+            if let Some((x, y)) = args.coordinates()? {
                 let window = observation.windows.first().ok_or_else(|| {
                     Failure::new(
                         "window_not_found",
@@ -313,9 +287,9 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 })?;
                 let (origin_x, origin_y) = (frame.x, frame.y);
                 let operation = if args.command == "click" {
-                    json!({"kind":"click","button":args.choice("button",&["left","right","middle"],"left")?,"count":args.integer("count",1,3,1)?,"durationMs":0,"delivery":delivery,"pointerRoute":"auto"})
+                    json!({"kind":"click","button":args.selection("button")?,"count":args.number("count")?,"durationMs":0,"delivery":delivery,"pointerRoute":"auto"})
                 } else {
-                    json!({"kind":"scroll","direction":args.choice("direction",&["up","down","left","right"],"down")?,"amount":args.integer("amount",1,3000,300)?,"delivery":delivery,"pointerRoute":"auto"})
+                    json!({"kind":"scroll","direction":args.selection("direction")?,"amount":args.number("amount")?,"delivery":delivery,"pointerRoute":"auto"})
                 };
                 return worker.value(typed_request(json!({"method":"compatibility_action","observationId":observation.observation_id,"target":{"kind":"point","x":origin_x+x,"y":origin_y+y,"windowId":window_id},"operation":operation}))?,true);
             }
@@ -326,19 +300,14 @@ pub fn run(args: &Arguments) -> Result<Value> {
                     request["text"] = json!(args.positional[1]);
                 }
                 "click" => {
-                    request["button"] =
-                        json!(args.choice("button", &["left", "right", "middle"], "left")?);
-                    request["count"] = json!(args.integer("count", 1, 3, 1)?);
+                    request["button"] = json!(args.selection("button")?);
+                    request["count"] = json!(args.number("count")?);
                     request["durationMs"] = json!(0);
                     request["delivery"] = json!(delivery);
                 }
                 _ => {
-                    request["direction"] = json!(args.choice(
-                        "direction",
-                        &["up", "down", "left", "right"],
-                        "down"
-                    )?);
-                    request["amount"] = json!(args.integer("amount", 1, 3000, 300)?);
+                    request["direction"] = json!(args.selection("direction")?);
+                    request["amount"] = json!(args.number("amount")?);
                     request["delivery"] = json!(delivery);
                 }
             }
@@ -354,18 +323,18 @@ pub fn run(args: &Arguments) -> Result<Value> {
             worker.value(typed_request(request)?, true)
         }
         "menu" => {
-            let request = if let Some(path) = args.positional.get(1) {
-                let parts: Vec<_> = path.split('>').map(str::trim).collect();
-                if parts.iter().any(|part| part.is_empty()) || parts.len() > 8 {
-                    return Err(Failure::usage("Menu path looks like File > Export…"));
-                }
+            let request = if let Some(parts) = args.menu_path()? {
                 json!({"method":"menu_invoke","target":target(app),"path":parts})
             } else {
-                json!({"method":"menu_list","target":target(app),"menu":args.text("menu"),"depth":args.integer("depth",1,6,3)?,"limit":args.integer("limit",1,2000,500)?})
+                json!({"method":"menu_list","target":target(app),"menu":args.text("menu"),"depth":args.number("depth")?,"limit":args.number("limit")?})
             };
             worker.value(typed_request(request)?, args.positional.len() > 1)
         }
-        "wait" => crate::waits::run(&worker, args),
+        "wait" => crate::waits::run(
+            &worker,
+            args,
+            wait.ok_or_else(|| Failure::usage("wait preparation is missing"))?,
+        ),
         _ => Err(Failure::usage("Unknown direct command")),
     }
 }

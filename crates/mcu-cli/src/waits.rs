@@ -7,7 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
+pub struct WaitPlan<'a> {
+    app: Option<&'a str>,
+    timeout: u64,
+    quiet: u64,
+    conditions: Vec<Value>,
+}
+
+pub fn prepare(args: &Arguments) -> Result<WaitPlan<'_>> {
     if args.flag("element") {
         return Err(Failure::usage(
             "--element IDs cannot be reused across CLI connections",
@@ -19,14 +26,17 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
         ));
     }
     let app = args.positional.first().map(String::as_str);
-    let timeout = args.integer("timeout", 0, 120000, 10000)?;
-    let quiet = args.integer("quiet", 100, 10000, 500)?;
+    let timeout = args.number("timeout")?;
+    let quiet = args.number("quiet")?;
     let mut conditions: Vec<Value> = args
         .options
         .get("condition")
         .into_iter()
         .flatten()
-        .map(|value| serde_json::from_str(value).map_err(Failure::from))
+        .map(|value| {
+            serde_json::from_str(value)
+                .map_err(|error| Failure::usage(format!("Invalid --condition JSON: {error}")))
+        })
         .collect::<Result<_>>()?;
     for state in ["appears", "disappears", "enabled", "focused"] {
         if args.flag(state) {
@@ -117,6 +127,21 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
             return Err(Failure::usage("Unknown file wait state"));
         }
     }
+    Ok(WaitPlan {
+        app,
+        timeout,
+        quiet,
+        conditions,
+    })
+}
+
+pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Value> {
+    let WaitPlan {
+        app,
+        timeout,
+        quiet,
+        conditions,
+    } = plan;
     let started = Instant::now();
     let mut baseline_windows = None;
     let mut baseline_rows = std::collections::BTreeMap::new();
