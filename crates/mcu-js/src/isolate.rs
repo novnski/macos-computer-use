@@ -260,8 +260,16 @@ impl Isolate {
             .lock()
             .expect("cell output")
             .finish(result.is_err());
+        let (output, guide_bytes, protected_output_indices) = {
+            let mut output = self.output.lock().expect("cell output");
+            let guide_bytes = output.guide_bytes();
+            let (output, protected) = output.take();
+            (output, guide_bytes, protected)
+        };
         JsResult {
-            output: self.output.lock().expect("cell output").take(),
+            output,
+            guide_bytes,
+            protected_output_indices,
             error: result.err(),
             generation: control.generation,
             effects: control.effects.snapshot(),

@@ -173,6 +173,8 @@ pub struct JsResult {
     pub generation: u64,
     pub effects: Vec<JsEffect>,
     pub read_app_content: bool,
+    pub guide_bytes: usize,
+    pub protected_output_indices: Vec<usize>,
 }
 
 struct Job {
@@ -247,6 +249,8 @@ impl JsSession {
                             generation,
                             effects: vec![],
                             read_app_content: job.control.app_content.load(Ordering::Relaxed),
+                            guide_bytes: 0,
+                            protected_output_indices: vec![],
                         });
                         continue;
                     }
@@ -270,6 +274,8 @@ impl JsSession {
                                         .control
                                         .app_content
                                         .load(Ordering::Relaxed),
+                                    guide_bytes: 0,
+                                    protected_output_indices: vec![],
                                 });
                                 continue;
                             }
@@ -419,6 +425,8 @@ impl JsSession {
             generation,
             effects: vec![],
             read_app_content: false,
+            guide_bytes: 0,
+            protected_output_indices: vec![],
         };
         if code.len() > CODE_LIMIT {
             return fail(JsError::new(

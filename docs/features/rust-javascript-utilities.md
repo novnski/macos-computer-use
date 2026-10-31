@@ -83,3 +83,10 @@ The same private task tracker drains actually issued browser API promises, inclu
 auto-waiting actions, before success or ordinary-error replies. Awaited/caught rejections remain
 observed; ignored failures fail their originating cell. Plain timers and arbitrary detached
 promises do not acquire this tracking authority, and all draining uses the original cell control.
+
+The 24,576-byte ordinary-text budget includes the truncation notice itself and respects UTF-8
+boundaries. Original string byte counts are measured before bounded rendering, so truncation
+receipts retain their real source size. Diagnostics reserve space before ordinary payload text.
+`JsResult.guide_bytes` and `protected_output_indices` identify the actual exempt guide and
+protected diagnostics/notice blocks for the server's final suffix budgeting; they are trusted
+Rust output metadata, not labels inferred from user strings.

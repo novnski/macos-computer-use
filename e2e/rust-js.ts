@@ -20,6 +20,7 @@ import {
   resultText as text,
 } from "./rust-js-connection.js";
 import { verifyJsCorrelation } from "./rust-js-correlation.js";
+import { verifyJsOutputLimits } from "./rust-js-output-limits.js";
 import {
   verifyJsUtilities,
   verifyJsUtilityCancellation,
@@ -235,15 +236,7 @@ try {
     "nodeRepl.write('x'.repeat(100000)); nodeRepl.write('y'.repeat(100000));",
     /output truncated/,
   );
-  const bounded = await run("console.log('😀'.repeat(20000))");
-  assert.ok(
-    Buffer.byteLength(text(bounded)) < 25000,
-    "aggregate output has a byte cap",
-  );
-  assert.ok(
-    !text(bounded).includes("�"),
-    "UTF-8 truncation ends on a character boundary",
-  );
+  await verifyJsOutputLimits(run);
   const unsupported = await run("await cua.call('browser.future',{})");
   assert.equal(unsupported.isError, true);
   assert.match(text(unsupported), /unsupported_api/);

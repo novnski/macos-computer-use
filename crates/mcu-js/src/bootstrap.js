@@ -35,6 +35,7 @@
   const isFinite = Number.isFinite;
   const number = Number;
   const string = String;
+  const stringCharCodeAt=uncurry(String.prototype.charCodeAt);
   const minimum = Math.min;
   const maximum = Math.max;
   const ErrorType = Error;
@@ -109,15 +110,29 @@
     setDelete(seen, value);
     return stringSlice(isArray(value) ? `[${parts}]` : `{ ${parts} }`, 0, 24577);
   };
+  const utf8Length=text=>{
+    let length=0;
+    for(let index=0;index<text.length;index++){
+      const value=stringCharCodeAt(text,index);
+      if(value<0x80)length++;
+      else if(value<0x800)length+=2;
+      else if(value>=0xd800&&value<=0xdbff&&index+1<text.length&&stringCharCodeAt(text,index+1)>=0xdc00&&stringCharCodeAt(text,index+1)<=0xdfff){length+=4;index++;}
+      else length+=3;
+    }
+    return length;
+  };
   const write = (...values) => {
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
     if(values.length===1&&typeof documentationText==='string'&&values[0]===documentationText){guideInCell=true;emitGuide(documentationText);return;}
-    let text = "";
-    for (let index = 0; index < values.length && text.length <= 24576; index++)
-      text += (index ? " " : "") + format(values[index]);
-    emit(stringSlice(text, 0, 24577));
+    let text = "",sourceBytes=0;
+    for (let index = 0; index < values.length; index++){
+      const value=format(values[index]);
+      sourceBytes+=(index?1:0)+utf8Length(typeof values[index]==='string'?values[index]:value);
+      if(text.length<=24576)text+=(index?" ":"")+value;
+    }
+    emit(stringSlice(text, 0, 24577),undefined,sourceBytes);
   };
-  write.state=value=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");emitState(format(value));};
+  write.state=value=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");const text=format(value);emitState(text,utf8Length(typeof value==='string'?value:text));};
   const error = value => {
     try {
       return value && typeof value === "object" && "message" in value
@@ -279,8 +294,8 @@
     write(value,id) {
       if (!active) throw new ErrorType("background_work_refused: cell has ended");
       if (id !== undefined && (typeof id !== "string" || !id)) throw new InputError("Output item ID must be a nonempty string");
-      if (id === undefined) emit(format(value));
-      else emit(format(value),id);
+      const text=format(value);
+      emit(text,id,utf8Length(typeof value==='string'?value:text));
     },
     emitImage: trackImage,
   });
