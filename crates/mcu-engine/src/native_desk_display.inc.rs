@@ -150,3 +150,41 @@ fn desk_configure_origin(id: u32, x: i32, y: i32) -> Result<(), EngineError> {
         )
         .map_err(|_| desktop_error("agent_desk_arrangement_failed"))
 }
+
+fn desk_sck_lists_display(id: u32, control: &RequestControl) -> Option<bool> {
+    // This is a passive shareable-content query. A missing grant never opens a prompt.
+    if !ScreenCaptureAccess::is_allowed() {
+        return None;
+    }
+    use objc2_screen_capture_kit::SCShareableContent;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let callback = block2::RcBlock::new(
+        move |content: *mut SCShareableContent, error: *mut objc2_foundation::NSError| {
+            let result = if content.is_null() || !error.is_null() {
+                None
+            } else {
+                Some(
+                    unsafe { (&*content).displays() }
+                        .iter()
+                        .any(|display| unsafe { display.displayID() } == id),
+                )
+            };
+            let _ = sender.send(result);
+        },
+    );
+    unsafe {
+        SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true,false,&callback);
+    }
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        if control.check_after_dispatch().is_err() {
+            return None;
+        }
+        match receiver.recv_timeout(Duration::from_millis(20)) {
+            Ok(result) => return result,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}

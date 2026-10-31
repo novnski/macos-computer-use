@@ -57,7 +57,7 @@ impl Drop for NativeDeskObserver {
     }
 }
 type DeskAXWindow = unsafe extern "C" fn(AXUIElementRef, *mut u32) -> i32;
-fn desk_window_id(element: &AXUIElement) -> Option<u32> {
+pub(super) fn topology_window_id(element: &AXUIElement) -> Option<u32> {
     static FUNCTION: OnceLock<Option<DeskAXWindow>> = OnceLock::new();
     let function = FUNCTION
         .get_or_init(|| {
@@ -165,7 +165,7 @@ impl DesktopOwner {
             return Err(desktop_error("window_list_incomplete"));
         }
         for (row, element) in rows.iter_mut().zip(&elements) {
-            if let Some(id) = desk_window_id(element) {
+            if let Some(id) = topology_window_id(element) {
                 row.window_id = Some(id);
             }
         }
@@ -365,6 +365,7 @@ impl DesktopOwner {
             display.lost.load(Ordering::Acquire) || !CGDisplay::new(display.id).is_online()
         });
         if lost {
+            self.desk.owners.clear();
             let rows = self.release_desk(None, None, None);
             self.desk.display = None;
             self.desk
@@ -390,9 +391,11 @@ impl DesktopOwner {
             if target.sessions.is_empty() {
                 continue;
             }
-            if desktop_same_process(&target.identity).is_err() {
-                self.desk.targets.remove(&pid);
-                let _ = self.write_desk_journal();
+            if let Err(error) = desktop_same_process(&target.identity) {
+                if matches!(error, EngineError::ElementChanged) || process_terminated(pid) {
+                    self.desk.targets.remove(&pid);
+                    let _ = self.write_desk_journal();
+                }
                 continue;
             }
             if self.interventions.validate(&target.intervention).is_err() {
@@ -434,7 +437,7 @@ impl DesktopOwner {
                 continue;
             };
             for (row, element) in rows.iter_mut().zip(&elements) {
-                if let Some(id) = desk_window_id(element) {
+                if let Some(id) = topology_window_id(element) {
                     row.window_id = Some(id);
                 }
             }
@@ -446,7 +449,17 @@ impl DesktopOwner {
                     })
                 }) {
                     match self.take_desk_window(pid, row, element, None, id) {
-                        Ok(event) => self.desk.event(event),
+                        Ok(event) => {
+                            if event["status"] == "refused"
+                                && let Some(id) = event["windowId"]
+                                    .as_u64()
+                                    .and_then(|id| u32::try_from(id).ok())
+                                && let Some(target) = self.desk.targets.get_mut(&pid)
+                            {
+                                target.ignored.insert(id);
+                            }
+                            self.desk.event(event);
+                        }
                         Err(_) => break,
                     }
                 }

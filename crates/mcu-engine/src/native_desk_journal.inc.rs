@@ -231,7 +231,7 @@ impl DesktopOwner {
                 .into_iter()
                 .zip(elements)
                 .filter(|(row, element)| {
-                    desk_window_id(element).or(row.window_id) == Some(entry.window_id)
+                    topology_window_id(element).or(row.window_id) == Some(entry.window_id)
                 })
                 .collect::<Vec<_>>();
             if matches.is_empty() {

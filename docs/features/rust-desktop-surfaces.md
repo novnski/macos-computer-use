@@ -43,3 +43,12 @@ by `native/AgentDesk.swift`; provenance is Chromium
 are undocumented and checked at runtime. Display placement and mode restoration use
 public CoreGraphics with app-only configuration. Space membership reads resolve the
 existing SkyLight SLS/CGS read-only symbols used in `native/TopologyPrivate.swift`.
+
+Run `bun run vm run 27 rust-desktop-surfaces` after the centralized Rust build/check.
+The suite leaves `artifacts/rust-desktop-surfaces-*/summary.json`, private engine
+receipts/trace, and `desk-window.png` with independently measured colour statistics.
+Static checks do not establish native acceptance.
+
+`LocalEngine::desktop_has_active_ownership()` participates in owner liveness;
+`cleanup_desktop_for_shutdown()` synchronously acknowledges restoration and keeps
+failed entries in the journal. Session end/disconnect waits for its cleanup result.

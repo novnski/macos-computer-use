@@ -99,13 +99,15 @@ pub(crate) enum DesktopCommand {
         RequestControl,
         mpsc::SyncSender<Result<Value, EngineError>>,
     ),
-    ReleaseSession(String),
+    ReleaseSession(String, mpsc::SyncSender<Result<Value, EngineError>>),
+    Cleanup(mpsc::SyncSender<Result<Value, EngineError>>),
     StopTarget(Option<String>),
     Shutdown,
 }
 
 pub(crate) struct DesktopRegistry {
     sender: mpsc::Sender<DesktopCommand>,
+    active: Arc<std::sync::atomic::AtomicBool>,
 }
 impl DesktopRegistry {
     pub(crate) fn new(
@@ -115,13 +117,21 @@ impl DesktopRegistry {
         foreground: Arc<crate::foreground::ForegroundPolicy>,
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
+        let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
         #[cfg(target_os = "macos")]
-        crate::native::desktop_spawn(receiver, operator, interventions, focus, foreground);
+        crate::native::desktop_spawn(
+            receiver,
+            operator,
+            interventions,
+            focus,
+            foreground,
+            active.clone(),
+        );
         #[cfg(not(target_os = "macos"))]
         {
             let _ = (receiver, operator, interventions, focus, foreground);
         }
-        Self { sender }
+        Self { sender, active }
     }
     fn call(
         &self,
@@ -169,10 +179,20 @@ impl DesktopRegistry {
             DesktopCommand::Desk(options, control.clone(), reply)
         })
     }
-    pub(crate) fn release_session(&self, session: &str) {
-        let _ = self
-            .sender
-            .send(DesktopCommand::ReleaseSession(session.into()));
+    pub(crate) fn has_active_ownership(&self) -> bool {
+        self.active.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub(crate) fn cleanup(&self) -> Result<(), EngineError> {
+        let control = RequestControl::with_timeout(std::time::Duration::from_secs(8));
+        self.call(&control, DesktopCommand::Cleanup).map(|_| ())
+    }
+    pub(crate) fn release_session(&self, session: &str) -> Result<(), EngineError> {
+        let control =
+            RequestControl::with_timeout_for_session(std::time::Duration::from_secs(8), session);
+        self.call(&control, |reply| {
+            DesktopCommand::ReleaseSession(session.into(), reply)
+        })
+        .map(|_| ())
     }
     pub(crate) fn stop_target(&self, key: Option<&str>) {
         let _ = self

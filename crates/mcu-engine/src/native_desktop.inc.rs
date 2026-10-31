@@ -10,12 +10,14 @@ pub(super) fn desktop_spawn(
     interventions: std::sync::Arc<super::intervention::InterventionMonitor>,
     focus: std::sync::Arc<super::focus::FocusGuard>,
     foreground: std::sync::Arc<super::foreground::ForegroundPolicy>,
+    active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     let _ = std::thread::Builder::new()
         .name("mcu-desktop-owner".into())
         .spawn(move || {
             let mut owner = DesktopOwner::new(operator, interventions, focus, foreground);
             objc2::rc::autoreleasepool(|_| owner.recover_desk());
+            active.store(owner.desk.has_active(), Ordering::Release);
             loop {
                 let command = receiver.recv_timeout(Duration::from_millis(150));
                 let stop = objc2::rc::autoreleasepool(|_| match command {
@@ -31,9 +33,38 @@ pub(super) fn desktop_spawn(
                         let _ = reply.send(owner.handle_desk(options, &control));
                         false
                     }
-                    Ok(DesktopCommand::ReleaseSession(session)) => {
-                        owner.release_desk(Some(&session), None, None);
+                    Ok(DesktopCommand::ReleaseSession(session, reply)) => {
+                        owner.desk.owners.remove(&session);
+                        let released = owner.release_desk(Some(&session), None, None);
+                        let failed = released.iter().any(|row| {
+                            row["restored"] == false
+                                && row["code"] != "process_identity_unavailable_or_changed"
+                        });
+                        let result = if failed {
+                            Err(EngineError::AccessibilityActionOutcomeUnknown(
+                                "agent_desk_restore_unconfirmed".into(),
+                            ))
+                        } else {
+                            Ok(json!({"released":released}))
+                        };
+                        let _ = reply.send(result);
                         owner.menu_lists.retain(|_, list| list.session != session);
+                        false
+                    }
+                    Ok(DesktopCommand::Cleanup(reply)) => {
+                        owner.desk.owners.clear();
+                        let released = owner.release_desk(None, None, None);
+                        owner.desk.display = None;
+                        owner.menu_lists.clear();
+                        active.store(owner.desk.has_active(), Ordering::Release);
+                        let result = if owner.desk.has_active() {
+                            Err(EngineError::AccessibilityActionOutcomeUnknown(
+                                "agent_desk_restore_unconfirmed".into(),
+                            ))
+                        } else {
+                            Ok(json!({"released":released}))
+                        };
+                        let _ = reply.send(result);
                         false
                     }
                     Ok(DesktopCommand::StopTarget(key)) => {
@@ -47,11 +78,13 @@ pub(super) fn desktop_spawn(
                         false
                     }
                 });
+                active.store(owner.desk.has_active(), Ordering::Release);
                 if stop {
                     break;
                 }
             }
             objc2::rc::autoreleasepool(|_| {
+                owner.desk.owners.clear();
                 owner.release_desk(None, None, None);
                 owner.desk.display = None;
             });
@@ -140,8 +173,8 @@ impl DesktopOwner {
                     .any(|item| desktop_target_key(&item.app) == key)
             });
         } else {
-            self.release_desk(None, None, None);
             self.desk.owners.clear();
+            self.release_desk(None, None, None);
             self.desk.display = None;
             self.menu_lists.clear();
         }
