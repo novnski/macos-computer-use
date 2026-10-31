@@ -209,14 +209,9 @@ fn watchdog(weak: Weak<HealthState>) {
             );
             // SIGTERM invokes the production app's recording/Desk cleanup. A blocked main queue
             // cannot run that callback; preserve a bounded final process exit in that case.
-            let _ = std::thread::Builder::new()
-                .name("mcu-watchdog-final-exit".into())
-                .spawn(|| {
-                    std::thread::sleep(Duration::from_secs(3));
-                    unsafe { libc::_exit(70) }
-                });
             unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
-            return;
+            std::thread::sleep(Duration::from_secs(3));
+            unsafe { libc::_exit(70) }
         }
         drop(state);
         std::thread::sleep(Duration::from_secs(1));

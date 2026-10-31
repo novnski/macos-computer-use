@@ -18,7 +18,6 @@ import {
   startFixture,
 } from "./native-fixture.js";
 import { socketPath } from "./socket-dir.js";
-import {verifyAppHealth} from "./worker-health-diagnostics.js";
 import { stageTestWorker } from "./test-worker.js";
 import { scenario1 } from "./worker-health-case-01-an-observe-of-an-app-that-stopped-answering-returns-app-unrespon.js";
 import { scenario2 } from "./worker-health-case-02-a-paired-observe-of-a-stopped-app-ends-within-its-budget-and-let.js";
@@ -35,6 +34,7 @@ import { scenario12 } from "./worker-health-case-12-an-element-with-a-frame-that
 import { scenario13 } from "./worker-health-case-13-a-result-with-numbers-json-cannot-hold-is-answered-with-them-as-.js";
 import { scenario14 } from "./worker-health-case-14-a-request-that-raises-an-objective-c-exception-is-answered-and-r.js";
 import { scenario15 } from "./worker-health-case-15-a-request-stuck-past-its-deadline-holding-the-lock-makes-its-wor.js";
+import { verifyAppHealth } from "./worker-health-diagnostics.js";
 
 export const root = resolve(import.meta.dir, "..");
 export const dir = resolve(root, `artifacts/worker-health-${Date.now()}`);
@@ -199,7 +199,7 @@ try {
   const responsive = String(other.pid);
   let pid = await workerPid(one);
   workers.push(pid);
-  lockFile=await verifyAppHealth(socket,dir,pid,sleep);
+  lockFile = await verifyAppHealth(socket, dir, pid, sleep);
   const baseline = await call(one, "macos_observe", { app: target });
   assert.equal(baseline.ok, true, JSON.stringify(baseline.error));
 

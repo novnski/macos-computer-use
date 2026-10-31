@@ -1,10 +1,11 @@
 // Actual app-owned facts used by the retained worker-health scenarios and artifact.
 import assert from "node:assert/strict";
-import {writeFile} from "node:fs/promises";
-import {resolve} from "node:path";
-import {queryWorker} from "../src/native.js";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { queryWorker } from "../src/native.js";
+
 // biome-ignore lint/suspicious/noExplicitAny: native rows are dynamic E2E assertion inputs.
-type Json=any;
+type Json = any;
 export async function verifyAppHealth(
   socket: string,
   dir: string,
