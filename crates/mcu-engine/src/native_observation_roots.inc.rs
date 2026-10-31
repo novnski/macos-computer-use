@@ -2,6 +2,8 @@ fn perception_observation_roots(
     root: &AXUIElement,
     options: &ObserveOptions,
     budget: &mut NativeAxReadBudget,
+    control: Option<&RequestControl>,
+    window_ids: &mut HashMap<u64, u32>,
 ) -> Result<Vec<AXUIElement>, EngineError> {
     let mut roots = budget
         .read_structural(root, true, || root.windows())
@@ -32,12 +34,33 @@ fn perception_observation_roots(
             }
         }
     }
-    if let Some(id) = options.window_id {
-        // Exact owning AX window ID; never select the nearest frame or another app's window.
-        let index = roots
-            .iter()
-            .position(|window| topology_window_id(window) == Some(id))
-            .ok_or(EngineError::WindowNotFound)?;
+    if roots.len() > 6000 {
+        return Err(EngineError::AccessibilityRead(
+            "Window/root count exceeds bounded observation inventory".into(),
+        ));
+    }
+    let mut requested_index = None;
+    for (index, window) in roots.iter().enumerate() {
+        if let Some(control) = control {
+            control.check_before_dispatch()?;
+        }
+        if budget.exhausted() {
+            break;
+        }
+        let id = budget
+            .read(window, || {
+                Ok::<_, accessibility::Error>(topology_window_id(window))
+            })
+            .flatten();
+        if let Some(id) = id {
+            window_ids.insert(unsafe { CFHash(window.as_CFTypeRef()) } as u64, id);
+            if Some(id) == options.window_id {
+                requested_index = Some(index);
+            }
+        }
+    }
+    if options.window_id.is_some() {
+        let index = requested_index.ok_or(EngineError::WindowNotFound)?;
         let window = roots.remove(index);
         roots.insert(0, window);
     }
