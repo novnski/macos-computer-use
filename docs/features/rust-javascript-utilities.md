@@ -71,3 +71,10 @@ The context helper enumerates actual task-selected/created pages and creates pag
 same browser owner. It does not claim to enumerate all profile contexts or expose profile cookies.
 Upload staging uses a separate binary bridge, bounded at 60 MiB per file, with the browser session
 owning private files and their lifetime. It does not encode binary upload bodies into JSON.
+
+Static API guides have their own bounded output slot and do not consume the ordinary 24 KiB
+text budget. Failed cells withhold their guide and automatically emitted app states; explicit
+user output and issued images remain. A later successful entry point receives the owed guide,
+while intervening pure cells keep their own output. Completion values are printed after issued
+images settle and only when the cell emitted no explicit output; background diagnostics retain
+the existing Rust E2E completion behavior. Reset generations restore the production guide policy.

@@ -1,7 +1,6 @@
 use crate::{JsBridge, JsCallContext, JsError, JsResult, output::Output};
 use rquickjs::{
     Context, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
-    function::Opt,
     promise::{PromiseHookType, PromiseState},
 };
 use std::{
@@ -53,104 +52,14 @@ impl Isolate {
         let clock = Instant::now();
         let helpers = context
             .with(|ctx| {
-                let sink = output.clone();
-                ctx.globals().set(
-                    "__mcuEmit",
-                    Function::new(ctx.clone(), move |text: String, id: Opt<String>| {
-                        sink.lock().expect("cell output").write_named(text, id.0);
-                    })?,
-                )?;
-                ctx.globals().set(
-                    "__mcuNow",
-                    Function::new(ctx.clone(), move || clock.elapsed().as_secs_f64() * 1000.0)?,
-                )?;
-                crate::media::install(&ctx, bridge.clone(), active.clone(), output.clone())?;
-                crate::utilities::install(&ctx, active.clone())?;
-                crate::module_loader::install(&ctx,module_hooks.clone())?;
-                let call_control = active.clone();
-                ctx.globals().set(
-                    "__mcuBridge",
-                    Function::new(
-                        ctx.clone(),
-                        move |ctx: Ctx<'_>,
-                              method: String,
-                              args: String|
-                              -> rquickjs::Result<String> {
-                            let control = call_control
-                                .lock()
-                                .expect("cell control")
-                                .clone()
-                                .ok_or_else(|| {
-                                    Exception::throw_message(
-                                        &ctx,
-                                        "background_work_refused: no active cell",
-                                    )
-                                })?;
-                            control.check().map_err(|error| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    &format!("{}: {}", error.code, error.message),
-                                )
-                            })?;
-                            if method.is_empty() || method.len() > 256 {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "invalid_input: binding method must be a nonempty string of at most 256 UTF-8 bytes",
-                                ));
-                            }
-                            if args.len() > 16 * 1024 * 1024 {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "invalid_input: binding arguments exceed 16 MiB",
-                                ));
-                            }
-                            let parsed = serde_json::from_str(&args).map_err(|_| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    "invalid_input: binding arguments are not JSON",
-                                )
-                            })?;
-                            let limit=bridge_budget(&method,&parsed);
-                            if args.len()>limit {return Err(Exception::throw_message(&ctx,"invalid_input: binding arguments exceed this method's byte limit"));}
-                            let value = bridge.call(&method, parsed, &control)
-                                .map_err(|error| throw_bridge_error(&ctx, &error))?;
-                            control.check().map_err(|error| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    &format!("{}: {}", error.code, error.message),
-                                )
-                            })?;
-                            let text = serde_json::to_string(&value).map_err(|_| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    "runtime_failure: binding result is not JSON",
-                                )
-                            })?;
-                            if text.len() > limit {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "output_limit: binding result exceeds this method's byte limit",
-                                ));
-                            }
-                            Ok(text)
-                        },
-                    )?,
-                )?;
-                let source = format!(
-                    // Parenthesize on the return line before bootstrap's leading comment. A
-                    // newline after a bare `return // ...` triggers ASI and yields undefined.
-                    "(() => {{ {}\n{}\n{}\n{}\n{}\nreturn (\n{}\n); }})()",
-                    include_str!("hoist.js"),
-                    include_str!("buffer.js"),
-                    include_str!("runtime-modules.js"),
-                    include_str!("runtime-standard.js"),
-                    // Owners provide their split factory modules in the integration lane.
-                    concat!(include_str!("native-perception.js"),"\n",include_str!("native-actions.js"),"\n",include_str!("native-services.js"),"\n",include_str!("native.js"),"\n",include_str!("browser-locators.js"),"\n",include_str!("browser-page-methods.js"),"\n",include_str!("browser-files.js"),"\n",include_str!("browser-handles.js"),"\n",include_str!("browser-context.js"),"\n",include_str!("browser-playwright.js"),"\n",include_str!("browser-services.js"),"\n",include_str!("browser-ranking.js"),"\n",include_str!("browser-snapshot.js"),"\n",include_str!("browser.js")),
-                    include_str!("bootstrap.js")
-                );
-                let object = ctx.eval::<Object, _>(source)?;
-                *module_hooks.borrow_mut()=Some(Persistent::save(&ctx,object.clone()));
-                Ok::<_, rquickjs::Error>(Persistent::save(&ctx, object))
+                crate::isolate_setup::install(
+                    ctx,
+                    bridge.clone(),
+                    active.clone(),
+                    output.clone(),
+                    clock,
+                    &module_hooks,
+                )
             })
             .map_err(runtime_error)?;
         let asynchronous = Rc::new(RefCell::new(AsyncState::default()));
@@ -202,8 +111,11 @@ impl Isolate {
         *self.output.lock().expect("cell output") = Output::default();
         let result = self.context.with(|ctx| {
             let helpers = self.helpers.clone().restore(&ctx).map_err(runtime_error)?;
+            let mut saved_completion = None;
             let result = (|| -> rquickjs::Result<()> {
-                helpers.get::<_, Function>("begin")?.call::<_, ()>(())?;
+                helpers
+                    .get::<_, Function>("begin")?
+                    .call::<_, ()>((control.generation > 1,))?;
                 let source: String = helpers.get::<_, Function>("prepare")?.call((code,))?;
                 let promise = ctx.eval_promise(source)?;
                 // QuickJS-NG's async-global evaluator wraps the completion value so that a
@@ -218,13 +130,12 @@ impl Isolate {
                 let promise: Promise = helpers.get::<_, Function>("settle")?.call((value,))?;
                 let value = settle_promise(&ctx, promise, &helpers, &control, &self.asynchronous)?;
                 if !value.is_undefined() {
-                    let text: String = helpers.get::<_, Function>("format")?.call((value,))?;
-                    self.output.lock().expect("cell output").write(text);
+                    saved_completion = Some(value);
                 }
                 Ok(())
             })();
             control.check()?;
-            let result = result.map_err(|error| {
+            let render_error = |error: rquickjs::Error| {
                 if error.is_exception() {
                     let thrown = ctx.catch();
                     let text = helpers
@@ -235,7 +146,8 @@ impl Isolate {
                 } else {
                     runtime_error(error)
                 }
-            });
+            };
+            let mut result = result.map_err(render_error);
             // Issued output belongs to this cell even when the cell's own code throws.
             // Retained emitImage inputs may resolve on a timer; await only tracked output,
             // never arbitrary detached continuations, under the original cancellation control.
@@ -261,6 +173,20 @@ impl Isolate {
                 .get::<_, Function>("finishOutputs")
                 .and_then(|function| function.call::<_, ()>(()))
                 .map_err(runtime_error)?;
+            let print_completion = result.is_ok() && {
+                let output = self.output.lock().expect("cell output");
+                !output.has_explicit_output()
+            };
+            if print_completion && let Some(value) = saved_completion {
+                match helpers
+                    .get::<_, Function>("format")
+                    .and_then(|function| function.call::<_, String>((value,)))
+                    .map_err(render_error)
+                {
+                    Ok(text) => self.output.lock().expect("cell output").write(text),
+                    Err(error) => result = Err(error),
+                }
+            }
             // A failed cell also drains its microtasks before returning. A nonterminating chain
             // is interrupted and resets the epoch; none can spill into a subsequent cell.
             let mut unhandled = false;
@@ -283,7 +209,7 @@ impl Isolate {
                     self.output
                         .lock()
                         .expect("cell output")
-                        .write(format!("[background error] {text}"));
+                        .diagnostic(format!("[background error] {text}"));
                 }
                 // Exception formatting can itself schedule work through a hostile proxy.
                 // Drain that work under this same cell before deciding its terminal outcome.
@@ -292,11 +218,6 @@ impl Isolate {
                 .get::<_, Function>("failures")
                 .and_then(|function| function.call(()))
                 .map_err(runtime_error)?;
-            helpers
-                .get::<_, Function>("end")
-                .and_then(|function| function.call::<_, ()>(()))
-                .map_err(runtime_error)?;
-            control.check()?;
             let pending = self.asynchronous.borrow().promises.iter().any(|promise| {
                 promise
                     .clone()
@@ -305,25 +226,40 @@ impl Isolate {
                     .and_then(Value::into_promise)
                     .is_some_and(|promise| promise.state() == PromiseState::Pending)
             });
-            if pending {
-                return Err(JsError::new(
+            let result = if pending {
+                Err(JsError::new(
                     "background_work_refused",
                     "cell left unresolved promises; runtime reset to prevent later-cell effects",
-                ));
-            }
-            result.and_then(|()| {
-                if failures > 0 || unhandled {
-                    Err(JsError::new(
-                        "javascript_exception",
-                        "cell completed with background callback errors (see output)",
-                    ))
-                } else {
-                    Ok(())
-                }
-            })
+                ))
+            } else {
+                result.and_then(|()| {
+                    if failures > 0 || unhandled {
+                        Err(JsError::new(
+                            "javascript_exception",
+                            "cell completed with background callback errors (see output)",
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })
+            };
+            helpers
+                .get::<_, Function>("finishCell")
+                .and_then(|function| function.call::<_, ()>((result.is_err(),)))
+                .map_err(runtime_error)?;
+            helpers
+                .get::<_, Function>("end")
+                .and_then(|function| function.call::<_, ()>(()))
+                .map_err(runtime_error)?;
+            control.check()?;
+            result
         });
         *self.asynchronous.borrow_mut() = AsyncState::default();
         *self.active.lock().expect("cell control") = None;
+        self.output
+            .lock()
+            .expect("cell output")
+            .finish(result.is_err());
         JsResult {
             output: self.output.lock().expect("cell output").take(),
             error: result.err(),
@@ -390,21 +326,4 @@ fn settle_promise<'js>(
 
 fn runtime_error(error: rquickjs::Error) -> JsError {
     JsError::new("runtime_failure", format!("JavaScript engine: {error}"))
-}
-
-fn bridge_budget(method: &str, args: &serde_json::Value) -> usize {
-    let rich = match method {
-        "browser.request" => matches!(
-            args.get("operation").and_then(serde_json::Value::as_str),
-            Some("clipboard_read_items" | "clipboard_write_items")
-        ),
-        "native.clipboard" => matches!(
-            args.get("operation")
-                .and_then(|value| value.get("kind"))
-                .and_then(serde_json::Value::as_str),
-            Some("read" | "write")
-        ),
-        _ => false,
-    };
-    if rich { 16 * 1024 * 1024 } else { 1024 * 1024 }
 }
