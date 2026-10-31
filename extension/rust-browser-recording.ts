@@ -77,7 +77,7 @@ async function capture(r: Recording) {
     const bytes = Math.ceil((reply.data.data.length * 3) / 4);
     if (r.bytes + bytes > 64 * 1024 * 1024 || r.frames.length >= 3000) {
       r.reason = "byte_limit";
-      await halt(r);
+      await halt(r, true);
       return;
     }
     r.frames.push({
@@ -101,9 +101,10 @@ async function capture(r: Recording) {
     });
   await r.pending;
 }
-async function halt(r: Recording) {
+async function halt(r: Recording, fromCapture = false) {
   clearInterval(r.timer);
   clearTimeout(r.limit);
+  if (!fromCapture) await r.pending;
   r.stopped = Date.now();
   if (r.state === "running") r.state = "captured";
   await restore(r);
@@ -254,6 +255,7 @@ export async function recordingOperation(
     }
     await r.pending;
     context.active();
+    if (r.state === "interrupted") throw new Refusal("recording_interrupted");
     if (!r.frames.length) throw new Refusal("recording_empty");
     return {
       ok: true,

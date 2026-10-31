@@ -13,7 +13,13 @@ pub(crate) fn root(kind: &str) -> Result<PathBuf, BrowserError> {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
                 .join("Library/Caches/macos-computer-use/rust-artifacts")
         });
-    let path = base.join(kind);
+    let path = if kind == "downloads" {
+        std::env::var_os("MACOS_COMPUTER_USE_DOWNLOAD_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| base.join(kind))
+    } else {
+        base.join(kind)
+    };
     if !path.is_absolute() {
         return Err(error());
     }

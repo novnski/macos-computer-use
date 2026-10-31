@@ -5,14 +5,15 @@ use std::{collections::HashMap, io::Cursor};
 pub(crate) struct Frame {
     pub captured: f64,
     pub image: BrowserImage,
+    pub pixel_ratio: f64,
 }
 struct Pixels {
     width: usize,
     height: usize,
     rgb: Vec<u8>,
 }
-fn decode(image: BrowserImage, max_width: usize) -> Result<Pixels, BrowserError> {
-    let mut decoder = png::Decoder::new(Cursor::new(image.png));
+fn decode(image: &BrowserImage, max_width: usize) -> Result<Pixels, BrowserError> {
+    let mut decoder = png::Decoder::new(Cursor::new(image.png.as_slice()));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     decoder.set_limits(png::Limits {
         bytes: 64 * 1024 * 1024,
@@ -94,6 +95,11 @@ fn overlay(p: &mut Pixels, t: f64, duration: f64, actions: &[Value], scale: f64)
             }
         }
         let label = action["kind"].as_str().unwrap_or("action");
+        for y in 7..20 {
+            for x in 7..(label.len().min(32) * 6 + 13) {
+                pixel(p, x as i32, y, [36, 36, 48]);
+            }
+        }
         for (i, b) in label.bytes().take(32).enumerate() {
             let glyph = glyph(b.to_ascii_uppercase());
             for (row, bits) in glyph.iter().enumerate() {
@@ -214,13 +220,38 @@ pub(crate) fn encode(
     if frames.is_empty() || frames.len() > 3000 {
         return Err(crate::artifact::error());
     }
+    let mut timeline = frames
+        .iter()
+        .enumerate()
+        .map(|(index, frame)| (frame.captured, index, None))
+        .collect::<Vec<_>>();
+    for action in &actions {
+        let Some(t) = action["t"].as_f64().filter(|t| t.is_finite() && *t >= 0.0) else {
+            continue;
+        };
+        if frames
+            .iter()
+            .any(|f| f.captured >= t && f.captured < t + 1200.0)
+        {
+            continue;
+        }
+        let source = frames
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, f)| f.captured <= t)
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        timeline.push((t, source, Some(frames[source].captured)));
+    }
+    timeline.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut output = Vec::new();
     let mut times = Vec::new();
     let mut dimensions = None;
     let mut starts = Vec::new();
     let mut previous = -20.0f64;
-    for frame in &frames {
-        let start = (frame.captured / 10.0).floor() * 10.0;
+    for (captured, _, _) in &timeline {
+        let start = (*captured / 10.0).floor() * 10.0;
         let start = start.max(previous + 20.0);
         starts.push(start);
         previous = start;
@@ -228,15 +259,15 @@ pub(crate) fn encode(
     let end = ((duration / 10.0).ceil() * 10.0).max(previous + 20.0);
     let mut frame_files = Vec::new();
     let mut frame_bytes = 0usize;
-    for (i, frame) in frames.into_iter().enumerate() {
+    for (i, (captured, source, copied_from)) in timeline.into_iter().enumerate() {
+        let frame = &frames[source];
         if cancellation.is_cancelled() || std::time::Instant::now() >= deadline {
             return Err(BrowserError::Uncertain(
                 "recording encoding canceled before publication".into(),
             ));
         }
         let original_width = frame.image.width;
-        let captured = frame.captured;
-        let mut p = decode(frame.image, max_width)?;
+        let mut p = decode(&frame.image, max_width)?;
         if let Some((w, h)) = dimensions {
             if (w, h) != (p.width, p.height) {
                 return Err(BrowserError::Operation {
@@ -259,7 +290,7 @@ pub(crate) fn encode(
             }
             output.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
         }
-        let scale = p.width as f64 / f64::from(original_width);
+        let scale = p.width as f64 / f64::from(original_width) * frame.pixel_ratio;
         overlay(&mut p, starts[i], duration, &actions, scale);
         let indices = p
             .rgb
@@ -286,7 +317,11 @@ pub(crate) fn encode(
                 uncertain: false,
             });
         }
-        times.push(json!({"capturedMs":captured,"startMs":starts[i],"delayMs":u32::from(delay)*10,"source":"capture"}));
+        let mut timing = json!({"capturedMs":captured,"startMs":starts[i],"delayMs":u32::from(delay)*10,"source":"capture"});
+        if let Some(copied) = copied_from {
+            timing["copiedFromMs"] = json!(copied);
+        }
+        times.push(timing);
         if metadata["keepFrames"] == true {
             let bytes = encode_png(&p)?;
             frame_bytes += bytes.len();
