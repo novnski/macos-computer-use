@@ -41,28 +41,17 @@ impl MigrationServer {
             cancellation,
             trace,
         ).await;
-        let read_app_content=result.read_app_content;
-        let mut content: Vec<_> = result.output.into_iter().map(|item| match item {
-            mcu_js::JsOutput::Text(text) => ContentBlock::text(text),
-            mcu_js::JsOutput::Image(image) => ContentBlock::image(STANDARD.encode(image.bytes), image.mime_type),
-        }).collect();
-        if read_app_content&&!self.migration_probe{content.insert(0,ContentBlock::text(format!("[macOS Computer Use] {}",self.result_shape.app_notice())));}
-        if let Some(error) = result.error {
-            span.finish(
-                js_error_outcome(error.code),
-                Some(SafeLabel::from_static(error.code)),
-            );
-            content.push(ContentBlock::text(format!("{}: {}", error.code, error.message)));
-            if !result.effects.is_empty() {
-                let effects = result.effects.iter().map(|effect| format!("{}: {}", effect.operation, effect.delivery)).collect::<Vec<_>>().join(", ");
-                content.push(ContentBlock::text(format!("Native actions attempted before this cell failed: {effects}. Observe before deciding what to do; do not replay the cell automatically.")));
-            }
-            CallToolResult::error(content)
-        } else {
-            span.finish(Outcome::Success, None);
-            if content.is_empty() { content.push(ContentBlock::text("(no output)")); }
-            CallToolResult::success(content)
-        }
+        let mut prefix=Vec::new();let mut suffix=Vec::new();
+        if result.read_app_content&&!self.migration_probe{prefix.push(format!("[macOS Computer Use] {}",self.result_shape.app_notice()));}
+        let failed=if let Some(error)=result.error{
+            span.finish(js_error_outcome(error.code),Some(SafeLabel::from_static(error.code)));
+            suffix.push(format!("{}: {}",error.code,error.message));
+            if !result.effects.is_empty(){let effects=result.effects.iter().map(|effect|format!("{}: {}",effect.operation,effect.delivery)).collect::<Vec<_>>().join(", ");suffix.push(format!("Native actions attempted before this cell failed: {effects}. Observe before deciding what to do; do not replay the cell automatically."));}
+            true
+        }else{span.finish(Outcome::Success,None);false};
+        let mut content=js_output_shape::content(result.output,result.protected_output_indices,result.guide_bytes,prefix,suffix);
+        if content.is_empty(){content.push(ContentBlock::text("(no output)"));}
+        if failed{CallToolResult::error(content)}else{CallToolResult::success(content)}
     }
 
     #[tool(

@@ -27,6 +27,7 @@ mod js_browser;
 mod js_native;
 mod js_native_actions;
 mod js_native_compat;
+mod js_output_shape;
 mod js_native_extra;
 mod native_documentation;
 mod production;
