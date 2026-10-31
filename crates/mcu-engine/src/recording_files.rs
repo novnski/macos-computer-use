@@ -79,6 +79,24 @@ fn io(_: std::io::Error) -> EngineError {
     )
 }
 
+fn recording_filename(label: Option<&str>) -> String {
+    let mut stem = String::new();
+    for character in label
+        .unwrap_or("recording")
+        .chars()
+        .filter(|character| character.is_alphanumeric() || ['-', '_'].contains(character))
+        .take(80)
+    {
+        if stem.len() + character.len_utf8() > 180 {
+            break;
+        }
+        stem.push(character);
+    }
+    if stem.is_empty() {
+        stem = "recording".into();
+    }
+    format!("{stem}.mp4")
+}
 pub(super) struct Output {
     pub partial: PathBuf,
     pub final_path: PathBuf,
@@ -133,17 +151,7 @@ impl Output {
         }
         Ok(Self {
             partial: directory.join("recording.partial.mp4"),
-            final_path: directory.join(format!(
-                "{}.mp4",
-                label
-                    .unwrap_or("recording")
-                    .chars()
-                    .filter(
-                        |character| character.is_alphanumeric() || ['-', '_'].contains(character)
-                    )
-                    .take(80)
-                    .collect::<String>()
-            )),
+            final_path: directory.join(recording_filename(label)),
             _lock: lock,
         })
     }
