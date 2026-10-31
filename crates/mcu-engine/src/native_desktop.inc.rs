@@ -153,25 +153,10 @@ impl DesktopOwner {
         self.allowed(control, None)?;
         match options {
             DesktopReadOptions::Topology { limit } => {
-                let agent_pids = self
-                    .focus
-                    .overview()
-                    .targets
-                    .into_iter()
-                    .filter(|target| {
-                        target
-                            .sessions
-                            .iter()
-                            .any(|session| session == control.session_id())
-                    })
-                    .map(|target| target.pid)
-                    .collect::<HashSet<_>>();
-                desktop_topology(
-                    limit.clamp(1, 2000),
-                    self.desk.display_id(),
-                    &agent_pids,
-                    control,
-                )
+                self.read_desktop_topology(limit, &[], control)
+            }
+            DesktopReadOptions::Placement { agent_pids, limit } => {
+                self.read_desktop_topology(limit, &agent_pids, control)
             }
             DesktopReadOptions::MenuExtras {
                 target,
@@ -188,6 +173,33 @@ impl DesktopOwner {
             }
             DesktopReadOptions::Dock => desktop_dock(control),
         }
+    }
+    fn read_desktop_topology(
+        &self,
+        limit: usize,
+        additional_agent_pids: &[i32],
+        control: &RequestControl,
+    ) -> Result<DesktopValue, EngineError> {
+        let mut agent_pids = self
+            .focus
+            .overview()
+            .targets
+            .into_iter()
+            .filter(|target| {
+                target
+                    .sessions
+                    .iter()
+                    .any(|session| session == control.session_id())
+            })
+            .map(|target| target.pid)
+            .collect::<HashSet<_>>();
+        agent_pids.extend(additional_agent_pids.iter().copied());
+        desktop_topology(
+            limit.clamp(1, 2000),
+            self.desk.display_id(),
+            &agent_pids,
+            control,
+        )
     }
     fn stop_desktop(&mut self, key: Option<&str>) {
         self.cleanup_desktop_menus(None, key, true);
