@@ -119,6 +119,7 @@ pub fn capture(
         confirmation: "capture_succeeded_system_confirmation_unverified".to_string(),
         png,
         elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
+        source_time:Some(raw.source_time),
     })
 }
 

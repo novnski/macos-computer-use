@@ -155,7 +155,7 @@ impl ScreenStream {
         let after=capture_secure_regions(&window,control)?;
         if before!=after||capture_window_frame(&window,control)?!=frame{return Err(EngineError::CapturePrivacyIncomplete("Secure geometry changed during continuous frame selection".into()));}
         redact_capture_rgba(&mut raw.rgba,raw.width,raw.height,frame,&after)?;
-        let mut capture=self.template.clone();capture.png=encode_rgba(raw.width,raw.height,&raw.rgba)?;capture.redactions=after.len();capture.redacted_regions=after;capture.capture_engine="screen_capture_kit_stream".into();
+        let mut capture=self.template.clone();capture.png=encode_rgba(raw.width,raw.height,&raw.rgba)?;capture.redactions=after.len();capture.redacted_regions=after;capture.capture_engine="screen_capture_kit_stream".into();capture.source_time=Some(raw.source_time);
         perception_validate_capture(&capture,control)?;Ok(capture)
     }
 }
