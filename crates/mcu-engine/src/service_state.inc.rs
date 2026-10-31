@@ -5,7 +5,7 @@ pub struct LocalEngine {
     presentation: Arc<presentation::Presentation>,
     workflows: Arc<saved_workflow::WorkflowRegistry>,
     teach: Arc<teach::TeachState>,
-    launch_placements: Arc<Mutex<HashMap<(String, i32), app_lifecycle::LaunchPlacement>>>,
+    launch_placements: Arc<Mutex<HashMap<(String, i32, Uuid), app_lifecycle::LaunchPlacement>>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -30,7 +30,8 @@ impl LocalEngine {
         // Both the stdio server and connected native app construct this engine. Recover here
         // before either can accept input; each new owner also recovers its locked domain.
         let _ = substitutions::recover_abandoned();
-        #[cfg(target_os="macos")] native::initialize_policy_cache();
+        #[cfg(target_os = "macos")]
+        native::initialize_policy_cache();
         let operator = Arc::new(operator::OperatorState::default());
         let interventions = Arc::new(intervention::InterventionMonitor::new());
         let focus_guard = focus::FocusGuard::new();
@@ -66,7 +67,9 @@ impl LocalEngine {
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
         #[cfg(target_os = "macos")]
-        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) { native::policy_stop_consumers(); }
+        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) {
+            native::policy_stop_consumers();
+        }
         match &command {
             OperatorCommand::Pause => self.teach.close_all("operator_paused"),
             OperatorCommand::StopAll => self.teach.close_all("app_stopped_by_user"),
