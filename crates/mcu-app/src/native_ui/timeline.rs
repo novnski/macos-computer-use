@@ -26,13 +26,15 @@ define_class!(
             column: Option<&NSTableColumn>,
             row: NSInteger,
         ) -> Option<Retained<AnyObject>> {
-            let index = column?.identifier().to_string().parse::<usize>().ok()?;
-            let text = self
-                .ivars()
-                .rows
-                .get(usize::try_from(row).ok()?)?
-                .get(index)?;
-            Some(unsafe { Retained::cast_unchecked(NSString::from_str(text)) })
+            (|| {
+                let index = column?.identifier().to_string().parse::<usize>().ok()?;
+                let text = self
+                    .ivars()
+                    .rows
+                    .get(usize::try_from(row).ok()?)?
+                    .get(index)?;
+                Some(unsafe { Retained::cast_unchecked(NSString::from_str(text)) })
+            })()
         }
     }
 );
