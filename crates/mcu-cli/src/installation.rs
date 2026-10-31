@@ -1,0 +1,310 @@
+use crate::{
+    Failure, Result,
+    arguments::Arguments,
+    runtime::{self, Worker},
+};
+use mcu_engine::EngineRequest;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt, symlink},
+        io::AsRawFd,
+    },
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+const BUNDLE: &str = "dev.novnski.macos-computer-use.worker";
+const HELPER: &str = "Contents/Helpers/macOS Computer Use Scripts.app";
+fn str_path(path: &Path) -> Result<&str> {
+    path.to_str()
+        .ok_or_else(|| Failure::usage("Path is not valid UTF-8"))
+}
+fn requirement(app: &Path) -> Result<String> {
+    runtime::command(
+        "/usr/bin/codesign",
+        &["--verify", "--deep", "--strict", str_path(app)?],
+    )?;
+    let output = runtime::command("/usr/bin/codesign", &["-d", "-r-", str_path(app)?])?;
+    let requirement = output
+        .lines()
+        .find(|line| line.starts_with("designated =>"))
+        .ok_or_else(|| {
+            Failure::new(
+                "signature_invalid",
+                "Bundle has no designated requirement",
+                1,
+            )
+        })?;
+    if requirement.contains("cdhash") {
+        return Err(Failure::new(
+            "signature_adhoc",
+            "Install requires a certificate signature to preserve privacy identity",
+            1,
+        ));
+    }
+    Ok(requirement.into())
+}
+fn verify(app: &Path, rust_required: bool) -> Result<(String, String)> {
+    if fs::symlink_metadata(app)?.file_type().is_symlink() {
+        return Err(Failure::new(
+            "unsafe_installation",
+            "Application path must not be a symlink",
+            1,
+        ));
+    }
+    if runtime::plist(app, "CFBundleIdentifier")? != BUNDLE {
+        return Err(Failure::new(
+            "unrelated_application",
+            "Refusing to replace an unrelated application",
+            1,
+        ));
+    }
+    let worker = requirement(app)?;
+    let helper = app.join(HELPER);
+    if runtime::plist(&helper, "CFBundleIdentifier")? != "dev.novnski.macos-computer-use.scripts" {
+        return Err(Failure::new(
+            "signature_invalid",
+            "Scripts helper identity is incorrect",
+            1,
+        ));
+    }
+    let helper = requirement(&helper)?;
+    if rust_required {
+        for binary in [
+            "mcu",
+            "mcu-server",
+            "mcu-gateway",
+            "mcu-browser-host",
+            "mcu-substitution-guard",
+            "macos-computer-use-worker",
+        ] {
+            if !app.join("Contents/MacOS").join(binary).is_file() {
+                return Err(Failure::new(
+                    "runtime_missing",
+                    format!("Rust runtime component {binary} is missing"),
+                    1,
+                ));
+            }
+        }
+    }
+    Ok((worker, helper))
+}
+fn lifecycle(action: &str) -> Result<Option<Value>> {
+    if std::os::unix::net::UnixStream::connect(runtime::socket_path()).is_err() {
+        return Ok(None);
+    }
+    let args = Arguments {
+        command: "restart".into(),
+        positional: vec![],
+        options: std::collections::BTreeMap::from([("no-launch".into(), Vec::new())]),
+    };
+    let worker = Worker::connect(&args)?;
+    let request:EngineRequest=serde_json::from_value(json!({"method":"lifecycle","action":action})).map_err(|_|Failure::new("lifecycle_unavailable","Installed runtime has no safe lifecycle contract; finish pending work and quit it explicitly before updating",1))?;
+    let state = worker.value(request, false)?;
+    if action == "shutdown_if_idle"
+        && (state["busy"] != false
+            || state["pendingCaptureConfirmation"] != false
+            || state["stopping"] != true
+            || state["accepted"] != true)
+    {
+        return Err(Failure::new(
+            "worker_busy",
+            "Worker refused idle shutdown; installation is unchanged. Finish pending work before updating.",
+            1,
+        ));
+    }
+    Ok(Some(state))
+}
+fn stop() -> Result<bool> {
+    let running = lifecycle("shutdown_if_idle")?.is_some();
+    if running {
+        let start = Instant::now();
+        while std::os::unix::net::UnixStream::connect(runtime::socket_path()).is_ok() {
+            if start.elapsed() > Duration::from_secs(15) {
+                return Err(Failure::new(
+                    "worker_shutdown_timeout",
+                    "Worker did not stop; installation is unchanged",
+                    1,
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    Ok(running)
+}
+struct Lock(fs::File);
+impl Lock {
+    fn acquire(parent: &Path) -> Result<Self> {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(parent.join(".macos-computer-use-install.lock"))?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+            return Err(Failure::new(
+                "unsafe_installation",
+                "Unsafe installer lock",
+                1,
+            ));
+        }
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return Err(Failure::new(
+                "install_busy",
+                "Another installation is in progress",
+                1,
+            ));
+        }
+        Ok(Self(file))
+    }
+}
+impl Drop for Lock {
+    fn drop(&mut self) {
+        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+    }
+}
+fn link(destination: &Path) -> Result<Value> {
+    let directory = runtime::home().join(".local/bin");
+    fs::create_dir_all(&directory)?;
+    let path = directory.join("mcu");
+    let target = destination.join("Contents/MacOS/mcu");
+    if let Ok(metadata) = fs::symlink_metadata(&path) {
+        if !metadata.file_type().is_symlink() || fs::read_link(&path)? != target {
+            return Err(Failure::new(
+                "unrelated_cli",
+                "~/.local/bin/mcu already belongs to another installation; bundle was installed, CLI link was left unchanged",
+                1,
+            ));
+        }
+        return Ok(json!({"path":path,"action":"unchanged"}));
+    }
+    symlink(&target, &path)?;
+    Ok(json!({"path":path,"action":"create"}))
+}
+pub fn run(args: &Arguments) -> Result<Value> {
+    let destination = args
+        .text("destination")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| runtime::home().join("Applications/macOS Computer Use Worker.app"));
+    if !destination.is_absolute() || destination.extension().is_none_or(|ext| ext != "app") {
+        return Err(Failure::usage(
+            "--destination must be an absolute .app path",
+        ));
+    }
+    let parent = destination
+        .parent()
+        .ok_or_else(|| Failure::usage("Destination has no parent"))?;
+    fs::create_dir_all(parent)?;
+    let _lock = Lock::acquire(parent)?;
+    let rollback = parent.join(".macos-computer-use-rollback.app");
+    if args.command == "restart" {
+        let running = stop()?;
+        runtime::launch(&runtime::app_path())?;
+        return Ok(json!({"restarted":true,"previouslyRunning":running}));
+    }
+    if args.command == "uninstall" {
+        verify(&destination, false)?;
+        if rollback.exists() {
+            verify(&rollback, false)?;
+        }
+        stop()?;
+        let path = runtime::home().join(".local/bin/mcu");
+        if fs::read_link(&path).is_ok_and(|target| target == destination.join("Contents/MacOS/mcu"))
+        {
+            fs::remove_file(path)?;
+        }
+        fs::remove_dir_all(&destination)?;
+        if rollback.exists() {
+            fs::remove_dir_all(&rollback)?;
+        }
+        return Ok(json!({"uninstalled":destination,"userDataPreserved":true}));
+    }
+    let source = if args.command == "rollback" {
+        rollback.clone()
+    } else {
+        args.positional
+            .first()
+            .map(PathBuf::from)
+            .unwrap_or_else(runtime::app_path)
+    };
+    let source = source.canonicalize()?;
+    let source_identity = verify(&source, true)?;
+    if destination.exists() && verify(&destination, false)? != source_identity {
+        return Err(Failure::new(
+            "signing_identity_changed",
+            "Worker or Scripts signing identity changed. Use the original certificate to preserve privacy grants.",
+            1,
+        ));
+    }
+    if args.command == "repair" && source == destination {
+        let cli = link(&destination)?;
+        return Ok(
+            json!({"repaired":destination,"cli":cli,"buildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?}),
+        );
+    }
+    if source == destination {
+        return Err(Failure::usage(
+            "Source and destination are the same; use repair",
+        ));
+    }
+    let stage = parent.join(format!(
+        ".macos-computer-use-stage-{}.app",
+        uuid::Uuid::new_v4()
+    ));
+    runtime::command("/usr/bin/ditto", &[str_path(&source)?, str_path(&stage)?])?;
+    if let Err(error) = verify(&stage, true) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+    let was_running = match stop() {
+        Ok(value) => value,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&stage);
+            return Err(error);
+        }
+    };
+    let retired = parent.join(format!(
+        ".macos-computer-use-retired-{}.app",
+        uuid::Uuid::new_v4()
+    ));
+    // Keep one complete predecessor. Stage is fully verified before either installed path moves.
+    // There is no request queue in this transaction, so restart and rollback cannot replay input.
+    let had_rollback = rollback.exists();
+    if had_rollback {
+        verify(&rollback, false)?;
+        fs::rename(&rollback, &retired)?;
+    }
+    let had_destination = destination.exists();
+    if had_destination && let Err(error) = fs::rename(&destination, &rollback) {
+        if had_rollback {
+            let _ = fs::rename(&retired, &rollback);
+        }
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error.into());
+    }
+    if let Err(error) = fs::rename(&stage, &destination) {
+        if had_destination {
+            let _ = fs::rename(&rollback, &destination);
+        }
+        if had_rollback {
+            let _ = fs::rename(&retired, &rollback);
+        }
+        let _ = fs::remove_dir_all(&stage);
+        return Err(error.into());
+    }
+    if had_rollback {
+        fs::remove_dir_all(retired)?;
+    }
+    let cli = link(&destination)?;
+    if was_running || args.flag("restart") {
+        runtime::launch(&destination)?;
+    }
+    Ok(
+        json!({"installed":destination,"buildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?,"rollback":if had_destination{Some(rollback)}else{None},"restarted":was_running||args.flag("restart"),"cli":cli}),
+    )
+}

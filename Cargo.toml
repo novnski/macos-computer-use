@@ -2,11 +2,13 @@
 members = [
   "crates/mcu-app",
   "crates/mcu-browser",
+  "crates/mcu-cli",
   "crates/mcu-engine",
   "crates/mcu-gateway",
   "crates/mcu-js",
   "crates/mcu-protocol",
   "crates/mcu-server",
+  "crates/mcu-scripts",
   "crates/mcu-substitution-guard",
   "crates/mcu-telemetry",
 ]

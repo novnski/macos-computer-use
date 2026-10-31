@@ -1,0 +1,16 @@
+cask "macos-computer-use" do
+  version "{{VERSION}}"
+  sha256 "{{SHA256}}"
+  url "{{URL}}"
+  name "macOS Computer Use"
+  desc "Native background computer use for AI agents over MCP"
+  homepage "https://github.com/novnski/macos-computer-use"
+  depends_on macos: ">= :sonoma"
+  app "macOS Computer Use Worker.app"
+  binary "#{appdir}/macOS Computer Use Worker.app/Contents/MacOS/mcu", target: "mcu"
+  uninstall quit: "dev.novnski.macos-computer-use.worker"
+  caveats <<~EOS
+    Open macOS Computer Use Worker and allow Accessibility and Screen Recording.
+    Then run mcu doctor and mcu install-client <client>.
+  EOS
+end
