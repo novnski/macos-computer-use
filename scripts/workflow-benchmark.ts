@@ -102,7 +102,9 @@ export async function runBenchmarkBatch(
         await readFile(resolve(runDirectory, "run-result.json"), "utf8"),
       );
       if (
-        receipt.version !== 1 ||
+        receipt.version !== 2 ||
+        receipt.runtime !== "rust" ||
+        receipt.spendComplete !== true ||
         typeof receipt.spentUsd !== "number" ||
         !Number.isFinite(receipt.spentUsd) ||
         receipt.spentUsd < 0 ||
@@ -146,7 +148,8 @@ export async function runBenchmarkBatch(
       resolve(directory, "benchmark-batch.json"),
       JSON.stringify(
         {
-          version: 1,
+          version: 2,
+          runtime: "rust",
           families: plan.families,
           maxUsd: plan.maxUsd,
           spentUsd: awaitingSpend ? null : spentUsd,

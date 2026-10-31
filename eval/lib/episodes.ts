@@ -2,13 +2,13 @@ import { existsSync } from "node:fs";
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
-  type Budget,
   type EpisodeResult,
   type EpisodeTask,
   type Limits,
   runEpisode,
 } from "./agent.js";
-import type { ModelClient } from "./models.js";
+import { type ModelClient, pricingProvenance } from "./models.js";
+import { accountedModel, priorSpend, type SpendBudget } from "./spend.js";
 import type { Guest, Provider } from "./vm.js";
 
 // ---------------------------------------------------------------- progress
@@ -18,21 +18,33 @@ async function readProgress(directory: string): Promise<Progress> {
     resolve(directory, "progress.jsonl"),
     "utf8",
   ).catch(() => "");
+  if (text.trim() && !existsSync(resolve(directory, "spend-state.json")))
+    throw new Error(
+      "Legacy progress lacks a durable spend ledger; reconcile before resume",
+    );
   const done = new Map<string, EpisodeResult>();
   let spentUsd = 0;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     const result = JSON.parse(line) as EpisodeResult;
+    if (!Number.isFinite(result.costUsd) || result.costUsd < 0)
+      throw new Error("Invalid prior model cost; refusing resume");
     done.set(result.task, result);
     spentUsd += result.costUsd;
   }
   // Final episode rows omit earlier infrastructure attempts. A completed run's receipt
   // retains their spending so a resumed run cannot spend the same allowance again.
+  spentUsd = Math.max(
+    spentUsd,
+    await priorSpend(resolve(directory, "spend-state.json")),
+  );
   const previous = resolve(directory, "run-result.json");
   if (existsSync(previous)) {
     const receipt = JSON.parse(await readFile(previous, "utf8"));
     if (
-      receipt.version !== 1 ||
+      receipt.version !== 2 ||
+      receipt.runtime !== "rust" ||
+      receipt.spendComplete !== true ||
       !Number.isFinite(receipt.spentUsd) ||
       receipt.spentUsd < 0
     )
@@ -99,6 +111,7 @@ export async function execute(options: {
   const plan = existsSync(planPath)
     ? JSON.parse(await readFile(planPath, "utf8"))
     : {
+        pricing: pricingProvenance,
         createdAt: new Date().toISOString(),
         provider: provider.name,
         model: model.model,
@@ -108,6 +121,10 @@ export async function execute(options: {
         build: await options.hostBuild(),
         tasks: options.tasks.map((task) => task.id),
       };
+  if (Number(plan.maxUsd) < options.maxUsd)
+    throw new Error("Resume cannot enlarge the original approved run budget");
+  if (plan.model !== model.model || plan.provider !== provider.name)
+    throw new Error("Resume model/provider differs from the approved plan");
   // Resuming with a wider selection (a pilot, then the suite) extends the recorded plan.
   const added = options.tasks
     .map((task) => task.id)
@@ -116,7 +133,11 @@ export async function execute(options: {
   if (!existsSync(planPath) || added.length)
     await writeFile(planPath, JSON.stringify(plan, null, 2));
   const progress = await readProgress(directory);
-  const budget: Budget = {
+  const budget: SpendBudget = {
+    spendComplete: true,
+    ledgerPath: resolve(directory, "spend-state.json"),
+    knownSpentUsd: progress.spentUsd,
+    reservedUsd: 0,
     spentUsd: progress.spentUsd,
     capUsd: options.maxUsd,
   };
@@ -150,7 +171,7 @@ export async function execute(options: {
         result = await runEpisode({
           task: prepared.task,
           guest,
-          model,
+          model: accountedModel(model, budget),
           limits,
           budget,
           directory: episodeDir,
@@ -182,7 +203,7 @@ export async function execute(options: {
         await prepared.cleanup().catch(() => undefined);
       }
       // An environment failure is retried once through the same provider; model outcomes never are.
-      if (result.status !== "infrastructure") break;
+      if (result.status !== "infrastructure" || !budget.spendComplete) break;
     }
     if (!result) continue;
     ran++;
@@ -194,6 +215,11 @@ export async function execute(options: {
     console.log(
       `${result.task}: ${result.status} score ${result.score} steps ${result.steps} $${result.costUsd.toFixed(4)} (run $${budget.spentUsd.toFixed(4)})`,
     );
+    if (!budget.spendComplete) {
+      stopped =
+        "Model request spending is unresolved; reconcile before any retry or next family";
+      break;
+    }
     if (result.status === "run_cost_cap") {
       stopped = `run cost cap $${budget.capUsd} reached during ${result.task}`;
       break;
@@ -207,10 +233,15 @@ export async function execute(options: {
     resolve(directory, "run-result.json"),
     JSON.stringify(
       {
-        version: 1,
+        version: 2,
+        runtime: "rust",
+        pricing: pricingProvenance,
+        spendComplete: budget.spendComplete,
+        knownSpentUsd: Math.max(budget.spentUsd, budget.knownSpentUsd),
+        reservedUsd: budget.reservedUsd,
         maxUsd: options.maxUsd,
         // Includes spending in failed/retried attempts, not just the final episode rows.
-        spentUsd: budget.spentUsd,
+        spentUsd: budget.spendComplete ? budget.spentUsd : null,
         episodes: results.length,
         infrastructureFailures: results.filter(
           (result) => result.status === "infrastructure",
