@@ -12,6 +12,7 @@ export async function verifyBrowserOwnerCrash(
   env: Record<string, string>,
   registry: string,
   isolatedRoot: string,
+  foreignProbe?: (id: string) => Promise<void>,
 ) {
   assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1");
   const server = async () => {
@@ -66,6 +67,7 @@ export async function verifyBrowserOwnerCrash(
   try {
     first = await server();
     const crashed = await launch(first);
+    await foreignProbe?.(crashed.id);
     assert(
       Number.isSafeInteger(crashed.owner) &&
         crashed.owner > 0 &&

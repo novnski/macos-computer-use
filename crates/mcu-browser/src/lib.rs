@@ -18,6 +18,7 @@ mod gif;
 mod hash;
 pub mod host;
 mod image;
+mod inventory;
 mod isolated;
 mod isolated_cleanup;
 mod lifecycle;
