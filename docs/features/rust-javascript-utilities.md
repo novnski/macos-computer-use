@@ -64,3 +64,10 @@ boundary does not exempt any existing positive product-documentation or E2E beha
 Application-content labeling belongs to each cell's `JsCallContext`: `mark_app_content()` sets
 its independent atomic flag, and `JsResult.read_app_content` preserves it on success or failure.
 Queue admission and pure-JavaScript cells do not inherit another cell's read label.
+
+Browser handles retain their real tab/frame/loader identity, support owned handle arguments,
+primitive values, properties, element queries/actions, frame lookup, screenshots and disposal.
+The context helper enumerates actual task-selected/created pages and creates pages through that
+same browser owner. It does not claim to enumerate all profile contexts or expose profile cookies.
+Upload staging uses a separate binary bridge, bounded at 60 MiB per file, with the browser session
+owning private files and their lifetime. It does not encode binary upload bodies into JSON.
