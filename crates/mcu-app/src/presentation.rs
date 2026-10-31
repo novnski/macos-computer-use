@@ -31,6 +31,7 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
         let mut presence = crate::presence::Presence::default();
         let mut attempted = HashSet::new();
         let mut active = false;
+        let mut presentation_ready=false;
         loop {
             let changed = if active {
                 let event = events.next().fuse();
@@ -59,7 +60,7 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                     settings["maxAgeDays"].as_u64().unwrap_or(30),
                     settings["maxEntries"].as_u64().unwrap_or(5000) as usize,
                 );
-                active = cursors.update(&entries, &settings, operator.paused);
+                active = cursors.update(&entries, &settings, operator.paused,&tasks);
                 let status = power.update(&tasks, allowed, operator.paused);
                 active |= status.active;
                 engine.operator_update_keep_awake(status);
@@ -68,7 +69,7 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                     panels.update(&engine, &sender)
                 });
                 if let Some(system) = &mut system {
-                    system.update(&entries, &settings, operator.paused, tasks.len());
+                    system.update(&entries, &settings, &operator, &tasks);
                     active|=system.menu_open();
                 }
                 if changed {
@@ -115,6 +116,7 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                 feedback["activity"]=serde_json::json!({"enabled":settings["enabled"],"count":journal.rows().len(),"storageError":journal.error(),"thumbnails":settings["thumbnails"],"maxEntries":settings["maxEntries"],"maxAgeDays":settings["maxAgeDays"]});
                 feedback["reduceMotion"]=serde_json::json!({"enabled":crate::cursors::reduce_motion(),"source":"system"});
                 engine.operator_update_feedback(feedback);
+                if system.is_some()&&!presentation_ready{engine.mark_operator_presentation_ready();presentation_ready=true;}
             });
             if result.is_err() {
                 break;

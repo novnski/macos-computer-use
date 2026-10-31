@@ -45,6 +45,7 @@ impl Cursor {
 #[derive(Default)]
 pub struct Cursors {
     panels: HashMap<String, Cursor>,
+    colors: crate::cursor_color::Colors,
 }
 pub(crate) struct Window {
     pub id: i64,
@@ -95,12 +96,7 @@ pub(crate) fn windows() -> Vec<Window> {
         .take(512)
         .collect()
 }
-fn hash(value: &str) -> u64 {
-    value.bytes().fold(1469598103934665603, |h, b| {
-        (h ^ u64::from(b)).wrapping_mul(1099511628211)
-    })
-}
-fn image(mtm: MainThreadMarker, color: &NSColor) -> Retained<NSImage> {
+pub(crate) fn image(mtm: MainThreadMarker, color: &NSColor) -> Retained<NSImage> {
     let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(34., 42.));
     #[allow(deprecated)]
     image.lockFocus();
@@ -131,8 +127,15 @@ impl Cursors {
         for (_, cursor) in self.panels.drain() {
             cursor.hide();
         }
+        self.colors.clear();
     }
-    pub fn update(&mut self, entries: &[ActivityEntry], settings: &Value, paused: bool) -> bool {
+    pub fn update(
+        &mut self,
+        entries: &[ActivityEntry],
+        settings: &Value,
+        paused: bool,
+        tasks: &[mcu_engine::ActivityTask],
+    ) -> bool {
         if paused
             || settings["rustCursorEnabled"] == false
             || std::env::var("MACOS_COMPUTER_USE_ACTIVITY").as_deref() == Ok("off")
@@ -148,7 +151,12 @@ impl Cursors {
         for entry in entries {
             latest.insert(entry.session.as_str(), entry);
         }
-        let entries: Vec<_> = latest
+        let color_sessions = tasks
+            .iter()
+            .map(|r| r.session.as_str())
+            .collect::<HashSet<_>>();
+        self.colors.retain(&color_sessions);
+        let mut entries: Vec<_> = latest
             .values()
             .filter(|row| {
                 row.target.is_some()
@@ -163,6 +171,7 @@ impl Cursors {
             .take(16)
             .copied()
             .collect();
+        entries.sort_by_key(|r| r.started_ms);
         let keep: HashSet<_> = entries.iter().map(|r| r.session.as_str()).collect();
         self.panels.retain(|session, cursor| {
             if keep.contains(session.as_str()) {
@@ -256,18 +265,7 @@ impl Cursors {
                 }
                 cursor.hide();
             }
-            let colors = [
-                (0.45, 0.80, 0.66),
-                (0.40, 0.67, 0.97),
-                (0.94, 0.65, 0.37),
-                (0.84, 0.51, 0.67),
-            ];
-            let (r, g, b) = colors[hash(&row.session) as usize % colors.len()];
-            let color = if settings["cursorColor"] == "accent" {
-                NSColor::controlAccentColor()
-            } else {
-                NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.)
-            };
+            let color = self.colors.color(&row.session, settings);
             let label = if settings["cursorLabel"] == "none" {
                 String::new()
             } else {
@@ -328,14 +326,24 @@ impl Cursors {
                     NSSize::new(width - 32. * scale, 22. * scale),
                 ));
                 text.setFont(Some(&NSFont::systemFontOfSize(11. * scale)));
-                text.setTextColor(Some(&color));
+                text.setTextColor(Some(&NSColor::labelColor()));
                 text.setDrawsBackground(true);
-                text.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-                    0.08, 0.09, 0.11, 0.98,
-                )));
+                text.setBackgroundColor(Some(
+                    &NSColor::windowBackgroundColor().colorWithAlphaComponent(0.98),
+                ));
+                text.setWantsLayer(true);
+                if let Some(layer) = text.layer() {
+                    layer.setCornerRadius(10. * scale);
+                    layer.setMasksToBounds(true);
+                    layer.setBorderWidth(0.5);
+                    layer.setBorderColor(Some(&NSColor::separatorColor().CGColor()));
+                }
                 view.addSubview(&text);
             }
-            if !reduced && row.state == "waiting" && settings["cursorThinking"] == true {
+            if !reduced
+                && matches!(row.state.as_str(), "waiting" | "finished")
+                && settings["cursorThinking"] == true
+            {
                 arrow.setWantsLayer(true);
                 if let Some(layer) = arrow.layer() {
                     let animation = CABasicAnimation::animationWithKeyPath(Some(
@@ -398,9 +406,7 @@ impl Cursors {
                 shadow.setFloatingPanel(false);
                 shadow.setBecomesKeyOnlyIfNeeded(true);
                 shadow.setOpaque(false);
-                shadow.setBackgroundColor(Some(&NSColor::colorWithSRGBRed_green_blue_alpha(
-                    r, g, b, 0.18,
-                )));
+                shadow.setBackgroundColor(Some(&color.colorWithAlphaComponent(0.18)));
                 shadow.setIgnoresMouseEvents(true);
                 shadow.setHasShadow(true);
                 shadow.setHidesOnDeactivate(false);

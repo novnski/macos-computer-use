@@ -293,6 +293,17 @@ impl Presentation {
     }
 }
 impl LocalEngine {
+    pub fn operator_hide_cursors(&self) {
+        let mut state = self
+            .presentation
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for row in &mut state.entries {
+            row.entry.target = None;
+        }
+        Presentation::changed(&mut state);
+    }
     pub fn operator_take_setup_request(&self) -> bool {
         self.presentation
             .setup_requested
