@@ -231,7 +231,7 @@ fn desktop_topology(
     if descriptions.len() > 16384 {
         return Err(desktop_error("topology_window_limit"));
     }
-    let titles = ScreenCaptureAccess::is_allowed();
+    let titles = ScreenCaptureAccess.preflight();
     let mut windows = Vec::new();
     let mut total = 0;
     let mut on_screen = 0;
