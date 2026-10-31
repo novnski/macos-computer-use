@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -41,9 +41,14 @@ pub struct JsCallContext {
     current_generation: Arc<AtomicU64>,
     reset_token: Arc<Mutex<CancellationToken>>,
     effects: Arc<effects::CellEffects>,
+    app_content: Arc<AtomicBool>,
 }
 
 impl JsCallContext {
+    /// Label only this executing cell when a binding reads or returns application data.
+    pub fn mark_app_content(&self) {
+        self.app_content.store(true, Ordering::Relaxed);
+    }
     pub fn begin_effect(&self, operation: &'static str) -> Result<usize, JsError> {
         self.check()?;
         self.effects.begin(operation)
@@ -152,6 +157,7 @@ pub struct JsResult {
     pub error: Option<JsError>,
     pub generation: u64,
     pub effects: Vec<JsEffect>,
+    pub read_app_content: bool,
 }
 
 struct Job {
@@ -225,6 +231,7 @@ impl JsSession {
                             error: Some(error),
                             generation,
                             effects: vec![],
+                            read_app_content: job.control.app_content.load(Ordering::Relaxed),
                         });
                         continue;
                     }
@@ -244,6 +251,10 @@ impl JsSession {
                                     error: Some(error),
                                     generation,
                                     effects: vec![],
+                                    read_app_content: job
+                                        .control
+                                        .app_content
+                                        .load(Ordering::Relaxed),
                                 });
                                 continue;
                             }
@@ -392,6 +403,7 @@ impl JsSession {
             error: Some(error),
             generation,
             effects: vec![],
+            read_app_content: false,
         };
         if code.len() > CODE_LIMIT {
             return fail(JsError::new(
@@ -411,6 +423,7 @@ impl JsSession {
             reset_cancellation,
             reset_token: self.inner.reset_token.clone(),
             effects: Arc::new(effects::CellEffects::default()),
+            app_content: Arc::new(AtomicBool::new(false)),
         };
         if let Err(error) = control.check() {
             return fail(error);

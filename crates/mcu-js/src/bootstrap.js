@@ -177,6 +177,7 @@
     return parse(bridge(method, json));
   };
   const readState = (method, args) => {
+    if (method === "cua.getState") native.documentation();
     const value = call(method, args);
     // The bridge validated JSON data descriptors before an options property is consulted.
     if (!args.length || descriptor(args[0], "emit")?.value !== false) write(stringify(value));
@@ -245,8 +246,9 @@
     listTabs: browsers.listTabs,
     browsers: browsers.browsers,
     getState: async (...args) => readState("cua.getState", args),
+    initialize: async (...args) => readState("cua.getState", args),
     listApps: async (...args) => readState("cua.listApps", args),
-    rewriteDocumentation: async (...args) => call("cua.rewriteDocumentation", args),
+    rewriteDocumentation: async () => {const documentation=call("cua.rewriteDocumentation",[]);write(documentation);},
   });
   globalThis.nodeRepl = Object.freeze({
     cwd:runtimeInfo.cwd,homeDir:runtimeInfo.homeDir,tmpDir:runtimeInfo.tmpDir,
