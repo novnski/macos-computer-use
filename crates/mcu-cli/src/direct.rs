@@ -5,6 +5,7 @@ use crate::{
 };
 use mcu_engine::{
     AppTarget, EngineRequest, EngineResponse, Observation, ObserveOptions, ObservedElement,
+    ObservedWindow,
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
@@ -65,6 +66,41 @@ pub fn matches(element: &ObservedElement, args: &Arguments) -> bool {
         && (args.text("label").is_none()
             || same(element.title.as_deref(), args.text("label"))
             || same(element.description.as_deref(), args.text("label")))
+}
+pub fn window_root<'a>(
+    observation: &'a Observation,
+    window: &ObservedWindow,
+) -> Result<&'a ObservedElement> {
+    let roots: Vec<_> = observation
+        .elements
+        .iter()
+        .filter(|element| {
+            matches!(element.role.as_deref(), Some("AXWindow" | "AXSheet"))
+                && element.frame.is_some()
+        })
+        .collect();
+    let titled: Vec<_> = roots
+        .iter()
+        .copied()
+        .filter(|element| {
+            !window.title.is_empty() && element.title.as_deref() == Some(window.title.as_str())
+        })
+        .collect();
+    if titled.len() == 1 {
+        return Ok(titled[0]);
+    }
+    if titled.is_empty() && roots.len() == 1 && observation.windows.len() == 1 {
+        return Ok(roots[0]);
+    }
+    Err(Failure::new(
+        if titled.len() > 1 {
+            "ambiguous_window"
+        } else {
+            "window_not_observed"
+        },
+        "Cannot bind the requested window to one observed AX window. Increase --limit/--depth or use a uniquely titled window; nothing was dispatched.",
+        1,
+    ))
 }
 fn selected<'a>(observation: &'a Observation, args: &Arguments) -> Result<&'a ObservedElement> {
     if args.flag("element") {
@@ -178,7 +214,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
                             1,
                         )
                     })?;
-                let root=observation.elements.iter().find(|element|matches!(element.role.as_deref(),Some("AXWindow"|"AXSheet"))&&element.frame.is_some_and(|frame|(frame.x-window.bounds.x).abs()<3.0&&(frame.y-window.bounds.y).abs()<3.0&&(frame.width-window.bounds.width).abs()<3.0&&(frame.height-window.bounds.height).abs()<3.0)).map(|element|element.id.clone()).ok_or_else(||Failure::new("window_not_observed","The requested window's AX root was not observed; increase --limit or --depth",1))?;
+                let root = window_root(&observation, window)?.id.clone();
                 let mut retained = std::collections::HashSet::from([root]);
                 loop {
                     let prior = retained.len();
@@ -271,33 +307,17 @@ pub fn run(args: &Arguments) -> Result<Value> {
                         1,
                     )
                 })?;
-                let window = serde_json::to_value(window)?;
-                let frame = window
-                    .get("bounds")
-                    .or_else(|| window.get("frame"))
-                    .ok_or_else(|| {
-                        Failure::new("window_not_found", "Window has no coordinate frame", 1)
-                    })?;
-                let origin_x = frame
-                    .get("x")
-                    .or_else(|| frame.get("X"))
-                    .and_then(Value::as_f64)
-                    .ok_or_else(|| {
-                        Failure::new("window_not_found", "Window frame is invalid", 1)
-                    })?;
-                let origin_y = frame
-                    .get("y")
-                    .or_else(|| frame.get("Y"))
-                    .and_then(Value::as_f64)
-                    .ok_or_else(|| {
-                        Failure::new("window_not_found", "Window frame is invalid", 1)
-                    })?;
+                let window_id = window.window_id;
+                let frame = window_root(&observation, window)?.frame.ok_or_else(|| {
+                    Failure::new("window_not_observed", "Observed AX window has no frame", 1)
+                })?;
+                let (origin_x, origin_y) = (frame.x, frame.y);
                 let operation = if args.command == "click" {
                     json!({"kind":"click","button":args.choice("button",&["left","right","middle"],"left")?,"count":args.integer("count",1,3,1)?,"durationMs":0,"delivery":delivery,"pointerRoute":"auto"})
                 } else {
                     json!({"kind":"scroll","direction":args.choice("direction",&["up","down","left","right"],"down")?,"amount":args.integer("amount",1,3000,300)?,"delivery":delivery,"pointerRoute":"auto"})
                 };
-                return worker.value(typed_request(json!({"method":"compatibility_action","observationId":observation.observation_id,"target":{"kind":"point","x":origin_x+x,"y":origin_y+y,"windowId":window["windowId"]},"operation":operation}))?,true);
+                return worker.value(typed_request(json!({"method":"compatibility_action","observationId":observation.observation_id,"target":{"kind":"point","x":origin_x+x,"y":origin_y+y,"windowId":window_id},"operation":operation}))?,true);
             }
             let element = selected(&observation, args)?;
             let mut request = json!({"method":if args.command=="set"{"set_value"}else{args.command.as_str()},"observationId":observation.observation_id,"elementId":element.id});

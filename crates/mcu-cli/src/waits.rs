@@ -151,15 +151,7 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
                     .iter()
                     .filter_map(|window| {
                         serde_json::to_value(window).ok().map(|mut value| {
-                            let root = obs.elements.iter().find(|element| {
-                                matches!(element.role.as_deref(), Some("AXWindow" | "AXSheet"))
-                                    && element.frame.is_some_and(|frame| {
-                                        (frame.x - window.bounds.x).abs() < 3.0
-                                            && (frame.y - window.bounds.y).abs() < 3.0
-                                            && (frame.width - window.bounds.width).abs() < 3.0
-                                            && (frame.height - window.bounds.height).abs() < 3.0
-                                    })
-                            });
+                            let root = direct::window_root(obs, window).ok();
                             value["kind"] = json!(match root {
                                 Some(element) if element.role.as_deref() == Some("AXSheet") =>
                                     "sheet",
