@@ -1,5 +1,6 @@
 import { updateCursor } from "./activity";
 import type { rustDocumentRuntime } from "./rust-browser-dom";
+import { guardRustPoint } from "./rust-browser-point";
 import { Refusal } from "./rust-browser-policy";
 import type { Reply, Send } from "./rust-browser-types";
 
@@ -101,13 +102,27 @@ export async function rustBrowserInput(
   for (const point of points)
     if (!Number.isFinite(point.x) || !Number.isFinite(point.y))
       throw new Refusal("invalid_coordinates");
+  const origin =
+    runtime.frame.id !== runtime.tree.frame.id
+      ? await runtime.offset()
+      : { x: 0, y: 0 };
+  const root =
+    runtime.frame.id !== runtime.tree.frame.id ? await runtime.main() : runtime;
+  const targets: { point?: Point; frameId: string }[] = [];
   for (const point of points) {
-    const guard = await runtime.run("guard", { point });
+    const guard = await guardRustPoint(root, {
+      x: point.x + origin.x,
+      y: point.y + origin.y,
+    });
     if (!guard.ok) return guard;
+    targets.push(guard.data as { point?: Point; frameId: string });
+    if (!((guard.data?.frames ?? []) as string[]).includes(runtime.frame.id))
+      throw new Refusal("element_occluded");
   }
   if (!points.length) {
-    const guard = await runtime.run("guard");
+    const guard = await guardRustPoint(runtime);
     if (!guard.ok) return guard;
+    targets.push(guard.data as { point?: Point; frameId: string });
   }
   const modifiers = Array.isArray(params.keys) ? params.keys : [];
   if (
@@ -165,8 +180,26 @@ export async function rustBrowserInput(
   const packet = ["keypress", "down", "up"].includes(String(kind))
     ? keyPacket(String(params.key ?? ""))
     : undefined;
-  const expect = async (data: Record<string, unknown>) => {
-    const result = await runtime.run("expect_input", { args: [data] });
+  if (packet) packet.modifiers |= mask;
+  const expect = async (data: Record<string, unknown>, point?: Point) => {
+    const at = point
+        ? Math.max(
+            0,
+            points.findIndex(
+              (value) => value.x === point.x && value.y === point.y,
+            ),
+          )
+        : 0,
+      target = targets[at] ?? targets[0];
+    const owner =
+      target.frameId === runtime.frame.id
+        ? runtime
+        : await runtime.child(target.frameId);
+    const expected = {
+      ...data,
+      ...(data.kind === "pointerdown" && target.point ? target.point : {}),
+    };
+    const result = await owner.run("expect_input", { args: [expected] });
     if (!result.ok)
       throw new Refusal(result.error?.code ?? "user_interaction_active");
   };
@@ -176,16 +209,16 @@ export async function rustBrowserInput(
     extra: Record<string, unknown> = {},
   ) => {
     if (type === "mousePressed")
-      await expect({ kind: "pointerdown", ...point });
+      await expect({ kind: "pointerdown", ...point }, point);
     if (type === "mouseWheel")
-      await expect({
-        kind: "wheel",
-        deltaX: params.deltaX,
-        deltaY: params.deltaY,
-      });
+      await expect(
+        { kind: "wheel", deltaX: params.deltaX, deltaY: params.deltaY },
+        point,
+      );
     return send("Input.dispatchMouseEvent", {
       type,
-      ...point,
+      x: point.x + origin.x,
+      y: point.y + origin.y,
       modifiers: mask,
       ...extra,
     });

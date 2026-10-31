@@ -44,19 +44,34 @@ export async function rustBrowserCapture(
       throw new Refusal(
         elements.length ? "strict_mode_violation" : "locator_not_found",
       );
-    if (selected.frame.id !== main.frame.id)
-      throw new Refusal("frame_capture_requires_main_coordinates");
+    const scrolled = await selected.run("scroll", { ref: elements[0].ref });
+    if (!scrolled.ok) return scrolled;
+    const refreshed = await selected.run("query", {
+      plan: params.locator,
+      limit: 2,
+    });
+    if (!refreshed.ok) return refreshed;
+    const current = (refreshed.data?.elements as typeof elements)?.[0];
+    if (!current) throw new Refusal("locator_not_found");
+    const offset = await selected.offset();
     const geometry = await main.run("geometry");
     if (!geometry.ok) return geometry;
-    const bounds = elements[0].bounds;
+    const bounds = current.bounds;
     clip = {
       ...bounds,
-      x: bounds.x + Number(geometry.data?.scrollX),
-      y: bounds.y + Number(geometry.data?.scrollY),
+      x: bounds.x + offset.x + Number(geometry.data?.scrollX),
+      y: bounds.y + offset.y + Number(geometry.data?.scrollY),
     };
   }
   let changed = "unknown";
   for (let attempt = 0; attempt < 3; attempt++) {
+    const frameBefore =
+      selected.frame.id !== main.frame.id
+        ? await selected.run("geometry")
+        : undefined;
+    const offsetBefore = frameBefore ? await selected.offset() : undefined;
+    if (frameBefore && (!frameBefore.ok || frameBefore.data?.truncated))
+      throw new Refusal("capture_geometry_incomplete");
     const before = await main.run("geometry", {
       capture: { fullPage: params.fullPage, clip },
     });
@@ -74,22 +89,68 @@ export async function rustBrowserCapture(
         scale: 1,
       },
     });
+    const frameAfter = frameBefore ? await selected.run("geometry") : undefined;
+    const offsetAfter = frameBefore ? await selected.offset() : undefined;
     const after = await main.run("geometry", {
       capture: { fullPage: params.fullPage, clip },
     });
     if (
       after.ok &&
       !after.data?.truncated &&
-      JSON.stringify(before.data) === JSON.stringify(after.data)
+      JSON.stringify(before.data) === JSON.stringify(after.data) &&
+      JSON.stringify(frameBefore) === JSON.stringify(frameAfter) &&
+      JSON.stringify(offsetBefore) === JSON.stringify(offsetAfter)
     ) {
       if (
         typeof picture.data !== "string" ||
         picture.data.length > 12 * 1024 * 1024
       )
         throw new Refusal("capture_too_large");
+      const geometry = { ...before.data };
+      if (frameBefore?.data && offsetBefore?.outer) {
+        const dx = Number(before.data.scrollX) - Number(before.data.captureX),
+          dy = Number(before.data.scrollY) - Number(before.data.captureY);
+        const mainMasks = offsetBefore.layers.flatMap((layer) =>
+          (
+            layer.geometry.masks as {
+              x: number;
+              y: number;
+              width: number;
+              height: number;
+            }[]
+          )
+            .filter(
+              (mask) =>
+                ![
+                  mask.x - layer.child.x,
+                  mask.y - layer.child.y,
+                  mask.width - layer.child.width,
+                  mask.height - layer.child.height,
+                ].every((value) => Math.abs(value) < 0.5),
+            )
+            .map((mask) => ({
+              ...mask,
+              x: mask.x + layer.x + dx,
+              y: mask.y + layer.y + dy,
+            })),
+        );
+        const childMasks = (
+          frameBefore.data.masks as {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
+          }[]
+        ).map((mask) => ({
+          ...mask,
+          x: mask.x + offsetBefore.x + dx,
+          y: mask.y + offsetBefore.y + dy,
+        }));
+        geometry.masks = [...mainMasks, ...childMasks];
+      }
       return {
         ok: true,
-        data: { ...before.data, data: picture.data, masked: true },
+        data: { ...geometry, data: picture.data, masked: true },
       };
     }
     changed = after.ok

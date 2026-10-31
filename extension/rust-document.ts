@@ -1,5 +1,8 @@
 import type { rustDocumentAction } from "./rust-document-actions";
-import type { rustDocumentInspect } from "./rust-document-inspect";
+import type {
+  rustDocumentInspect,
+  rustDocumentPointInfo,
+} from "./rust-document-inspect";
 import type { rustLocatorNodes } from "./rust-document-locators";
 import type { rustDocumentTools } from "./rust-document-tools";
 import type { Input, Rect, Snapshot, World } from "./rust-document-types";
@@ -11,6 +14,7 @@ export function rustDocumentOperation(
   resolve: typeof rustLocatorNodes,
   inspect: typeof rustDocumentInspect,
   actions: typeof rustDocumentAction,
+  pointInfo: typeof rustDocumentPointInfo,
 ) {
   const scope = globalThis as typeof globalThis & { __mcuRustDocument?: World };
   const nonce = () =>
@@ -69,6 +73,7 @@ export function rustDocumentOperation(
   }
   const world = scope.__mcuRustDocument;
   const {
+    privacy,
     clip,
     failure,
     allowed,
@@ -82,6 +87,56 @@ export function rustDocumentOperation(
   } = tools(input, world);
   const blocked = allowed(location.href);
   if (blocked) return failure(blocked);
+  if (input.operation === "point_info") {
+    try {
+      return { ok: true, data: { value: pointInfo(input) } };
+    } catch (error) {
+      return failure(
+        error instanceof Error ? error.message : "browser_read_failed",
+      );
+    }
+  }
+  if (input.operation === "probe_overlay") {
+    if (input.method === "remove") {
+      document
+        .querySelector(`[data-macos-computer-use-probe="${input.task}"]`)
+        ?.remove();
+      return { ok: true, data: {} };
+    }
+    const entries = pointInfo(input),
+      layer = document.createElement("div");
+    layer.setAttribute("data-macos-computer-use-probe", input.task);
+    Object.assign(layer.style, {
+      position: "fixed",
+      inset: "0",
+      pointerEvents: "none",
+      zIndex: "2147483647",
+    });
+    for (const [index, entry] of entries.entries()) {
+      const label = document.createElement("div"),
+        box = entry.boundingBox;
+      label.textContent = String(index + 1);
+      Object.assign(label.style, {
+        position: "absolute",
+        left: `${box.x}px`,
+        top: `${box.y}px`,
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+        boxSizing: "border-box",
+        border: "2px solid #d600a9",
+        color: "#d600a9",
+        font: "bold 14px system-ui",
+      });
+      layer.append(label);
+    }
+    document.documentElement.append(layer);
+    setTimeout(() => layer.remove(), 2000);
+    return { ok: true, data: {} };
+  }
+  if (input.operation === "privacy") {
+    const code = privacy();
+    return code ? failure(code) : { ok: true, data: {} };
+  }
   if (input.operation === "geometry") return { ok: true, data: geometry() };
   if (input.operation === "forget") {
     world.snapshots.delete(input.task);
@@ -240,7 +295,7 @@ export function rustDocumentOperation(
     if (node instanceof HTMLIFrameElement || node instanceof HTMLFrameElement) {
       const blocked = allowed(node.src);
       if (blocked) return failure(blocked);
-      return failure("frame_scope_required");
+      return { ok: true, data: { frameElement: true } };
     }
     const anchor = node.closest("a[href]") as HTMLAnchorElement | null;
     if (anchor) {

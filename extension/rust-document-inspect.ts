@@ -61,3 +61,77 @@ export function rustDocumentInspect(input: Input, node: Element) {
   if (JSON.stringify(result)?.length > 500000) throw new Error("output_limit");
   return { ok: true, data: { value: result } };
 }
+
+export function rustDocumentPointInfo(input: Input) {
+  const point = input.point;
+  if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.y))
+    throw new Error("invalid_coordinates");
+  const include =
+    (input.args?.[0] as { includeNonInteractable?: boolean } | undefined)
+      ?.includeNonInteractable === true;
+  const elements = document.elementsFromPoint(point.x, point.y);
+  return elements
+    .filter(
+      (node) =>
+        !node.hasAttribute("data-macos-computer-use-probe") &&
+        (include ||
+          node.matches(
+            "a,button,input,textarea,select,summary,[role],[contenteditable=true],[tabindex]",
+          )),
+    )
+    .slice(0, 100)
+    .map((node) => {
+      const tagName = node.tagName.toLowerCase(),
+        testId = node.getAttribute("data-testid"),
+        box = node.getBoundingClientRect();
+      const secure =
+        node instanceof HTMLInputElement &&
+        (node.type === "password" ||
+          /(?:current|new)-password/i.test(node.autocomplete));
+      const text = secure
+        ? "[secure]"
+        : node instanceof HTMLInputElement ||
+            node instanceof HTMLTextAreaElement
+          ? node.value
+          : (node.textContent ?? "").trim().slice(0, 240);
+      const ariaName =
+        node.getAttribute("aria-label") ||
+        (node as HTMLInputElement).labels?.[0]?.textContent?.trim() ||
+        node.textContent?.trim().slice(0, 160) ||
+        null;
+      const candidates = [
+        ...(testId ? [`[data-testid=${JSON.stringify(testId)}]`] : []),
+        ...(node.id ? [`#${CSS.escape(node.id)}`] : []),
+        ...(node.getAttribute("aria-label")
+          ? [`${tagName}[aria-label=${JSON.stringify(ariaName)}]`]
+          : []),
+        tagName,
+      ];
+      return {
+        tagName,
+        role:
+          node.getAttribute("role") ||
+          (
+            {
+              button: "button",
+              a: "link",
+              textarea: "textbox",
+              select: "combobox",
+              input: "textbox",
+            } as Record<string, string>
+          )[tagName] ||
+          null,
+        ariaName,
+        testId,
+        visibleText: text,
+        preview: `<${tagName}${node.id ? ` id=${JSON.stringify(node.id)}` : ""}> ${text}`,
+        boundingBox: {
+          x: box.x,
+          y: box.y,
+          width: box.width,
+          height: box.height,
+        },
+        selector: { primary: candidates[0], candidates },
+      };
+    });
+}
