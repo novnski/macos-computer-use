@@ -307,6 +307,9 @@ try {
     "a worker past its deadline holding the lock is ended by the next worker that needs it",
     async () =>
       scenario7({
+        one,
+        call,
+        lockFile,
         sendRaw,
         socket,
         sleep,

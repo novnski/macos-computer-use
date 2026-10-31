@@ -62,6 +62,7 @@ fn monotonic_nanos() -> Option<u64> {
 }
 
 include!("transport_types.inc.rs");
+include!("transport_health.inc.rs");
 
 #[derive(Clone)]
 pub struct EngineSocketClient {
@@ -105,6 +106,7 @@ impl EngineSocketHost {
             .set_nonblocking(true)
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         let identity = file_identity(&path)?;
+        engine.health.bind_endpoint(&path)?;
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
         let active = Arc::new(AtomicUsize::new(0));

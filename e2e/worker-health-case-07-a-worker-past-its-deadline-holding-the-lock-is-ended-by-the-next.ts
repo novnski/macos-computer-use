@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { readFile, writeFile } from "node:fs/promises";
+import type { Client } from "@modelcontextprotocol/client";
+import { queryWorker } from "../src/native.js";
 export async function scenario7(suiteContext: {
+  one: Client;
+  call: typeof import("./worker-health.js").call;
+  lockFile: string;
   sendRaw: typeof import("./worker-health.js").sendRaw;
   socket: typeof import("./worker-health.js").socket;
   sleep: typeof import("./worker-health.js").sleep;
@@ -29,6 +35,56 @@ export async function scenario7(suiteContext: {
     alive,
   } = suiteContext;
 
+  const three = await connect("worker-health-three", {
+    MACOS_COMPUTER_USE_SOCKET_PATH: otherSocket,
+  });
+  clients.push(three);
+  const second = await workerPid(three);
+  workers.push(second);
+  assert.notEqual(second, suiteContext.pid);
+
+  // Fault only the recorded deadline while a genuine, cooperative native batch owns input.
+  // The independent app reader must keep this responsive owner alive despite the overdue row.
+  const observed = await suiteContext.call(suiteContext.one, "macos_observe", {
+    app: responsive,
+  });
+  assert.equal(observed.ok, true, JSON.stringify(observed.error));
+  const healthyHolding = suiteContext.call(suiteContext.one, "macos_batch", {
+    app: responsive,
+    observationId: observed.data.observationId,
+    steps: [{ type: "wait", ms: 3000 }],
+  });
+  let healthyRefusal: unknown;
+  try {
+    await sleep(500);
+    const row = JSON.parse(await readFile(suiteContext.lockFile, "utf8"));
+    assert.equal(Number(row.pid), suiteContext.pid);
+    assert.ok(
+      row.owner?.executable?.inode > 0,
+      "real loaded executable vnode was recorded",
+    );
+    assert.ok(
+      row.owner?.endpoint?.inode > 0,
+      "real bound health socket was recorded",
+    );
+    await writeFile(
+      suiteContext.lockFile,
+      JSON.stringify({ ...row, deadline: 0 }),
+    );
+    const denied = await clickIncrement(three, responsive);
+    assert.equal(denied.error?.code, "action_busy", JSON.stringify(denied));
+    const health = await queryWorker("ping", socket, 2000);
+    assert.equal(
+      Number(health.pid),
+      suiteContext.pid,
+      "healthy overdue owner survives recovery",
+    );
+    assert.equal(await workerPid(suiteContext.one), suiteContext.pid);
+    healthyRefusal = { error: denied.error, health };
+  } finally {
+    const completed = await healthyHolding;
+    assert.equal(completed.ok, true, JSON.stringify(completed.error));
+  }
   // A request that holds the lock with a 2 s deadline, sent the way a client without the
   // gateway's checks sends it; then that worker is stopped, so its watchdog cannot run.
   const raw = sendRaw(socket, {
@@ -39,13 +95,6 @@ export async function scenario7(suiteContext: {
   });
   await sleep(600);
   process.kill(suiteContext.pid, "SIGSTOP");
-  const three = await connect("worker-health-three", {
-    MACOS_COMPUTER_USE_SOCKET_PATH: otherSocket,
-  });
-  clients.push(three);
-  const second = await workerPid(three);
-  workers.push(second);
-  assert.notEqual(second, suiteContext.pid);
   const busy = await clickIncrement(three, responsive);
   assert.equal(busy.error?.code, "action_busy", JSON.stringify(busy));
   assert.equal(busy.error?.details?.holderPid, suiteContext.pid);
@@ -62,6 +111,7 @@ export async function scenario7(suiteContext: {
     "holder ended",
   );
   return {
+    healthyRefusal,
     busy: busy.error?.details,
     clickMs: Date.now() - started,
     ended: suiteContext.pid,

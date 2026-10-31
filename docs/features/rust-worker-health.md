@@ -29,3 +29,14 @@ Written before implementation. Verification uses the real private VM app and ret
 
 Root owns Cargo/build and VM execution. Evidence must retain request/reply receipts, PID and
 timing observations, exception text, lock ownership and subsequent native observe/click state.
+
+## Recovery review fence
+
+A lock deadline does not establish unresponsiveness. Cross-process recovery records the
+loaded main Mach-O vnode plus its dyld header address, PID birth/UID, the exact bound
+engine socket inode/device and the engine instance. A contender must be the same executable
+file and revalidate all recorded ownership before probing and again before each signal.
+Only five full seconds without any reply from the verified kernel peer permits recovery;
+any response, partial/malformed response, budget shortage or identity uncertainty fails
+closed. The retained worker-health recovery scenario also injects an overdue deadline into
+a genuine cooperative holder's row and proves that responsive app stays alive.

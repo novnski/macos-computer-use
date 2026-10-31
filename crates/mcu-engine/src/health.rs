@@ -91,6 +91,7 @@ pub(crate) struct HealthState {
     diagnostics: bool,
     instance: Uuid,
     process_start: u64,
+    endpoint: Mutex<Option<crate::action_lock_identity::HealthEndpoint>>,
     build_id: String,
 }
 pub(crate) struct ActiveRequest {
@@ -142,6 +143,7 @@ impl HealthState {
                 .is_ok_and(|configuration| configuration.is_some()),
             instance: Uuid::new_v4(),
             process_start: process_start(std::process::id() as i32).unwrap_or(0),
+            endpoint: Mutex::new(None),
             build_id: build_id(),
         })
     }
@@ -352,4 +354,26 @@ fn build_id() -> String {
     option_env!("MCU_BUILD_ID")
         .unwrap_or(env!("CARGO_PKG_VERSION"))
         .to_string()
+}
+
+impl HealthState {
+    pub(crate) fn bind_endpoint(&self, path: &std::path::Path) -> Result<(), EngineError> {
+        let endpoint = crate::action_lock_identity::HealthEndpoint::capture(path)?;
+        *self
+            .endpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(endpoint);
+        Ok(())
+    }
+}
+impl ActiveRequest {
+    pub(crate) fn owner_receipt(&self) -> Option<crate::action_lock_identity::OwnerReceipt> {
+        let state = self.state.upgrade()?;
+        let endpoint = state
+            .endpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()?;
+        crate::action_lock_identity::OwnerReceipt::current(endpoint, state.instance.to_string())
+    }
 }
