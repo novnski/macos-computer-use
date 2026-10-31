@@ -1,0 +1,53 @@
+// App mutations share the engine's observation, policy and no-replay boundary.
+function nativeActionBindings(call,encode,write,context){
+  const {options,clone}=context,finite=Number.isFinite,round=Math.round,max=Math.max;
+  const common=["summary","expect","settleMs","effect","includeScreenshot","foreground","leaseIdleMs","leaseTimeoutMs","waitForInputMs"];
+  const delivery=config=>{if(config.foreground!==undefined&&config.foreground!=="lease")throw new TypeError("foreground must be lease");return config.foreground==="lease"?"foreground_lease":"background";};
+  const act=(target,operation,config)=>context.act("native.compatibility_action",{target,operation},config);
+  const direct=(method,target,fields,config)=>context.act(method,{elementId:context.element(target),...fields},config);
+  const point=value=>{
+    const target=context.target(value);if(target.kind==="point")return {x:target.x,y:target.y};
+    if(target.kind==="capture_point"){const image=context.image();return {x:image.bounds.x+target.x/image.pixelsPerPoint,y:image.bounds.y+target.y/(image.pixelsPerPointY??image.pixelsPerPoint)};}
+    if(target.kind==="element"){const state=context.current();for(let i=0;i<state.elements.length;i++){const row=state.elements[i];if(row.id===target.elementId&&row.frame)return {x:row.frame.x+row.frame.width/2,y:row.frame.y+row.frame.height/2};}}
+    throw new TypeError("drag endpoints need an observed element or screenshot coordinates");
+  };
+  const precise=(target,fields,config)=>direct("native.precise_scroll",target,fields,config);
+  const app={
+    async press(target,input){const config=options(input,common);return direct("native.action",target,{operation:"press"},config);},
+    async click(target,input){const config=options(input,[...common,"mouseButton","clickCount","durationMs","key","pointerRoute","backgroundModifier"]);
+      const button=config.mouseButton==="primary"?"left":config.mouseButton==="secondary"?"right":config.mouseButton??"left";
+      const operation={kind:"click",button,count:config.clickCount??1,durationMs:config.durationMs??0,delivery:delivery(config),pointerRoute:config.pointerRoute??"auto"};
+      for(const key of ["key","backgroundModifier"])if(config[key]!==undefined)operation[key]=config[key];
+      return act(context.target(target),operation,config);
+    },
+    async hover(target,input){const config=options(input,[...common,"durationMs","pointerRoute"]);return act(context.target(target),{kind:"hover",durationMs:config.durationMs??1000,delivery:delivery(config),pointerRoute:config.pointerRoute??"auto"},config);},
+    async scroll(target,direction,pages=1,input){
+      const config=options(input,common),aliases={top:"up",bottom:"down"};direction=aliases[direction]??direction;
+      if(!["up","down","left","right"].includes(direction)||!finite(pages)||pages<=0)throw new TypeError("scroll requires a direction and positive page count");
+      const selected=context.target(target),state=context.current();let dimension=500;
+      if(selected.kind==="element")for(let i=0;i<state.elements.length;i++){const row=state.elements[i];if(row.id===selected.elementId&&row.frame)dimension=direction==="up"||direction==="down"?row.frame.height:row.frame.width;}
+      return act(selected,{kind:"scroll",direction,amount:max(1,round(dimension*pages)),delivery:delivery(config),pointerRoute:"auto"},config);
+    },
+    async drag(from,to,input){const config=options(input,[...common,"pointerRoute"]),points=to===undefined&&Array.isArray(from)&&Array.isArray(from[0])?from.map(point):[point(from),point(to)];return context.act("native.action",{operation:"drag",points,delivery:delivery(config),pointerRoute:config.pointerRoute??"auto"},config);},
+    async contextMenu(target,input){const config=options(input,["path","method","summary","waitForInputMs"]),args={target:context.target(target),route:config.method??"auto",path:config.path===undefined?[]:typeof config.path==="string"?config.path.split(" > "):clone(config.path)};return context.act("native.context_menu",args,config);},
+    async setValue(target,value,input){const config=options(input,common);if(typeof value!=="string"&&!(typeof value==="number"&&finite(value)))throw new TypeError("value must be string or finite number");return direct("native.action",target,{operation:"set_value",text:String(value)},config);},
+    async selectText(target,text,input){const config=options(input,[...common,"prefix","suffix","selectionType"]),fields={operation:"select_text",text,selection:config.selectionType??"text"};for(const key of ["prefix","suffix"])if(config[key]!==undefined)fields[key]=config[key];return direct("native.action",target,fields,config);},
+    async insertText(target,text,input){return direct("native.action",target,{operation:"insert_text",text},options(input,common));},
+    async performSecondaryAction(target,action,input){return direct("native.action",target,{operation:"ax_action",action},options(input,common));},
+    async typeText(text,input){const config=options(input,[...common,"mode","overwrite","disableSubstitutions","textRoute"]);return act({kind:"focused"},{kind:"type_text",text,mode:config.mode??"insert",overwrite:config.overwrite??false,disableSubstitutions:config.disableSubstitutions??false,textRoute:config.textRoute??"auto",delivery:delivery(config)},config);},
+    async pressKey(key,input){const config=options(input,[...common,"durationMs"]);return act({kind:"focused"},{kind:"key",key,durationMs:config.durationMs??0,delivery:delivery(config)},config);},
+    async paste(content,input){const config=options(input,[...common,"format"]),operation={kind:"paste",format:config.format??"text",text:content,delivery:delivery(config)};return act({kind:"focused"},operation,config);},
+    async scrollIntoView(target,input){const config=options(input,["strategy","summary"]);return precise(target,{mode:"reveal",strategy:config.strategy??"auto"},config);},
+    async scrollTo(target,input){const config=options(input,["vertical","horizontal","summary"]),fields={mode:"position",strategy:"auto"};for(const key of ["vertical","horizontal"])if(config[key]!==undefined)fields[key]=config[key];return precise(target,fields,config);},
+    async scrollPage(target,direction,pages=1,input){const config=options(input,["summary"]);return precise(target,{mode:"page",direction,pages,strategy:"auto"},config);},
+    async waitFor(condition,input){const config=options(input,["emit","timeoutMs","mode","recheckMs","observe","limit","depth"]),args={app:context.identity,conditions:Array.isArray(condition)?clone(condition):[clone(condition)]};for(const key of Object.keys(config))if(key!=="emit")args[key]=config[key];context.clear();const result=call("native.public_wait",args);if(result.observation)context.remember(result.observation);if(context.emitOption(config))write(JSON.stringify(result));return result;},
+    getLastLease(){const result=context.last();return result?.lease;},
+    async record(action,input){const config=options(input,["windowId","recordingId","directory","maxDurationMs","maxBytes","fps","engine","summary"]);return call("native.record",{action,app:context.identity,...config});},
+  };
+  const apply=Reflect.apply;
+  for(const key of Object.keys(app)){
+    if(["getLastLease","waitFor","record"].includes(key))continue;
+    const original=app[key];app[key]=async(...args)=>{try{context.refresh();return await apply(original,app,args);}catch(error){context.requireRead();throw error;}};
+  }
+  return app;
+}

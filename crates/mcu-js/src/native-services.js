@@ -1,0 +1,50 @@
+// Top-level compatibility services: policy and IO stay behind the Rust engine.
+function nativeServicesBindings(call,encode,write,helpers){
+  const {options,emitOption,appTarget}=helpers,parse=JSON.parse,stringify=JSON.stringify,keys=Object.keys,freeze=Object.freeze;
+  const clone=value=>parse(encode(value));
+  const show=(value,config)=>{if(emitOption(config))write(stringify(value));return value;};
+  const withoutEmit=config=>{const result={};for(const key of keys(config))if(key!=="emit")result[key]=config[key];return result;};
+  const structured=(action,args)=>call("native.structured",{action,args});
+  const workflow=(action,args={})=>call("native.saved_workflow",{action,...args});
+  const menuExtras=(config={})=>{const args={kind:"menu_extras",includeMenus:config.includeMenus??false,limit:config.limit??200};if(config.app!==undefined)args.target=appTarget(config.app);return call("native.desktop.read",args);};
+  const find=match=>{
+    const query=options(match,["app","title","description","identifier"]),list=menuExtras(query),found=[];
+    for(let i=0;i<list.items.length;i++){const row=list.items[i];let hit=true;for(const key of ["title","description","identifier"])if(query[key]!==undefined&&row[key]!==query[key])hit=false;if(hit)found.push(row);}
+    if(found.length!==1)throw new Error(`ambiguous_menu_extra: expected one exact match; found ${found.length}`);
+    return {listId:list.listId,itemId:found[0].itemId};
+  };
+  const services={
+    async launch(identity,input){const config=options(input,["open","placement","onAgentDesk","summary"]),args={kind:"launch",bundlePath:identity,...config};const plan=call("native.system.read",args);if(!plan.observationId)throw new Error("launch_not_ready: inspect state before retrying");return call("native.system.action",{action:"start",observationId:plan.observationId});},
+    async getActivity(input){const config=options(input,["limit","emit"]),result=call("native.activity",{limit:config.limit??50});return show(result,config);},
+    keepDisplayAwake(display=true){if(typeof display!=="boolean")throw new TypeError("keepDisplayAwake takes a boolean");return call("native.keep_awake",{display});},
+    async getLayout(input){const config=options(input,["emit","limit"]);return show(call("native.desktop.read",{kind:"topology",limit:config.limit??200}),config);},
+    async waitFor(conditions,input){const config=options(input,["app","emit","mode","timeoutMs","recheckMs","observe","limit","depth","format"]),args={...withoutEmit(config),conditions:Array.isArray(conditions)?clone(conditions):[clone(conditions)]};return show(call("native.public_wait",args),config);},
+    async agentDesk(input){const args=options(input,["action","app","windowId","width","height","hiDPI","force","summary"]);if(args.app!==undefined){args.target=appTarget(args.app);delete args.app;}delete args.summary;return call("native.agent_desk",args);},
+    systemUI:freeze({
+      async menuExtras(input){const config=options(input,["emit","disableDiffing","app","includeMenus","limit"]);return show(menuExtras(config),config);},
+      async openMenuExtra(match,input){const config=options(input,["emit","disableDiffing","action"]);return show(call("native.desktop.action",{...find(match),operation:"open",action:config.action??"AXPress",route:"open_menu",path:[]}),config);},
+      async selectMenuExtra(match,path,input){const config=options(input,["emit","disableDiffing","route"]);return show(call("native.desktop.action",{...find(match),operation:"select",action:"AXPress",route:config.route??"open_menu",path:clone(path)}),config);},
+      async notifications(input){const config=options(input,["emit","disableDiffing","limit"]);return show(call("native.desktop.read",{kind:"notifications",limit:config.limit??20}),config);},
+      async dock(input){const config=options(input,["emit","disableDiffing"]);return show(call("native.desktop.read",{kind:"dock"}),config);},
+    }),
+    shortcuts:freeze({
+      async list(input){const config=options(input,["folders","emit"]);return show(structured("shortcuts",withoutEmit(config)),config);},
+      async run(name,input){const config=options(input,["emit","text","json","files","outputPath","outputType","timeoutMs","maxOutputBytes","summary"]);return show(structured("shortcut_run",{name,...withoutEmit(config)}),config);},
+      async appActions(app,input){const config=options(input,["emit","includeHidden"]),args=withoutEmit(config);if(app!==undefined)args.app=app;return show(structured("app_actions",args),config);},
+    }),
+    async runScript(app,script,input){const config=options(input,["emit","language","timeoutMs","maxOutputBytes","allowAutomationPrompt","summary"]);return show(structured("script_run",{app,script,...withoutEmit(config)}),config);},
+    workflows:freeze({
+      async record(name,input){const config=options(input,["description","keepValues","overwrite"]);return workflow("record",{name,...config});},
+      async stop(input){return workflow("stop",options(input,["save","overwrite"]));},
+      async cancel(){return workflow("cancel");},
+      async status(){return workflow("status");},
+      async list(){return workflow("list").workflows;},
+      async get(name){return workflow("load",{name});},
+      async remove(name){return workflow("delete",{name});},
+      async run(name,params={},input){const config=options(input,["emit","saveCache","useCache","stepTimeoutMs","fromStep","summary"]);return show(workflow("run",{name,params:clone(params),...withoutEmit(config)}),config);},
+      async demonstrate(app,name,input){return workflow("demonstrate",{app,name,...options(input,["timeoutMs","description","keepValues","overwrite","save","title","explanation","summary"])});},
+    }),
+    async teach(app,steps,input){return call("native.teach",{app,steps:clone(steps),...options(input,["capture","summary"])});},
+  };
+  return freeze(services);
+}

@@ -76,17 +76,17 @@ export async function verifyRustGateway(
       assert(command.includes(resolve(root, "dist/mcu-server")), command);
       assert.doesNotMatch(command, /\bnode\b/);
     }
-    await call("mcu_rust_js", {
+    await call("js", {
       session_id: first.session_id,
       code: "var retained=41;",
     });
-    await call("mcu_rust_js", {
+    await call("js", {
       session_id: second.session_id,
       code: "var retained=7;",
     });
     assert.equal(
       resultText(
-        await call("mcu_rust_js", {
+        await call("js", {
           session_id: first.session_id,
           code: "++retained",
         }),
@@ -95,7 +95,7 @@ export async function verifyRustGateway(
     );
     assert.equal(
       resultText(
-        await call("mcu_rust_js", {
+        await call("js", {
           session_id: second.session_id,
           code: "retained",
         }),
@@ -128,7 +128,7 @@ export async function verifyRustGateway(
     assert.equal(preserved.sessions, 2);
     assert.equal(
       resultText(
-        await call("mcu_rust_js", {
+        await call("js", {
           session_id: first.session_id,
           code: "retained",
         }),
@@ -138,7 +138,7 @@ export async function verifyRustGateway(
     await call("session_close", { session_id: first.session_id });
     assert.equal(
       resultText(
-        await call("mcu_rust_js", {
+        await call("js", {
           session_id: second.session_id,
           code: "++retained",
         }),

@@ -1,0 +1,99 @@
+use super::{MigrationServer, production::{PublicError, PublicResult, refuse_options, success, text}};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use mcu_engine::{EngineResponse, PerceptionImage};
+use rmcp::model::{CallToolResult, ContentBlock};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+fn image_options(args: &Value) -> Value {
+    let mut image = args.get("image").cloned().unwrap_or_else(||json!({}));
+    for key in ["scale","maxLongEdge","maxPixels","format","quality"] {
+        if let Some(value) = args.get(key) { image[key] = value.clone(); }
+    }
+    image
+}
+
+fn image_result(image: PerceptionImage) -> CallToolResult {
+    let bytes = STANDARD.encode(&image.data);
+    let mime = image.mime_type.clone();
+    let mut metadata = serde_json::to_value(&image).expect("perception image serializes");
+    metadata.as_object_mut().unwrap().remove("data");
+    let mut result = success(metadata);
+    result.content.push(ContentBlock::image(bytes,mime));
+    // Image tools have no output schema; Codex must receive the content carrying pixels.
+    result.structured_content = None;
+    result
+}
+
+impl MigrationServer {
+    pub(super) async fn production_perception(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
+        if name == "macos_zoom" {
+            let response = self.public_request("zoom",json!({"region":args["region"],"imageRegion":args["imageRegion"],"windowId":args["windowId"],"image":image_options(&args)}),cancellation).await?;
+            return match response { EngineResponse::Image(image) => Ok(image_result(image)), _ => Err(PublicError::invalid("mismatched image response")) };
+        }
+        if name == "macos_screenshot" && args.get("displayId").is_some() {
+            if args.get("app").is_some() { return Err(PublicError::invalid("supply exactly one app or displayId")); }
+            let response = self.public_request("perceive_display",json!({"capture":{"displayId":args["displayId"],"apps":args["apps"]},"image":image_options(&args)}),cancellation).await?;
+            return match response { EngineResponse::Image(image) => Ok(image_result(image)), _ => Err(PublicError::invalid("mismatched display image response")) };
+        }
+        refuse_options(&args,&["includeMenuBar"])?;
+        if args.get("apps").is_some() { return Err(PublicError::invalid("apps requires displayId")); }
+        let app = text(&args,"app")?;
+        let find = name == "macos_find";
+        let mut observe = mcu_engine::ObserveOptions::bounded(super::app_target(app.to_owned()),
+            if find {2000} else {args["limit"].as_u64().unwrap_or(500) as usize},
+            if find {30} else {args["depth"].as_u64().unwrap_or(14) as usize});
+        observe.include_blockers = args["includeBlockers"] == true;
+        let ocr = if name == "macos_read_text" {
+            let mut options = args.clone();
+            for key in ["app","windowId"] { options.as_object_mut().unwrap().remove(key); }
+            options
+        } else if args["text"] == "ocr" { args.get("ocr").cloned().unwrap_or_else(||json!({})) } else { Value::Null };
+        let marks = match args.get("marks") { Some(Value::Bool(true)) => json!({}), Some(value) if value.is_object() => value.clone(), _ => Value::Null };
+        let with_image = name == "macos_screenshot" || args["includeScreenshot"] == true || !marks.is_null();
+        let response = self.public_request("perceive",json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot"}),cancellation).await?;
+        let EngineResponse::Perception(perception) = response else { return Err(PublicError::invalid("mismatched perception response")); };
+        if name == "macos_screenshot" {
+            return perception.screenshot.map(image_result).ok_or_else(||PublicError::invalid("capture returned no image"));
+        }
+        let mut result = if find {
+            if !["role","title","value","text"].iter().any(|key|args.get(*key).is_some()) { return Err(PublicError::invalid("supply role, title, value or text")); }
+            let mut observation = serde_json::to_value(super::PresentedObservation::from(perception.observation)).expect("observation serializes");
+            let elements = observation["elements"].as_array().cloned().unwrap_or_default();
+            let matching = elements.iter().filter(|element| match_element(element,&args)).cloned().collect::<Vec<_>>();
+            observation.as_object_mut().unwrap().remove("elements");
+            observation["searched"] = json!(elements.len()); observation["total"] = json!(matching.len());
+            observation["matches"] = json!(matching.into_iter().take(args["limit"].as_u64().unwrap_or(20) as usize).collect::<Vec<_>>());
+            success(observation)
+        } else {
+            super::present_observation(perception.observation, if args["format"] == "json" {super::RustObserveFormat::Json} else {super::RustObserveFormat::Text}, if args["filter"] == "interactive" {super::RustObserveFilter::Interactive} else {super::RustObserveFilter::All}, args["includeBlockers"] == true)
+        };
+        let mut extras = json!({});
+        if let Some(ocr) = perception.ocr { extras["ocr"] = serde_json::to_value(ocr).unwrap(); }
+        if let Some(marks) = perception.marks { extras["marks"] = serde_json::to_value(marks).unwrap(); }
+        if let Some(image) = perception.screenshot {
+            let mut metadata = serde_json::to_value(&image).unwrap(); metadata.as_object_mut().unwrap().remove("data");
+            extras["screenshot"] = metadata;
+            result.content.push(ContentBlock::image(STANDARD.encode(image.data),image.mime_type));
+        }
+        if let Some(output) = &mut result.structured_content {
+            if let Some(data) = output["data"].as_object_mut() { data.extend(extras.as_object().unwrap().clone()); }
+        }
+        if !extras.as_object().unwrap().is_empty() { result.content.push(ContentBlock::text(extras.to_string())); }
+        Ok(result)
+    }
+}
+
+fn match_element(element: &Value, query: &Value) -> bool {
+    if query["interactive"] == true && element["actions"].as_array().is_none_or(Vec::is_empty) && element["settable"] != true { return false; }
+    for key in ["role","title","value","text"] {
+        let Some(expected) = query[key].as_str() else { continue; };
+        let expected = expected.to_lowercase();
+        if key == "role" {
+            if element["role"].as_str().unwrap_or("").trim_start_matches("AX").to_lowercase() != expected.trim_start_matches("ax") { return false; }
+        } else if key == "text" {
+            if !["title","value","description"].iter().any(|field|element[*field].as_str().unwrap_or("").to_lowercase().contains(&expected)) { return false; }
+        } else if !element[key].as_str().unwrap_or("").to_lowercase().contains(&expected) { return false; }
+    }
+    true
+}

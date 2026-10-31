@@ -4,6 +4,9 @@ async fn main() -> ExitCode {
     // before MCP mode validation, telemetry or engine socket setup: the typing worker
     // gives it only a private stdin/stdout pipe and a bounded JSON request.
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if arguments.len() == 1 && arguments[0] == std::ffi::OsStr::new("--pasteboard-lease-child") {
+        return ExitCode::from(u8::try_from(mcu_engine::clipboard_lease_child()).unwrap_or(70));
+    }
     if arguments.len() == 1 && arguments[0] == std::ffi::OsStr::new("--substitution-guard") {
         let code = mcu_engine::substitutions::run_guard_stdio();
         return ExitCode::from(u8::try_from(code).unwrap_or(70));
@@ -31,6 +34,14 @@ async fn main() -> ExitCode {
         eprintln!("connected mcu-server requires MACOS_COMPUTER_USE_ENGINE_SOCKET");
         return ExitCode::from(78);
     }
+    let catalog = match production_catalog::Catalog::from_env() {
+        Ok(value) => Arc::new(value),
+        Err(error) => { eprintln!("mcu-server catalog configuration: {error}"); return ExitCode::from(78); }
+    };
+    let result_shape = match production_shape::ResultShape::from_env() {
+        Ok(value) => Arc::new(value),
+        Err(error) => { eprintln!("mcu-server result configuration: {error}"); return ExitCode::from(78); }
+    };
     // Recover abandoned journals at the next normal launch even if no new typed-text
     // request arrives. The owner detects live guards and preserves their journals.
     let _recovered = mcu_engine::substitutions::recover_abandoned();
@@ -118,6 +129,8 @@ async fn main() -> ExitCode {
         },
         runtime: tokio::runtime::Handle::current(),
         observations: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        images: std::sync::Mutex::new(Vec::new()),
+        production_compatibility: !migration_probe,
         browser: mcu_browser::BrowserSession::new(session_id.clone(), std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").map(PathBuf::from).as_deref()),
     };
     let service = match (MigrationServer {
@@ -125,6 +138,9 @@ async fn main() -> ExitCode {
         engine,
         remote_engine,
         javascript: JsSession::new(Arc::new(native_bridge), lifetime.clone()),
+        migration_probe,
+        catalog,
+        result_shape,
         lifetime,
         session_id,
     })

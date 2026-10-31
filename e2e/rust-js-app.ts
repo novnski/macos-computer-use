@@ -9,6 +9,7 @@ import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import { verifyRustGateway } from "./rust-gateway-native.js";
 import { resultText } from "./rust-js-connection.js";
 import { verifyJsInputWait } from "./rust-js-input-wait.js";
+import { verifyProductionCatalog } from "./rust-production-catalog.js";
 import { harness } from "./rust-workflows-harness.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -61,8 +62,8 @@ try {
   );
   const environment = {
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-    MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
-    MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+    MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "0",
+    MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
   };
   const client = await h.connect("js-app", environment);
   const peer = await h.connect("js-peer", environment);
@@ -225,6 +226,13 @@ try {
     h.root,
     socket,
     resolve(h.privateDir, "gateway.json"),
+  );
+  await verifyProductionCatalog(
+    h.root,
+    socket,
+    h.fixture.pid,
+    resolve(h.privateDir, "production-catalog.json"),
+    async () => (await h.readState()).count,
   );
   h.scenarios.push({
     scenario: "Rust gateway sessions use no Node/legacy runtime",

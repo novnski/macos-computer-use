@@ -16,7 +16,7 @@ use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock},
-    schemars, tool, tool_handler, tool_router,
+    schemars, tool, tool_router,
 };
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
@@ -27,6 +27,14 @@ mod js_browser;
 mod js_native;
 mod js_native_actions;
 mod js_native_compat;
+mod js_native_extra;
+mod production;
+mod production_actions;
+mod production_catalog;
+mod production_reads;
+mod production_perception;
+mod production_shape;
+mod production_validation;
 
 #[derive(Clone)]
 struct MigrationServer {
@@ -36,6 +44,9 @@ struct MigrationServer {
     lifetime: CancellationToken,
     session_id: String,
     javascript: JsSession,
+    migration_probe: bool,
+    catalog: Arc<production_catalog::Catalog>,
+    result_shape: Arc<production_shape::ResultShape>,
 }
 
 impl MigrationServer {
@@ -456,17 +467,4 @@ impl MigrationServer {
     }
 }
 
-#[tool_handler]
-impl ServerHandler for MigrationServer {
-    async fn call_tool(
-        &self,
-        request: rmcp::model::CallToolRequestParams,
-        context: rmcp::service::RequestContext<rmcp::RoleServer>,
-    ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
-        let trace = incoming_request_trace(&request, &context);
-        let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-        REQUEST_TRACE
-            .scope(trace, Self::tool_router().call(call))
-            .await
-    }
-}
+include!("production_handler.inc.rs");
