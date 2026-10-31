@@ -573,6 +573,7 @@ mod native {
     include!("native_display_selection.inc.rs");
     include!("native_display_composition.inc.rs");
     include!("native_sck_capture.inc.rs");
+    include!("native_stream_capture.inc.rs");
     include!("native_capture_privacy.inc.rs");
     include!("native_perception_policy.inc.rs");
     include!("native_capture_consent.inc.rs");

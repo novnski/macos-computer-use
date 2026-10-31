@@ -11,11 +11,11 @@ fn require_recording_start_capacity(
 ) -> Result<(), EngineError> {
     if entries
         .values()
-        .any(|value| value.owner == owner && recording_active(value))
+        .filter(|value| value.owner == owner && recording_active(value)).count() >= 2
     {
         return Err(failure(
             "recording_already_active",
-            "This session already has an active recording; inspect or stop it before starting another",
+            "This session already has two active recordings; inspect or stop them before starting another",
         ));
     }
     if entries
@@ -44,19 +44,19 @@ pub(crate) fn start(
             "Audio recording is unsupported; no recording was started",
         ));
     }
-    if options.engine != "asset_writer" {
+    if !["auto","asset_writer","sampled_asset_writer"].contains(&options.engine.as_str()) {
         return Err(failure(
             "recording_engine_unsupported",
-            "Only privacy-masked asset_writer recordings are supported",
+            "Only privacy-masked asset_writer or sampled_asset_writer recordings are supported",
         ));
     }
-    if !(1..=5).contains(&options.fps)
-        || !(1..=300).contains(&options.max_duration_seconds)
-        || !(65_536..=268_435_456).contains(&options.max_bytes)
+    if !(1..=30).contains(&options.fps)
+        || !(1..=1800).contains(&options.max_duration_seconds)
+        || !(65_536..=4_294_967_296).contains(&options.max_bytes)
     {
         return Err(failure(
             "invalid_recording_bounds",
-            "fps must be 1–5, duration 1–300 seconds, bytes 65536–268435456",
+            "fps must be 1–30, duration 1–1800 seconds, bytes 65536–4294967296",
         ));
     }
     // Reject a known session/capacity conflict before SCK dispatch. The same check repeats under
@@ -83,7 +83,7 @@ pub(crate) fn start(
         window_id: first.window_id,
         fps: options.fps,
         audio: false,
-        engine: "sck_sampled_asset_writer".into(),
+        engine: if options.engine=="sampled_asset_writer"||options.fps<=5 {"sck_sampled_asset_writer"}else{"sck_stream_asset_writer"}.into(),
         started_at: chrono::Utc::now().to_rfc3339(),
         frames: 0,
         redacted_frames: 0,
@@ -119,13 +119,13 @@ pub(crate) fn start(
         entries.insert(id.clone(), entry.clone());
     }
     let worker = entry.clone();
-    let engine = engine.clone();
+    let worker_engine = engine.clone();
     if std::thread::Builder::new()
         .name("mcu-recording".into())
         .spawn(move || {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 objc2::rc::autoreleasepool(|_| {
-                    run(&engine, &worker, &options, &output, owner, first)
+                    run(&worker_engine, &worker, &options, &output, owner, first)
                 })
             }))
             .unwrap_or_else(|_| {
@@ -142,6 +142,7 @@ pub(crate) fn start(
                 status.stop_reason = Some(error.code().into());
                 status.path = None;
             }
+            worker_engine.presentation.recording(&worker.status.lock().unwrap().clone(),&worker.owner);
             worker
                 .settled
                 .store(true, std::sync::atomic::Ordering::Release);
@@ -157,6 +158,7 @@ pub(crate) fn start(
             "Recording thread could not start",
         ));
     }
+    engine.presentation.recording(&entry.status.lock().unwrap().clone(),&entry.owner);
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         // The entry/thread already exist. Cancellation cannot now establish a no-op start.
@@ -210,6 +212,7 @@ fn run(
         window_id: Some(first.window_id),
     };
     let app = first.app.clone();
+    let stream=if options.engine!="sampled_asset_writer"&&options.fps>5 {Some(crate::native::ScreenStream::new(&first,options.fps,&entry.control)?)}else{None};
     let mut frame = Some(first);
     let mut slots = 0;
     let reason = loop {
@@ -229,7 +232,12 @@ fn run(
         let captured = match frame.take() {
             Some(value) => Ok(value),
             None => objc2::rc::autoreleasepool(|_| {
-                engine.guarded_capture(target.clone(), &entry.control)
+                if let Some(stream)=&stream {
+                    engine.require_operator(&entry.control,&app)?;
+                    let capture=stream.next_frame(&entry.control)?;
+                    engine.require_operator(&entry.control,&app)?;
+                    Ok(capture)
+                }else{engine.guarded_capture(target.clone(), &entry.control)}
             }),
         };
         let capture = match captured {
@@ -292,6 +300,7 @@ fn run(
             status.max_redactions = status.max_redactions.max(capture.redactions);
             status.bytes = output.bytes();
             status.duration_seconds = slots as f64 / f64::from(options.fps);
+            if slots==1{engine.presentation.recording(&status,&entry.owner);}
         }
         if output.bytes() >= options.max_bytes {
             break "max_bytes";

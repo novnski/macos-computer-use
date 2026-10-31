@@ -167,7 +167,13 @@ impl RecordingRegistry {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
+    pub fn end_turn(&self, session: &str) {
+        self.stop_session(session, "turn_ended");
+    }
     pub fn disconnect(&self, session: &str) {
+        self.stop_session(session, "session_disconnected");
+    }
+    fn stop_session(&self, session: &str, reason: &'static str) {
         let entries = self
             .entries
             .lock()
@@ -177,7 +183,7 @@ impl RecordingRegistry {
             .cloned()
             .collect::<Vec<_>>();
         for entry in &entries {
-            *entry.stop.lock().unwrap() = Some("session_disconnected");
+            *entry.stop.lock().unwrap() = Some(reason);
             entry.control.cancel();
         }
         // Drain before embedded stdio exit, so normal disconnect does not orphan partial media.
