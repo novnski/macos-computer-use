@@ -16,7 +16,10 @@ export async function buildCaptureFixture(
   bundle: string,
   source: string,
   arguments_: string[] = [],
+  category?: string,
 ): Promise<Fixture> {
+  if (category && !/^public\.app-category\.[a-z-]+$/.test(category))
+    throw new Error("Invalid native fixture category");
   const app = resolve(privateDirectory, `${name}.app`);
   const binary = resolve(app, "Contents/MacOS/fixture");
   const state = resolve(privateDirectory, `${name}.json`);
@@ -37,7 +40,7 @@ export async function buildCaptureFixture(
   );
   await writeFile(
     resolve(app, "Contents/Info.plist"),
-    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/></dict></plist>`,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string><key>CFBundleName</key><string>${name}</string><key>CFBundleExecutable</key><string>fixture</string><key>CFBundlePackageType</key><string>APPL</string><key>NSHighResolutionCapable</key><true/>${category ? `<key>LSApplicationCategoryType</key><string>${category}</string>` : ""}</dict></plist>`,
   );
   signForTests(app);
   const process = await launchInBackground(

@@ -171,7 +171,14 @@ fn policy_worker() {
                 refresh_policy_snapshot();
                 next = Instant::now() + Duration::from_millis(250);
             }
-            refresh_policy_categories(active);
+            let categories_active = active
+                && block_policy_cache()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .values
+                    .as_ref()
+                    .is_some_and(|policy| policy.block_finance || policy.block_developer_tools);
+            refresh_policy_categories(categories_active);
         });
         queue.ready.notify_all();
     }
