@@ -10,7 +10,7 @@ impl ScreenStream {
             SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration,
         };
         capture_checkpoint(control)?;
-        let job = CaptureJob::begin(control)?;
+        let job = CaptureJob::begin(control, target_key(&first.app))?;
         let output: Retained<AnyObject> = unsafe { msg_send![stream_output_class()?, new] };
         let state = std::sync::Arc::new(StreamState {
             frames: Mutex::new(StreamFrames::default()),

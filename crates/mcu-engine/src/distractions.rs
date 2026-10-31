@@ -426,7 +426,7 @@ fn frames_intersect(left: ElementFrame, right: ElementFrame) -> bool {
         && right.y < left.y + left.height
 }
 
-fn system_claim(text: &str) -> Option<String> {
+pub(crate) fn system_claim(text: &str) -> Option<String> {
     const CLAIMS: &[&str] = &[
         "macos",
         "mac os",

@@ -87,6 +87,7 @@ mod distractions;
 pub use distractions::Distraction;
 mod capture;
 mod perception;
+mod ax_quality;
 mod perception_state;
 #[cfg(target_os = "macos")]
 mod perception_native;

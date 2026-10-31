@@ -1,9 +1,14 @@
 // Liveness is retained until native callbacks actually release their job token.
 static CAPTURE_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static CAPTURE_JOB_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-static CAPTURE_JOB_OWNERS: OnceLock<Mutex<HashMap<String, HashMap<u64, RequestControl>>>> =
+#[derive(Clone)]
+struct CaptureJobOwner {
+    control: RequestControl,
+    target: Option<String>,
+}
+static CAPTURE_JOB_OWNERS: OnceLock<Mutex<HashMap<String, HashMap<u64, CaptureJobOwner>>>> =
     OnceLock::new();
-fn capture_job_owners() -> &'static Mutex<HashMap<String, HashMap<u64, RequestControl>>> {
+fn capture_job_owners() -> &'static Mutex<HashMap<String, HashMap<u64, CaptureJobOwner>>> {
     CAPTURE_JOB_OWNERS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 struct CaptureJob {
@@ -11,7 +16,10 @@ struct CaptureJob {
     control: RequestControl,
 }
 impl CaptureJob {
-    fn begin(control: &RequestControl) -> Result<std::sync::Arc<Self>, EngineError> {
+    fn begin(
+        control: &RequestControl,
+        target: Option<String>,
+    ) -> Result<std::sync::Arc<Self>, EngineError> {
         control.check_before_dispatch()?;
         CAPTURE_JOBS
             .fetch_update(
@@ -31,7 +39,13 @@ impl CaptureJob {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(control.session_id().into())
             .or_default()
-            .insert(id, control.clone());
+            .insert(
+                id,
+                CaptureJobOwner {
+                    control: control.clone(),
+                    target,
+                },
+            );
         control.notify_cleanup_changed();
         Ok(std::sync::Arc::new(Self {
             id,
@@ -71,7 +85,11 @@ pub(super) fn cancel_capture_jobs(session: &str) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(session)
-        .map(|jobs| jobs.values().cloned().collect::<Vec<_>>())
+        .map(|jobs| {
+            jobs.values()
+                .map(|owner| owner.control.clone())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     for control in controls {
         control.cancel();
@@ -80,4 +98,18 @@ pub(super) fn cancel_capture_jobs(session: &str) {
 pub(super) fn pending_capture_confirmation() -> bool {
     let status = capture_consent_snapshot();
     status.unresolved || status.prompt == CapturePromptState::Visible
+}
+
+pub(super) fn cancel_operator_capture_jobs(target: Option<&str>) {
+    let controls = capture_job_owners()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .values()
+        .flat_map(|jobs| jobs.values())
+        .filter(|owner| target.is_none_or(|target| owner.target.as_deref() == Some(target)))
+        .map(|owner| owner.control.clone())
+        .collect::<Vec<_>>();
+    for control in controls {
+        control.cancel();
+    }
 }

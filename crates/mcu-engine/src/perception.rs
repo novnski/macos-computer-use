@@ -135,7 +135,7 @@ impl Default for MarkOptions {
     fn default() -> Self {
         Self {
             max_marks: 150,
-            min_size: 12.0,
+            min_size: 8.0,
             timeout_ms: 45_000,
             annotate: true,
             level: "auto".into(),
@@ -203,6 +203,10 @@ pub struct ImageSize {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerceptionImage {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub annotated: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mark_count: Option<usize>,
     pub capture_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_id: Option<u32>,
@@ -297,6 +301,10 @@ pub struct OcrResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VisualMark {
+    pub kind: String,
+    pub sources: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub near: Option<String>,
     pub id: String,
     pub label: String,
     pub source: String,
@@ -307,6 +315,21 @@ pub struct VisualMark {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarksResult {
+    pub items: Vec<VisualMark>,
+    pub count: usize,
+    pub total: usize,
+    pub coordinate_space: String,
+    pub capture: OcrCaptureGeometry,
+    pub sources: std::collections::BTreeMap<String, usize>,
+    pub blank_capture: bool,
+    pub masked_secure_fields: usize,
+    pub detector: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_level_reason: Option<String>,
+    pub shape_errors: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub possible_distraction: Option<serde_json::Value>,
+    pub timings: std::collections::BTreeMap<String, f64>,
     pub marks: Vec<VisualMark>,
     pub truncated: bool,
     pub annotated: bool,
@@ -316,9 +339,14 @@ pub struct MarksResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerceptionResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ax_quality: Option<serde_json::Value>,
     pub observation: Observation,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshot: Option<PerceptionImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ocr: Option<OcrResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub marks: Option<MarksResult>,
 }
 
@@ -349,4 +377,30 @@ pub(crate) fn valid_region(value: ElementFrame) -> Result<(), crate::EngineError
         ));
     }
     Ok(())
+}
+
+impl OcrCaptureGeometry {
+    pub(crate) fn from_capture(capture: &crate::ScreenCapture, width: u32, height: u32) -> Self {
+        Self {
+            window_id: capture.window_id,
+            bounds: capture.frame,
+            pixel_width: capture.pixel_width,
+            pixel_height: capture.pixel_height,
+            source_pixel_width: capture.pixel_width,
+            source_pixel_height: capture.pixel_height,
+            scale: f64::from(capture.pixel_width) / capture.frame.width,
+            scale_y: f64::from(capture.pixel_height) / capture.frame.height,
+            captured_at: capture
+                .source_time
+                .as_ref()
+                .map(|(_, at)| at.clone())
+                .unwrap_or_default(),
+            image_width: width,
+            image_height: height,
+            returned_pixel_width: width,
+            returned_pixel_height: height,
+            pixels_per_point: f64::from(width) / capture.frame.width,
+            pixels_per_point_y: f64::from(height) / capture.frame.height,
+        }
+    }
 }

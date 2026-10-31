@@ -67,7 +67,7 @@ pub fn capture(
     // before native capture rather than dispatching while a prompt is known unresolved.
     capture_require_confirmation_before_dispatch()?;
     capture_checkpoint(control)?;
-    let captured = sck_window_rgba(app.pid, window_id, bounds, control);
+    let captured = sck_window_rgba(app.pid,target_key(&app), window_id, bounds, control);
     capture_record_consent_outcome(&captured);
     let mut raw = captured?;
     capture_checkpoint(control)?;
