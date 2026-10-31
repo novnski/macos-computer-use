@@ -172,9 +172,10 @@ pub(super) fn place_start_windows(
                 y,
             },
             control,
-            || {
+            |_dispatched| {
                 checkpoint()?;
-                // Consume before native delivery: an uncertain move is never repeated by this watch.
+                // Record the handled window before possible delivery. Proven no-ops also stay
+                // seen, so this placement watch never replays a completed placement.
                 seen.insert(id);
                 Ok(())
             },

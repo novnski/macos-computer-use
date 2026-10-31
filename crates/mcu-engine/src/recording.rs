@@ -236,9 +236,6 @@ impl RecordingRegistry {
     pub fn end_turn(&self, session: &str) {
         self.stop_session(session, "turn_ended");
     }
-    pub fn disconnect(&self, session: &str) {
-        self.stop_session(session, "session_disconnected");
-    }
     fn request_session_stop(&self, session: &str, reason: &'static str) -> Vec<Arc<Entry>> {
         let entries = self
             .entries

@@ -60,6 +60,19 @@ fn system_cg_windows(pid: i32, on_screen: bool) -> Result<Vec<SystemCGWindow>, E
     Ok(windows)
 }
 
+// Desktop and menu reads retain the shared structural-read deadline semantics.
+fn system_bool(
+    element: &AXUIElement,
+    name: &'static str,
+    budget: &mut NativeAxReadBudget,
+) -> Option<bool> {
+    let attribute = AXAttribute::<CFType>::new(&CFString::from_static_string(name));
+    budget
+        .read_structural(element, false, || element.attribute(&attribute))?
+        .downcast::<CFBoolean>()
+        .map(bool::from)
+}
+
 fn system_optional_bool(
     element: &AXUIElement,
     name: &'static str,
