@@ -117,15 +117,17 @@ try {
   await writeFile(
     resolve(root, "fixture.mjs"),
     `import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import {createHash} from "node:crypto";
 const action = process.argv[2];
 await appendFile("checks.jsonl", action + "\\n");
 if (action === "build") {
-  await mkdir("build/macOS Computer Use Worker.app", {recursive:true});
+  await mkdir("build/macOS Computer Use Worker.app/Contents/Resources", {recursive:true});
   await mkdir("dist", {recursive:true});
   const compiled = Bun.spawnSync(["xcrun", "swiftc", "fixture.swift", "-o", "build/macOS Computer Use Worker.app/fixture"]);
   if (compiled.exitCode) throw new Error(compiled.stderr.toString());
-  await writeFile("dist/rust-build-manifest.json", JSON.stringify({fixture:true}));
-  await writeFile("dist/runtime.txt", "original-output");
+  await writeFile("build/macOS Computer Use Worker.app/Contents/Resources/rust-build-manifest.json", JSON.stringify({fixture:true}));
+  await writeFile("build/e2e-support-manifest.json", JSON.stringify({version:1,runtime:"rust",products:[{path:"dist/prepared-fixture-runtime",sha256:createHash("sha256").update("original-output").digest("hex")} ]}));
+  await writeFile("dist/prepared-fixture-runtime", "original-output");
 }
 `,
   );
@@ -187,12 +189,18 @@ if (action === "build") {
   await writeFile(resolve(root, "node_modules/input.txt"), "dependency-v2");
   await cli(["prepare", "--prepared", receipt], /Dependencies changed/);
   await writeFile(resolve(root, "node_modules/input.txt"), "dependency-v1");
-  await writeFile(resolve(root, "dist/runtime.txt"), "changed-output");
+  await writeFile(
+    resolve(root, "dist/prepared-fixture-runtime"),
+    "changed-output",
+  );
   await cli(["prepare", "--prepared", receipt], /Build outputs changed/);
-  await writeFile(resolve(root, "dist/runtime.txt"), "original-output");
-  await chmod(resolve(root, "dist/runtime.txt"), 0o755);
+  await writeFile(
+    resolve(root, "dist/prepared-fixture-runtime"),
+    "original-output",
+  );
+  await chmod(resolve(root, "dist/prepared-fixture-runtime"), 0o755);
   await cli(["prepare", "--prepared", receipt], /Build outputs changed/);
-  await chmod(resolve(root, "dist/runtime.txt"), 0o644);
+  await chmod(resolve(root, "dist/prepared-fixture-runtime"), 0o644);
   await symlink("input.txt", resolve(root, "node_modules/alias"));
   await cli(["prepare", "--prepared", receipt], /Dependencies changed/);
   await rm(resolve(root, "node_modules/alias"));

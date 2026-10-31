@@ -108,6 +108,18 @@ export const acceptedReleaseScope = {
 
 export function suiteSurface(name: string, runtime: string) {
   if (
+    [
+      "build-accounting",
+      "workflow-maintenance",
+      "workflow-prepared",
+      "workflow-benchmark",
+      "vm-workflow",
+      "benchmark-iteration",
+      "retained-contracts",
+    ].includes(name)
+  )
+    return "infrastructure";
+  if (
     runtime === "legacy-baseline" ||
     legacyBaselineSuites.has(name) ||
     name === "bench"
