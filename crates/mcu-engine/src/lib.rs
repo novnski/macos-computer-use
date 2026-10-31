@@ -147,8 +147,8 @@ mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
 mod system;
 pub use system::{
-    SystemAction, SystemActionOptions, SystemActionResult, SystemDisplay, SystemReadOptions,
-    SystemSnapshot, SystemWindow, SystemFrontmost,
+    SystemAction, SystemActionOptions, SystemActionResult, SystemDisplay, SystemFrontmost,
+    SystemReadOptions, SystemSnapshot, SystemWindow,
 };
 mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};

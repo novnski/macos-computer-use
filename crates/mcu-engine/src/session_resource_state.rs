@@ -308,10 +308,9 @@ impl SessionRegistry {
     ) -> Result<SessionResourceStatus, EngineError> {
         if let Some((owner, released)) =
             self.released_resources.get(&(parent.to_owned(), id, token))
+            && owner == guardian
         {
-            if owner == guardian {
-                return Ok(released.clone());
-            }
+            return Ok(released.clone());
         }
         self.ack_scope(parent, id, token, guardian)?;
         let mut status = self.resource_status(parent, id, instance)?;

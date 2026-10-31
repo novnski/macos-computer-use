@@ -30,30 +30,26 @@ const socket = socketPath("js-app-engine.sock");
 const ready = resolve(h.privateDir, "ready");
 const stop = resolve(h.privateDir, "stop");
 const trace = resolve(h.privateDir, "host.jsonl");
-const host = spawn(
-  appBinary(h.root),
-  headed ? [] : ["--engine-host"],
-  {
-    cwd: h.root,
-    env: privateEngineEnvironment(
-      h.root,
-      {
-        ...processEnv(),
-        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-        MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(h.privateDir, "activity"),
-        MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
-          "dev.novnski.macos-computer-use.worker.e2e",
-        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-        MACOS_COMPUTER_USE_READY_FILE: ready,
-        MACOS_COMPUTER_USE_STOP_FILE: stop,
-        MACOS_COMPUTER_USE_TRACE_FILE: trace,
-        MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      },
-      headed ? "app" : "engine-host",
-    ),
-    stdio: ["ignore", "ignore", "pipe"],
-  },
-);
+const host = spawn(appBinary(h.root), headed ? [] : ["--engine-host"], {
+  cwd: h.root,
+  env: privateEngineEnvironment(
+    h.root,
+    {
+      ...processEnv(),
+      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+      MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(h.privateDir, "activity"),
+      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
+        "dev.novnski.macos-computer-use.worker.e2e",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+      MACOS_COMPUTER_USE_READY_FILE: ready,
+      MACOS_COMPUTER_USE_STOP_FILE: stop,
+      MACOS_COMPUTER_USE_TRACE_FILE: trace,
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
+    headed ? "app" : "engine-host",
+  ),
+  stdio: ["ignore", "ignore", "pipe"],
+});
 let hostError = "";
 host.stderr.on("data", (chunk) => {
   hostError += String(chunk);

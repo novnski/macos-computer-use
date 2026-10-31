@@ -45,3 +45,6 @@ pub(crate) struct LaunchPlacement {
     pub settled: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub report: std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
 }
+
+pub(crate) type LaunchPlacementRegistry =
+    std::collections::HashMap<(String, i32, uuid::Uuid), LaunchPlacement>;

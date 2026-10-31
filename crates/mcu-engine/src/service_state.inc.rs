@@ -5,7 +5,7 @@ pub struct LocalEngine {
     presentation: Arc<presentation::Presentation>,
     workflows: Arc<saved_workflow::WorkflowRegistry>,
     teach: Arc<teach::TeachState>,
-    launch_placements: Arc<Mutex<HashMap<(String, i32, Uuid), app_lifecycle::LaunchPlacement>>>,
+    launch_placements: Arc<Mutex<app_lifecycle::LaunchPlacementRegistry>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,

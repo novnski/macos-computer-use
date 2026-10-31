@@ -223,11 +223,9 @@ impl SessionRegistry {
             if let Ok(cancel) = self.close(&session, Some(owner), verified_exit) {
                 controls.extend(cancel);
             }
-            if !verified_exit {
-                if let Some(lease) = self.sessions.get_mut(&session) {
-                    lease.phase = LeasePhase::Unknown;
-                    lease.cleanup_failed = true;
-                }
+            if !verified_exit && let Some(lease) = self.sessions.get_mut(&session) {
+                lease.phase = LeasePhase::Unknown;
+                lease.cleanup_failed = true;
             }
         }
         for (session, lease) in &mut self.sessions {

@@ -138,7 +138,11 @@ try {
     true,
   );
   connected = false;
-  const idle = await eventually(status, (value)=>value.activeSessions===0&&!value.busy, "disconnect ownership remains until actual cleanup acknowledges");
+  const idle = await eventually(
+    status,
+    (value) => value.activeSessions === 0 && !value.busy,
+    "disconnect ownership remains until actual cleanup acknowledges",
+  );
   assert.equal(idle.activeSessions, 0);
   assert.equal(idle.busy, false);
   evidence.afterDisconnect = idle;

@@ -197,7 +197,7 @@ fn system_window_sheet(element: &AXUIElement, control: &RequestControl) -> Optio
     }
     for child in children.iter() {
         let role = budget.read_structural(&child, false, || child.role())?;
-        if role.to_string() == "AXSheet" {
+        if role == "AXSheet" {
             return Some(true);
         }
     }

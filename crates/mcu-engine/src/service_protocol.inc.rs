@@ -158,7 +158,7 @@ pub enum EngineResponse {
     Observe(Observation),
     Blockers(BlockerSnapshot),
     Capture(ScreenCapture),
-    Perception(PerceptionResult),
+    Perception(Box<PerceptionResult>),
     Image(PerceptionImage),
     CaptureDisplay(DisplayCapture),
     Recording(RecordingStatus),

@@ -1,0 +1,140 @@
+{
+  "status": "paused-by-user",
+  "integratedParent": "c6241d2094e893a2f24e7541f2c03a0b003e0d6f",
+  "note": "All worker source committed. Existing dependency symlinks excluded. Some commits are already cherry-picked; compare patch identities before integration. No pushes performed.",
+  "workers": [
+    {
+      "branch": "codex/finish-action-contracts",
+      "head": "4331e2d18d50b2319ef91a724c3b8bdb127a86a2",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/action-contracts",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 1
+    },
+    {
+      "branch": "codex/finish-browser-actions",
+      "head": "11b6d244a1ce44e89f4fe5a077ac297b8b969495",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/browser-actions",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-browser-services",
+      "head": "a1940fdbb37f72cafea49d56323dfb45c0666ef1",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/browser-services",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/retain-capability-probes",
+      "head": "dc3dcf68230658cd63c54e0073cbe2b0d652b5a2",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/capability-probes",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-catalog",
+      "head": "3163d02d0d5672c8780fb23fd149558a738b6458",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/catalog",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-cli-enrollment",
+      "head": "f521ecaf7f3a068bae10a40edc839a043146a274",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/cli-enrollment",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 1
+    },
+    {
+      "branch": "codex/fix-cli-production",
+      "head": "3a9ca482115ac2980f133d9e842f1f7f17f4d94c",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/cli-production",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 1
+    },
+    {
+      "branch": "codex/finish-cutover",
+      "head": "70f11bfbee5747a6c1944b2f5ba63d181cd687f3",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/cutover",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 1
+    },
+    {
+      "branch": "codex/fix-desktop-placement-read",
+      "head": "2bc8a5e82a55ab151a189ecb00df68d126e7405e",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/desktop-surfaces",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-distribution",
+      "head": "b18f68bc56232d7c3acb4ce378ff538a6d93f30b",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/distribution",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-javascript-runtime",
+      "head": "8e689e284ce81c0bdac920dc4dd2660efc38875b",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/javascript-runtime",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-lifecycle",
+      "head": "2f66d40f0e96af2857d331e7fec41afa0784d51b",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/lifecycle",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-native-input",
+      "head": "82f40a685f8a1618ad3dc0fc6a8b7e7e4a012da7",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/native-input",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-native-perception",
+      "head": "749b5195cabb40fe246187b7574b446b937badb6",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/native-perception",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-operator-ui",
+      "head": "a155eb39a37ef733b998613a28cfc2a91613a32f",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/operator-ui",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/finish-release-harness",
+      "head": "353d4d0b4c38082ab40f926ab40d9e4fda568f24",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/release-harness",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/rust-release-performance",
+      "head": "6747731764b9d6990d708f02e9ad2248de44b531",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/release-performance",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 1
+    },
+    {
+      "branch": "codex/finish-structured-services",
+      "head": "81dee3d67709ed327f67fe74e13152a73cd461d4",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/structured-services",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    },
+    {
+      "branch": "codex/workflow-root-followup",
+      "head": "d02017e3cc749cc88a4268e6b7ecd9484a45088a",
+      "worktree": "/Volumes/iulianT7/mcu-migration-worktrees/workflows-teach",
+      "sourceChanges": [],
+      "excludedDependencyLinks": 2
+    }
+  ]
+}

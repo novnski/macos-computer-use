@@ -1,6 +1,6 @@
 # Rust migration task tracker
 
-Updated: 2026-10-21. Branch of record: `main`. This is the canonical resume point for the Rust
+Updated: 2026-11-01. Current integration branch: `codex/rust-workflow-consolidation`. This is the canonical resume point for the Rust
 migration governed by [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence details live in
 [`docs/rust-migration/`](rust-migration/); this file owns active/pending work and ordering. Completed
 rows are append-only in the [completion ledger](rust-migration/completed-tasks.md).
@@ -21,7 +21,15 @@ silently reopened: add a follow-up task or change the status with a written reas
 `main`, completed checkpoints are committed and pushed immediately, and E2E suites run only in the
 SSD-backed Tart test VMs.
 
-## Current coding checkpoint (2026-10-31)
+## Paused integration checkpoint (2026-11-01)
+
+The user requested a pause and a commit of all current work. Integrated changes and all
+worker WIP are saved locally; the migration is unfinished. The latest focused macOS 27 gate
+failed all five suites overall, and later fixes have not been rerun in a VM. All VMs are stopped.
+See the [pause checkpoint](rust-migration/paused-checkpoint-2026-11-01.md) and its branch
+snapshot for exact evidence, accepted scope and remaining work. Resume only on user request.
+
+## Prior coding checkpoint (2026-10-31)
 
 `RM-090` is the active work package on `codex/rust-workflow-consolidation` in the SSD checkout.
 The user authorized VM verification after the coding checkpoint. The pre-refactor candidate
@@ -95,9 +103,11 @@ they do not certify later source changes.
 | RM-083 | pending | RM-081 | Run all configured build/check/format gates and every E2E suite on the exact cutover commit, including clean install and rollback. | Gate: one complete immutable VM artifact set. |
 | RM-084 | pending | RM-082, RM-071 | Simplify the benchmark runner around Rust trace taxonomy and shorten product/runner/infrastructure triage. | Gate: smoke round produces correlated phase breakdowns. |
 | RM-085 | pending | RM-084, RM-072 | Resume smoke/full benchmark rounds, fix measured regressions and update the dashboard until scores and iteration latency stop improving. | Gate: final comparison, clean lab shutdown and key revocation. |
-| RM-090 | in_progress | RM-015, RM-071 | Implement preparation reuse, capped benchmark batching, Rust JS native app/actions/images, bounded input waiting and the Rust gateway session backend; retain the consolidated gap/adoption plan. | Host checks/build now; new VM E2E evidence deferred at the user's request. No production cutover or legacy deletion. |
+| RM-090 | pending | RM-015, RM-071 | Implement preparation reuse, capped benchmark batching, Rust JS native app/actions/images, bounded input waiting and the Rust gateway session backend; retain the consolidated gap/adoption plan. | Host checks/build now; new VM E2E evidence deferred at the user's request. No production cutover or legacy deletion. |
 
 ## Next task order
+
+Paused by user request. The pause checkpoint above supersedes the historical ordering below.
 
 Finish RM-090's host preparation, retain its receipt and run its deferred guest gate when VM
 verification resumes. Continue independent integration despite the physical display acceptance
