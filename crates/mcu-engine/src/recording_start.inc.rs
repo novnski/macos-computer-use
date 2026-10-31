@@ -129,14 +129,13 @@ pub(crate) fn start(
         control: control.detached_for_session(),
         settled: std::sync::atomic::AtomicBool::new(false),
     });
-    let output;
+    let output = files::Output::new(&id, options.directory.as_deref(), options.label.as_deref())?;
     {
         let mut entries = engine.recordings.entries.lock().unwrap();
         require_recording_start_capacity(&entries, &entry.owner)?;
         if entries.len() >= 32 {
             entries.retain(|_, value| recording_active(value));
         }
-        output = files::Output::new(&id, options.directory.as_deref(), options.label.as_deref())?;
         entries.insert(id.clone(), entry.clone());
     }
     if let Err(error) = control.check_before_dispatch() {

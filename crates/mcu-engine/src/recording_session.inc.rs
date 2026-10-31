@@ -154,13 +154,14 @@ fn run(
         slots += 1;
         previous_redactions = capture.redactions;
         output.make_private()?;
+        let current_bytes = output.bytes();
         {
             let mut status = entry.status.lock().unwrap();
             status.state = "recording".into();
             status.frames = slots;
             status.redacted_frames += u64::from(capture.redactions > 0);
             status.max_redactions = status.max_redactions.max(capture.redactions);
-            status.bytes = output.bytes();
+            status.bytes = current_bytes;
             status.duration_seconds = slots as f64 / f64::from(options.fps);
             if slots == 1 {
                 engine.presentation.recording(&status, &entry.owner);

@@ -113,13 +113,12 @@ impl RecordingRegistry {
         }
     }
     pub(crate) fn session_cleanup_ready(&self, session: &str) -> bool {
-        match self.entries.try_lock() {
-            Ok(entries) => entries
-                .values()
-                .filter(|entry| entry.owner == session)
-                .all(|entry| entry.settled.load(std::sync::atomic::Ordering::Acquire)),
-            Err(_) => false,
-        }
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.owner == session)
+            .all(|entry| entry.settled.load(std::sync::atomic::Ordering::Acquire))
     }
     pub(crate) fn cancel_session(&self, session: &str) {
         let _ = self.request_session_stop(session, "session_disconnected");
@@ -139,12 +138,16 @@ impl RecordingRegistry {
             })
     }
     pub fn list(&self, control: &RequestControl) -> Vec<RecordingStatus> {
-        let mut entries = self
+        let entries = self
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .values()
             .filter(|entry| entry.owner == control.session_id())
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut result = entries
+            .into_iter()
             .map(|entry| {
                 entry
                     .status
@@ -153,8 +156,8 @@ impl RecordingRegistry {
                     .clone()
             })
             .collect::<Vec<_>>();
-        entries.sort_by(|a, b| a.started_at.cmp(&b.started_at));
-        entries
+        result.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+        result
     }
     pub fn stop_all(&self, control: &RequestControl) -> Result<Vec<RecordingStatus>, EngineError> {
         control.check_before_dispatch()?;
@@ -165,15 +168,7 @@ impl RecordingRegistry {
             .values()
             .filter(|entry| {
                 entry.owner == control.session_id()
-                    && matches!(
-                        entry
-                            .status
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .state
-                            .as_str(),
-                        "starting" | "recording" | "finishing"
-                    )
+                    && !entry.settled.load(std::sync::atomic::Ordering::Acquire)
             })
             .cloned()
             .collect::<Vec<_>>();
@@ -216,12 +211,8 @@ impl RecordingRegistry {
         }
         // An aborted start may not have returned its ID. Select the newest recording belonging
         // to this session so recovery never requires replaying a possibly dispatched start.
-        self.entries
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|entry| entry.owner == control.session_id())
-            .map(|entry| entry.status.lock().unwrap().clone())
+        self.list(control)
+            .into_iter()
             .max_by(|left, right| left.started_at.cmp(&right.started_at))
             .ok_or_else(|| failure("recording_not_found", "This session has no recording"))
     }
