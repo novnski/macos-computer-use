@@ -18,6 +18,7 @@ async fn main() -> ExitCode {
     if worker{if let Err(error)=worker_daemon::validate_flags(&arguments){eprintln!("{error}");return ExitCode::from(78);}}
     else if !arguments.is_empty(){eprintln!("unknown mcu-server argument");return ExitCode::from(78);}
     if worker_stdio&&daemon.is_some(){eprintln!("worker stdio and daemon modes are mutually exclusive");return ExitCode::from(78);}
+    if worker&&let Err(error)=worker_identity::identity(){eprintln!("worker identity unavailable: {error}");return ExitCode::from(78);}
     let migration_probe=std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref()==Ok("1");
     let connected=std::env::var("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER").as_deref()==Ok("1")||worker;
     let mode=match(migration_probe,connected){
@@ -42,16 +43,11 @@ async fn main() -> ExitCode {
     let outcome=if let Some(path)=daemon {worker_daemon::run(factory,path).await}
     else{
         let session_id=std::env::var("MACOS_COMPUTER_USE_ENGINE_SESSION_ID").ok().filter(|value|!value.is_empty()&&value.len()<=128&&value.bytes().all(|byte|byte.is_ascii_alphanumeric()||matches!(byte,b'.'|b'-'|b'_'|b':'))).unwrap_or_else(||Uuid::new_v4().to_string());
-        match factory.create(session_id).await{
-            Err(error)=>Err(error),
-            Ok(server)=>{
-                if worker_stdio{
-                    let shutdown=CancellationToken::new();let signal_token=shutdown.clone();
-                    let signal=tokio::spawn(async move{runtime_session::stop_signal().await;signal_token.cancel();});
-                    let result=worker_transport::serve(server,tokio::io::stdin(),tokio::io::stdout(),shutdown).await.map(|_|());signal.abort();result
-                }else{run_mcp_session(server).await}
-            }
-        }
+        if worker_stdio{
+            let shutdown=CancellationToken::new();let signal_token=shutdown.clone();
+            let signal=tokio::spawn(async move{runtime_session::stop_signal().await;signal_token.cancel();});
+            let result=worker_control::serve(factory,tokio::io::stdin(),tokio::io::stdout(),shutdown,None,Some(session_id)).await.map(|_|());signal.abort();result
+        }else{match factory.create(session_id).await{Ok(server)=>run_mcp_session(server).await,Err(error)=>Err(error)}}
     };
     telemetry.event(if outcome.is_ok(){Level::Info}else{Level::Error},"server_stop",None).flag("clean",outcome.is_ok()).emit();
     let _=telemetry.shutdown(Duration::from_secs(1));

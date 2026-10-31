@@ -98,7 +98,7 @@ impl MigrationServer {
         let response = self.public_request(method, args, cancellation).await?;
         let mut response = serde_json::to_value(response).map_err(|error| PublicError::invalid(error.to_string()))?;
         let mut data=response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
-        super::production_observations::adapt(&mut data);Ok(data)
+        super::production_observations::adapt(&mut data);super::production_windows::adapt(&mut data);Ok(data)
     }
 
     pub(super) async fn public_action_data(&self, method: &str, fields: Value, source: &Value, cancellation: CancellationToken) -> PublicResult<Value> {

@@ -1,15 +1,18 @@
 // Construct the facade before user code; state and authority remain closure-owned.
 function nativeBindings(call, encode, capture, emitImage, write) {
   const bridgeCall=call;
-  call=(method,args)=>{try{return bridgeCall(method,args);}catch(error){
+  const normalizeError=error=>{
     const code=error?.details?.nativeCode;
     if(typeof code==="string"){
-      const production=bridgeCall("native.configuration",{}).productionCompatibility===true;
+      let production=false;try{production=bridgeCall("native.configuration",{}).productionCompatibility===true;}catch{}
       const aliases={accessibility_not_allowed:"accessibility_permission_required",screen_recording_not_allowed:"screen_recording_permission_required",application_not_found:"app_not_running",application_ambiguous:"ambiguous_app",worker_ui_protected:"consent_denied"};
       error.code=production?(aliases[code]??code):code;
     }
-    throw error;
-  }};
+    return error;
+  };
+  call=(method,args)=>{try{return bridgeCall(method,args);}catch(error){throw normalizeError(error);}};
+  const binaryCapture=capture;
+  capture=args=>{try{return binaryCapture(args);}catch(error){throw normalizeError(error);}};
   const parse=JSON.parse,stringify=JSON.stringify,freeze=Object.freeze,setPrototype=Object.setPrototypeOf;
   const keys=Object.keys,isArray=Array.isArray,integer=Number.isSafeInteger,finite=Number.isFinite,string=String;
   const includes=Function.prototype.call.bind(Array.prototype.includes);

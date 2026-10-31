@@ -57,6 +57,7 @@ impl EngineCaller {
             (requested, remaining) => requested.or(remaining),
         };
         let summary=wire.get("summary").or_else(||wire.get("options").and_then(|value|value.get("summary"))).or_else(||wire.get("args").and_then(|value|value.get("summary"))).and_then(serde_json::Value::as_str).map(str::to_owned);
+        let client=self.client_label.lock().expect("client label").clone();
         let control = budget
             .map_or_else(
                 || RequestControl::for_session(self.session_id.clone()),
@@ -65,7 +66,8 @@ impl EngineCaller {
                 },
             )
             .with_input_wait(input_wait)
-            .with_activity(self.client_label.lock().expect("client label").as_deref(),summary.as_deref());
+            .with_activity(client.as_deref(),summary.as_deref())
+            .with_client_name(client.as_deref());
         let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();

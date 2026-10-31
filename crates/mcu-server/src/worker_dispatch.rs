@@ -17,11 +17,15 @@ impl MigrationServer {
             return permissions.get("capabilities").cloned().ok_or_else(||PublicError::unsupported("native capability report"));
         }
         if method=="record"{let(method,request,multiple)=super::production_recording::request(&args)?;return Ok(super::production_recording::result(self.public_data(method,request,cancellation).await?,multiple));}
+        if method=="batch"{return result_data(success(self.public_data("native_batch",args,cancellation).await?));}
         if method=="activity"&&args["operation"].as_str().is_some_and(|operation|operation!="list"){return self.public_data("activity_control",json!({"input":args}),cancellation).await;}
         if method=="quit_app"{super::production::protect_quit_args(&mut args)?;let data=self.public_data("quit_app",args,cancellation).await?;if ["quit_blocked","quit_timeout"].contains(&data["status"].as_str().unwrap_or("")){return Err(PublicError{code:data["status"].as_str().unwrap().into(),message:"app did not quit; inspect blockers and never replay automatically".into(),details:data});}return Ok(data);}
         let direct=match method{
             "clipboard"=>Some(("clipboard",clipboard_args(&args)?)),
             "request_permissions"=>Some(("request_permissions",json!({}))),
+            "e2e_nonfinite"=>Some(("diagnostic",json!({"operation":"nonfinite"}))),
+            "e2e_raise"=>Some(("diagnostic",json!({"operation":"objc_raise"}))),
+            "e2e_stall"=>Some(("diagnostic",json!({"operation":"main_queue_stall","durationMs":args["ms"].as_u64().unwrap_or(0)}))),
             "keep_awake"=>Some(("keep_awake",json!({"display":args["display"]}))),
             "focus_guard"=>{let mut request=args.clone();if request["action"].is_null(){request["action"]=json!("status");}if let Some(app)=request.as_object_mut().unwrap().remove("app"){request["target"]=target(app.as_str().unwrap_or(""));}Some(("focus_guard",request))},
             "browser_activity"=>Some(("browser_activity",json!({"browser_pid":args["pid"],"operation":args["operation"],"delivery":args["delivery"]}))),

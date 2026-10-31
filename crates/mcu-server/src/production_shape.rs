@@ -71,7 +71,7 @@ impl ResultShape {
 
     fn save(&self, data: &str, mime: &str) -> Result<serde_json::Value, String> {
         let bytes = STANDARD.decode(data).map_err(|_| "invalid base64 image")?;
-        if bytes.len() > mcu_js::IMAGE_BYTES_LIMIT { return Err("image exceeds byte budget".into()); }
+        if bytes.len() > 32*1024*1024 { return Err("image exceeds byte budget".into()); }
         let extension = match mime { "image/png" => "png", "image/jpeg" => "jpg", "image/gif" => "gif", "image/webp"=>"webp", _ => return Err("unsupported image type".into()) };
         let path=self.private_file(&bytes,extension)?;
         let mut image = json!({"path":path,"mimeType":mime,"bytes":bytes.len(),"expiresInSeconds":1800});
