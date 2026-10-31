@@ -153,7 +153,25 @@ impl DesktopOwner {
         self.allowed(control, None)?;
         match options {
             DesktopReadOptions::Topology { limit } => {
-                desktop_topology(limit.clamp(1, 2000), self.desk.display_id(), control)
+                let agent_pids = self
+                    .focus
+                    .overview()
+                    .targets
+                    .into_iter()
+                    .filter(|target| {
+                        target
+                            .sessions
+                            .iter()
+                            .any(|session| session == control.session_id())
+                    })
+                    .map(|target| target.pid)
+                    .collect::<HashSet<_>>();
+                desktop_topology(
+                    limit.clamp(1, 2000),
+                    self.desk.display_id(),
+                    &agent_pids,
+                    control,
+                )
             }
             DesktopReadOptions::MenuExtras {
                 target,
