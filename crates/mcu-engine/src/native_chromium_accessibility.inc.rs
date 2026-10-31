@@ -6,7 +6,7 @@
         root: &AXUIElement,
         budget: &mut NativeAxReadBudget,
     ) -> Option<WebAccessibilityStatus> {
-        if !matches!(pointer_app_kind(app), PointerAppKind::Chromium) {
+        if !matches!(pointer_app_kind(app).ok(), Some(PointerAppKind::Chromium)) {
             return None;
         }
         let statuses = WEB_ACCESSIBILITY.get_or_init(|| Mutex::new(HashMap::new()));

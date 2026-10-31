@@ -331,6 +331,7 @@
         }
         let started = Instant::now();
         let app = resolve_target(&options.target)?;
+        if let Ok(identity)=input_policy_identity(&app){let _=request_input_policy(&identity);}
         let root = AXUIElement::application(app.pid);
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;

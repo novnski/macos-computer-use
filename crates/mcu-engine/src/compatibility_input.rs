@@ -167,3 +167,18 @@ impl std::fmt::Debug for CompatibilityOperation {
         })
     }
 }
+
+impl CompatibilityOperation {
+    pub fn activity_label(&self) -> &'static str {
+        match self {
+            Self::Click { .. } => "click",
+            Self::Hover { .. } => "hover",
+            Self::Scroll { .. } => "scroll",
+            Self::Drag { .. } => "drag",
+            Self::ContextMenu { .. } => "context_menu",
+            Self::Key { .. } => "press_key",
+            Self::TypeText { .. } => "type_text",
+            Self::Paste { .. } => "paste",
+        }
+    }
+}

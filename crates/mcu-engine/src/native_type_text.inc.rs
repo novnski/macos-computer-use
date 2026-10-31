@@ -100,7 +100,7 @@
         let route = match options.text_route {
             TextRoute::Accessibility if ax_settable => TextDeliveryRoute::Accessibility,
             TextRoute::Value if value_settable => TextDeliveryRoute::Value,
-            TextRoute::Auto if matches!(pointer_app_kind(&target.app), PointerAppKind::Chromium)
+            TextRoute::Auto if matches!(pointer_app_kind(&target.app)?, PointerAppKind::Chromium)
                 && value_settable => TextDeliveryRoute::Value,
             TextRoute::Auto if ax_settable => TextDeliveryRoute::Accessibility,
             TextRoute::Keys => return Err(EngineError::TextRouteUnavailable),

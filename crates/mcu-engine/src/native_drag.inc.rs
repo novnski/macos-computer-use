@@ -68,6 +68,7 @@ pub fn drag(
     {
         return Err(EngineError::PointerOutsideWindow);
     }
+    pointer_policy_guard(&prepared, foreground, &path)?;
     prepared.point = path[0];
     let points_per_segment = if path.len() == 2 { 20 } else { 10 };
     let mut steps = drag_steps(&path, points_per_segment);
@@ -96,6 +97,8 @@ pub fn drag(
     let slider_before = prepare_drag_slider(prepared.app.pid, slider_point);
     consume()?;
     revalidate_coordinate_target(state, &prepared)?;
+    pointer_policy_guard(&prepared, foreground, &path)
+        .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
     if foreground {
         refresh_foreground_target(&mut prepared)
             .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;

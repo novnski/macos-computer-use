@@ -84,6 +84,10 @@ fn revalidate_coordinate_target(
     state: &StoredObservation,
     prepared: &PreparedPointerTarget,
 ) -> Result<(), EngineError> {
+    if prepared.plan.gtk {
+        gtk_guard_path(prepared.app.pid, prepared.window_id, &[prepared.point])
+            .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
+    }
     if let Some(authority) = state.coordinate_target.as_ref() {
         let current = prepare_coordinate_pointer(
             state,
