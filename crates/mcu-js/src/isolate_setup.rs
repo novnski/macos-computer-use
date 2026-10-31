@@ -121,7 +121,8 @@ pub(crate) fn install<'js>(
                         "runtime_failure: binding result is not JSON",
                     )
                 })?;
-                if text.len() > limit {
+                let reply_limit=match method.as_str(){"native.observe"|"native.perceive"=>16*1024*1024,_=>limit};
+                if text.len() > reply_limit {
                     return Err(Exception::throw_message(
                         &ctx,
                         "output_limit: binding result exceeds this method's byte limit",
