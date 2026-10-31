@@ -10,6 +10,10 @@ pub enum DesktopReadOptions {
     Topology {
         limit: usize,
     },
+    Placement {
+        agent_pids: Vec<i32>,
+        limit: usize,
+    },
     MenuExtras {
         target: Option<AppTarget>,
         #[serde(default, rename = "includeMenus")]

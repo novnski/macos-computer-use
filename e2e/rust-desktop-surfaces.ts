@@ -27,6 +27,16 @@ type Layout = {
   userFocusDisplay: number;
   agentDisplay: number | null;
   spaces: { available: boolean };
+  user: {
+    frontmostApp: { pid: number } | null;
+    focusedWindow: { windowId: number; displayId: number } | null;
+    pointerDisplayId: number | null;
+  };
+  placement: {
+    userFocusSource: string;
+    reason: string;
+    candidates: { displayId: number; score: number }[];
+  };
 };
 type Listing = {
   listId: string;
@@ -56,6 +66,15 @@ const desk = async (
 const layout = async () =>
   data<Layout>(
     await lab.call({ method: "desktop_read", kind: "topology", limit: 2000 }),
+  );
+const placement = async (agentPids: number[]) =>
+  data<Layout>(
+    await lab.call({
+      method: "desktop_read",
+      kind: "placement",
+      agent_pids: agentPids,
+      limit: 2000,
+    }),
   );
 const near = (a: Rect, b: Rect) =>
   Object.keys(a).every(
@@ -102,6 +121,27 @@ try {
   const fixture = await lab.launchFixture();
   fixturePid = fixture.pid;
   const target = { kind: "pid", pid: fixturePid };
+  const placementBefore = lab.probe();
+  const initialPlacement = await placement([fixturePid]);
+  assert(
+    initialPlacement.windows.some(
+      (window) =>
+        window.pid === fixturePid &&
+        window.windowId === fixture.windows[0]?.windowId,
+    ),
+    "placement read includes the real target fixture window",
+  );
+  assert(
+    initialPlacement.agentDisplay === null ||
+      initialPlacement.placement.candidates.some(
+        (candidate) => candidate.displayId === initialPlacement.agentDisplay,
+      ),
+    "placement selects an actual scored background display",
+  );
+  assert.equal(lab.probe().frontmost.pid, placementBefore.frontmost.pid);
+  assert.deepEqual(lab.probe().pointer, placementBefore.pointer);
+  evidence.initialPlacement = initialPlacement;
+  pass("internal placement read observes real windows without input");
   const list = async (session = "desktop-a") =>
     data<Listing>(
       await lab.call(
@@ -179,10 +219,36 @@ try {
     process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND === "1"
       ? await lab.launchCompanion()
       : undefined;
+  if (companion) {
+    const excluded = await placement([companion.pid]);
+    assert.equal(excluded.user.frontmostApp?.pid, companion.pid);
+    assert.equal(
+      excluded.user.focusedWindow?.windowId,
+      companion.windows[0]?.windowId,
+      "excluded agent window metadata stays truthful",
+    );
+    assert.equal(
+      excluded.placement.userFocusSource,
+      excluded.user.pointerDisplayId === null ? "main_display" : "pointer",
+      "an excluded foreground agent cannot define the user's focus display",
+    );
+    if (excluded.user.pointerDisplayId !== null)
+      assert.equal(excluded.userFocusDisplay, excluded.user.pointerDisplayId);
+    evidence.excludedForegroundPlacement = excluded;
+    pass("foreground fixture exclusion uses hardware pointer/main display");
+  } else
+    evidence.excludedForegroundPlacement = {
+      exercised: false,
+      reason: "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 required",
+    };
   const external = lab.probe();
   const enabled = await desk("enable", { width: 1280, height: 800 });
   assert(enabled.enabled && enabled.display?.displayId);
   const displayId = enabled.display.displayId;
+  const deskPlacement = await placement([fixturePid]);
+  assert.equal(deskPlacement.agentDisplay, displayId);
+  assert.equal(deskPlacement.placement.reason, "agent_desk");
+  evidence.deskPlacement = deskPlacement;
   await desk("move", { target, windowId: original.windowId });
   await eventually(
     lab.readState,
@@ -250,6 +316,25 @@ try {
     "last owner restores original frame",
   );
   evidence.cycle = { enabled, disabled };
+  const releasedPlacement = await eventually(
+    () => placement([fixturePid]),
+    (state) =>
+      !state.displays.some((display) => display.displayId === displayId),
+    "placement read drops the released actual Agent Desk display",
+  );
+  assert.notEqual(releasedPlacement.agentDisplay, displayId);
+  assert.notEqual(releasedPlacement.placement.reason, "agent_desk");
+  if (releasedPlacement.placement.candidates.length === 0)
+    assert.equal(releasedPlacement.agentDisplay, null);
+  else
+    assert(
+      releasedPlacement.placement.candidates.some(
+        (candidate) => candidate.displayId === releasedPlacement.agentDisplay,
+      ),
+      "disabled Desk falls back to an actual scored display",
+    );
+  evidence.releasedPlacement = releasedPlacement;
+  pass("placement uses actual Desk lifetime and scored fallback");
   pass("real private display, pixels, new-window guard and last-owner restore");
   const after = lab.probe();
   assert.equal(after.frontmost.pid, external.frontmost.pid);

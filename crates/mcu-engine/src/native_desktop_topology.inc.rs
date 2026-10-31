@@ -328,8 +328,12 @@ fn desktop_topology(
         .and_then(|value| value.downcast::<AXUIElement>());
     let focused_id = focused_element.as_ref().and_then(topology_window_id);
     let focused = focused_element.and_then(|window| desktop_frame(&window, &mut budget));
-    let focus = focused
-        .and_then(desktop_display_for)
+    let focused_display = apps
+        .frontmost
+        .as_ref()
+        .filter(|app| !agent_pids.contains(&app.pid))
+        .and_then(|_| focused.and_then(desktop_display_for));
+    let focus = focused_display
         .or(pointer_display)
         .or_else(|| ids.iter().copied().find(|id| CGDisplay::new(*id).is_main()));
     let (mut agent, mut placement) = desktop_placement_choice(
@@ -345,7 +349,7 @@ fn desktop_topology(
         agent = None;
         placement["reason"] = json!("incomplete_window_inventory");
     }
-    placement["userFocusSource"] = json!(if focused.is_some() {
+    placement["userFocusSource"] = json!(if focused_display.is_some() {
         "focused_window"
     } else if pointer_display.is_some() {
         "pointer"
