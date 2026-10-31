@@ -6,6 +6,7 @@
   const binaryImage = globalThis.__mcuEmitImage;
   const now = globalThis.__mcuNow;
   const rawUtility = globalThis.__mcuUtility;
+  const rawStageUpload = globalThis.__mcuStageUpload;
   const runtimeInfo = globalThis.__mcuRuntimeInfo;
   const settle = Promise.resolve.bind(Promise);
   // Public Promise species/constructor hooks must not intercept private job chaining.
@@ -49,6 +50,7 @@
   delete globalThis.__mcuEmitImage;
   delete globalThis.__mcuNow;
   delete globalThis.__mcuUtility;
+  delete globalThis.__mcuStageUpload;
   delete globalThis.__mcuRuntimeInfo;
   // GC callbacks have no cell lifetime and can otherwise acquire a later cell's authority.
   delete globalThis.FinalizationRegistry;
@@ -187,6 +189,12 @@
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
     return binaryCapture(encode(args));
   };
+  const stageUpload=(args,value)=>{
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    if(value instanceof ArrayBuffer)value=new Uint8Array(value);
+    if(!(value instanceof Uint8Array))throw new InputError("upload requires byte data");
+    return rawStageUpload(encode(args),value);
+  };
   const emitImage = (value, mime = "image/png") => {
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
     // Plain byte objects are accepted without invoking user getters.
@@ -232,7 +240,7 @@
   Object.assign(globalThis,runtimeBytes,{require:modules.require,process:modules.process,URL:modules.URL,URLSearchParams:modules.URLSearchParams});
   globalThis.performance = Object.freeze({now});
   const native = nativeBindings(call, encode, capture, emitImage, write);
-  const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback);
+  const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback,stageUpload);
   globalThis.cua = Object.freeze({
     ...native.services,
     computer: native.computer,

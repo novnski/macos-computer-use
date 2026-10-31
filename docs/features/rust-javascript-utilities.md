@@ -26,6 +26,10 @@ Failure cases to prevent:
     increasing that narrow transfer budget accidentally permits oversized unrelated bridge calls.
 12. Disconnect emits session cleanup before the JavaScript actor has finished active/queued work
     and destroyed its isolate; an idle barrier blocks indefinitely on a full queue or idle actor.
+13. Upload bytes are forced through JSON, truncated to 500 KiB, left readable in a public temp
+    directory, deleted before Chrome consumes them, or retained beyond their browser/session owner.
+14. Browser handles lose their real frame, serialize opaque objects into page code, reuse disposed
+    or navigated objects, or bypass capture privacy through ElementHandle screenshots.
 
 Acceptance uses the real Rust MCP process in the VM-only `rust-js` and `rust-js-images` suites.
 Utility E2Es retain round-trip binary files, JSON/CommonJS fixtures, cancellation markers and
