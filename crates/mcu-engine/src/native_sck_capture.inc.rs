@@ -1,3 +1,4 @@
+    #[derive(Clone)]
     struct RawCapture {
         width: u32,
         height: u32,

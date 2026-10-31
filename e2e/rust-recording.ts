@@ -230,7 +230,13 @@ try {
     (await data(connection, "status")).recordingId,
     started.recordingId,
   );
+  const second = await data(connection, "start", args);
   await refuse(connection, "start", args, "recording_already_active");
+  assert.equal(
+    (await data(connection, "stop", { recording_id: second.recordingId }))
+      .state,
+    "completed",
+  );
   const foreign = await session();
   await refuse(
     foreign,
@@ -364,13 +370,13 @@ try {
   await refuse(
     connection,
     "start",
-    { ...args, fps: 6 },
+    { ...args, fps: 31 },
     "invalid_recording_bounds",
   );
   await refuse(
     connection,
     "start",
-    { ...args, max_duration_seconds: 301 },
+    { ...args, max_duration_seconds: 1801 },
     "invalid_recording_bounds",
   );
   await refuse(

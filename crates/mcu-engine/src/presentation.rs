@@ -169,6 +169,61 @@ impl Presentation {
         }
         Self::changed(&mut state);
     }
+    pub(crate) fn recording(&self, status: &crate::RecordingStatus, owner: &str) {
+        if std::env::var("MACOS_COMPUTER_USE_ACTIVITY").as_deref() == Ok("off") {
+            return;
+        }
+        let id = format!("recording:{}", status.recording_id);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(row) = state.entries.iter_mut().find(|row| row.entry.id == id) {
+            row.entry.state = status.state.clone();
+            row.entry.duration_ms =
+                row.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+            row.entry.error_code = status.error_code.clone();
+            row.entry.delivery = if status.path.is_some() {
+                "private_artifact_finalized"
+            } else if status.state == "failed" || status.state == "cancelled" {
+                "discarded"
+            } else {
+                "capturing"
+            }
+            .into();
+        } else {
+            while state.entries.len() >= 2048 {
+                state.entries.pop_front();
+            }
+            state.entries.push_back(Pending {
+                started: Instant::now(),
+                entry: ActivityEntry {
+                    id,
+                    session: owner.chars().take(160).collect(),
+                    operation: "recording".into(),
+                    state: status.state.clone(),
+                    started_ms: now_ms(),
+                    duration_ms: 0,
+                    app_pid: Some(status.app.pid),
+                    app_name: Some(
+                        status
+                            .app
+                            .name
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(120)
+                            .collect(),
+                    ),
+                    target_key: status.app.bundle_id.clone(),
+                    target: None,
+                    window_bounds: None,
+                    delivery: "capturing".into(),
+                    error_code: None,
+                },
+            });
+        }
+        Self::changed(&mut state);
+    }
     pub fn stop(&self, session: Option<&str>, target: Option<&str>) {
         let mut state = self
             .state
