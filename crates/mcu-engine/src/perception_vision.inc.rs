@@ -75,6 +75,8 @@ pub(crate) fn recognize(capture:&ScreenCapture,options:&TextReadOptions,returned
             Err(ref failure) if options.level=="accurate"&&failure.code()=="ocr_failed"=>{let mut value=recognize_image(&capture,&image,crop,&options,&slot,"fast")?;value.fallback=Some("Accurate recognition failed on this Mac; fast recognition was used".into());value},
             Err(error)=>return Err(error),
         };
+        result.capture.pixel_width=returned_width;result.capture.pixel_height=returned_height;
+        result.capture.pixels_per_point=f64::from(returned_width)/capture.frame.width;result.capture.pixels_per_point_y=f64::from(returned_height)/capture.frame.height;
         result.elapsed_ms=started.elapsed().as_secs_f64()*1000.0;Ok(result)
     })?;
     Ok(result)
@@ -138,5 +140,5 @@ fn recognize_image(capture:&ScreenCapture,image:&CGImage,crop:ElementFrame,optio
     let mut chars=0;let mut truncated=false;let mut retained=Vec::new();
     for line in lines{if retained.len()>=options.max_lines||chars+line.text.chars().count()>options.max_chars{truncated=true;break;}chars+=line.text.chars().count();retained.push(line);}
     let bytes=image.data();let data=bytes.bytes();let blank=data.chunks_exact(4).all(|pixel|pixel==&data[..4]);
-    Ok(OcrResult{engine:"VNRecognizeTextRequest".into(),level:level.into(),lines:retained,truncated,blank_capture:blank,fallback:None,structure:options.structure.then(||serde_json::json!({"available":false,"reason":"RecognizeDocumentsRequest requires the Swift-only Vision document API; native flat lines and words are available"})),elapsed_ms:0.0})
+    Ok(OcrResult{capture:crate::perception::OcrCaptureGeometry{window_id:capture.window_id,bounds:capture.frame,pixel_width:capture.pixel_width,pixel_height:capture.pixel_height,source_pixel_width:capture.pixel_width,source_pixel_height:capture.pixel_height,pixels_per_point:f64::from(capture.pixel_width)/capture.frame.width,pixels_per_point_y:f64::from(capture.pixel_height)/capture.frame.height},engine:"VNRecognizeTextRequest".into(),level:level.into(),lines:retained,truncated,blank_capture:blank,fallback:None,structure:options.structure.then(||serde_json::json!({"available":false,"reason":"RecognizeDocumentsRequest requires the Swift-only Vision document API; native flat lines and words are available"})),elapsed_ms:0.0})
 }

@@ -60,6 +60,7 @@ export const allSuites: Record<string, string> = {
   "rust-telemetry": "bun e2e/rust-telemetry.ts",
   "rust-observe": "bun e2e/rust-observe.ts",
   "rust-capture": "bun e2e/rust-capture.ts",
+  "rust-perception": "bun e2e/rust-perception.ts",
   "rust-display-capture": "bun e2e/rust-display-capture.ts",
   "rust-recording": "bun e2e/rust-recording.ts",
   "rust-capture-confirmation": "bun e2e/rust-capture-confirmation.ts",
