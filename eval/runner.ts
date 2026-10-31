@@ -40,6 +40,7 @@ import {
   setupOsworld,
   unsupportedTasks,
 } from "./lib/osworld.js";
+import { benchmarkBuild } from "./lib/product.js";
 import { loadMacArena, type Task } from "./lib/tasks.js";
 import { execLocal, LocalProvider, labDefaults } from "./lib/vm.js";
 
@@ -81,16 +82,7 @@ function git(args: string[]): string {
   }
 }
 async function hostBuild() {
-  const { bundleBuildId } = await import("../src/native.js");
-  return {
-    commit: git(["rev-parse", "HEAD"]),
-    // What the guest runs: the server's source tree and the worker build (eval-only commits keep the base).
-    serverTree: git(["rev-parse", "HEAD:src"]),
-    workerBuildId:
-      (await bundleBuildId(
-        resolve(root, "build/macOS Computer Use Worker.app"),
-      )) ?? "none",
-  };
+  return benchmarkBuild(root);
 }
 
 const defaultLimits = (): Limits => ({
@@ -240,7 +232,9 @@ if (command === "keygen") {
     .filter((task) => !only || only.includes(task.id))
     .slice(0, flag("limit") ? Number(flag("limit")) : undefined);
   if (!selected.length)
-    throw new Error(`No runnable tasks selected for ${suite}; no benchmark was executed`);
+    throw new Error(
+      `No runnable tasks selected for ${suite}; no benchmark was executed`,
+    );
   // MacArena's UTM provider starts vm_files/allow_permission.py in the guest before every task to
   // click Allow/OK on permission dialogs that task setup, graders and apps raise. That script walks
   // every process's windows through System Events and timed out (5 s) whenever several apps were

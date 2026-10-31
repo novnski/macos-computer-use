@@ -90,7 +90,7 @@ const family=value("--suite"), maxUsd=Number(value("--max-usd")), out=value("--o
 await appendFile("calls.jsonl",JSON.stringify({family,maxUsd})+"\\n");
 await mkdir(out,{recursive:true});
 if (policy.mode!=="missing") await writeFile(out+"/run-result.json", JSON.stringify({
-  version:1,maxUsd,episodes:1,spentUsd:policy.mode==="invalid" ? "unknown" : policy.cost,
+  version:policy.mode==="legacy"?1:2,runtime:"rust",spendComplete:policy.mode!=="unresolved",maxUsd,episodes:1,spentUsd:policy.mode==="invalid" ? "unknown" : policy.cost,
   infrastructureFailures:policy.mode==="infrastructure" ? 1 : 0,
   stopped:policy.mode==="stopped" ? "run cost cap" : undefined,
 }));
@@ -105,6 +105,8 @@ if (policy.mode!=="missing") await writeFile(out+"/run-result.json", JSON.string
     ["exhausted", 5],
     ["missing", 1],
     ["invalid", 1],
+    ["unresolved", 1],
+    ["legacy", 1],
     ["infrastructure", 1],
     ["stopped", 1],
   ] as const) {
@@ -142,9 +144,17 @@ if (policy.mode!=="missing") await writeFile(out+"/run-result.json", JSON.string
         1,
         "started another family after uncertainty/exhaustion",
       );
-      if (["missing", "invalid", "infrastructure"].includes(mode))
+      if (
+        [
+          "missing",
+          "invalid",
+          "infrastructure",
+          "unresolved",
+          "legacy",
+        ].includes(mode)
+      )
         assert(error);
-      if (["missing", "invalid"].includes(mode)) {
+      if (["missing", "invalid", "unresolved", "legacy"].includes(mode)) {
         assert.equal(report.spentUsd, null);
         assert.equal(report.spendComplete, false);
       }
