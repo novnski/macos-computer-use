@@ -112,15 +112,20 @@ pub fn launch(app: &Path) -> Result<()> {
             2,
         ));
     }
-    command(
-        "/usr/bin/open",
-        &[
-            "-g",
-            "-a",
-            app.to_str()
-                .ok_or_else(|| Failure::usage("Invalid app path"))?,
-        ],
-    )?;
+    let mut arguments = vec![
+        "-g".to_string(),
+        "-a".to_string(),
+        app.to_str()
+            .ok_or_else(|| Failure::usage("Invalid app path"))?
+            .to_string(),
+    ];
+    // LaunchServices does not inherit the calling shell's product overrides automatically.
+    // Pass only this product's namespace, never arbitrary shell credentials or environment.
+    for (key, value) in env::vars().filter(|(key, _)| key.starts_with("MACOS_COMPUTER_USE_")) {
+        arguments.extend(["--env".into(), format!("{key}={value}")]);
+    }
+    let borrowed: Vec<_> = arguments.iter().map(String::as_str).collect();
+    command("/usr/bin/open", &borrowed)?;
     let started = Instant::now();
     while started.elapsed() < Duration::from_secs(15) {
         if std::os::unix::net::UnixStream::connect(socket_path()).is_ok() {

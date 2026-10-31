@@ -101,7 +101,32 @@ fn lifecycle(action: &str) -> Result<Option<Value>> {
         options: std::collections::BTreeMap::from([("no-launch".into(), Vec::new())]),
     };
     let worker = Worker::connect(&args)?;
-    let request:EngineRequest=serde_json::from_value(json!({"method":"lifecycle","action":action})).map_err(|_|Failure::new("lifecycle_unavailable","Installed runtime has no safe lifecycle contract; finish pending work and quit it explicitly before updating",1))?;
+    let mut wire = json!({"method":"lifecycle","action":action});
+    if action == "shutdown_if_idle" {
+        let status: EngineRequest = serde_json::from_value(
+            json!({"method":"lifecycle","action":"status"}),
+        )
+        .map_err(|_| {
+            Failure::new(
+                "lifecycle_unavailable",
+                "Installed worker has no safe lifecycle contract",
+                1,
+            )
+        })?;
+        let status = worker.value(status, false)?;
+        let instance = status["instanceId"]
+            .as_str()
+            .filter(|value| uuid::Uuid::parse_str(value).is_ok())
+            .ok_or_else(|| {
+                Failure::new(
+                    "lifecycle_unavailable",
+                    "Worker did not report a valid process instance identity",
+                    1,
+                )
+            })?;
+        wire["expectedInstanceId"] = json!(instance);
+    }
+    let request:EngineRequest=serde_json::from_value(wire).map_err(|_|Failure::new("lifecycle_unavailable","Installed runtime has no safe lifecycle contract; finish pending work and quit it explicitly before updating",1))?;
     let state = worker.value(request, false)?;
     if action == "shutdown_if_idle"
         && (state["busy"] != false
@@ -186,6 +211,77 @@ fn link(destination: &Path) -> Result<Value> {
     symlink(&target, &path)?;
     Ok(json!({"path":path,"action":"create"}))
 }
+fn recover(parent: &Path, destination: &Path, rollback: &Path) -> Result<()> {
+    let journal = parent.join(".macos-computer-use-install.json");
+    let bytes = match fs::read(&journal) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = fs::symlink_metadata(&journal)?;
+    if !metadata.is_file()
+        || metadata.file_type().is_symlink()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(Failure::new(
+            "unsafe_installation",
+            "Unsafe installation recovery journal",
+            1,
+        ));
+    }
+    let state: Value = serde_json::from_slice(&bytes)?;
+    if state["destination"] != json!(destination) {
+        return Err(Failure::new(
+            "install_recovery_required",
+            "A different destination has an unfinished installation in this directory",
+            1,
+        ));
+    }
+    let managed = |key: &str, prefix: &str| -> Result<PathBuf> {
+        let name = state[key].as_str().ok_or_else(|| {
+            Failure::new(
+                "install_recovery_required",
+                "Invalid transaction journal",
+                1,
+            )
+        })?;
+        if !name.starts_with(prefix)
+            || !name.ends_with(".app")
+            || name.contains('/')
+            || name.contains('\\')
+        {
+            return Err(Failure::new(
+                "install_recovery_required",
+                "Invalid transaction path",
+                1,
+            ));
+        }
+        Ok(parent.join(name))
+    };
+    let stage = managed("stage", ".macos-computer-use-stage-")?;
+    let retired = managed("retired", ".macos-computer-use-retired-")?;
+    if stage.exists() {
+        verify(&stage, true)?;
+        if !destination.exists() {
+            verify(rollback, false)?;
+            fs::rename(rollback, destination)?;
+        }
+        if retired.exists() && !rollback.exists() {
+            verify(&retired, false)?;
+            fs::rename(&retired, rollback)?;
+        }
+        fs::remove_dir_all(stage)?;
+    } else {
+        verify(destination, true)?;
+        if retired.exists() {
+            verify(&retired, false)?;
+            fs::remove_dir_all(retired)?;
+        }
+    }
+    fs::remove_file(journal)?;
+    Ok(())
+}
 pub fn run(args: &Arguments) -> Result<Value> {
     let destination = args
         .text("destination")
@@ -202,6 +298,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     fs::create_dir_all(parent)?;
     let _lock = Lock::acquire(parent)?;
     let rollback = parent.join(".macos-computer-use-rollback.app");
+    recover(parent, &destination, &rollback)?;
     if args.command == "restart" {
         let running = stop()?;
         runtime::launch(&runtime::app_path())?;
@@ -272,6 +369,14 @@ pub fn run(args: &Arguments) -> Result<Value> {
         ".macos-computer-use-retired-{}.app",
         uuid::Uuid::new_v4()
     ));
+    let journal = parent.join(".macos-computer-use-install.json");
+    runtime::atomic_file(
+        &journal,
+        &serde_json::to_vec(
+            &json!({"destination":destination,"stage":stage.file_name().and_then(std::ffi::OsStr::to_str),"retired":retired.file_name().and_then(std::ffi::OsStr::to_str)}),
+        )?,
+        false,
+    )?;
     // Keep one complete predecessor. Stage is fully verified before either installed path moves.
     // There is no request queue in this transaction, so restart and rollback cannot replay input.
     let had_rollback = rollback.exists();
@@ -300,6 +405,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     if had_rollback {
         fs::remove_dir_all(retired)?;
     }
+    fs::remove_file(journal)?;
     let cli = link(&destination)?;
     if was_running || args.flag("restart") {
         runtime::launch(&destination)?;

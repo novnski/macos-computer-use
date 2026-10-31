@@ -197,14 +197,66 @@ pub fn run(args: &Arguments) -> Result<Value> {
             )
         }
         "click" | "scroll" | "set" => {
-            // Explicit points require the engine's observation-anchored point route. Never silently
-            // replace a requested coordinate with an element's center.
-            if args.text("x").is_some() || args.text("y").is_some() {
-                return Err(Failure::usage(
-                    "Coordinate CLI input requires the observation-anchored point route; use a selector",
-                ));
-            }
             let observation = observe(&worker, app, args)?;
+            if args.text("x").is_some() || args.text("y").is_some() {
+                if [
+                    "role",
+                    "title",
+                    "description",
+                    "label",
+                    "value",
+                    "element",
+                    "nth",
+                ]
+                .iter()
+                .any(|key| args.flag(key))
+                {
+                    return Err(Failure::usage("Use a selector or --x/--y, not both"));
+                }
+                let coordinate = |key: &str| {
+                    args.text(key)
+                        .and_then(|value| value.parse::<f64>().ok())
+                        .filter(|value| value.is_finite())
+                        .ok_or_else(|| {
+                            Failure::usage("--x and --y must both be finite coordinates")
+                        })
+                };
+                let (x, y) = (coordinate("x")?, coordinate("y")?);
+                let window = observation.windows.first().ok_or_else(|| {
+                    Failure::new(
+                        "window_not_found",
+                        "Observation has no window for local coordinates",
+                        1,
+                    )
+                })?;
+                let window = serde_json::to_value(window)?;
+                let frame = window
+                    .get("bounds")
+                    .or_else(|| window.get("frame"))
+                    .ok_or_else(|| {
+                        Failure::new("window_not_found", "Window has no coordinate frame", 1)
+                    })?;
+                let origin_x = frame
+                    .get("x")
+                    .or_else(|| frame.get("X"))
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| {
+                        Failure::new("window_not_found", "Window frame is invalid", 1)
+                    })?;
+                let origin_y = frame
+                    .get("y")
+                    .or_else(|| frame.get("Y"))
+                    .and_then(Value::as_f64)
+                    .ok_or_else(|| {
+                        Failure::new("window_not_found", "Window frame is invalid", 1)
+                    })?;
+                let operation = if args.command == "click" {
+                    json!({"kind":"click","button":args.choice("button",&["left","right","middle"],"left")?,"count":args.integer("count",1,3,1)?,"durationMs":0,"delivery":delivery,"pointerRoute":"auto"})
+                } else {
+                    json!({"kind":"scroll","direction":args.choice("direction",&["up","down","left","right"],"down")?,"amount":args.integer("amount",1,3000,300)?,"delivery":delivery,"pointerRoute":"auto"})
+                };
+                return worker.value(typed_request(json!({"method":"compatibility_action","observationId":observation.observation_id,"target":{"kind":"point","x":origin_x+x,"y":origin_y+y,"windowId":window["windowId"]},"operation":operation}))?,true);
+            }
             let element = selected(&observation, args)?;
             let mut request = json!({"method":if args.command=="set"{"set_value"}else{args.command.as_str()},"observationId":observation.observation_id,"elementId":element.id});
             match args.command.as_str() {
@@ -233,7 +285,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
         "type" | "key" => {
             let observation = observe(&worker, app, args)?;
             let request = if args.command == "type" {
-                json!({"method":"type_text","observationId":observation.observation_id,"text":args.positional[1],"textRoute":"keys","delivery":delivery})
+                json!({"method":"type_text","observationId":observation.observation_id,"text":args.positional[1],"textRoute":"auto","delivery":delivery})
             } else {
                 json!({"method":"press_key","observationId":observation.observation_id,"key":args.positional[1],"durationMs":0,"delivery":delivery})
             };

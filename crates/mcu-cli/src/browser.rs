@@ -134,6 +134,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     }
     let mut rows = Vec::new();
     let mut registered = Vec::new();
+    let mut foreign_found = false;
     for &(browser, name, bundle, data) in SPECS {
         let installed = dirs
             .iter()
@@ -175,32 +176,28 @@ pub fn run(args: &Arguments) -> Result<Value> {
         let mut backup = None;
         if selected {
             if old.is_some() && !owned && !args.flag("replace") {
-                return Err(Failure::new(
-                    "native_host_foreign",
-                    format!(
-                        "{} belongs to another host; use --replace to preserve a backup and replace",
-                        path.display()
-                    ),
-                    1,
-                ));
-            }
-            action = if same {
-                "unchanged"
-            } else if old.is_some() {
-                "update"
+                foreign_found = true;
+                action = "foreign_host";
             } else {
-                "create"
-            };
-            if !same {
-                backup = config::write_config(
-                    &path,
-                    old.as_deref(),
-                    format!("{}\n", serde_json::to_string_pretty(&wanted)?).as_bytes(),
-                    args.flag("dry-run"),
-                )?;
+                action = if same {
+                    "unchanged"
+                } else if old.is_some() {
+                    "update"
+                } else {
+                    "create"
+                };
+                if !same {
+                    backup = config::write_config(
+                        &path,
+                        old.as_deref(),
+                        format!("{}\n", serde_json::to_string_pretty(&wanted)?).as_bytes(),
+                        args.flag("dry-run"),
+                    )?;
+                }
             }
         }
-        let will_own = owned || (selected && (!args.flag("dry-run") || same));
+        let will_own =
+            owned || (selected && action != "foreign_host" && (!args.flag("dry-run") || same));
         let url = if browser.starts_with("edge") {
             "edge://extensions"
         } else if browser.starts_with("brave") {
@@ -214,7 +211,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
         } else {
             "chrome://extensions"
         };
-        let row = json!({"id":browser,"name":name,"bundleId":bundle,"installed":installed.is_some(),"app":installed,"registered":same||(selected&&!args.flag("dry-run")),"ownedByThisCopy":will_own,"manifest":path,"extensionsUrl":url,"action":action,"backup":backup});
+        let row = json!({"id":browser,"name":name,"bundleId":bundle,"installed":installed.is_some(),"app":installed,"registered":same||(selected&&action!="foreign_host"&&!args.flag("dry-run")),"ownedByThisCopy":will_own,"manifest":path,"extensionsUrl":url,"action":action,"backup":backup});
         if will_own {
             registered.push(json!({"id":browser,"name":name,"bundleId":bundle,"manifest":path,"extensionsUrl":url}));
         }
@@ -249,6 +246,6 @@ pub fn run(args: &Arguments) -> Result<Value> {
         }
     }
     Ok(
-        json!({"ok":true,"extensionId":id,"extensionPath":extension,"launcher":launcher,"launcherAction":"native_binary","browsers":rows,"results":rows}),
+        json!({"ok":!foreign_found,"extensionId":id,"extensionPath":extension,"launcher":launcher,"launcherAction":"native_binary","browsers":rows,"results":rows}),
     )
 }
