@@ -11,7 +11,7 @@ function makeBrowserLocator(request,frame,helpers){
   const build=plan=>{
     const read=(method,args=[])=>request('locator',{plan,frame,method,args}).value;
     const act=async(method,args=[],input)=>{const result=request('locator',{plan,frame,method,args,options:config(input)});await pump();return result.value;};
-    const chain=(kind,value,input)=>{const setting=options(input,kind==='role'?['name','exact','checked','disabled','expanded','selected','pressed','level','includeHidden']:['exact']);if(setting.name!==undefined)setting.name=text(setting.name);return build({kind:'chain',base:plan,selector:{kind,value:text(value),...setting}});};
+    const chain=(kind,value,input)=>{const raw={...input};if(raw.name!==undefined)raw.name=text(raw.name);const setting=options(input===undefined?undefined:raw,kind==='role'?['name','exact','checked','disabled','expanded','selected','pressed','level','includeHidden']:['exact']);return build({kind:'chain',base:plan,selector:{kind,value:text(value),...setting}});};
     const object={
       count:async()=>read('count'),allTextContents:async()=>read('allTextContents'),allInnerTexts:async()=>read('allInnerTexts'),
       textContent:async()=>read('textContent'),innerText:async()=>read('innerText'),innerHTML:async()=>read('innerHTML'),inputValue:async()=>read('inputValue'),

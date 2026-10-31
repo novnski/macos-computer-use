@@ -30,7 +30,7 @@ export async function verifyBrowserOwnerCrash(
   const launch = async (client: Client) => {
     const result = await client.callTool(
       {
-        name: "mcu_rust_js",
+        name: "js",
         arguments: {
           code: "var isolated=await cua.getBrowser({isolated:true}); nodeRepl.write({id:isolated.id});",
           timeout_ms: 30000,
@@ -45,7 +45,7 @@ export async function verifyBrowserOwnerCrash(
       if (entry.id !== id) continue;
       const profile = entry.isolated?.profile;
       assert(
-        typeof profile === "string" && profile.startsWith(isolatedRoot + "/"),
+        typeof profile === "string" && profile.startsWith(`${isolatedRoot}/`),
       );
       const marker = JSON.parse(
         await readFile(
@@ -86,7 +86,7 @@ export async function verifyBrowserOwnerCrash(
       Boolean,
       "dead-owner profile swept before new launch",
     );
-    await second.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+    await second.callTool({ name: "js_reset", arguments: {} });
     await eventually(
       async () => !existsSync(replacement.profile),
       Boolean,
