@@ -109,7 +109,13 @@ impl LocalEngine {
         // Expectation wait baselines are prepared here, before the input is dispatched.
         let prepared_wait =
             self.prepare_contract_wait(expectation.as_ref(), stored.as_ref(), control)?;
-        let _scope = action_contract::Scope::enter(options.options.clone(), control.clone());
+        let _scope = action_contract::Scope::enter(
+            options.options.clone(),
+            control.clone(),
+            stored
+                .as_ref()
+                .map(|stored| (self.interventions.clone(), stored.intervention.clone())),
+        );
         let response = self.dispatch_request(*options.request, control)?;
         let response = serde_json::to_value(response)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
@@ -156,7 +162,7 @@ impl LocalEngine {
             data["effect"] = serde_json::json!({"kind":"unknown","summary":"The action was dispatched; a complete effect read was unavailable."});
         }
         if let Some(lease) = data.get("foregroundLease").cloned() {
-            data["lease"] = serde_json::json!({"mode":"lease","activated":lease["activated"],"idleThresholdMs":options.options.lease_idle_ms.unwrap_or(2_000),"idleTimeoutMs":options.options.lease_timeout_ms.unwrap_or(15_000),"idleWaitMs":lease_wait_ms,"restored":{"app":if lease["restored"]==true {"restored"} else {"unconfirmed"},"keyWindow":if lease["keyWindowRestored"]==true {"restored"} else {"unconfirmed"}},"detail":lease});
+            data["lease"] = serde_json::json!({"mode":"lease","activated":lease["activated"],"idleThresholdMs":options.options.lease_idle_ms.unwrap_or(2_000),"idleTimeoutMs":options.options.lease_timeout_ms.unwrap_or(15_000),"idleWaitMs":lease_wait_ms,"restored":{"app":if lease["restored"]==true {"restored"} else {"unconfirmed"},"keyWindow":if lease["keyWindowRestored"]==true {"restored"} else {"unconfirmed"},"space":if lease["spaceRestored"]==true {"restored"} else if lease.get("spaceRestored").is_none() {"unavailable"} else {"unconfirmed"}},"detail":lease});
         }
         if options.options.include_screenshot {
             let shot = self.guarded_capture(

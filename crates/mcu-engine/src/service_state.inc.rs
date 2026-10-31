@@ -2,6 +2,7 @@
 pub struct LocalEngine {
     structured: Arc<structured::Registry>,
     presentation: Arc<presentation::Presentation>,
+    launch_placements:Arc<Mutex<HashMap<(String,i32),lifecycle::LaunchPlacement>>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -33,6 +34,7 @@ impl LocalEngine {
         Self {
             structured: Arc::new(structured::Registry::default()),
             presentation: Arc::new(presentation::Presentation::default()),
+            launch_placements:Arc::new(Mutex::new(HashMap::new())),
             desktop,
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
