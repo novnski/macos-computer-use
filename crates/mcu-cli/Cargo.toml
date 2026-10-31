@@ -1,0 +1,20 @@
+[package]
+name = "mcu-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "mcu"
+path = "src/main.rs"
+
+[dependencies]
+base64.workspace = true
+libc.workspace = true
+mcu-engine = { path = "../mcu-engine" }
+mcu-protocol = { path = "../mcu-protocol" }
+serde_json.workspace = true
+sha2 = "=0.10.9"
+toml_edit = "=0.22.27"
+uuid.workspace = true

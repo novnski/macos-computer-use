@@ -1,0 +1,248 @@
+use crate::{Failure, Result, arguments::Arguments, direct, runtime::Worker};
+use mcu_engine::EngineRequest;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
+
+pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
+    if args.flag("element") {
+        return Err(Failure::usage(
+            "--element IDs cannot be reused across CLI connections",
+        ));
+    }
+    let app = args.positional.first().map(String::as_str);
+    let timeout = args.integer("timeout", 0, 120000, 10000)?;
+    let quiet = args.integer("quiet", 100, 10000, 500)?;
+    let mut conditions: Vec<Value> = args
+        .options
+        .get("condition")
+        .into_iter()
+        .flatten()
+        .map(|value| serde_json::from_str(value).map_err(Failure::from))
+        .collect::<Result<_>>()?;
+    for state in ["appears", "disappears", "enabled", "focused"] {
+        if args.flag(state) {
+            if !["role", "title", "description", "value"]
+                .iter()
+                .any(|key| args.text(key).is_some())
+            {
+                return Err(Failure::usage(format!(
+                    "--{state} needs --role, --title, --description or --value"
+                )));
+            }
+            let mut selector = serde_json::Map::new();
+            for key in ["role", "title", "description", "value"] {
+                if let Some(value) = args.text(key) {
+                    selector.insert(key.into(), json!(value));
+                }
+            }
+            selector.insert("exact".into(), json!(args.flag("exact")));
+            conditions.push(json!({"kind":"element","state":state,"match":selector}));
+        }
+    }
+    for event in ["created", "closed"] {
+        if args.flag(&format!("window-{event}")) {
+            conditions.push(json!({"kind":"window","event":event,"type":args.text("type").unwrap_or("any"),"title":args.text("title")}));
+        }
+    }
+    if let Some(bundle) = args.text("launched") {
+        conditions.push(json!({"kind":"app","event":"launched","bundleId":bundle}));
+    }
+    if args.flag("terminated") {
+        conditions.push(json!({"kind":"app","event":"terminated","bundleId":args.text("bundle").or_else(||args.positional.get(1).map(String::as_str))}));
+    }
+    if args.flag("settle") {
+        conditions.push(json!({"kind":"visualSettle","quietMs":quiet}));
+    }
+    if let Some(path) = args.text("file") {
+        conditions.push(json!({"kind":"file","path":path,"state":if args.flag("stable"){"stable"}else{"exists"}}));
+    }
+    if conditions.is_empty() {
+        return Err(Failure::usage("wait needs at least one condition"));
+    }
+    for condition in &conditions {
+        let kind = condition["kind"].as_str().unwrap_or("");
+        if !["element", "window", "app", "visualSettle", "file"].contains(&kind) {
+            return Err(Failure::usage(format!("Unsupported wait condition {kind}")));
+        }
+        if ["element", "window", "visualSettle"].contains(&kind) && app.is_none() {
+            return Err(Failure::usage("UI waits require an app"));
+        }
+        if kind == "element"
+            && !matches!(
+                condition["state"].as_str(),
+                Some("appears" | "disappears" | "enabled" | "focused")
+            )
+        {
+            return Err(Failure::usage("Unknown element wait state"));
+        }
+    }
+    let started = Instant::now();
+    let mut baseline_windows = None;
+    let mut last_observation = Value::Null;
+    let mut quiet_since = Instant::now();
+    let mut file_samples = std::collections::BTreeMap::new();
+    let mut checks = 0;
+    loop {
+        checks += 1;
+        let observation = if conditions.iter().any(|condition| {
+            matches!(
+                condition["kind"].as_str(),
+                Some("element" | "window" | "visualSettle")
+            )
+        }) {
+            Some(direct::observe(worker, app.unwrap_or(""), args)?)
+        } else {
+            None
+        };
+        let apps = if conditions
+            .iter()
+            .any(|condition| condition["kind"] == "app")
+        {
+            worker.value(EngineRequest::Applications, false)?
+        } else {
+            Value::Null
+        };
+        let windows: BTreeSet<String> = observation
+            .as_ref()
+            .map(|obs| {
+                obs.windows
+                    .iter()
+                    .filter_map(|window| serde_json::to_value(window).ok())
+                    .map(|window| window.to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let initial = baseline_windows.get_or_insert_with(|| windows.clone());
+        let current = observation
+            .as_ref()
+            .map(|obs| json!({"elements":obs.elements,"windows":obs.windows}))
+            .unwrap_or(Value::Null);
+        if current != last_observation {
+            quiet_since = Instant::now();
+            last_observation = current;
+        }
+        let mut matched = Vec::new();
+        for (index, condition) in conditions.iter().enumerate() {
+            let met = match condition["kind"].as_str().unwrap_or("") {
+                "element" => {
+                    let mut selector_args = Arguments {
+                        command: "wait".into(),
+                        positional: vec![],
+                        options: Default::default(),
+                    };
+                    if let Some(selector) = condition["match"].as_object() {
+                        for (key, value) in selector {
+                            if let Some(text) = value.as_str() {
+                                selector_args.options.insert(key.clone(), vec![text.into()]);
+                            } else if key == "exact" && value == true {
+                                selector_args.options.insert(key.clone(), vec![]);
+                            }
+                        }
+                    }
+                    let found: Vec<_> = observation
+                        .as_ref()
+                        .into_iter()
+                        .flat_map(|obs| &obs.elements)
+                        .filter(|element| direct::matches(element, &selector_args))
+                        .collect();
+                    match condition["state"].as_str() {
+                        Some("disappears") => found.is_empty(),
+                        Some("enabled") => found.iter().any(|e| e.enabled == Some(true)),
+                        Some("focused") => found.iter().any(|e| e.focused == Some(true)),
+                        _ => !found.is_empty(),
+                    }
+                }
+                "window" => {
+                    let changed = if condition["event"] == "closed" {
+                        initial.difference(&windows).collect::<Vec<_>>()
+                    } else {
+                        windows.difference(initial).collect::<Vec<_>>()
+                    };
+                    changed.iter().any(|serialized| {
+                        let window: Value = serde_json::from_str(serialized).unwrap_or(Value::Null);
+                        condition["title"].as_str().is_none_or(|title| {
+                            window["title"]
+                                .as_str()
+                                .is_some_and(|actual| actual.contains(title))
+                        }) && condition["type"].as_str().is_none_or(|kind| {
+                            kind == "any"
+                                || window["kind"] == kind
+                                || window["subrole"]
+                                    == format!(
+                                        "AX{}",
+                                        if kind == "sheet" {
+                                            "Sheet"
+                                        } else if kind == "dialog" {
+                                            "Dialog"
+                                        } else {
+                                            "StandardWindow"
+                                        }
+                                    )
+                        })
+                    })
+                }
+                "app" => {
+                    let wanted = condition["bundleId"].as_str().or(app);
+                    let running = apps["running"].as_array().is_some_and(|apps| {
+                        apps.iter().any(|item| {
+                            wanted.is_none_or(|wanted| {
+                                item["bundleId"] == wanted
+                                    || item["pid"]
+                                        .as_i64()
+                                        .is_some_and(|pid| pid.to_string() == wanted)
+                            })
+                        })
+                    });
+                    if condition["event"] == "terminated" {
+                        !running
+                    } else {
+                        running
+                    }
+                }
+                "visualSettle" => {
+                    quiet_since.elapsed()
+                        >= Duration::from_millis(condition["quietMs"].as_u64().unwrap_or(quiet))
+                }
+                "file" => {
+                    let path = condition["path"]
+                        .as_str()
+                        .ok_or_else(|| Failure::usage("File wait requires path"))?;
+                    let sample = direct::file_state(path);
+                    if condition["state"] == "stable" {
+                        let entry = file_samples
+                            .entry(path.to_string())
+                            .or_insert((sample, Instant::now()));
+                        if entry.0 != sample {
+                            *entry = (sample, Instant::now());
+                        }
+                        sample.is_some() && entry.1.elapsed() >= Duration::from_millis(500)
+                    } else {
+                        sample.is_some()
+                    }
+                }
+                _ => false,
+            };
+            if met {
+                matched.push(index);
+            }
+        }
+        if (!args.flag("all") && !matched.is_empty())
+            || (args.flag("all") && matched.len() == conditions.len())
+        {
+            return Ok(
+                json!({"matchedConditions":matched,"elapsedMs":started.elapsed().as_millis(),"checks":checks,"trigger":"condition"}),
+            );
+        }
+        if started.elapsed() >= Duration::from_millis(timeout) {
+            return Err(Failure::new(
+                "wait_timeout",
+                format!("No matching condition within {timeout} ms"),
+                1,
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(75));
+    }
+}
