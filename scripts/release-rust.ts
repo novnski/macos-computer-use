@@ -160,7 +160,7 @@ try {
   await writeFile(
     resolve(imageRoot, "README.txt"),
     (
-      await readFile(resolve(root, "packaging/dmg/README-rust.txt"), "utf8")
+      await readFile(resolve(root, "packaging/dmg/README.txt"), "utf8")
     ).replaceAll("{{VERSION}}", version),
   );
   await run([
@@ -264,13 +264,10 @@ try {
   const npm = resolve(out, "npm/macos-computer-use");
   await mkdir(npm, { recursive: true });
   await cp(app, resolve(npm, "app", appName), { recursive: true });
-  await cp(
-    resolve(root, "packaging/npm/README-rust.md"),
-    resolve(npm, "README.md"),
-  );
+  await cp(resolve(root, "packaging/npm/README.md"), resolve(npm, "README.md"));
   await writeFile(
     resolve(npm, "package.json"),
-    `${JSON.stringify({ name: "macos-computer-use", version, description: "Native macOS computer use over MCP", os: ["darwin"], cpu: ["arm64", "x64"], license: "UNLICENSED", bin: { mcu: `app/${appName}/Contents/MacOS/mcu` }, files: ["app"], dependencies: {} }, null, 2)}\n`,
+    `${JSON.stringify({ name: "macos-computer-use", version, description: "Native macOS computer use over MCP", os: ["darwin"], cpu: ["arm64", "x64"], license: "UNLICENSED", bin: { mcu: `app/${appName}/Contents/MacOS/mcu` }, files: ["app", "README.md"], dependencies: {} }, null, 2)}\n`,
   );
   const packed = Bun.spawn(
     ["npm", "pack", "--json", "--pack-destination", out],
