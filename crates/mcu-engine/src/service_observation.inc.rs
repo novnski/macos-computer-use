@@ -26,6 +26,7 @@ impl LocalEngine {
             .require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
+        self.focus_guard.note_read_target(control.session_id(),&app);
         native::capture(&CaptureOptions {
             target: AppTarget::Pid { pid: app.pid },
             window_id: options.window_id,
@@ -373,6 +374,7 @@ impl LocalEngine {
         let ttl = { self.observation_store().ttl };
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
+        self.focus_guard.note_read_target(control.session_id(),&resolved);
         let include_blockers = options.include_blockers;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },

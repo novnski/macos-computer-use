@@ -3,6 +3,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Activity{..} => "engine.activity",
         EngineRequest::BrowserActivity{..} => "engine.browser_activity",
         EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
+        EngineRequest::FocusGuard(_) => "engine.focus_guard",
         EngineRequest::Clipboard(_) => "engine.clipboard",
         EngineRequest::CompatibilityWait(_) => "engine.compatibility_wait",
         EngineRequest::CompatibilityAction(_) => "engine.compatibility_action",

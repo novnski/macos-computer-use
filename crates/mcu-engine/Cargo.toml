@@ -25,9 +25,9 @@ core-foundation.workspace = true
 core-foundation-sys.workspace = true
 foreign-types.workspace = true
 libc.workspace = true
-objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSPasteboardItem", "NSAttributedString"] }
+objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSPasteboardItem", "NSAttributedString", "NSFont", "NSFontDescriptor", "objc2-core-foundation"] }
 objc2-core-graphics.workspace = true
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSData", "NSAttributedString", "NSError", "NSURL", "NSDictionary", "NSNotification", "NSOperation", "block2"] }
+objc2-foundation = { workspace = true, features = ["NSData", "NSAttributedString", "NSError", "NSURL", "NSDictionary", "NSNotification", "NSOperation", "block2", "NSValue", "NSRange"] }
 objc2-screen-capture-kit.workspace = true
 png.workspace = true

@@ -335,6 +335,7 @@
         started: Instant,
     ) -> ActionResult {
         ActionResult {
+            focus_guard_events:Vec::new(),
             app,
             element_id: element_id.to_string(),
             action: action.to_string(),

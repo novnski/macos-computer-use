@@ -14,7 +14,7 @@ impl EngineService for LocalEngine {
         let mut span = self
             .telemetry
             .span(SafeLabel::from_static(operation), trace.clone());
-        let result = control.check_before_dispatch().and_then(|()| {
+        let mut result = control.check_before_dispatch().and_then(|()| {
             let _action_lock = if is_native_mutation(&request) {
                 let started = Instant::now();
                 let acquired = action_lock::ActionLock::acquire_controlled(&control);
@@ -28,6 +28,7 @@ impl EngineService for LocalEngine {
                 EngineRequest::BrowserClipboard{browser_pid,text,authority}=>self.browser_clipboard(browser_pid,text,&authority,&control).map(|text|EngineResponse::BrowserClipboard{text}),
                 EngineRequest::Activity{limit}=>Ok(EngineResponse::Activity(self.activity_snapshot().into_iter().filter(|row|row.session==control.session_id()).rev().take(limit.min(200)).map(|mut row|{row.target=None;row.window_bounds=None;row}).collect())),
                 EngineRequest::BrowserActivity{browser_pid,operation,delivery}=>self.record_browser_activity(browser_pid,operation,delivery,control.session_id()).map(|()|EngineResponse::BrowserActivity),
+                EngineRequest::FocusGuard(options) => self.focus_guard_request(options,&control).map(EngineResponse::FocusGuard),
                 EngineRequest::Clipboard(options) => self.clipboard_request(options, &control).map(EngineResponse::Clipboard),
                 EngineRequest::CompatibilityWait(options) => self.compatibility_wait(options, &control).map(EngineResponse::CompatibilityWait),
                 EngineRequest::CompatibilityAction(options) => self.compatibility_action(options, &control).map(EngineResponse::CompatibilityAction),
@@ -72,6 +73,8 @@ impl EngineService for LocalEngine {
                     .map(EngineResponse::Recording),
                 EngineRequest::SessionDisconnected => {
                     self.recordings.disconnect(control.session_id());
+                    self.focus_guard.release_session(control.session_id());
+                    self.distractions.forget(control.session_id());
                     Ok(EngineResponse::SessionDisconnected)
                 }
                 EngineRequest::Press(options) => self
@@ -165,7 +168,9 @@ impl EngineService for LocalEngine {
                 }
             }
         });
+        if let Ok(response)=&mut result{self.annotate_focus_result(response,&control);}
         include!("service_outcome.inc.rs");
+        self.note_completed_native_read(&result,&control);
         self.presentation_finish(activity.as_deref(),&result);
         result
     }

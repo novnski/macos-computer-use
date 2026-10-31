@@ -111,6 +111,8 @@ pub struct CompatibilityWaitOptions {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompatibilityWaitResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub wait_id: String,
     pub matched: bool,
     pub mode: WaitMode,

@@ -4,6 +4,10 @@ import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
+  verifyClipboardNewOwner,
+  verifyNativeRichPaste,
+} from "./rust-native-rich-paste.js";
+import {
   data,
   eventually,
   type Snapshot,
@@ -17,12 +21,15 @@ type Observation = {
   observationId: string;
   elements: {
     id: string;
+    role?: string;
+    title?: string;
     identifier?: string;
     focused?: boolean;
     frame?: { x: number; y: number; width: number; height: number };
   }[];
   windows: {
     windowId: number;
+    title: string;
     bounds: Snapshot["windows"][number]["bounds"];
   }[];
 };
@@ -30,10 +37,10 @@ type Fixture = {
   compatibilityClicks: number;
   compatibilityText: string;
 };
-const lab = await setup();
+const expected = 21;
+const lab = await setup({ suite: "rust-native-compatibility", expected });
 const passed: string[] = [];
 const evidence: Record<string, unknown>[] = [];
-const expected = 15;
 const secret = "native-input-private-892743";
 let failure: unknown;
 let cleanupFailure: unknown;
@@ -135,6 +142,7 @@ try {
     if (owner.exitCode === null && owner.signalCode === null)
       owner.kill("SIGKILL");
   }
+  await verifyClipboardNewOwner(lab, clipboard, pass);
 
   const plan = data<Snapshot>(
     await lab.call({
@@ -167,7 +175,9 @@ try {
     lab.call({
       method: "compatibility_action",
       observationId: observation.observationId,
-      target,
+      target: Object.fromEntries(
+        Object.entries(target).filter(([key]) => key !== "expectedQuartz"),
+      ),
       operation: { kind: "click", button: "left", count: 1, durationMs: 0 },
     });
   const point = (observation: Observation, identifier: string) => {
@@ -175,17 +185,41 @@ try {
       (row) => row.identifier === identifier,
     );
     assert(element?.frame);
-    const x = element.frame.x + element.frame.width / 2;
-    const y = element.frame.y + element.frame.height / 2;
-    const window = observation.windows.find(
+    const axX = element.frame.x + element.frame.width / 2;
+    const axY = element.frame.y + element.frame.height / 2;
+    const axWindow = observation.elements.find(
       (row) =>
-        x >= row.bounds.X &&
-        x < row.bounds.X + row.bounds.Width &&
-        y >= row.bounds.Y &&
-        y < row.bounds.Y + row.bounds.Height,
+        row.role === "AXWindow" &&
+        row.frame &&
+        axX >= row.frame.x &&
+        axX < row.frame.x + row.frame.width &&
+        axY >= row.frame.y &&
+        axY < row.frame.y + row.frame.height,
     );
+    assert(axWindow?.frame);
+    const candidates = observation.windows.filter(
+      (row) =>
+        row.title === axWindow.title &&
+        Math.abs(row.bounds.Width - axWindow.frame!.width) < 1 &&
+        Math.abs(row.bounds.Height - axWindow.frame!.height) < 1,
+    );
+    assert.equal(
+      candidates.length,
+      1,
+      "native AX window and Quartz window identity is unique",
+    );
+    const window = candidates[0];
     assert(window);
-    return { kind: "point", x, y, windowId: window.windowId };
+    return {
+      kind: "point",
+      x: axX,
+      y: axY,
+      windowId: window.windowId,
+      expectedQuartz: {
+        x: window.bounds.X + axX - axWindow.frame.x,
+        y: window.bounds.Y + axY - axWindow.frame.y,
+      },
+    };
   };
   let observation = await observe();
   const before = (await fixture()).compatibilityClicks;
@@ -193,7 +227,7 @@ try {
   const clicked = data<{ pointerRoute: { point: { x: number; y: number } } }>(
     await click(observation, target),
   );
-  assert.deepEqual(clicked.pointerRoute.point, { x: target.x, y: target.y });
+  assert.deepEqual(clicked.pointerRoute.point, target.expectedQuartz);
   await eventually(
     fixture,
     (state) => state.compatibilityClicks === before + 1,
@@ -234,6 +268,7 @@ try {
     "focused native text effect",
   );
   pass("focused target text inserts into the exact native editor", typed);
+  await verifyNativeRichPaste(lab, observe, clipboard, pass);
   const waited = data<{ matched: boolean; observation?: Observation }>(
     await lab.call({
       method: "compatibility_wait",
@@ -298,7 +333,13 @@ try {
       request: {
         method: "compatibility_action",
         observationId: observation.observationId,
-        target: point(observation, "compat.increment"),
+        target: (() => {
+          const { expectedQuartz: _, ...target } = point(
+            observation,
+            "compat.increment",
+          );
+          return target;
+        })(),
         operation: { kind: "click", button: "left", count: 1, durationMs: 0 },
       },
       options: {

@@ -13,8 +13,11 @@ fn prepare_coordinate_pointer(
         return Err(EngineError::ElementChanged);
     }
     let expected = &authority.window;
-    let point = CGPoint::new(authority.point[0], authority.point[1]);
-    if !point.x.is_finite() || !point.y.is_finite() || !expected.on_screen {
+    let mut point = CGPoint::new(authority.point[0], authority.point[1]);
+    if !point.x.is_finite()
+        || !point.y.is_finite()
+        || authority.require_visible && !expected.on_screen
+    {
         return Err(EngineError::PointerOutsideWindow);
     }
     let root = AXUIElement::application(app.pid);
@@ -31,46 +34,30 @@ fn prepare_coordinate_pointer(
         window
             .set_messaging_timeout(0.2)
             .map_err(|_| EngineError::PointerWindowUnavailable)?;
-        let Some(window_frame) = frame(&window) else {
+        if topology_window_id(&window).is_some_and(|id| id != expected.window_id) {
+            continue;
+        }
+        let Ok((window_frame, window_bounds)) =
+            pointer_validate_window(state, &window, expected, authority.require_visible)
+        else {
             continue;
         };
-        let expected_frame = ElementFrame {
-            x: expected.bounds.x,
-            y: expected.bounds.y,
-            width: expected.bounds.width,
-            height: expected.bounds.height,
-        };
-        if !same_frame(Some(window_frame), Some(expected_frame)) {
-            continue;
-        }
-        if window
-            .title()
-            .map(|title| title.to_string())
-            .unwrap_or_default()
-            != expected.title
-        {
-            continue;
-        }
-        let minimized = window
-            .attribute(&AXAttribute::<CFType>::new(&CFString::from_static_string(
-                "AXMinimized",
-            )))
-            .ok()
-            .and_then(|value| value.downcast::<CFBoolean>())
-            .map(bool::from);
-        if minimized == Some(true) {
-            continue;
-        }
-        let (window_id, window_bounds) = core_graphics_window(app.pid, window_frame)?;
-        if window_id != expected.window_id || !window_bounds.contains(&point) {
-            continue;
-        }
         matching.push((window.clone(), window_frame, window_bounds));
     }
     if matching.len() != 1 {
         return Err(EngineError::ElementChanged);
     }
     let (window, window_frame, window_bounds) = matching.remove(0);
+    if authority.point_is_ax {
+        point = CGPoint::new(
+            window_bounds.origin.x + point.x - window_frame.x,
+            window_bounds.origin.y + point.y - window_frame.y,
+        );
+    }
+    if !window_bounds.contains(&point) {
+        return Err(EngineError::PointerOutsideWindow);
+    }
+
     if set_window_location().is_none() {
         return Err(EngineError::WindowRoutingUnavailable);
     }

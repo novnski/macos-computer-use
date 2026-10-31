@@ -1,5 +1,6 @@
 match &result {
             Ok(EngineResponse::CompatibilityWait(result)) => span.finish(if result.matched {Outcome::Success} else {Outcome::Timeout},None),
+            Ok(EngineResponse::FocusGuard(_))=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::Clipboard(_)) => span.finish(Outcome::Success,None),
             Ok(EngineResponse::BrowserClipboard{..})=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::Activity(_)|EngineResponse::BrowserActivity)=>span.finish(Outcome::Success,None),

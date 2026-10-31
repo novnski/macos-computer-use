@@ -41,12 +41,8 @@ pub(super) fn prepare_rich_paste(
     format: super::PasteFormat,
 ) -> Result<Vec<super::ClipboardItem>, EngineError> {
     use base64::Engine as _;
-    use objc2::AnyThread;
     use objc2_app_kit::NSAttributedStringAppKitDocumentFormats;
-    use objc2_foundation::{
-        NSAttributedString, NSAttributedStringMarkdownInterpretedSyntax,
-        NSAttributedStringMarkdownParsingOptions, NSData, NSDictionary, NSRange,
-    };
+    use objc2_foundation::{NSDictionary, NSRange};
     rich_paste_focus_check(state, element_id)?;
     let target = validated_target(state, element_id)?;
     if target.observed.focused != Some(true) {
@@ -62,17 +58,7 @@ pub(super) fn prepare_rich_paste(
     if matches!(format, super::PasteFormat::Html) {
         entries.push(entry("text/html", Some(text.into()), None));
     } else {
-        let options = NSAttributedStringMarkdownParsingOptions::new();
-        options.setInterpretedSyntax(
-            NSAttributedStringMarkdownInterpretedSyntax::InlineOnlyPreservingWhitespace,
-        );
-        let attributed = NSAttributedString::initWithMarkdown_options_baseURL_error(
-            NSAttributedString::alloc(),
-            &NSData::with_bytes(text.as_bytes()),
-            Some(&options),
-            None,
-        )
-        .map_err(|_| EngineError::InvalidInput("markdown_parse_failed".into()))?;
+        let attributed = markdown_paste_text(text)?;
         let attributes = NSDictionary::new();
         let bytes = unsafe {
             attributed

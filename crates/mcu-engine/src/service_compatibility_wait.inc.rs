@@ -336,6 +336,6 @@ impl LocalEngine {
         let observer_stopped = observer
             .as_ref()
             .is_none_or(native::NativeWaitObserver::stop);
-        Ok(CompatibilityWaitResult {wait_id:Uuid::new_v4().to_string(),matched:met,mode:options.mode,elapsed_ms:started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,matched_conditions:matched,trigger:if met{"condition"}else{"timeout"}.into(),conditions:states.iter().enumerate().map(|(index,state)|serde_json::json!({"index":index,"latched":state.latched,"baselineAvailable":state.baseline})).collect(),events,resources:serde_json::json!({"checks":checks,"strategy":"native_notifications_and_bounded_reads","observerStopped":observer_stopped}),observation:final_observation,observation_error,observation_skipped:(!options.observe).then(||"observe_false".into())})
+        Ok(CompatibilityWaitResult {focus_guard_events:Vec::new(),wait_id:Uuid::new_v4().to_string(),matched:met,mode:options.mode,elapsed_ms:started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,matched_conditions:matched,trigger:if met{"condition"}else{"timeout"}.into(),conditions:states.iter().enumerate().map(|(index,state)|serde_json::json!({"index":index,"latched":state.latched,"baselineAvailable":state.baseline})).collect(),events,resources:serde_json::json!({"checks":checks,"strategy":"native_notifications_and_bounded_reads","observerStopped":observer_stopped}),observation:final_observation,observation_error,observation_skipped:(!options.observe).then(||"observe_false".into())})
     }
 }

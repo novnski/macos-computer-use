@@ -70,7 +70,10 @@ export async function eventually<T>(
   return value;
 }
 
-export async function setup() {
+export async function setup(
+  options: { suite?: string; expected?: number } = {},
+) {
+  const suite = options.suite ?? "rust-system-lifecycle";
   if (
     process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
     execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
@@ -82,10 +85,7 @@ export async function setup() {
     );
   }
   const root = resolve(import.meta.dir, "..");
-  const artifact = resolve(
-    root,
-    `artifacts/rust-system-lifecycle-${Date.now()}`,
-  );
+  const artifact = resolve(root, `artifacts/${suite}-${Date.now()}`);
   const privateDirectory = resolve(artifact, "private");
   await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
   let cleanup: Awaited<ReturnType<typeof fixtureCleanup>> | undefined;
@@ -103,11 +103,11 @@ export async function setup() {
       resolve(artifact, "summary.json"),
       JSON.stringify(
         {
-          suite: "rust-system-lifecycle",
+          suite,
           phase: "setup",
           ok: false,
           count: 0,
-          expected: expectedSystemScenarios,
+          expected: options.expected ?? expectedSystemScenarios,
           error: String(error),
           cleanupError:
             cleanupFailure === undefined ? null : String(cleanupFailure),

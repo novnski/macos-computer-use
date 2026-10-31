@@ -21,6 +21,7 @@ impl LocalEngine {
             .transpose()?;
         if let Some(app) = &app {
             self.require_operator(control, app)?;
+            self.focus_guard.note_read_target(control.session_id(),app);
         }
         let intervention = app.as_ref().map(|app| {
             self.interventions

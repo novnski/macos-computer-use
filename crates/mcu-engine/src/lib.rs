@@ -66,6 +66,8 @@ pub use presentation::{ActivityEntry, now_ms};
 mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 mod focus;
+mod focus_api;
+pub use focus_api::FocusGuardOptions;
 pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
 mod foreground;
 pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
@@ -444,6 +446,8 @@ pub struct ElementFrame {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionResult {
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    pub focus_guard_events:Vec<serde_json::Value>,
     pub app: RunningApplication,
     pub element_id: String,
     pub action: String,
@@ -520,6 +524,8 @@ include!("store_effect.inc.rs");
 include!("service_trait.inc.rs");
 include!("service_public.inc.rs");
 include!("service_state.inc.rs");
+include!("service_focus.inc.rs");
+include!("service_focus_annotation.inc.rs");
 include!("service_system.inc.rs");
 include!("service.inc.rs");
 include!("service_type_text.inc.rs");
@@ -556,12 +562,14 @@ mod native {
     include!("native_system_launch.inc.rs");
     include!("native_system_actions.inc.rs");
     include!("native_system_window_states.inc.rs");
+    include!("native_fullscreen_frames.inc.rs");
     include!("native_keys.inc.rs");
     include!("native_menus.inc.rs");
     include!("native_menu_reads.inc.rs");
     include!("native_menu_commands.inc.rs");
     include!("native_pointer.inc.rs");
     include!("native_pointer_target.inc.rs");
+    include!("native_pointer_window.inc.rs");
     include!("native_input_status.inc.rs");
     include!("native_pointer_routes.inc.rs");
     include!("native_coordinate_pointer.inc.rs");
@@ -573,6 +581,7 @@ mod native {
     include!("native_actions.inc.rs");
     include!("native_type_text.inc.rs");
     include!("native_rich_paste.inc.rs");
+    include!("native_markdown_paste.inc.rs");
     include!("native_type_text_routes.inc.rs");
     include!("native_type_text_key_plan.inc.rs");
     include!("native_type_text_key_focus.inc.rs");

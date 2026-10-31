@@ -271,6 +271,8 @@ pub struct SystemDisplay {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub observation_id: Option<String>,
     pub observed_at: String,
     pub expires_in_ms: u64,
@@ -286,6 +288,8 @@ pub struct SystemSnapshot {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemActionResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub status: String,
     pub confirmed: bool,
     pub app: Option<RunningApplication>,
@@ -293,6 +297,8 @@ pub struct SystemActionResult {
     /// A successful dispatch never grants another action authority.
     pub requires_observation: bool,
     pub elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_restored: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
