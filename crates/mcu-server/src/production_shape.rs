@@ -101,7 +101,7 @@ impl ResultShape {
             data.entry("dataNotice").or_insert_with(|| json!(notice));
         }
         if let Some(item) = result.content.iter_mut().find(|item| {
-            serde_json::to_value(&*item)
+            serde_json::to_value(item)
                 .ok()
                 .is_some_and(|item| item["type"] == "text")
         }) {

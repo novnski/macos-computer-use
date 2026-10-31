@@ -154,7 +154,11 @@ pub(super) async fn serve_registered<R: AsyncRead + Unpin>(
                     }}
                 }
             };
-            let result=result.map(|mut data|{if let Some(wait_id)=wait_id{data["waitId"]=json!(wait_id);}if timing{data["adapterElapsedMs"]=json!(started.elapsed().as_secs_f64()*1000.0);}data});
+            let result=result.map(|mut data|{
+                if let Some(wait_id)=wait_id{data["waitId"]=json!(wait_id);}
+                if timing{data["adapterElapsedMs"]=json!(started.elapsed().as_secs_f64()*1000.0);}
+                data
+            });
             let result=if method=="wait"&&token.is_cancelled(){Err(PublicError{code:"wait_cancelled".into(),message:"wait cancelled; observers were removed".into(),details:json!({"delivery":"not_delivered"})})}else{result};
             let _=write(&output,reply(id,result)).await;
             pending.lock().expect("worker pending").remove(&key);

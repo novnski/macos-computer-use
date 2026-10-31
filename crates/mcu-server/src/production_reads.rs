@@ -255,16 +255,6 @@ impl MigrationServer {
         }
         refuse_options(&args, &["open", "onAgentDesk", "force"])?;
         let app = text(&args, "app")?;
-        if name == "macos_window" && args["operation"] == "move_to_agent_display" {
-            let mut request = json!({"action":"move","target":target(app)});
-            if let Some(window) = args.get("windowId") {
-                request["windowId"] = window.clone();
-            }
-            return Ok(success(
-                self.public_data("agent_desk", request, cancellation)
-                    .await?,
-            ));
-        }
         let launch = name == "macos_start_app";
         let read = if launch {
             json!({"kind":"launch","bundlePath":app})
@@ -318,9 +308,17 @@ impl MigrationServer {
                 })
                 .collect::<Vec<_>>();
             if candidates.len() != 1 {
-                return Err(PublicError::invalid(
-                    "choose exactly one actionable windowId from macos_window get",
-                ));
+                return Err(PublicError {
+                    code: if args["windowId"].is_null() {
+                        "window_required"
+                    } else {
+                        "window_not_found"
+                    }
+                    .into(),
+                    message: "Choose one exact windowId from macos_window get; no action was sent"
+                        .into(),
+                    details: json!({"delivery":"not_delivered"}),
+                });
             }
             request["windowId"] = candidates[0]["id"].clone();
             for key in ["x", "y", "width", "height", "displayId", "allowSpaceSwitch"] {
@@ -332,9 +330,6 @@ impl MigrationServer {
                 "enter_full_screen" | "exit_full_screen" => {
                     request["action"] = json!("fullscreen");
                     request["enabled"] = json!(operation == "enter_full_screen");
-                }
-                "move_to_agent_display" => {
-                    return Err(PublicError::unsupported("move_to_agent_display"));
                 }
                 _ => {}
             }

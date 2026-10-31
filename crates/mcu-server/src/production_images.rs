@@ -14,10 +14,10 @@ fn extract_bounded(
     max_images: usize,
     max_bytes: usize,
 ) -> Result<Vec<JsImage>, JsError> {
-    if let Some(object) = data.as_object_mut() {
-        if let Some(scroll) = object.remove("axScroll").filter(|value| !value.is_null()) {
-            object.insert("scroll".into(), scroll);
-        }
+    if let Some(object) = data.as_object_mut()
+        && let Some(scroll) = object.remove("axScroll").filter(|value| !value.is_null())
+    {
+        object.insert("scroll".into(), scroll);
     }
     let mut images = Vec::new();
     visit(data, &mut images, 0, max_images, max_bytes)?;
@@ -102,16 +102,14 @@ fn visit(
 }
 
 pub fn handles(data: &mut Value, tokens: &[String]) {
-    if let Some(image) = data.get_mut("screenshot").and_then(Value::as_object_mut) {
-        if let Some(index) = image
+    if let Some(image) = data.get_mut("screenshot").and_then(Value::as_object_mut)
+        && let Some(index) = image
             .remove("imageIndex")
             .and_then(|value| value.as_u64())
             .and_then(|value| usize::try_from(value).ok())
-        {
-            if let Some(token) = tokens.get(index) {
-                image.insert("imageHandle".into(), json!(token));
-            }
-        }
+        && let Some(token) = tokens.get(index)
+    {
+        image.insert("imageHandle".into(), json!(token));
     }
     if let Some(capture) = data.get_mut("finalCapture") {
         handles(capture, tokens);
