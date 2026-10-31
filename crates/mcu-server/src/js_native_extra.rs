@@ -285,7 +285,7 @@ impl NativeJsBridge {
                 "cannot encode native result; do not replay",
             )
         })?;
-        let mut data = response
+        let data = response
             .get_mut("data")
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
