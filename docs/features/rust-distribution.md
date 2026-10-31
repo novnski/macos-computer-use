@@ -39,6 +39,14 @@ identity, then requests `shutdown_if_idle` bound to that identity. A refusal cha
 bundle; no lifecycle operation queues or replays computer-use requests. A private recovery journal
 repairs interrupted directory swaps on the next installer call. Client, skill and browser setup
 remain separate commands, with dry-run and exact backups. Uninstall preserves those user files.
+The public MCP and raw JSON entrypoints (`mcu mcp`, `mcu gateway`, `mcu worker-stdio`,
+`mcu worker-daemon SOCKET`) launch the normal signed app before connecting to its engine.
+`mcu stop` uses the same idle-aware handshake; Homebrew invokes it before replacing the app.
+`mcu setup` explicitly requests native setup in an already running app. Ordinary CLI startup
+never opens setup or requests grants. `observe --window` returns the matching real AX subtree;
+`--menu-bar` adds the native menu listing as `menuBar`, without inventing reusable AX authority.
+Active doctor proves a Dock AX read and a guarded 2×2 SCK capture with no returned pixels;
+passive doctor reports existing evidence and performs neither probe.
 
 The VM suites are `rust-distribution-installers` and `rust-distribution`. The latter requires
 `MACOS_COMPUTER_USE_RUST_PREVIOUS_APP` or `dist/rust-previous.app`: another Rust app with a different

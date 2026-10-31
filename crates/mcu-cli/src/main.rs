@@ -95,6 +95,18 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
             installation::run(args).map(|value| (value, 0))
         }
         "doctor" => runtime::doctor(args),
+        "setup" => {
+            let worker = runtime::Worker::connect(args)?;
+            let request =
+                serde_json::from_value(json!({"method":"request_permissions"})).map_err(|_| {
+                    Failure::new(
+                        "setup_unavailable",
+                        "Worker does not implement the native setup request",
+                        1,
+                    )
+                })?;
+            Ok((worker.value(request, false)?, 0))
+        }
         "version" => Ok((
             json!({"version":env!("CARGO_PKG_VERSION"),"runtime":"rust","layout":if runtime::enclosing_app().is_some(){"bundle"}else{"standalone"},"root":runtime::enclosing_app(),"executable":std::env::current_exe()?,"app":runtime::app_path(),"buildId":runtime::bundle_build_id(&runtime::app_path()).ok(),"sourceBuildId":runtime::plist(&runtime::app_path(),"MacOSComputerUseBuildID").ok(),"appBuildId":runtime::plist(&runtime::app_path(),"MacOSComputerUseBuildID").ok(),"socket":runtime::socket_path()}),
             0,

@@ -13,6 +13,11 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
             "--element IDs cannot be reused across CLI connections",
         ));
     }
+    if args.text("label").is_some() {
+        return Err(Failure::usage(
+            "wait matches --title or --description, not --label",
+        ));
+    }
     let app = args.positional.first().map(String::as_str);
     let timeout = args.integer("timeout", 0, 120000, 10000)?;
     let quiet = args.integer("quiet", 100, 10000, 500)?;
@@ -79,6 +84,38 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
         {
             return Err(Failure::usage("Unknown element wait state"));
         }
+        if kind == "element"
+            && !condition["match"].as_object().is_some_and(|selector| {
+                ["role", "title", "description", "value"]
+                    .iter()
+                    .any(|key| selector.get(*key).is_some_and(Value::is_string))
+            })
+        {
+            return Err(Failure::usage(
+                "Element wait needs a nonempty attribute selector",
+            ));
+        }
+        if kind == "window" && !matches!(condition["event"].as_str(), Some("created" | "closed")) {
+            return Err(Failure::usage("Unknown window event"));
+        }
+        if kind == "window"
+            && condition["type"]
+                .as_str()
+                .is_some_and(|kind| !["any", "window", "sheet", "dialog"].contains(&kind))
+        {
+            return Err(Failure::usage("Unknown window type"));
+        }
+        if kind == "app" && !matches!(condition["event"].as_str(), Some("launched" | "terminated"))
+        {
+            return Err(Failure::usage("Unknown app event"));
+        }
+        if kind == "file"
+            && condition["state"]
+                .as_str()
+                .is_some_and(|state| !["exists", "stable"].contains(&state))
+        {
+            return Err(Failure::usage("Unknown file wait state"));
+        }
     }
     let started = Instant::now();
     let mut baseline_windows = None;
@@ -113,9 +150,26 @@ pub fn run(worker: &Worker, args: &Arguments) -> Result<Value> {
                 obs.windows
                     .iter()
                     .filter_map(|window| {
-                        serde_json::to_value(window)
-                            .ok()
-                            .map(|value| (window.window_id.to_string(), value))
+                        serde_json::to_value(window).ok().map(|mut value| {
+                            let root = obs.elements.iter().find(|element| {
+                                matches!(element.role.as_deref(), Some("AXWindow" | "AXSheet"))
+                                    && element.frame.is_some_and(|frame| {
+                                        (frame.x - window.bounds.x).abs() < 3.0
+                                            && (frame.y - window.bounds.y).abs() < 3.0
+                                            && (frame.width - window.bounds.width).abs() < 3.0
+                                            && (frame.height - window.bounds.height).abs() < 3.0
+                                    })
+                            });
+                            value["kind"] = json!(match root {
+                                Some(element) if element.role.as_deref() == Some("AXSheet") =>
+                                    "sheet",
+                                Some(element) if element.subrole.as_deref() == Some("AXDialog") =>
+                                    "dialog",
+                                Some(_) => "window",
+                                None => "unknown",
+                            });
+                            (window.window_id.to_string(), value)
+                        })
                     })
                     .collect()
             })

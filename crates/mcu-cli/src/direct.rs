@@ -163,7 +163,49 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 .unwrap_or_default();
             Ok(json!({"apps":apps,"frontmost":value["frontmost"]}))
         }
-        "observe" => observation_value(observe(&worker, app, args)?),
+        "observe" => {
+            let mut observation = observe(&worker, app, args)?;
+            if args.text("window").is_some() {
+                let id = args.integer("window", 1, u32::MAX as u64, 1)? as u32;
+                let window = observation
+                    .windows
+                    .iter()
+                    .find(|window| window.window_id == id)
+                    .ok_or_else(|| {
+                        Failure::new(
+                            "window_not_found",
+                            "The requested window was not observed",
+                            1,
+                        )
+                    })?;
+                let root=observation.elements.iter().find(|element|matches!(element.role.as_deref(),Some("AXWindow"|"AXSheet"))&&element.frame.is_some_and(|frame|(frame.x-window.bounds.x).abs()<3.0&&(frame.y-window.bounds.y).abs()<3.0&&(frame.width-window.bounds.width).abs()<3.0&&(frame.height-window.bounds.height).abs()<3.0)).map(|element|element.id.clone()).ok_or_else(||Failure::new("window_not_observed","The requested window's AX root was not observed; increase --limit or --depth",1))?;
+                let mut retained = std::collections::HashSet::from([root]);
+                loop {
+                    let prior = retained.len();
+                    for element in &observation.elements {
+                        if element
+                            .parent_id
+                            .as_ref()
+                            .is_some_and(|parent| retained.contains(parent))
+                        {
+                            retained.insert(element.id.clone());
+                        }
+                    }
+                    if retained.len() == prior {
+                        break;
+                    }
+                }
+                observation
+                    .elements
+                    .retain(|element| retained.contains(&element.id));
+                observation.windows.retain(|window| window.window_id == id);
+            }
+            let mut value = observation_value(observation)?;
+            if args.flag("menu-bar") {
+                value["menuBar"]=worker.value(typed_request(json!({"method":"menu_list","target":target(app),"menu":null,"depth":args.integer("depth",1,30,6)?.min(6),"limit":args.integer("limit",1,2000,500)?}))?,false)?;
+            }
+            Ok(value)
+        }
         "layout" => worker.value(
             typed_request(json!({"method":"system_read","kind":"topology"}))?,
             false,
