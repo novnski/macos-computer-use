@@ -64,12 +64,11 @@ fn policy_category(identity: &PolicyAppIdentity) -> Result<Option<String>, Engin
             let mut categories = policy_categories()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(entry) = categories.entries.get(identity) {
-                if entry
+            if let Some(entry) = categories.entries.get(identity)
+                && entry
                     .read_at
                     .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
-                {
-                    if let Some(result) = &entry.result {
+                    && let Some(result) = &entry.result {
                         return result.clone().map_err(|_| {
                             policy_failure(
                                 "policy_category_unavailable",
@@ -77,8 +76,6 @@ fn policy_category(identity: &PolicyAppIdentity) -> Result<Option<String>, Engin
                             )
                         });
                     }
-                }
-            }
             if !categories.entries.contains_key(identity) && categories.entries.len() >= 64 {
                 if let Some(oldest) = categories
                     .entries

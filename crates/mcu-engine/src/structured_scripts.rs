@@ -280,13 +280,12 @@ pub(super) fn run(
     );
     invalidate(engine, Some(app.pid));
     result.map_err(|error| {
-        if matches!(error.code(),"script_timeout"|"automation_permission_required")&&error.details().is_some_and(|details|details["outcome"]=="none") {
-            if let Some(prompt)=crate::native::structured_pending_prompt(&app) {
+        if matches!(error.code(),"script_timeout"|"automation_permission_required")&&error.details().is_some_and(|details|details["outcome"]=="none")
+            && let Some(prompt)=crate::native::structured_pending_prompt(&app) {
                 let mut details=error.details().cloned().unwrap_or_else(||json!({}));
                 details["automationPrompt"]=prompt;details["replaced"]=json!(error.code());
                 return EngineError::Structured{code:"automation_prompt_pending".into(),message:format!("macOS is asking the user whether macOS Computer Use Scripts may control {}. Its protected Automation prompt is visible. Ask the user to answer it; computer use never answers or acts around it. No Apple Event reached the app.",app.name),details};
             }
-        }
         error
     })
 }

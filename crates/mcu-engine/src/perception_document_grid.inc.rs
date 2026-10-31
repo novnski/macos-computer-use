@@ -90,9 +90,9 @@ fn doc_grid_segments(
                     start.get_or_insert(column);
                     last_dark = column;
                 }
-                if !dark && (column == columns || column.saturating_sub(last_dark) > 1) {
-                    if let Some(begin) = start.take() {
-                        if last_dark + 1 - begin >= minimum {
+                if !dark && (column == columns || column.saturating_sub(last_dark) > 1)
+                    && let Some(begin) = start.take()
+                        && last_dark + 1 - begin >= minimum {
                             if raw.len() >= 8192 {
                                 truncated = true;
                                 break;
@@ -105,8 +105,6 @@ fn doc_grid_segments(
                                 thickness: 1.0,
                             });
                         }
-                    }
-                }
             }
             if truncated {
                 break;

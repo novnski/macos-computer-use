@@ -96,7 +96,7 @@ impl LocalEngine {
                 .guarded_blockers(options, control)
                 .map(EngineResponse::Blockers),
             EngineRequest::Perceive(options) => self
-                .guarded_perceive(options, control)
+                .guarded_perceive(*options, control)
                 .map(EngineResponse::Perception),
             EngineRequest::PerceiveDisplay { capture, image } => self
                 .guarded_perceive_display(capture, image, control)

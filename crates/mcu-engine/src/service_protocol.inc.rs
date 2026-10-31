@@ -57,7 +57,7 @@ pub enum EngineRequest {
     Observe(ObserveOptions),
     Blockers(BlockerOptions),
     Capture(CaptureOptions),
-    Perceive(PerceptionOptions),
+    Perceive(Box<PerceptionOptions>),
     Zoom(ZoomOptions),
     PerceiveDisplay {
         capture: DisplayCaptureOptions,

@@ -91,7 +91,7 @@ fn select_background_row(
 ) -> Result<(), EngineError> {
     checkpoint()
         .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.code().into()))?;
-    let rows = CFArray::from_CFTypes(&[prepared.row.clone()]);
+    let rows = CFArray::from_CFTypes(std::slice::from_ref(&prepared.row));
     prepared
         .table
         .set_attribute(

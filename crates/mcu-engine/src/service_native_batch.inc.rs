@@ -76,8 +76,8 @@ impl LocalEngine {
                 "Declared waits, holds and expectations exceed120000ms",
             ));
         }
-        if let Some(app) = args["app"].as_str() {
-            if native::resolve_target(&AppTarget::Query { query: app.into() })?.pid
+        if let Some(app) = args["app"].as_str()
+            && native::resolve_target(&AppTarget::Query { query: app.into() })?.pid
                 != initial.app.pid
             {
                 return Err(saved_workflow::fail(
@@ -85,7 +85,6 @@ impl LocalEngine {
                     "Batch app differs from the observed app",
                 ));
             }
-        }
         let mut normalized = Vec::new();
         // Validate every declaration before consuming the initial authority or dispatching input.
         for step in steps {

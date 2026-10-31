@@ -304,14 +304,12 @@ impl LocalEngine {
                 request,
                 EngineRequest::SavedWorkflow(_) | EngineRequest::NativeBatch(_)
             )
-        {
-            if recording.notes.len() < 50 {
+            && recording.notes.len() < 50 {
                 recording.notes.push(format!(
                     "{} was not recorded",
                     crate::engine_operation(request)
                 ));
             }
-        }
         if matches!(request, EngineRequest::BrowserActivity { .. })
             && !recording
                 .notes

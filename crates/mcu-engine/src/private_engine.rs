@@ -64,7 +64,7 @@ pub fn private_engine_configuration() -> Result<Option<PrivateEngineConfiguratio
         let raw = PathBuf::from(raw);
         let mut expected = raw.as_os_str().to_os_string();
         expected.push(".engine");
-        if !raw.is_absolute() || socket != PathBuf::from(expected) {
+        if !raw.is_absolute() || socket != expected {
             return Err(invalid(
                 "Private worker engine socket must derive from its explicit worker socket",
             ));

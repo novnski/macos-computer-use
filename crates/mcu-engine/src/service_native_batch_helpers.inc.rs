@@ -236,11 +236,10 @@ impl LocalEngine {
             }
         });
         for key in ["delivery"] {
-            if operation.get(key).is_none() {
-                if let Some(value) = args.get(key) {
+            if operation.get(key).is_none()
+                && let Some(value) = args.get(key) {
                     operation[key] = value.clone();
                 }
-            }
         }
         if operation["delivery"] == "foreground" {
             operation["delivery"] = json!(if ["click", "move", "scroll"].contains(&kind) {

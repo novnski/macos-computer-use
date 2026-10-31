@@ -9,7 +9,7 @@ impl Drop for WorkspaceWaitNotifications {
     fn drop(&mut self) {
         for observer in &self.observers {
             unsafe {
-                self.center.removeObserver((&**observer).as_ref());
+                self.center.removeObserver((**observer).as_ref());
             }
         }
     }

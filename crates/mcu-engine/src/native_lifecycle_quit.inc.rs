@@ -83,8 +83,8 @@ pub(super) fn quit_application(
     if let Some(problem) = dispatch_problem {
         report["dispatchProblem"] = serde_json::json!(problem);
     }
-    if !terminated {
-        if let Ok(blockers) = blocker_snapshot(
+    if !terminated
+        && let Ok(blockers) = blocker_snapshot(
             Some(app.clone()),
             120,
             16,
@@ -97,6 +97,5 @@ pub(super) fn quit_application(
             }
             report["blockers"] = serde_json::json!(blockers.blockers);
         }
-    }
     Ok(report)
 }

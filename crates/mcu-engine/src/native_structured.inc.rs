@@ -22,11 +22,9 @@ pub(super) fn structured_bundle_path(identity: &str) -> Result<std::path::PathBu
     }
     if let Some(url) = NSWorkspace::sharedWorkspace()
         .URLForApplicationWithBundleIdentifier(&NSString::from_str(identity))
-    {
-        if let Some(path) = url.path() {
+        && let Some(path) = url.path() {
             return Ok(std::path::PathBuf::from(path.to_string()));
         }
-    }
     let mut paths = super::structured::installed_apps()
         .into_iter()
         .filter(|path| {
@@ -109,5 +107,5 @@ pub(super) fn structured_automation_prompt() -> bool {
     let value = unsafe { CFType::wrap_under_create_rule(value) };
     value
         .downcast::<CFString>()
-        .is_some_and(|value| value.to_string() == "allow")
+        .is_some_and(|value| value == "allow")
 }

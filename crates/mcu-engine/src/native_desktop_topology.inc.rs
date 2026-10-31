@@ -269,7 +269,7 @@ fn desktop_topology(
             continue;
         }
         let Some(rect) = row
-            .find(&CFString::from_static_string("kCGWindowBounds"))
+            .find(CFString::from_static_string("kCGWindowBounds"))
             .and_then(|value| value.downcast::<CFDictionary>())
             .and_then(|value| CGRect::from_dict_representation(&value))
         else {
@@ -298,7 +298,7 @@ fn desktop_topology(
             .zip(current_space)
             .map(|(spaces, current)| !spaces.is_empty() && !spaces.contains(&current));
         let alpha = row
-            .find(&CFString::from_static_string("kCGWindowAlpha"))
+            .find(CFString::from_static_string("kCGWindowAlpha"))
             .and_then(|value| value.downcast::<CFNumber>())
             .and_then(|number| number.to_f64());
         windows.push(json!({"windowId":id,"pid":pid,"owner":app.map(|app|app.name.clone()).unwrap_or_default(),"bundleId":app.and_then(|app|app.bundle_id.clone()),"title":title.map(|title|title.chars().take(240).collect::<String>()),"bounds":desktop_rect(frame),"displayId":display_id,"spaceIds":window_spaces,"hiddenSpace":hidden_space,"alpha":alpha,"onScreen":visible,"zIndex":if visible{Some(on_screen-1)}else{None}}));

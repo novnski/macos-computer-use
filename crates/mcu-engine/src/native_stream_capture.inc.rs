@@ -44,11 +44,10 @@ impl ScreenStream {
                         "Continuous native stream stopped or returned invalid frame metadata",
                     ));
                 }
-                if frames.sequence != sequence {
-                    if let Some(raw) = &frames.latest {
+                if frames.sequence != sequence
+                    && let Some(raw) = &frames.latest {
                         break raw.clone();
                     }
-                }
             }
             if Instant::now() >= deadline {
                 return Err(super::perception::error(

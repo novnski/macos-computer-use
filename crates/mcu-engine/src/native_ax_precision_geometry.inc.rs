@@ -171,14 +171,12 @@ fn precise_geometry(area: &AXUIElement, pid: i32, legacy: bool) -> Option<Precis
         source = "AXContentSize";
     } else {
         let contents = precise_contents(area, &mut budget);
-        if contents.len() == 1 {
-            if let Some(document) = frame_budgeted(&contents[0], &mut budget) {
-                if document.width > frame.width || document.height > frame.height {
+        if contents.len() == 1
+            && let Some(document) = frame_budgeted(&contents[0], &mut budget)
+                && (document.width > frame.width || document.height > frame.height) {
                     content = Some(CGSize::new(document.width, document.height));
                     source = "AXContents";
                 }
-            }
-        }
     }
     let vertical = precise_element_attr(area, kAXVerticalScrollBarAttribute, &mut budget);
     let horizontal = precise_element_attr(area, kAXHorizontalScrollBarAttribute, &mut budget);

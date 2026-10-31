@@ -35,8 +35,8 @@ pub(super) fn context_menu(
     } else {
         None
     };
-    if let Some(target) = &target {
-        if !target
+    if let Some(target) = &target
+        && !target
             .element
             .action_names()
             .map_err(|e| EngineError::AccessibilityRead(e.to_string()))?
@@ -45,7 +45,6 @@ pub(super) fn context_menu(
         {
             return Err(EngineError::ActionUnsupported("AXShowMenu".into()));
         }
-    }
     if context_find_menu(state.app.pid, None, &mut context_menu_budget(500)).is_some() {
         return Err(ax_primitive_error(
             "context_menu_already_open",

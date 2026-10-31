@@ -91,11 +91,10 @@ impl Registry {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // Eviction only asks an older session for another look; it never grants authority.
-        if state.observed.len() >= 1024 {
-            if let Some(key) = state.observed.keys().next().cloned() {
+        if state.observed.len() >= 1024
+            && let Some(key) = state.observed.keys().next().cloned() {
                 state.observed.remove(&key);
             }
-        }
         state.observed.insert((session.into(), pid), generation);
     }
     pub(crate) fn require_fresh_observation(

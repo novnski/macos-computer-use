@@ -18,13 +18,12 @@ impl LocalEngine {
                 | Op::ContextMenu { .. }
         );
         let require_visible = matches!(options.operation, Op::Hover { .. });
-        if let Op::Drag { points, .. } = &mut options.operation {
-            if let Some(mapped) =
+        if let Op::Drag { points, .. } = &mut options.operation
+            && let Some(mapped) =
                 self.resolve_capture_path(&options.observation_id, points, control)?
             {
                 *points = mapped;
             }
-        }
 
         let element_id = match options.target {
             InputTarget::Element { element_id } => {
@@ -156,8 +155,7 @@ impl LocalEngine {
                     && duration_ms == 0
                     && key.is_none()
                     && matches!(button, PointerButton::Left)
-                {
-                    if let Some(result) = self.compatibility_simple_click(
+                    && let Some(result) = self.compatibility_simple_click(
                         &stored,
                         &observation_id,
                         &element_id,
@@ -167,7 +165,6 @@ impl LocalEngine {
                     )? {
                         return Ok(result);
                     }
-                }
                 stored.click_key = key;
                 stored.background_modifier = background_modifier;
                 self.click_with_stored(

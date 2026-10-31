@@ -273,11 +273,10 @@ fn recognize_image(
     } else {
         None
     };
-    if truncated {
-        if let Some(structure) = &mut structure {
+    if truncated
+        && let Some(structure) = &mut structure {
             structure["truncated"] = serde_json::json!(true);
         }
-    }
     if !options.include_words {
         for line in &mut retained {
             line.words.clear();

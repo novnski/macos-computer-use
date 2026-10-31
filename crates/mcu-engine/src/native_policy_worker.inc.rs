@@ -34,14 +34,13 @@ impl Drop for PolicyScope {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if self.pinned {
-            if let Some(count) = state.pins.get_mut(&self.session) {
+        if self.pinned
+            && let Some(count) = state.pins.get_mut(&self.session) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
                     state.pins.remove(&self.session);
                 }
             }
-        }
         if self.end {
             state.consumers.remove(&self.session);
         }

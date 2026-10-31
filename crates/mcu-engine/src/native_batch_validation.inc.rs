@@ -142,14 +142,13 @@ fn validate_batch_declaration(
             "Supply a drag path or endpoints, never both",
         ));
     }
-    if let Some(id) = step["elementId"].as_str() {
-        if !initial.elements.iter().any(|r| r.id == id) {
+    if let Some(id) = step["elementId"].as_str()
+        && !initial.elements.iter().any(|r| r.id == id) {
             return Err(saved_workflow::fail(
                 "unknown_element",
                 "The element was not in the authorizing observation",
             ));
         }
-    }
     if kind == "capture" {
         for (key, max) in [("limit", 2000), ("depth", 30)] {
             if step

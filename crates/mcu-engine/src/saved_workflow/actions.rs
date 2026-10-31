@@ -264,14 +264,13 @@ impl LocalEngine {
                     .iter()
                     .filter(|r| r.focused == Some(true))
                     .collect::<Vec<_>>();
-                if let Some(element) = element {
-                    if focused.len() != 1 || focused[0].id != element.id {
+                if let Some(element) = element
+                    && (focused.len() != 1 || focused[0].id != element.id) {
                         return Err(fail(
                             "focus_mismatch",
                             "The focused control differs from the recorded text target",
                         ));
                     }
-                }
                 let _ = wire.as_object_mut().map(|o| o.remove("elementId"));
                 wire["text"] = step["value"].clone();
                 if !id.is_empty() {

@@ -97,14 +97,14 @@ pub(super) fn operator_set_capture_excluded(key: &str, excluded: bool) -> Result
         CFDictionary::from_CFType_pairs(&[])
     };
     let mut properties = capture_dictionary_pairs(&row);
-    properties.retain(|(key, _)| key.to_string() != "neverCapture");
+    properties.retain(|(key, _)| *key != "neverCapture");
     properties.push((
         CFString::new("neverCapture"),
         CFBoolean::from(excluded).as_CFType(),
     ));
     let row = CFDictionary::from_CFType_pairs(&properties);
     let mut entries = capture_dictionary_pairs(&dictionary);
-    entries.retain(|(entry, _)| entry.to_string() != key);
+    entries.retain(|(entry, _)| *entry != key);
     entries.push((CFString::new(key), row.as_CFType()));
     let updated = CFDictionary::from_CFType_pairs(&entries);
     let domain = CFString::new(&settings_domain());

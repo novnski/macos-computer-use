@@ -4,14 +4,12 @@ fn cli() -> PathBuf {
     // Fixture override is accepted only by an explicitly private test engine.
     if std::env::var("MACOS_COMPUTER_USE_TEST_GRANTS").as_deref() == Ok("1")
         && std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").is_some()
-    {
-        if let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI")
+        && let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
         {
             return path;
         }
-    }
     "/usr/bin/shortcuts".into()
 }
 fn list(args: &[String], control: &RequestControl) -> Result<Vec<Value>, EngineError> {

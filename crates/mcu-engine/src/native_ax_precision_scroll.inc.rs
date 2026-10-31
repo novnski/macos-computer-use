@@ -270,8 +270,8 @@ fn precise_page<C: FnOnce() -> Result<(), EngineError>, K: FnMut() -> Result<(),
                 } else {
                     (previous.horizontal.value, after.horizontal.value)
                 };
-                if let (Some(a), Some(b)) = (a, b) {
-                    if (b - a).abs() > 0.00001 && (b > a) != toward_end {
+                if let (Some(a), Some(b)) = (a, b)
+                    && (b - a).abs() > 0.00001 && (b > a) != toward_end {
                         return Err(ax_primitive_error(
                             "page_direction_inverted",
                             format!(
@@ -281,7 +281,6 @@ fn precise_page<C: FnOnce() -> Result<(), EngineError>, K: FnMut() -> Result<(),
                             true,
                         ));
                     }
-                }
             }
             "page_action"
         }

@@ -227,14 +227,13 @@ fn request_input_policy(
             .entries
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(entry) = entries.get(identity) {
-            if entry.policy.is_some() || entry.checked.elapsed() < Duration::from_secs(1) {
+        if let Some(entry) = entries.get(identity)
+            && (entry.policy.is_some() || entry.checked.elapsed() < Duration::from_secs(1)) {
                 if entry.policy.is_some() {
                     cache.ready_hits.fetch_add(1, Ordering::AcqRel);
                 }
                 return Ok(entry.policy);
             }
-        }
     }
     let mut pending = cache
         .pending

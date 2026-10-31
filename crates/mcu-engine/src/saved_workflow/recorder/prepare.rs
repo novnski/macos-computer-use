@@ -176,9 +176,7 @@ impl LocalEngine {
                     }
                 }
             }
-            if step.get("to").is_none() {
-                return None;
-            }
+            step.get("to")?;
         }
         for key in [
             "mode",
