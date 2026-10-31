@@ -62,7 +62,7 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
                 "mcu-server"
             };
             if !args.flag("status") && !args.flag("stop") {
-                drop(runtime::Worker::connect(args)?);
+                runtime::Worker::ensure_ready(args)?;
             }
             let mut command = Command::new(runtime::sibling(binary)?);
             command.env("MACOS_COMPUTER_USE_ENGINE_SOCKET", runtime::socket_path());

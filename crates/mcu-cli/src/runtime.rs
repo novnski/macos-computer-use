@@ -12,6 +12,10 @@ use std::{
     time::Duration,
 };
 
+#[path = "worker_session.rs"]
+mod worker_session;
+use worker_session::SessionLease;
+
 pub fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
@@ -192,10 +196,12 @@ pub fn launch(app: &Path) -> Result<()> {
 
 pub struct Worker {
     client: EngineSocketClient,
-    session: String,
+    session: SessionLease,
 }
 impl Worker {
-    pub fn connect(args: &Arguments) -> Result<Self> {
+    /// App readiness for transport bootstrap only. Passive lifecycle controls use their
+    /// existing stateless path; neither this helper nor those controls enroll a tool owner.
+    pub fn ensure_ready(args: &Arguments) -> Result<()> {
         let private = mcu_engine::private_engine_configuration()
             .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
         if std::os::unix::net::UnixStream::connect(socket_path()).is_err() {
@@ -214,33 +220,29 @@ impl Worker {
             private.as_ref(),
             Duration::from_secs(15),
         )?;
-        Ok(Self {
-            client: EngineSocketClient::new(socket_path()),
-            session: format!("cli-{}", uuid::Uuid::new_v4()),
-        })
+        Ok(())
+    }
+    pub fn connect(args: &Arguments) -> Result<Self> {
+        Self::ensure_ready(args)?;
+        let client = EngineSocketClient::new(socket_path());
+        let session = SessionLease::enroll(client.clone())?;
+        Ok(Self { client, session })
     }
     pub fn request(&self, request: EngineRequest, mutation: bool) -> Result<EngineResponse> {
         let control = RequestControl::with_timeout_for_session(
             Duration::from_secs(120),
-            self.session.clone(),
+            self.session.id().to_owned(),
         );
         self.client.handle_controlled(request,TraceContext::root().with_benchmark_env(),control).map_err(|error| {
             let unknown=error.outcome()==Outcome::Unknown || (mutation && error.code()=="engine_transport_failed");
-            Failure::new(if unknown {"outcome_unknown"}else{error.code()},if unknown {format!("{error}. The action may have happened; observe before deciding and never replay automatically.")}else{error.to_string()},if unknown{3}else{1})
+            let mut failure = Failure::new(if unknown {"outcome_unknown"}else{error.code()},if unknown {format!("{error}. The action may have happened; observe before deciding and never replay automatically.")}else{error.to_string()},if unknown{3}else{1});
+            failure.details = error.details().cloned().map(Box::new);
+            failure
         })
     }
     pub fn value(&self, request: EngineRequest, mutation: bool) -> Result<Value> {
         let response = serde_json::to_value(self.request(request, mutation)?)?;
         Ok(response.get("data").cloned().unwrap_or(Value::Null))
-    }
-}
-impl Drop for Worker {
-    fn drop(&mut self) {
-        let _ = self.client.handle_controlled(
-            EngineRequest::SessionDisconnected,
-            TraceContext::root(),
-            RequestControl::with_timeout_for_session(Duration::from_secs(2), self.session.clone()),
-        );
     }
 }
 pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
