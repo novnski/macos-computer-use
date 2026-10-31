@@ -24,7 +24,11 @@ export async function verifyProductionCatalog(
   const clients: Client[] = [];
   const records: unknown[] = [];
   const expected = await legacyPublicCatalog(root);
-  const open = async (name: string, profile = "full") => {
+  const open = async (
+    name: string,
+    profile = "full",
+    overrides: Record<string, string> = {},
+  ) => {
     const client = new Client({ name, version: "1" });
     const transport = new StdioClientTransport({
       command: resolve(root, "dist/mcu-server"),
@@ -42,6 +46,7 @@ export async function verifyProductionCatalog(
         MACOS_COMPUTER_USE_LOG_STDERR: "0",
         MACOS_COMPUTER_USE_STRUCTURED_CONTENT: "auto",
         MACOS_COMPUTER_USE_IMAGE_OUTPUT: "auto",
+        ...overrides,
       },
     });
     clients.push(client);
@@ -51,6 +56,20 @@ export async function verifyProductionCatalog(
   let imagePath: string | undefined;
   let failure: unknown;
   try {
+    const discovered = Bun.spawnSync(
+      [resolve(root, "dist/mcu-server"), "--catalog"],
+      {
+        env: {
+          ...processEnv(),
+          MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
+          MACOS_COMPUTER_USE_ENGINE_SOCKET: "/does-not-exist/catalog-only",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    assert.equal(discovered.exitCode, 0, discovered.stderr.toString());
+    assert.equal(JSON.parse(discovered.stdout.toString()).tools.length, 42);
     const direct = await open("claude-code");
     const catalog = await direct.listTools();
     assert.equal(catalog.tools.length, 42);
@@ -175,13 +194,33 @@ export async function verifyProductionCatalog(
       countBefore,
       countAfter,
     });
-    await call(direct, "js_reset");
-    assert.equal(
-      resultText(
-        await call(direct, "js", { code: "typeof productionCounter" }),
-      ),
-      "undefined",
+    const resources = await open("claude-code", "js-only", {
+      MACOS_COMPUTER_USE_RESULT_LINK_CHARS: "24000",
+    });
+    const long = await call(resources, "js", {
+      code: 'nodeRepl.write("x".repeat(24500))',
+    });
+    const link = long.content.find((item) => item.type === "resource_link");
+    assert.ok(link && link.type === "resource_link");
+    const resource = await resources.readResource({ uri: link.uri });
+    assert.equal(resource.contents.length, 1);
+    assert.ok("text" in resource.contents[0]);
+    assert.equal(resource.contents[0].text, "x".repeat(24500));
+    await assert.rejects(
+      () => direct.readResource({ uri: link.uri }),
+      /expired|another|not found/i,
     );
+    await call(direct, "js_reset");
+    const fresh = await call(direct, "js", {
+      code: "typeof productionCounter",
+    });
+    const texts = fresh.content.filter((item) => item.type === "text");
+    assert.ok(
+      texts.some((item) =>
+        item.text.includes("Computer Use: persistent JavaScript"),
+      ),
+    );
+    assert.equal(texts.at(-1)?.text, "undefined");
     await executor.close();
     await eventually(
       async () => !existsSync(imagePath ?? ""),

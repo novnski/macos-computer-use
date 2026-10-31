@@ -379,7 +379,12 @@ impl JsBridge for NativeJsBridge {
         {
             return self
                 .compatibility(method, args, control)
-                .and_then(|data| self.retain_result_images(data, control));
+                .and_then(|mut data| {
+                    if method.starts_with("native.system.") {
+                        super::production_windows::adapt(&mut data);
+                    }
+                    self.retain_result_images(data, control)
+                });
         }
         match method {
             "native.action" => self.action(args, control),

@@ -136,7 +136,7 @@ impl ResultShape {
 
     fn save(&self, data: &str, mime: &str) -> Result<serde_json::Value, String> {
         let bytes = STANDARD.decode(data).map_err(|_| "invalid base64 image")?;
-        if bytes.len() > mcu_js::IMAGE_BYTES_LIMIT {
+        if bytes.len() > 32 * 1024 * 1024 {
             return Err("image exceeds byte budget".into());
         }
         let extension = match mime {

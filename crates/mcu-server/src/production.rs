@@ -182,6 +182,7 @@ impl MigrationServer {
             .map(Value::take)
             .unwrap_or_else(|| json!({}));
         super::production_observations::adapt(&mut data);
+        super::production_windows::adapt(&mut data);
         Ok(data)
     }
 

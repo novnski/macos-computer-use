@@ -2,6 +2,7 @@
 function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
   const stringify=JSON.stringify,keys=Object.keys,clone=context.clone,options=context.options;
   const show=context.emitOption;
+  const writeState=write.state??write;
   let lastImageOptions={},previous;
   const imageKeys=["scale","maxLongEdge","maxPixels","format","quality"];
   const imageOptions=config=>{const image={};for(const key of imageKeys)if(config[key]!==undefined)image[key]=config[key];return image;};
@@ -35,7 +36,7 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
       const config=options(input,["emit","disableDiffing","limit","maxDepth","depth","includeBlockers","includeMenuBar","windowId"]);
       const args={app:context.identity,limit:config.limit??500,max_depth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false,includeMenuBar:config.includeMenuBar??false};
       if(config.windowId!==undefined)args.windowId=config.windowId;
-      context.clear();const state=call("native.observe",args);context.remember(state);const text=format(state,config);if(show(config))write(text);return text;
+      context.clear();const state=call("native.observe",args);context.remember(state);const text=format(state,config);if(show(config))writeState(text);return text;
     },
     async getScreenshot(input){
       const config=options(input,["emit","windowId",...imageKeys]);context.clear();lastImageOptions=imageOptions(config);
@@ -44,7 +45,7 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
     },
     async getAXStateAndScreenshot(input){
       const config=options(input,["emit","disableDiffing","windowId",...imageKeys]);context.clear();lastImageOptions=imageOptions(config);
-      try{const result=acceptImage(capture({nativePerceive:request(config)}),false),state=format(result.metadata.observation,config);if(show(config)){write(state);emitImage(result.bytes,result.mimeType);}return {state,screenshot:result.bytes};}
+      try{const result=acceptImage(capture({nativePerceive:request(config)}),false),state=format(result.metadata.observation,config);if(show(config)){writeState(state);emitImage(result.bytes,result.mimeType);}return {state,screenshot:result.bytes};}
       catch(error){if(!String(error).includes("screen_recording_permission_required"))throw error;return {state:await app.getAXState({emit:show(config)})};}
     },
     async getPixel(x,y){

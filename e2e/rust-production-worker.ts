@@ -105,6 +105,13 @@ export async function verifyProductionWorker(
   let first: Awaited<ReturnType<typeof socketClient>> | undefined;
   let second: Awaited<ReturnType<typeof socketClient>> | undefined;
   try {
+    const ping = await stdio.call("ping");
+    assert.equal(ping.ok, true, JSON.stringify(ping));
+    assert.equal(ping.result?.runtime, "rust");
+    assert.equal(ping.result?.transport, "worker-json");
+    assert.equal(ping.result?.serverPid, child.pid);
+    assert.notEqual(ping.result?.pid, child.pid);
+    assert.match(String(ping.result?.serverBuildId), /^[0-9a-f]{64}$/);
     const permission = await stdio.call("permissions", {}, true);
     assert.equal(permission.ok, true, JSON.stringify(permission));
     assert.match(String(permission.result?.buildId), /^[0-9a-f]{64}$/);

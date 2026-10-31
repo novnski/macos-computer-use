@@ -188,19 +188,35 @@ impl MigrationServer {
             "macos_teach" => Ok(success(
                 self.public_data("teach", args, cancellation).await?,
             )),
-            "macos_batch" => Ok(success(
-                self.public_data("native_batch", args, cancellation).await?,
-            )),
+            "macos_batch" => {
+                let data = self.public_data("native_batch", args, cancellation).await?;
+                let stopped = data["status"] == "stopped";
+                let error = data["error"].clone();
+                let mut result = success(data);
+                if stopped {
+                    if let Some(output) = result.structured_content.as_mut() {
+                        output["ok"] = json!(false);
+                        output["error"] = error;
+                        result.content[0] = rmcp::model::ContentBlock::text(output.to_string());
+                    }
+                    result.is_error = Some(true);
+                }
+                result.structured_content = None;
+                Ok(result)
+            }
             "macos_wait" => {
                 let mut request = args.clone();
                 if let Some(app) = request.as_object_mut().unwrap().remove("app") {
                     request["target"] = target(app.as_str().unwrap_or(""));
                 }
                 request.as_object_mut().unwrap().remove("format");
-                Ok(success(
-                    self.public_data("compatibility_wait", request, cancellation)
-                        .await?,
-                ))
+                let data = self
+                    .public_data("compatibility_wait", request, cancellation)
+                    .await?;
+                if data["matched"] == false {
+                    return Err(PublicError{code:"wait_timeout".into(),message:"No requested condition held within the wait deadline; nothing was changed".into(),details:data});
+                }
+                Ok(success(data))
             }
             "macos_record" => {
                 let (method, request, multiple) = super::production_recording::request(&args)?;
@@ -227,11 +243,15 @@ impl MigrationServer {
         if name == "macos_quit_app" {
             super::production::protect_quit_args(&mut args)?;
             let data = self.public_data("quit_app", args, cancellation).await?;
-            let mut result = success(data.clone());
             if ["quit_blocked", "quit_timeout"].contains(&data["status"].as_str().unwrap_or("")) {
-                result.is_error = Some(true);
+                return Err(PublicError {
+                    code: data["status"].as_str().unwrap().into(),
+                    message: "App did not quit; inspect blockers and never replay automatically"
+                        .into(),
+                    details: data,
+                });
             }
-            return Ok(result);
+            return Ok(success(data));
         }
         refuse_options(&args, &["open", "onAgentDesk", "force"])?;
         let app = text(&args, "app")?;
@@ -251,10 +271,26 @@ impl MigrationServer {
         } else {
             json!({"kind":"app","target":target(app)})
         };
-        let state = self
+        let mut state = self
             .public_data("system_read", read, cancellation.clone())
             .await?;
         if name == "macos_window" && args["operation"] == "get" {
+            if args.get("windowId").is_some() {
+                let selected = state["windows"]
+                    .as_array()
+                    .and_then(|windows| {
+                        windows
+                            .iter()
+                            .find(|window| window["windowId"] == args["windowId"])
+                    })
+                    .cloned()
+                    .ok_or_else(|| PublicError {
+                        code: "window_not_found".into(),
+                        message: "the requested window does not belong to this app".into(),
+                        details: json!({"delivery":"not_delivered"}),
+                    })?;
+                state["window"] = selected;
+            }
             return Ok(success(state));
         }
         let observation_id = state["observationId"].as_str().ok_or_else(|| {
@@ -303,9 +339,12 @@ impl MigrationServer {
                 _ => {}
             }
         }
-        Ok(success(
-            self.public_action_data("system_action", request, &args, cancellation)
-                .await?,
-        ))
+        let mut data = self
+            .public_action_data("system_action", request, &args, cancellation)
+            .await?;
+        if name == "macos_window" {
+            data["operation"] = json!(operation);
+        }
+        Ok(success(data))
     }
 }
