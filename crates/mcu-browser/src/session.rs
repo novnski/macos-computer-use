@@ -408,6 +408,9 @@ impl BrowserSession {
                         .await;
                 }
                 let binding = self.binding(&args.handle, generation)?;
+                if args.operation == "snapshot_export" {
+                    return self.export_snapshot(&binding, args.params, control).await;
+                }
                 let operation_started = std::time::Instant::now();
                 let data = self
                     .rpc(&binding, &args.operation, args.params, control.clone())
