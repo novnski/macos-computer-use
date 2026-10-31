@@ -215,6 +215,12 @@ fn system_dispatch_window(
     action: &SystemAction,
     checkpoint: &impl Fn() -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
+    if matches!(action, SystemAction::Minimize { .. }) && before.minimized
+        || matches!(action, SystemAction::Unminimize { .. }) && !before.minimized
+        || matches!(action,SystemAction::Fullscreen{enabled,..} if before.full_screen==Some(*enabled))
+    {
+        return Ok(());
+    }
     let unknown = |_: accessibility::Error| {
         EngineError::SystemOutcomeUnknown("window_dispatch_failed".into())
     };

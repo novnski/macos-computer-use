@@ -273,6 +273,7 @@ pub(crate) fn perform(
         ClipboardOperation::Read => Ok(ClipboardResult {
             items: Some(read(&clipboard, control)?),
             text: None,
+            identity: None,
         }),
         ClipboardOperation::ReadText => {
             refuse_denied(&clipboard)?;
@@ -287,6 +288,7 @@ pub(crate) fn perform(
             Ok(ClipboardResult {
                 text: Some(text),
                 items: None,
+                identity: None,
             })
         }
         ClipboardOperation::Write { items } => {

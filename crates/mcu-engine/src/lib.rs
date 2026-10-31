@@ -73,6 +73,8 @@ mod blockers;
 mod browser_policy;
 mod clipboard;
 mod clipboard_types;
+mod clipboard_process;
+pub use clipboard_process::{clipboard_child, clipboard_runtime_status};
 pub use clipboard_types::{ClipboardEntry, ClipboardItem, ClipboardOperation, ClipboardOptions, ClipboardResult};
 #[cfg(target_os = "macos")]
 mod native_clipboard;
@@ -560,6 +562,7 @@ mod native {
     include!("native_menu_commands.inc.rs");
     include!("native_pointer.inc.rs");
     include!("native_pointer_target.inc.rs");
+    include!("native_input_status.inc.rs");
     include!("native_pointer_routes.inc.rs");
     include!("native_coordinate_pointer.inc.rs");
     include!("native_click_modifiers.inc.rs");
@@ -595,6 +598,8 @@ mod native {
     include!("native_read_budget.inc.rs");
     include!("native_chromium_accessibility.inc.rs");
     include!("native_observation.inc.rs");
+    include!("native_wait_observer.inc.rs");
+    include!("native_wait_workspace.inc.rs");
 }
 
 include!("unsupported.inc.rs");

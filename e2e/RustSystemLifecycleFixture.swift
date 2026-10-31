@@ -34,6 +34,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var appliedCommand = ""
     var compatibilityClicks = 0
     let compatibilityText = NSTextField(string: "")
+    var compatibilityPulse = false
     init(_ statePath: String) { self.statePath = statePath }
     func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -83,7 +84,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
         windows[0].title = "changed-private-title-menu-734296"
         tick()
     }
-    @objc func incrementCompatibility(_ sender: Any?) { compatibilityClicks += 1; tick() }
+    @objc func incrementCompatibility(_ sender: Any?) {
+        compatibilityClicks += 1
+        if compatibilityPulse {
+            let transient = make("Compatibility Transient", NSPoint(x: 100, y: 100))
+            transient.setAccessibilityIdentifier("compat.transient")
+            Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+                transient.close()
+                self?.windows.removeAll { $0 === transient }
+                self?.tick()
+            }
+        }
+        tick()
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitRequests += 1
         if deferQuit {
@@ -125,6 +138,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
             appliedCommand = command
             if command.hasPrefix("stall-title:") { lifecycleStallToken = String(command.dropFirst("stall-title:".count)) }
             if command == "rename" { windows[0].title = "changed-private-title-620174" }
+            if command == "pulse-on-increment" { compatibilityPulse = true }
+            if command == "no-pulse" { compatibilityPulse = false }
             if command == "deny-quit" { denyQuit = true }
             if command == "allow-quit" { denyQuit = false }
             if command == "defer-quit" { deferQuit = true }

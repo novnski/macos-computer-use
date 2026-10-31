@@ -28,6 +28,6 @@ libc.workspace = true
 objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSPasteboardItem", "NSAttributedString"] }
 objc2-core-graphics.workspace = true
 objc2.workspace = true
-objc2-foundation = { workspace = true, features = ["NSData", "NSAttributedString", "NSError", "NSURL", "NSDictionary"] }
+objc2-foundation = { workspace = true, features = ["NSData", "NSAttributedString", "NSError", "NSURL", "NSDictionary", "NSNotification", "NSOperation", "block2"] }
 objc2-screen-capture-kit.workspace = true
 png.workspace = true

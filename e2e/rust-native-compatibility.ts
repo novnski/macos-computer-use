@@ -33,7 +33,7 @@ type Fixture = {
 const lab = await setup();
 const passed: string[] = [];
 const evidence: Record<string, unknown>[] = [];
-const expected = 14;
+const expected = 15;
 const secret = "native-input-private-892743";
 let failure: unknown;
 let cleanupFailure: unknown;
@@ -290,6 +290,42 @@ try {
   );
   assert.equal(all.matched, false);
   pass("all mode cannot pass from only one satisfied condition", all);
+  await lab.command("pulse-on-increment");
+  observation = await observe();
+  const transient = data<{ expectation: { result: string } }>(
+    await lab.call({
+      method: "action_contract",
+      request: {
+        method: "compatibility_action",
+        observationId: observation.observationId,
+        target: point(observation, "compat.increment"),
+        operation: { kind: "click", button: "left", count: 1, durationMs: 0 },
+      },
+      options: {
+        settleMs: 500,
+        expect: {
+          wait: {
+            kind: "window",
+            event: "created",
+            title: "Compatibility Transient",
+            exact: true,
+          },
+          timeoutMs: 1000,
+        },
+      },
+    }),
+  );
+  assert.equal(transient.expectation.result, "met");
+  assert(
+    !(await lab.readFixture()).windows.some(
+      (row) => row.title === "Compatibility Transient",
+    ),
+  );
+  await lab.command("no-pulse");
+  pass(
+    "prearmed native window notifications survive a transient window closing before action settle",
+    transient,
+  );
 
   const system = async () =>
     data<
