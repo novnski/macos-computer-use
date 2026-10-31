@@ -11,6 +11,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -179,6 +180,10 @@ exit 64
   const stop = resolve(privateDir, "stop");
   const operator = resolve(privateDir, "operator.json");
   const settings = `dev.novnski.macos-computer-use.structured.e2e.${process.pid}`;
+  const watch = await startPromptWatch(root, [
+    "dev.novnski.macos-computer-use.worker",
+    "dev.novnski.macos-computer-use.scripts",
+  ]);
   const engine = spawn(binary, ["--engine-host"], {
     cwd: root,
     env: {
@@ -208,10 +213,11 @@ exit 64
     engine.kill("SIGKILL");
     fixture.kill();
     await fixture.exited;
+    const promptWatch = await watch.stop();
     await writeFile(
       resolve(directory, "results.json"),
       JSON.stringify(
-        { status: "failed", error: String(error), stderr },
+        { status: "failed", error: String(error), stderr, promptWatch },
         null,
         2,
       ),
@@ -278,6 +284,8 @@ exit 64
     operator,
     receipts,
     call,
+    native: (request: Data) =>
+      call("native", request, "structured-e2e", 20000, request).reply,
     permissions: () =>
       call("permissions", {}, "structured-e2e", 20000, {
         method: "permissions",
@@ -294,6 +302,12 @@ exit 64
       try {
         execFileSync("defaults", ["delete", settings], { stdio: "ignore" });
       } catch {}
+      const promptWatch = await watch.stop();
+      const promptFailure =
+        !promptWatch.started ||
+        promptWatch.prompts.length > 0 ||
+        promptWatch.setupWindows.length > 0 ||
+        promptWatch.frontmost.length > 0;
       let focus: unknown;
       let focusError: unknown;
       try {
@@ -305,13 +319,14 @@ exit 64
         resolve(directory, "results.json"),
         JSON.stringify(
           {
-            status: error || focusError ? "failed" : "passed",
+            status: error || focusError || promptFailure ? "failed" : "passed",
             error: error instanceof Error ? error.stack : error,
             receipts,
             focus,
             focusError:
               focusError instanceof Error ? focusError.message : focusError,
             stderr,
+            promptWatch,
             repeat: "bun e2e/rust-structured-actions.ts (VM only)",
           },
           null,
@@ -320,6 +335,11 @@ exit 64
       );
       process.stdout.write(`${directory}\n`);
       if (focusError) throw focusError;
+      assert.equal(
+        promptFailure,
+        false,
+        "No permission, helper, setup or security window reached the screen; see artifact",
+      );
     },
   };
 }

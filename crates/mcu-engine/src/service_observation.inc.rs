@@ -22,16 +22,14 @@ impl LocalEngine {
         options: CaptureOptions,
         control: &RequestControl,
     ) -> Result<ScreenCapture, EngineError> {
-        self.operator
-            .require_allowed(control.session_id(), None)?;
+        self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
-        let capture = native::capture(&CaptureOptions {
-            target: AppTarget::Pid { pid: app.pid },
-            window_id: options.window_id,
-        }, control)?;
-        self.require_operator(control, &app)?;
+        let generation=self.structured.generation();
+        let capture=native::capture(&CaptureOptions{target:AppTarget::Pid{pid:app.pid},window_id:options.window_id},control)?;
+        self.require_operator(control,&app)?;
         control.check_before_dispatch()?;
+        self.structured.observed(control.session_id(),app.pid,generation);
         Ok(capture)
     }
 
@@ -138,11 +136,8 @@ impl LocalEngine {
             intervention,
             lease,
         } = read;
-        let mut next_options = ObserveOptions::bounded(
-            AppTarget::Pid { pid: app.pid },
-            limit,
-            max_depth,
-        );
+        let mut next_options =
+            ObserveOptions::bounded(AppTarget::Pid { pid: app.pid }, limit, max_depth);
         if before.is_some() {
             // An observation-backed action already requested renderer accessibility. Keep its
             // bounded successor read passive if it outlives the caller.
@@ -158,7 +153,9 @@ impl LocalEngine {
         let settle_deadline = started + Duration::from_millis(1_300);
         let deadline = control
             .deadline
-            .map_or(settle_deadline, |request_deadline| settle_deadline.min(request_deadline));
+            .map_or(settle_deadline, |request_deadline| {
+                settle_deadline.min(request_deadline)
+            });
         let mut post_read_error = None;
         let mut settled = false;
         let mut complete_reads = 0_u8;
@@ -174,25 +171,20 @@ impl LocalEngine {
         };
         let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
-            let native_read = match self.bounded_successor_read(
-                &next_options,
-                ttl,
-                deadline,
-                &prior,
-                &wait,
-            )? {
-                PassiveSuccessorRead::Completed(result) => *result,
-                PassiveSuccessorRead::Deadline => {
-                    self.successor_checkpoint(control, app, intervention, lease)?;
-                    post_read_error = Some("successor_read_deadline".to_string());
-                    break None;
-                }
-                PassiveSuccessorRead::Unavailable => {
-                    self.successor_checkpoint(control, app, intervention, lease)?;
-                    post_read_error = Some("successor_read_unavailable".to_string());
-                    break None;
-                }
-            };
+            let native_read =
+                match self.bounded_successor_read(&next_options, ttl, deadline, &prior, &wait)? {
+                    PassiveSuccessorRead::Completed(result) => *result,
+                    PassiveSuccessorRead::Deadline => {
+                        self.successor_checkpoint(control, app, intervention, lease)?;
+                        post_read_error = Some("successor_read_deadline".to_string());
+                        break None;
+                    }
+                    PassiveSuccessorRead::Unavailable => {
+                        self.successor_checkpoint(control, app, intervention, lease)?;
+                        post_read_error = Some("successor_read_unavailable".to_string());
+                        break None;
+                    }
+                };
             match native_read {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
@@ -227,8 +219,9 @@ impl LocalEngine {
                         break None;
                     }
                     complete_reads = complete_reads.saturating_add(1);
-                    let net_changed = before
-                        .is_some_and(|before| successor_settle_changed(before, &observation.elements));
+                    let net_changed = before.is_some_and(|before| {
+                        successor_settle_changed(before, &observation.elements)
+                    });
                     if settle_cap.is_zero() {
                         settled = true;
                         break Some(observation);
@@ -257,22 +250,10 @@ impl LocalEngine {
                         Duration::from_millis(75)
                     };
                     if remaining <= quiet + read_headroom {
-                        self.successor_quiet_wait(
-                            remaining,
-                            control,
-                            app,
-                            intervention,
-                            lease,
-                        )?;
+                        self.successor_quiet_wait(remaining, control, app, intervention, lease)?;
                         break last_complete;
                     }
-                    self.successor_quiet_wait(
-                        quiet,
-                        control,
-                        app,
-                        intervention,
-                        lease,
-                    )?;
+                    self.successor_quiet_wait(quiet, control, app, intervention, lease)?;
                 }
                 Err(error) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
@@ -319,7 +300,9 @@ impl LocalEngine {
                 &observation,
                 next_options,
             );
-            if let Err(error) = self.successor_checkpoint(control, app, &observation.intervention, lease) {
+            if let Err(error) =
+                self.successor_checkpoint(control, app, &observation.intervention, lease)
+            {
                 self.observation_store().retire(&observation.observation_id);
                 return Err(error);
             }
@@ -352,6 +335,8 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         control.check_before_dispatch()?;
         self.require_operator(control, &stored.app)?;
+        self.structured
+            .require_fresh_observation(control.session_id(), stored.app.pid)?;
         self.interventions.validate(&stored.intervention)?;
         if self.observation_store().consume(observation_id) {
             self.distractions.note_action(
@@ -370,8 +355,7 @@ impl LocalEngine {
         options: ObserveOptions,
         control: &RequestControl,
     ) -> Result<Observation, EngineError> {
-        self.operator
-            .require_allowed(control.session_id(), None)?;
+        self.operator.require_allowed(control.session_id(), None)?;
         let observation_id = Uuid::new_v4().to_string();
         let ttl = { self.observation_store().ttl };
         let resolved = native::resolve_target(&options.target)?;
@@ -384,6 +368,7 @@ impl LocalEngine {
         )
         .with_blockers(include_blockers);
         let intervention_read = self.interventions.begin(resolved.pid);
+        let structured_generation = self.structured.generation();
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
@@ -393,6 +378,8 @@ impl LocalEngine {
                     &observation,
                     options,
                 );
+                self.structured
+                    .observed(control.session_id(), resolved.pid, structured_generation);
                 Ok(observation)
             }
             Err(error) => {

@@ -27,6 +27,9 @@ with its PID before signalling it. Run IDs also support cancellation that arrive
 before registration. Registry entries, processes and run directories are cleaned
 up when the request ends. Pause, Stop and changed app blocks are polled while runs
 are active. Structured mutations retire prior observation authorities.
+They also fence app-only menu commands until a fresh observation or capture of the
+target. Generations prevent an observation that raced the mutation from clearing
+that fence; the bounded metadata fails closed when an older session is evicted.
 
 The `AutomationPrompt` preference is read from the operator's persistent defaults
 domain, excluding launch argument overrides. Permissions report `automationPrompt`

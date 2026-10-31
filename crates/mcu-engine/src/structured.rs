@@ -35,6 +35,10 @@ pub(crate) struct Registry {
 struct State {
     active: HashMap<String, RequestControl>,
     pending: HashMap<String, Instant>,
+    generation: u64,
+    global_change: u64,
+    app_changes: HashMap<i32, u64>,
+    observed: HashMap<(String, i32), u64>,
 }
 struct Run<'a> {
     id: String,
@@ -52,6 +56,74 @@ impl Drop for Run<'_> {
     }
 }
 impl Registry {
+    pub(crate) fn generation(&self) -> u64 {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .generation
+    }
+    fn changed(&self, pid: Option<i32>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.generation == u64::MAX {
+            state.generation = 0;
+            state.global_change = 1;
+            state.app_changes.clear();
+            state.observed.clear();
+        }
+        state.generation += 1;
+        let generation = state.generation;
+        if let Some(pid) = pid {
+            if state.app_changes.len() >= 1024 {
+                state.global_change = generation;
+                state.app_changes.clear();
+            }
+            state.app_changes.insert(pid, generation);
+        } else {
+            state.global_change = generation;
+        }
+    }
+    pub(crate) fn observed(&self, session: &str, pid: i32, generation: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Eviction only asks an older session for another look; it never grants authority.
+        if state.observed.len() >= 1024 {
+            if let Some(key) = state.observed.keys().next().cloned() {
+                state.observed.remove(&key);
+            }
+        }
+        state.observed.insert((session.into(), pid), generation);
+    }
+    pub(crate) fn require_fresh_observation(
+        &self,
+        session: &str,
+        pid: i32,
+    ) -> Result<(), EngineError> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = state
+            .global_change
+            .max(state.app_changes.get(&pid).copied().unwrap_or(0));
+        let observed = state
+            .observed
+            .get(&(session.into(), pid))
+            .copied()
+            .unwrap_or(0);
+        if observed < changed {
+            return Err(failure(
+                "observation_required",
+                "A script or shortcut ran since this app was observed. Observe the app before another command. Nothing was sent.",
+                "none",
+            ));
+        }
+        Ok(())
+    }
     fn register(&self, args: &Value, control: &RequestControl) -> Result<Run<'_>, EngineError> {
         let id = match args.get("runId") {
             Some(Value::String(id)) if !id.is_empty() && id.len() <= 100 => id.clone(),
@@ -236,6 +308,7 @@ fn guard(engine: &LocalEngine, run: &Run<'_>, app: &RunningApplication) -> Resul
     Ok(())
 }
 fn invalidate(engine: &LocalEngine, pid: Option<i32>) {
+    engine.structured.changed(pid);
     let mut store = engine.observation_store();
     let ids = store
         .active

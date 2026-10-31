@@ -65,6 +65,39 @@ try {
   const echo = data(
     await h.call("shortcut_run", { name: "MCU Echo", text: "hello 🌎" }).reply,
   );
+  const target = { kind: "pid", pid: h.fixture.pid };
+  const menu = () =>
+    h.native({
+      method: "menu_invoke",
+      target,
+      path: ["MCU nonexistent command"],
+    });
+  refused(await menu(), "observation_required");
+  refused(
+    await h.native({
+      method: "press_key",
+      target,
+      key: "CMD+Z",
+      durationMs: 0,
+    }),
+    "observation_required",
+  );
+  const observe = () =>
+    h.native({
+      method: "observe",
+      target,
+      limit: 120,
+      maxDepth: 12,
+      includeBlockers: false,
+      requestWebAccessibility: false,
+    });
+  const fresh = await observe();
+  assert.equal(fresh.ok, true, JSON.stringify(fresh));
+  assert.equal(
+    (await menu()).error?.code,
+    "menu_item_not_found",
+    "a fresh observe clears the menu fence",
+  );
   assert.equal((echo.output as { text: string }).text, "echo:hello 🌎");
   assert.match((echo.output as { sha256: string }).sha256, /^[a-f0-9]{64}$/);
   const destination = resolve(h.privateDir, "binary.png");
@@ -191,6 +224,19 @@ try {
     "script_construct_refused",
   );
   const local = data(await script("return 42"));
+  refused(await menu(), "observation_required");
+  const stale = await h.native({
+    method: "press",
+    observationId: fresh.data?.data.observationId,
+    elementId: "retired-element",
+  });
+  assert.equal(
+    stale.error?.code,
+    "stale_observation",
+    "scripts retire prior element authority",
+  );
+  assert.equal((await observe()).ok, true);
+  assert.equal((await menu()).error?.code, "menu_item_not_found");
   assert.equal((local.result as { value: number }).value, 42);
   const runner = local.runner as {
     path: string;
