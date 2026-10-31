@@ -121,7 +121,11 @@ pub fn run(args: &Arguments) -> Result<Value> {
         id.push(char::from(b'a' + (byte >> 4)));
         id.push(char::from(b'a' + (byte & 15)));
     }
-    let launcher = runtime::sibling("mcu-browser-host")?;
+    let launcher = if args.command == "install-browser" {
+        runtime::durable_executable(runtime::sibling("mcu-browser-host")?)?
+    } else {
+        runtime::sibling("mcu-browser-host")?
+    };
     let dirs: Vec<_> = env::var_os("MACOS_COMPUTER_USE_BROWSER_APP_DIRS")
         .map(|value| env::split_paths(&value).collect())
         .unwrap_or_else(|| vec![PathBuf::from("/Applications"), home().join("Applications")]);

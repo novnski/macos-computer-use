@@ -21,7 +21,7 @@ cask "macos-computer-use" do
     system_command installed_cli, args: ["stop", "--json"], must_succeed: true if File.executable?(installed_cli)
   end
   caveats <<~EOS
-    Open macOS Computer Use Worker and allow Accessibility and Screen Recording.
-    Then run mcu doctor and mcu install-client <client>.
+    Run mcu setup to open native permission controls, then mcu doctor.
+    Connect an agent with mcu install-client <client>.
   EOS
 end

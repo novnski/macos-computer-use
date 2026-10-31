@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -64,8 +65,8 @@ type ResultData = {
 };
 const transcript: unknown[] = [];
 const checks: string[] = [];
-async function mcu(args: string[], expected = 0) {
-  const child = Bun.spawn([cli, ...args, "--json"], {
+async function mcu(args: string[], expected = 0, executable = cli) {
+  const child = Bun.spawn([executable, ...args, "--json"], {
     env,
     cwd: root,
     stdout: "pipe",
@@ -152,6 +153,25 @@ try {
   env.CLAUDE_CONFIG_DIR = previousClaude;
   assert.ok((await readFile(linked, "utf8")).includes("macos-computer-use"));
   checks.push("corrupt refusal/forced exact backup/symlinked config target");
+  const cached = resolve(
+    artifact,
+    "_npx/native-cache/app/macOS Computer Use Worker.app",
+  );
+  await cp(candidate, cached, { recursive: true });
+  const beforeConfig = await readFile(resolve(home, ".claude.json"), "utf8");
+  await mcu(
+    ["install-client", "claude"],
+    1,
+    resolve(cached, "Contents/MacOS/mcu"),
+  );
+  await mcu(["install-browser"], 1, resolve(cached, "Contents/MacOS/mcu"));
+  assert.equal(
+    await readFile(resolve(home, ".claude.json"), "utf8"),
+    beforeConfig,
+  );
+  checks.push(
+    "npx cache client/browser registration refused without changing configuration",
+  );
   const skill = await mcu(["install-skill", "all"]);
   assert.equal(skill.results.length, 2);
   for (const row of skill.results)
