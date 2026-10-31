@@ -11,6 +11,10 @@ import { type BrowserContext, chromium } from "playwright-core";
 import { pngPixel } from "../src/png-pixel.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
+import {
+  browserCompatResponse,
+  browserCompatScenarios,
+} from "./rust-browser-compat-scenarios.js";
 import { verifyRustBrowserServices } from "./rust-browser-services";
 import { resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
@@ -69,6 +73,8 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (request) => {
+    const compatibility = browserCompatResponse(request);
+    if (compatibility) return compatibility;
     const path = new URL(request.url).pathname;
     if (path === "/service-slow")
       return new Promise<Response>((resolve) =>
@@ -236,6 +242,7 @@ try {
     "await tab.playwright.locator('input[type=password]').inputValue()",
     /secure_field/,
   );
+  await browserCompatScenarios(cell, url);
   await page.evaluate(() => {
     const overlay = document.createElement("div");
     overlay.id = "occlusion-probe";

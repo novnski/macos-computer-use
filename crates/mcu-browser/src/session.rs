@@ -13,22 +13,22 @@ use crate::{
 
 #[derive(Clone)]
 pub(crate) struct Binding {
-    endpoint: BrowserEndpoint,
-    client: Arc<BrowserClient>,
+    pub(crate) endpoint: BrowserEndpoint,
+    pub(crate) client: Arc<BrowserClient>,
     tab: Option<i64>,
 }
-struct State {
+pub(crate) struct State {
     generation: u64,
     task: String,
-    bindings: HashMap<String, Binding>,
-    profiles: HashMap<String, crate::isolated::Profile>,
+    pub(crate) bindings: HashMap<String, Binding>,
+    pub(crate) profiles: HashMap<String, crate::isolated::Profile>,
     launching: bool,
 }
 
 pub struct BrowserSession {
     owner: String,
     authority: Option<String>,
-    state: Mutex<State>,
+    pub(crate) state: Mutex<State>,
 }
 
 #[derive(Deserialize)]
