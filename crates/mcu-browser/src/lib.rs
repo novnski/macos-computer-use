@@ -63,6 +63,8 @@ pub struct BrowserEndpoint {
     pub kind: String,
     #[serde(rename = "protocolVersion")]
     pub protocol_version: u32,
+    #[serde(default, rename = "cleanupProtocolVersion")]
+    pub cleanup_protocol_version: u32,
     #[serde(default, rename = "policyReady")]
     pub policy_ready: bool,
     #[serde(default, rename = "policyIdentity")]

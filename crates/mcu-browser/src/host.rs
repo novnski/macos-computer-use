@@ -121,7 +121,13 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         },
         kind: "extension".into(),
         protocol_version: protocol_version as u32,
-        policy_ready: policy_identity.is_some() && protocol_version >= 4,
+        cleanup_protocol_version: u32::try_from(
+            hello["cleanupProtocolVersion"].as_u64().unwrap_or(0),
+        )
+        .unwrap_or(0),
+        policy_ready: policy_identity.is_some()
+            && protocol_version >= 4
+            && hello["cleanupProtocolVersion"] == 1,
         policy_identity,
         port: listener.local_addr()?.port(),
         token,
