@@ -60,8 +60,21 @@ const source = async () => ({
     .update((await run(["git", "diff", "HEAD", "--", "."])).stdout)
     .digest("hex"),
   dirty:
-    (await run(["git", "status", "--porcelain", "--untracked-files=normal"]))
-      .stdout.length > 0,
+    // Linked worktrees use generated node_modules symlinks, which directory-only Git ignores
+    // do not cover. Dependency manifests/locks and every other untracked source still count.
+    (
+      await run([
+        "git",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--",
+        ".",
+        ":(exclude)node_modules",
+        ":(exclude)eval/node_modules",
+      ])
+    ).stdout.length > 0,
+  generatedDependencyPathsExcluded: ["node_modules", "eval/node_modules"],
 });
 const before = await source();
 const version: string = JSON.parse(
