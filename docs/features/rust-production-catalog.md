@@ -8,8 +8,11 @@ passes do not certify this candidate. The failure inventory was written before i
 ## Catalog source and selectors
 
 The audit captured all 42 tools from the current TypeScript SDK registrations in `src/server.ts`
-and its registration modules. `e2e/public-catalog-source.ts` performs only initialize/tools/list,
-never invokes a tool, and kills its discovery child without browser cleanup. The seven
+and its registration modules at source commit d8fe0c5. The immutable independent baseline in
+`e2e/fixtures/public-catalog/` records the catalog SHA256, source module/lockfile hashes and capture
+program commit. That historical capture performed only initialize/tools/list, never invoked a tool
+and killed its discovery child without browser cleanup. Production acceptance reads the frozen
+legacy receipt, not a live retired runtime or the Rust product’s own catalog data. The seven
 `crates/mcu-server/src/catalog-*.json` files preserve the titles, descriptions, annotations,
 input schemas, defaults and output schemas. They contain data; no TypeScript handler executes
 inside the Rust server.
