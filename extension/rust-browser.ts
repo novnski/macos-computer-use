@@ -1,4 +1,8 @@
 import { leaseTab, markTab, nameTask, updateCursor } from "./activity";
+import {
+  disposeRustBindings,
+  rustBrowserBinding,
+} from "./rust-browser-binding";
 import { rustBrowserCapture } from "./rust-browser-capture";
 import {
   forgetRustDocuments,
@@ -39,6 +43,7 @@ export async function disposeRustBrowser(
 ) {
   await Promise.allSettled([
     disposeBrowserActions(filter),
+    disposeRustBindings(filter),
     disposeRustHandles(filter),
     disposeBrowserServices(filter),
   ]);
@@ -375,6 +380,17 @@ export async function rustBrowserOperation(
         recordBrowserAction(tabId, String(params.method), params);
       return result;
     }
+    if (operation === "binding")
+      return rustBrowserBinding(
+        params,
+        tabId,
+        context,
+        await document(),
+        () => {
+          dispatched = true;
+        },
+        checkUrl,
+      );
     if (operation === "evaluate")
       return rustBrowserEvaluate(
         params,
