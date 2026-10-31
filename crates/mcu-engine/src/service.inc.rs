@@ -18,9 +18,12 @@ impl EngineService for LocalEngine {
             .telemetry
             .span(SafeLabel::from_static(operation), trace.clone());
         let result = control.check_before_dispatch().and_then(|()| {
-            let _action_lock = if is_native_mutation(&request)
-                && !matches!(&request, EngineRequest::Structured(_) | EngineRequest::DesktopAction(_) | EngineRequest::AgentDesk(_))
-            {
+            // Human idle acquisition does not own the cross-process native input lock.
+            // The primitive repeats idle/policy/identity immediately before native delivery.
+            let lease_wait=self.preflight_contract_lease(&request,&control)?;
+            let _lease_wait=action_contract::LeaseWaitScope::enter(lease_wait);
+            let _action_lock=if is_native_mutation(&request)
+                && !matches!(&request,EngineRequest::Structured(_)|EngineRequest::DesktopAction(_)|EngineRequest::AgentDesk(_)) {
                 let started = Instant::now();
                 let acquired = action_lock::ActionLock::acquire_controlled(&control);
                 span.count(

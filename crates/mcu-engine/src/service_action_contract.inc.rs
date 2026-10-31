@@ -33,6 +33,8 @@ impl LocalEngine {
                     | "native_batch"
                     | "saved_workflow"
                     | "teach"
+                    | "teach_control"
+                    | "demonstration_control"
                     | "browser_clipboard"
             )
         ) {
@@ -60,13 +62,19 @@ impl LocalEngine {
         let lease_delivery = wire["delivery"] == "foreground_lease"
             || wire["operation"]["delivery"] == "foreground_lease";
         let lease_wait_ms = if lease_delivery {
-            self.await_contract_lease(
-                stored.as_ref().ok_or_else(|| {
-                    EngineError::InvalidInput("foreground delivery requires an observation".into())
-                })?,
-                &options.options,
-                control,
-            )?
+            if let Some(wait) = action_contract::acquired_lease_wait() {
+                wait
+            } else {
+                self.await_contract_lease(
+                    stored.as_ref().ok_or_else(|| {
+                        EngineError::InvalidInput(
+                            "foreground delivery requires an observation".into(),
+                        )
+                    })?,
+                    &options.options,
+                    control,
+                )?
+            }
         } else {
             0
         };

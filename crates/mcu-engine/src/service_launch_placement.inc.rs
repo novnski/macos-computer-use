@@ -92,6 +92,7 @@ impl LocalEngine {
             let mut reason="session_ended".to_string();
             while !watch.cancelled.load(Ordering::Acquire) {
                 let checkpoint=|| {
+                    if watch.cancelled.load(Ordering::Acquire) {return Err(EngineError::CancelledBeforeDispatch);}
                     control.check_before_dispatch()?;
                     engine.require_operator(&control,&app)?;
                     engine.interventions.validate(&intervention)
