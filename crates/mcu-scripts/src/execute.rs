@@ -4,7 +4,7 @@ use crate::{
 };
 use objc2::{
     class, msg_send,
-    rc::Retained,
+    rc::{Allocated, Retained},
     runtime::{AnyObject, Bool},
 };
 use objc2_foundation::NSString;
@@ -77,7 +77,7 @@ pub fn run(request: Value, shared: Arc<Shared>) {
         shared.reply(run.envelope(json!({"ok":false,"error":{"code":"script_runner_failed","message":"Scripting language component is unavailable"}})));
         return;
     }
-    let instance: Retained<AnyObject> = unsafe { msg_send![class!(OSALanguageInstance), alloc] };
+    let instance: Allocated<AnyObject> = unsafe { msg_send![class!(OSALanguageInstance), alloc] };
     let instance: Retained<AnyObject> = unsafe { msg_send![instance,initWithLanguage:language] };
     let component: *mut c_void = unsafe { msg_send![&*instance, componentInstance] };
     if unsafe {
@@ -88,7 +88,7 @@ pub fn run(request: Value, shared: Arc<Shared>) {
         return;
     }
     let source = NSString::from_str(request["source"].as_str().unwrap_or(""));
-    let script: Retained<AnyObject> = unsafe { msg_send![class!(OSAScript), alloc] };
+    let script: Allocated<AnyObject> = unsafe { msg_send![class!(OSAScript), alloc] };
     let script: Retained<AnyObject> = unsafe {
         msg_send![script,initWithSource:&*source,fromURL:std::ptr::null::<AnyObject>(),languageInstance:&*instance,usingStorageOptions:0_usize]
     };
