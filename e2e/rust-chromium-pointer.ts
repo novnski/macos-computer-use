@@ -31,6 +31,7 @@ import {
 } from "./rust-cdp.js";
 import { rustChromiumPointerPage } from "./rust-chromium-page.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -261,7 +262,7 @@ try {
     "restore user after Chrome page window creation",
   );
 
-  app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  app = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

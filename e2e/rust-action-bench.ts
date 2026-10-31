@@ -46,6 +46,7 @@ import {
   resultText,
 } from "./rust-action-settle-helpers.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -148,7 +149,7 @@ try {
   fixture = await launchInBackground(fixtureDirectory, [statePath], async () =>
     existsSync(statePath) ? (await readState()).pid : undefined,
   );
-  host = spawn(resolve(checkout, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(checkout), ["--engine-host"], {
     cwd: checkout,
     env: privateEngineEnvironment(
       root,

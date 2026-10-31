@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { productExecutable } from "../scripts/product-entrypoints.js";
 
 type Environment = Record<string, string | undefined>;
 export function migrationProbeEnvironment(env: Environment) {
@@ -49,4 +50,22 @@ export function privateEngineEnvironment(
     MACOS_COMPUTER_USE_E2E_TEST_GRANTS: "1",
     MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
   } as Record<string, string>;
+}
+
+/** A bundle-sealed main executable must never be relocated into an unsigned standalone alias. */
+export function appBinary(root: string) {
+  const override = process.env.MACOS_COMPUTER_USE_RUST_APP;
+  const bundle = override?.match(
+    /^(.*\.app)\/Contents\/MacOS\/macos-computer-use-worker$/,
+  )?.[1];
+  if (override && !bundle)
+    throw new Error(
+      "RUST_APP must select the canonical main inside a verified signed app bundle",
+    );
+  return productExecutable(root, "macos-computer-use-worker", {
+    ...process.env,
+    MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+    MACOS_COMPUTER_USE_APP_PATH:
+      bundle ?? resolve(root, "build/macOS Computer Use Worker.app"),
+  });
 }

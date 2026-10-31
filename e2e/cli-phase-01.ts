@@ -44,7 +44,11 @@ export async function phase1(suiteContext: {
       !existsSync(runtimeSocket),
   );
   const badNumber = await mcu(["observe", "Finder", "--limit", "many"]);
-  check("usage error: a bad number exits 64", badNumber.exit === 64);
+  check(
+    "usage error: a bad number exits 64 before any worker launch",
+    badNumber.exit === 64 && !existsSync(runtimeSocket),
+    { exit: badNumber.exit, socketExists: existsSync(runtimeSocket) },
+  );
   const down = await mcu(["permissions", "--no-launch"]);
   check(
     "--no-launch with no worker exits 2 and launches nothing",

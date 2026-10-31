@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { launchInBackground } from "./focus-guard";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import {
   admitted,
   engineWire,
@@ -43,7 +43,7 @@ export async function recordingRaceEvidence(h: {
   const ready = resolve(directory, "ready");
   const stop = resolve(directory, "stop");
   const operator = resolve(directory, "operator.json");
-  const engine = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
+  const engine = spawn(appBinary(h.root), ["--engine-host"], {
     cwd: h.root,
     env: privateEngineEnvironment(
       h.root,

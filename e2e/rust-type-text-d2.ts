@@ -12,6 +12,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -114,7 +115,7 @@ const operatorStatus = async () => {
 };
 const verdictPath = resolve(artifact, "result.json");
 try {
-  host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

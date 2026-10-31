@@ -17,6 +17,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -175,7 +176,7 @@ try {
     "secondary user window full-screen",
   );
 
-  app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  app = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

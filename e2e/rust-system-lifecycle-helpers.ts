@@ -5,7 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { fixtureCleanup } from "./rust-system-lifecycle-cleanup.js";
 import { signForTests } from "./sign.js";
 
@@ -176,7 +176,7 @@ async function setupInVM(
     stdio: "inherit",
   });
   signForTests(injector);
-  const host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  const host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

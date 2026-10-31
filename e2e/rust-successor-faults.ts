@@ -23,6 +23,7 @@ import {
   type TraceEvent,
 } from "./rust-action-settle-helpers.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -181,7 +182,7 @@ try {
     );
     fixtures.set(mode, launched);
   }
-  host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

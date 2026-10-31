@@ -8,6 +8,7 @@ import {
   readFile,
   realpath,
   rename,
+  rm,
   writeFile,
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -54,6 +55,8 @@ const command = [
   "mcu-telemetry",
   "-p",
   "mcu-browser",
+  "-p",
+  "mcu-substitution-guard",
 ];
 const log = resolve(directory, "e2e-support-build.log");
 const child = Bun.spawn(command, {
@@ -101,10 +104,11 @@ async function copy(source: string, path: string, origin: string) {
     source: origin,
   });
 }
+// Remove only the obsolete generated relocation of the bundle-sealed main.
+await rm(resolve(root, "dist/mcu-app"), { force: true });
 for (const [name, alias] of [
   ["mcu-server", "mcu-server"],
   ["mcu-gateway", "mcu-gateway"],
-  ["macos-computer-use-worker", "mcu-app"],
   ["mcu-substitution-guard", "mcu-substitution-guard"],
   ["mcu-browser-host", "mcu-browser-host"],
 ] as const)

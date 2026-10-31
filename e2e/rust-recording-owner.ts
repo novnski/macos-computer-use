@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -33,7 +34,7 @@ export async function recordingOwnerEvidence(h: {
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
   };
-  const engine = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
+  const engine = spawn(appBinary(h.root), ["--engine-host"], {
     cwd: h.root,
     env: privateEngineEnvironment(
       h.root,

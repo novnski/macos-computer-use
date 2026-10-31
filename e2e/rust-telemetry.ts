@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import { appBinary } from "./rust-environment.js";
 import {
   telemetryTerminalBackpressure,
   unreadStderr,
@@ -501,9 +502,8 @@ const correlation = await telemetryCorrelation(root, artifact, baseEnv);
 const hashes: Record<string, string> = {};
 for (const file of [
   binary,
-  ...["mcu-app", "mcu-server", "mcu-gateway"].map((name) =>
-    resolve(root, "dist", name),
-  ),
+  appBinary(root),
+  ...["mcu-server", "mcu-gateway"].map((name) => resolve(root, "dist", name)),
 ])
   hashes[file.slice(file.lastIndexOf("/") + 1)] = createHash("sha256")
     .update(await readFile(file))
