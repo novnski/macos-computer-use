@@ -12,7 +12,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 import { gatewayDir, socketPath } from "./socket-dir.js";
 
@@ -120,7 +120,7 @@ export async function telemetryCorrelation(
     MACOS_COMPUTER_USE_NODE_PATH: "/does-not-exist/node",
     MACOS_COMPUTER_USE_LEGACY_SERVER: "/does-not-exist/server.js",
   });
-  const app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  const app = spawn(appBinary(root), ["--engine-host"], {
     env,
     stdio: ["pipe", "pipe", "pipe"],
   });

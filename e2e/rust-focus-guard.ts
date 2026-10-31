@@ -17,6 +17,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -157,7 +158,7 @@ try {
   fixture = await launchInBackground(fixtureDirectory, [], async () =>
     existsSync(fixtureState) ? (await readState()).pid : undefined,
   );
-  app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  app = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

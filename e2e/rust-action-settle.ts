@@ -38,6 +38,7 @@ import {
 } from "./rust-action-settle-helpers.js";
 import { keyBundle, pointerBundle } from "./rust-action-settle-support.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -110,7 +111,7 @@ try {
     async () =>
       existsSync(pointerStatePath) ? (await readPointer()).pid : undefined,
   );
-  host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

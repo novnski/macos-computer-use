@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import type { harness } from "./rust-workflows-harness.js";
 import {
   expiredWireScenario,
@@ -20,7 +20,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
   const ready = resolve(h.privateDir, "host-ready");
   const stop = resolve(h.privateDir, "host-stop");
   const trace = resolve(h.privateDir, "host.jsonl");
-  const host = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
+  const host = spawn(appBinary(h.root), ["--engine-host"], {
     cwd: h.root,
     env: privateEngineEnvironment(
       h.root,

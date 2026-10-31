@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { verifyRustGateway } from "./rust-gateway-native.js";
 import { resultText } from "./rust-js-connection.js";
 import { verifyJsInputWait } from "./rust-js-input-wait.js";
@@ -31,7 +31,7 @@ const ready = resolve(h.privateDir, "ready");
 const stop = resolve(h.privateDir, "stop");
 const trace = resolve(h.privateDir, "host.jsonl");
 const host = spawn(
-  resolve(h.root, "dist/mcu-app"),
+  appBinary(h.root),
   headed ? [] : ["--engine-host"],
   {
     cwd: h.root,

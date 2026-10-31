@@ -9,7 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { stopChild } from "./rust-type-text-d2-cleanup.js";
 import { eventually } from "./rust-type-text-d2-core.js";
 import { signForTests } from "./sign.js";
@@ -92,7 +92,7 @@ export async function startD3Runtime(
   const currentStop = config.stopPath + "." + generation;
   const stderr: string[] = [];
   let failed = false;
-  const host = spawn(resolve(config.root, "dist/mcu-app"), ["--engine-host"], {
+  const host = spawn(appBinary(config.root), ["--engine-host"], {
     cwd: config.root,
     env: privateEngineEnvironment(
       config.root,

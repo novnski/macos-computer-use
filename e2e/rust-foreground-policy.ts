@@ -16,6 +16,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import {
+  appBinary,
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
@@ -68,7 +69,7 @@ const childExit = (child: ChildProcessWithoutNullStreams) =>
   );
 const startHost = async (readyPath: string, stopPath: string) => {
   let stderr = "";
-  const child = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  const child = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
     env: privateEngineEnvironment(
       root,

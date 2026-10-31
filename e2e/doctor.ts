@@ -119,7 +119,13 @@ async function doctor(
   return { exit, report: parsed.data };
 }
 const find = (report: Report, id: string) =>
-  report.checks.find((item) => item.id === id) as Check;
+  (Array.isArray(report.checks)
+    ? report.checks.find((item) => item.id === id)
+    : undefined) ?? {
+    id,
+    status: "missing",
+    summary: `Required doctor check absent: ${id}`,
+  };
 const { queryWorker } = await import("../src/native.js");
 const query = (socket: string, method: string) => queryWorker(method, socket);
 async function stopWorker(socket: string) {
@@ -159,12 +165,21 @@ try {
   );
   check(
     "healthy: app, signature and runtime checks pass",
-    ["runtime", "node", "app", "signature"].every(
+    ["runtime", "app", "signature"].every(
       (id) => find(healthy.report, id).status === "ok",
     ),
-    ["runtime", "node", "app", "signature"].map((id) =>
-      find(healthy.report, id),
-    ),
+    ["runtime", "app", "signature"].map((id) => find(healthy.report, id)),
+  );
+  const runtime = find(healthy.report, "runtime");
+  const executable = runtime.detail?.executable;
+  check(
+    "healthy: runtime is the actual native Rust CLI",
+    runtime.status === "ok" &&
+      runtime.detail?.runtime === "rust" &&
+      typeof executable === "string" &&
+      executable.endsWith("/Contents/MacOS/mcu") &&
+      existsSync(executable),
+    runtime,
   );
   if (ax.detail?.trusted !== true)
     blocked.push({

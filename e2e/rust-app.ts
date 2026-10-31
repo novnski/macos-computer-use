@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { migrationProbeEnvironment } from "./rust-environment.js";
+import { appBinary, migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 
 const run = promisify(execFile);
@@ -25,8 +25,7 @@ const readyFile = resolve(privateDirectory, "ready");
 const engineSocket = resolve(privateDirectory, "engine.sock");
 const serverTrace = resolve(privateDirectory, "server-trace.jsonl");
 const screenshot = resolve(artifact, "gpui-preview.png");
-const binary =
-  process.env.MACOS_COMPUTER_USE_RUST_APP ?? resolve(root, "dist/mcu-app");
+const binary = appBinary(root);
 
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);

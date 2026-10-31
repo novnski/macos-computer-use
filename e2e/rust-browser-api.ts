@@ -16,7 +16,7 @@ import {
   browserCompatScenarios,
 } from "./rust-browser-compat-scenarios.js";
 import { verifyRustBrowserServices } from "./rust-browser-services";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -41,7 +41,7 @@ const socket = socketPath("browser-api-engine.sock"),
   operator = resolve(privateDir, "operator.json"),
   blocked = resolve(privateDir, "sites.txt");
 await writeFile(blocked, "");
-const host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+const host = spawn(appBinary(root), ["--engine-host"], {
   env: privateEngineEnvironment(
     root,
     {
