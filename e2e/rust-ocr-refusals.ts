@@ -5,8 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { productExecutable } from "../scripts/product-entrypoints.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { engineWire } from "./rust-recording-wire.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -30,11 +29,11 @@ export async function rustOcrRefusalEvidence(
     MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: `dev.novnski.macos-computer-use.ocr-denied.${process.pid}`,
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
   });
-  const engine = spawn(
-    productExecutable(root, "mcu-app", env),
-    ["--engine-host"],
-    { env, cwd: root, stdio: ["pipe", "pipe", "pipe"] },
-  );
+  const engine = spawn(appBinary(root), ["--engine-host"], {
+    env,
+    cwd: root,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   engine.stdout.resume();
   let stderr = "";
   engine.stderr.on("data", (value) => {
