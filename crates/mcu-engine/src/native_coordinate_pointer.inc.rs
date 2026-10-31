@@ -110,7 +110,8 @@ fn revalidate_coordinate_target(
         )
         .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
         if current.window_id != prepared.window_id
-            || current.point != prepared.point
+            || current.point.x != prepared.point.x
+            || current.point.y != prepared.point.y
             || !same_frame(Some(current.window_frame), Some(prepared.window_frame))
         {
             return Err(EngineError::PhysicalInputInterrupted(
