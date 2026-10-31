@@ -1,6 +1,8 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    Health,
+    Diagnostic(Diagnostic),
     ActionContract(ActionContractOptions),
     StartApp(StartAppOptions),
     PlacementStatus,
@@ -95,6 +97,8 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    Health(WorkerHealth),
+    Diagnostic(DiagnosticReply),
     ActionContract(serde_json::Value),
     StartApp(serde_json::Value),
     PlacementStatus(serde_json::Value),

@@ -1,5 +1,7 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::Health => "engine.health",
+        EngineRequest::Diagnostic(_) => "engine.diagnostic",
         EngineRequest::ActionContract(options) => engine_operation(&options.request),
         EngineRequest::StartApp(_) => "engine.start_app",
         EngineRequest::PlacementStatus => "engine.placement_status",
@@ -68,7 +70,10 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
     if let EngineRequest::ActionContract(options) = request {
         return is_native_mutation(&options.request);
     }
-    matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
+    matches!(
+        request,
+        EngineRequest::Diagnostic(Diagnostic::ObjcRaise | Diagnostic::MainQueueStall { .. })
+    ) || matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
         || matches!(
             request,
             EngineRequest::StartApp(_)

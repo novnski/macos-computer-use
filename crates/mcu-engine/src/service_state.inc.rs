@@ -1,5 +1,6 @@
 #[derive(Clone)]
 pub struct LocalEngine {
+    health: Arc<health::HealthState>,
     structured: Arc<structured::Registry>,
     presentation: Arc<presentation::Presentation>,
     launch_placements: Arc<Mutex<HashMap<(String, i32), lifecycle::LaunchPlacement>>>,
@@ -37,6 +38,7 @@ impl LocalEngine {
             foreground_policy.clone(),
         ));
         Self {
+            health: health::HealthState::new(),
             structured: Arc::new(structured::Registry::default()),
             presentation: Arc::new(presentation::Presentation::default()),
             launch_placements: Arc::new(Mutex::new(HashMap::new())),

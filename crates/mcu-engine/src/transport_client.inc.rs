@@ -100,6 +100,8 @@ impl EngineSocketClient {
                     ),
                 session_id: control.session_id().to_string(),
                 input_wait_ms: control.input_wait().as_millis() as u64,
+                activity_client: control.activity_client().map(str::to_owned),
+                activity_summary: control.activity_summary().map(str::to_owned),
                 request: Box::new(request),
             },
         )

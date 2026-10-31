@@ -5,6 +5,10 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::Health => Ok(EngineResponse::Health(self.worker_health())),
+            EngineRequest::Diagnostic(operation) => self
+                .diagnostic(operation, control)
+                .map(EngineResponse::Diagnostic),
             EngineRequest::PlacementStatus => Ok(EngineResponse::PlacementStatus(
                 self.start_placement_status(control.session_id()),
             )),

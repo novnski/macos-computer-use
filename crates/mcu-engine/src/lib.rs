@@ -21,6 +21,11 @@ use uuid::Uuid;
 
 mod action_contract;
 mod action_lock;
+mod action_lock_health;
+mod exception_boundary;
+mod health;
+mod safe_json;
+pub use health::{ActiveRequestStatus, Diagnostic, DiagnosticReply, MainQueueJob, WorkerHealth};
 mod contract_expectation;
 mod lifecycle;
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
@@ -170,6 +175,7 @@ include!("service_trait.inc.rs");
 include!("service_public.inc.rs");
 include!("service_state.inc.rs");
 include!("service_system.inc.rs");
+include!("service_health.inc.rs");
 include!("service_dispatch.inc.rs");
 include!("service_action_contract.inc.rs");
 include!("service_contract_lease.inc.rs");
@@ -212,6 +218,7 @@ mod intervention {
 #[cfg(target_os = "macos")]
 mod native {
     include!("native_base.inc.rs");
+    include!("native_diagnostic.inc.rs");
     include!("native_desktop.inc.rs");
     include!("native_desktop_ax.inc.rs");
     include!("native_desktop_menus.inc.rs");

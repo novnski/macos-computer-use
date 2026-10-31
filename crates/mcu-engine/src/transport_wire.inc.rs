@@ -5,6 +5,7 @@ fn handle_connection(
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
 ) {
+    let received = std::time::Instant::now();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(35)));
     let frame = match read_frame(&mut stream, max_frame_bytes) {
@@ -39,45 +40,58 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, request) =
-        match message {
-            EngineMessage::Cancel { id } => {
-                // Hold the registration guard until the pending cancel is recorded. Otherwise a
-                // call can register and check pending between these two operations, losing Stop.
-                let registered = controls
+    let (
+        id,
+        trace,
+        timeout_ms,
+        deadline_monotonic_ns,
+        session_id,
+        input_wait_ms,
+        activity_client,
+        activity_summary,
+        request,
+    ) = match message {
+        EngineMessage::Cancel { id } => {
+            // Hold the registration guard until the pending cancel is recorded. Otherwise a
+            // call can register and check pending between these two operations, losing Stop.
+            let registered = controls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(control) = registered.get(&id) {
+                control.cancel();
+            } else {
+                let mut pending = pending_cancels
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(control) = registered.get(&id) {
-                    control.cancel();
-                } else {
-                    let mut pending = pending_cancels
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if pending.len() >= 256 {
-                        pending.clear();
-                    }
-                    pending.insert(id);
+                if pending.len() >= 256 {
+                    pending.clear();
                 }
-                return;
+                pending.insert(id);
             }
-            EngineMessage::Call {
-                id,
-                trace,
-                timeout_ms,
-                deadline_monotonic_ns,
-                session_id,
-                input_wait_ms,
-                request,
-            } => (
-                id,
-                *trace,
-                timeout_ms,
-                deadline_monotonic_ns,
-                session_id,
-                input_wait_ms,
-                *request,
-            ),
-        };
+            return;
+        }
+        EngineMessage::Call {
+            id,
+            trace,
+            timeout_ms,
+            deadline_monotonic_ns,
+            session_id,
+            input_wait_ms,
+            activity_client,
+            activity_summary,
+            request,
+        } => (
+            id,
+            *trace,
+            timeout_ms,
+            deadline_monotonic_ns,
+            session_id,
+            input_wait_ms,
+            activity_client,
+            activity_summary,
+            *request,
+        ),
+    };
     let ceiling = if matches!(&request,EngineRequest::Structured(options) if options.action=="shortcut_run")
     {
         305_000
@@ -85,6 +99,26 @@ fn handle_connection(
         215_000
     } else {
         120_000
+    };
+    let _work = if matches!(&request, EngineRequest::Health) {
+        None
+    } else {
+        match WorkPermit::acquire() {
+            Some(permit) => Some(permit),
+            None => {
+                let _ = write_reply(
+                    &mut stream,
+                    &EngineReply::failure(
+                        id,
+                        "engine_busy",
+                        "engine work limit reached".into(),
+                        Outcome::Refused,
+                    ),
+                    max_frame_bytes,
+                );
+                return;
+            }
+        }
     };
     let mut timeout = Duration::from_millis(timeout_ms.clamp(1, ceiling));
     if let Some(deadline) = deadline_monotonic_ns {
@@ -106,8 +140,13 @@ fn handle_connection(
         );
         return;
     }
+    if deadline_monotonic_ns.is_none() {
+        timeout = timeout.saturating_sub(received.elapsed());
+    }
     let control = RequestControl::with_timeout_for_session(timeout, session_id)
-        .with_input_wait(Duration::from_millis(input_wait_ms));
+        .with_input_wait(Duration::from_millis(input_wait_ms))
+        .with_activity(activity_client.as_deref(), activity_summary.as_deref())
+        .with_received_at(received);
     let mut registered = controls
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -188,9 +227,9 @@ fn write_reply(
     reply: &EngineReply,
     max_frame_bytes: usize,
 ) -> Result<(), ProtocolError> {
-    let mut encoded = serde_json::to_vec(reply)?;
+    let mut encoded = crate::safe_json::to_vec(reply)?;
     if encoded.len() > max_frame_bytes {
-        encoded = serde_json::to_vec(&EngineReply::failure(
+        encoded = crate::safe_json::to_vec(&EngineReply::failure(
             reply.id,
             "engine_reply_too_large",
             format!("engine reply exceeds {max_frame_bytes} bytes"),

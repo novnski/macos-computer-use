@@ -7,6 +7,11 @@ impl EngineService for LocalEngine {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
+        if matches!(&request, EngineRequest::Health) {
+            return Ok(EngineResponse::Health(self.worker_health()));
+        }
+        let active = self.health.begin(health_method(&request), &control);
+        let _request_scope = health::RequestScope::enter(active);
         let control = match &request {
             EngineRequest::ActionContract(options) => control.with_input_wait(
                 Duration::from_millis(options.options.wait_for_input_ms.unwrap_or(0)),
@@ -34,7 +39,8 @@ impl EngineService for LocalEngine {
             let _action_lock = if is_native_mutation(&request)
                 && !matches!(
                     &request,
-                    EngineRequest::Structured(_)
+                    EngineRequest::Diagnostic(_)
+                        | EngineRequest::Structured(_)
                         | EngineRequest::DesktopAction(_)
                         | EngineRequest::AgentDesk(_)
                 ) {

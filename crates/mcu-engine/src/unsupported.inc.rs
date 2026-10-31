@@ -1,5 +1,8 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn diagnostic_raise() -> Result<(), super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
     pub(super) fn contract_surfaces(
         _pid: i32,
         _control: &super::RequestControl,

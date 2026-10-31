@@ -29,7 +29,7 @@ impl Drop for WaitingInput {
 }
 
 #[cfg(target_os = "macos")]
-pub struct ActionLock(std::fs::File);
+pub struct ActionLock(std::fs::File, crate::action_lock_health::LockHealth);
 
 #[cfg(target_os = "macos")]
 impl ActionLock {
@@ -70,7 +70,8 @@ impl ActionLock {
             control.check_before_dispatch()?;
             let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
             if result == 0 {
-                let guard = Self(file);
+                let health = crate::action_lock_health::LockHealth::acquired(&file, control);
+                let guard = Self(file, health);
                 // Cancellation can arrive between the precheck and lock acquisition.
                 control.check_before_dispatch()?;
                 return Ok(guard);
@@ -81,7 +82,11 @@ impl ActionLock {
             }
             let wait = control.input_wait().saturating_sub(started.elapsed());
             if wait.is_zero() {
-                return Err(EngineError::ActionBusy);
+                if crate::action_lock_health::recover_abandoned(&file, control)? {
+                    let health = crate::action_lock_health::LockHealth::acquired(&file, control);
+                    return Ok(Self(file, health));
+                }
+                return Err(crate::action_lock_health::busy(&file));
             }
             if waiting.is_none() {
                 waiting = Some(WaitingInput::acquire()?);
@@ -100,6 +105,7 @@ impl ActionLock {
 impl Drop for ActionLock {
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
+        self.1.clear(&self.0);
         let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
     }
 }
