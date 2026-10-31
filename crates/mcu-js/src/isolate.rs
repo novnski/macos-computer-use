@@ -145,7 +145,7 @@ impl Isolate {
                     include_str!("runtime-modules.js"),
                     include_str!("runtime-standard.js"),
                     // Owners provide their split factory modules in the integration lane.
-                    concat!(include_str!("native-perception.js"),"\n",include_str!("native-actions.js"),"\n",include_str!("native-services.js"),"\n",include_str!("native.js"),"\n",include_str!("browser-locators.js"),"\n",include_str!("browser-page-methods.js"),"\n",include_str!("browser-files.js"),"\n",include_str!("browser-handles.js"),"\n",include_str!("browser-context.js"),"\n",include_str!("browser-playwright.js"),"\n",include_str!("browser-services.js"),"\n",include_str!("browser.js")),
+                    concat!(include_str!("native-perception.js"),"\n",include_str!("native-actions.js"),"\n",include_str!("native-services.js"),"\n",include_str!("native.js"),"\n",include_str!("browser-locators.js"),"\n",include_str!("browser-page-methods.js"),"\n",include_str!("browser-files.js"),"\n",include_str!("browser-handles.js"),"\n",include_str!("browser-context.js"),"\n",include_str!("browser-playwright.js"),"\n",include_str!("browser-services.js"),"\n",include_str!("browser-ranking.js"),"\n",include_str!("browser-snapshot.js"),"\n",include_str!("browser.js")),
                     include_str!("bootstrap.js")
                 );
                 let object = ctx.eval::<Object, _>(source)?;
