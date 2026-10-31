@@ -119,7 +119,10 @@ export async function collectBrowserStream(
     await send("IO.close", { handle }).catch(() => {});
   }
 }
-export async function* browserLines(chunks: string[]) {
+export async function* browserLines(
+  chunks: string[],
+  diagnostics = { oversizedLines: 0 },
+) {
   let pending = "";
   const decoder = new TextDecoder();
   for (const chunk of chunks) {
@@ -132,7 +135,10 @@ export async function* browserLines(chunks: string[]) {
       yield line;
       at = pending.indexOf("\n");
     }
-    if (pending.length > 2 * 1024 * 1024) pending = "";
+    if (pending.length > 2 * 1024 * 1024) {
+      pending = "";
+      diagnostics.oversizedLines++;
+    }
   }
   pending += decoder.decode();
   if (pending) yield pending;

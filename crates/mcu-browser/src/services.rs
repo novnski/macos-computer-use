@@ -64,7 +64,15 @@ impl BrowserSession {
                     .as_f64()
                     .filter(|n| n.is_finite() && *n >= 0.0)
                     .ok_or_else(crate::artifact::error)?;
-                frames.push(crate::gif::Frame { captured, image });
+                let pixel_ratio = reply["image"]["pixelRatio"]
+                    .as_f64()
+                    .filter(|r| r.is_finite() && *r > 0.0 && *r <= 8.0)
+                    .ok_or_else(crate::artifact::error)?;
+                frames.push(crate::gif::Frame {
+                    captured,
+                    image,
+                    pixel_ratio,
+                });
             }
             budget()?;
             let cancellation = control.cancellation.clone();

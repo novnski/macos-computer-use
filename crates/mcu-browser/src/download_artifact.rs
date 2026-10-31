@@ -224,8 +224,8 @@ fn save_as(
             return Err(crate::artifact::error());
         }
         check()?;
-        // A hard-link publish refuses an existing destination without exposing partial bytes.
-        fs::hard_link(&temporary, target).map_err(|_| crate::artifact::error())?;
+        // saveAs retains the legacy replacement behavior, with one atomic completed copy.
+        fs::rename(&temporary, target).map_err(|_| crate::artifact::error())?;
         Ok::<_, BrowserError>(json!({"path":target,"bytes":expected}))
     })();
     let _ = fs::remove_file(temporary);

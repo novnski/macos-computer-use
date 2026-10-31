@@ -119,6 +119,15 @@ pub(crate) fn admit(root: &Path, additional: u64) -> Result<Admission, BrowserEr
         }
         let path = entry.path();
         let m = path.symlink_metadata().map_err(|_| error())?;
+        if m.is_file()
+            && m.uid() == unsafe { libc::geteuid() }
+            && m.mode() & 0o077 == 0
+            && m.nlink() == 1
+        {
+            retained = retained.checked_add(m.len()).ok_or_else(error)?;
+            directories += 1;
+            continue;
+        }
         if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
             return Err(error());
         }
