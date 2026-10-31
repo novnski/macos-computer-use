@@ -45,7 +45,12 @@ export type Report = {
 
 export async function harness(
   options: {
-    suite?: "rust-workflows" | "rust-js-app" | "rust-presentation";
+    suite?:
+      | "rust-workflows"
+      | "rust-js-app"
+      | "rust-presentation"
+      | "rust-saved-workflows";
+    fixtureSource?: string;
   } = {},
 ) {
   assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only suite");
@@ -74,7 +79,7 @@ export async function harness(
       "5",
       "-framework",
       "AppKit",
-      "e2e/BatchFixture.swift",
+      options.fixtureSource ?? "e2e/BatchFixture.swift",
       "-o",
       binary,
     ],

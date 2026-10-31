@@ -11,6 +11,7 @@ pub(crate) struct Resolved {
     pub(crate) visual_id: Option<String>,
     pub(crate) point: Option<[f64; 2]>,
     pub(crate) window_id: Option<u32>,
+    pub(crate) focus_guard_events: Vec<Value>,
 }
 pub(crate) fn name(row: &ObservedElement) -> &str {
     row.title

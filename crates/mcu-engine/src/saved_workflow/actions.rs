@@ -6,6 +6,7 @@ pub(super) struct StepOutcome {
     pub(super) resolved: Option<Resolved>,
     pub(super) effect: Option<String>,
     pub(super) verified: bool,
+    pub(super) focus_guard_events: Vec<Value>,
 }
 pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, EngineError> {
     match response {
@@ -101,6 +102,7 @@ impl LocalEngine {
         step: &Value,
         options: &Value,
         control: &RequestControl,
+        focus_sink: &mut Vec<Value>,
     ) -> Result<StepOutcome, EngineError> {
         let kind = text(step, "do");
         let app = AppTarget::Query {
@@ -145,6 +147,8 @@ impl LocalEngine {
                 TraceContext::root(),
                 control.clone(),
             )?;
+            let focus_guard_events = contract_focus(&result);
+            focus_sink.extend(focus_guard_events.clone());
             if !matches!(
                 result,
                 EngineResponse::SystemAction(SystemActionResult {
@@ -162,6 +166,7 @@ impl LocalEngine {
                 resolved: None,
                 effect: None,
                 verified: self.finish_workflow_expectation(expected, control)?,
+                focus_guard_events,
             });
         }
         if kind == "menu" {
@@ -188,16 +193,25 @@ impl LocalEngine {
                 control,
             )?;
             let effect = contract_effect(&response);
+            let focus_guard_events = contract_focus(&response);
+            focus_sink.extend(focus_guard_events.clone());
             let action = response_action(response)?;
             ensure_successor(&action)?;
             return Ok(StepOutcome {
                 resolved: None,
                 effect,
                 verified: self.finish_workflow_expectation(expected, control)?,
+                focus_guard_events,
             });
         }
         let mut resolved = if step["target"].is_object() {
-            Some(self.resolve_workflow_target(step, &step["target"], options, control)?)
+            Some(self.resolve_workflow_target(
+                step,
+                &step["target"],
+                options,
+                control,
+                focus_sink,
+            )?)
         } else {
             None
         };
@@ -332,6 +346,21 @@ impl LocalEngine {
         let expected = self.prepare_workflow_expectation(step, element, options, control)?;
         let response = self.workflow_dispatch(request, step, options, control);
         let effect = response.as_ref().ok().and_then(contract_effect);
+        let mut focus_guard_events = response
+            .as_ref()
+            .ok()
+            .map(contract_focus)
+            .unwrap_or_default();
+        if let Some(resolved) = &resolved {
+            focus_guard_events.extend(resolved.focus_guard_events.clone());
+        }
+        focus_sink.extend(
+            response
+                .as_ref()
+                .ok()
+                .map(contract_focus)
+                .unwrap_or_default(),
+        );
         let action = match response {
             Ok(response) => response_action(response)?,
             Err(error)
@@ -347,7 +376,7 @@ impl LocalEngine {
                 // One new resolution is allowed only for refusals guaranteeing no input was sent.
                 let mut retry = options.clone();
                 retry["retrySafeRefusal"] = json!(false);
-                return self.workflow_step_action(step, &retry, control);
+                return self.workflow_step_action(step, &retry, control, focus_sink);
             }
             Err(error) => return Err(error),
         };
@@ -364,6 +393,7 @@ impl LocalEngine {
             resolved,
             effect,
             verified: self.finish_workflow_expectation(expected, control)?,
+            focus_guard_events,
         })
     }
 }
@@ -371,6 +401,12 @@ fn contract_effect(response: &EngineResponse) -> Option<String> {
     serde_json::to_value(response).ok()?["data"]["effect"]["kind"]
         .as_str()
         .map(str::to_owned)
+}
+pub(super) fn contract_focus(response: &EngineResponse) -> Vec<Value> {
+    serde_json::to_value(response)
+        .ok()
+        .and_then(|v| v["data"]["focusGuardEvents"].as_array().cloned())
+        .unwrap_or_default()
 }
 fn ensure_successor(action: &ActionResult) -> Result<(), EngineError> {
     if action.post_read_error.is_some() || action.truncated == Some(true) {

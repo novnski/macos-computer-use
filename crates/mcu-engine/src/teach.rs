@@ -42,6 +42,7 @@ struct Panel {
     presentation: Option<Value>,
     consumed: bool,
     ui_closed: bool,
+    last_poll: Instant,
 }
 #[derive(Default)]
 pub(crate) struct TeachState {
@@ -96,10 +97,15 @@ impl TeachState {
 }
 impl LocalEngine {
     pub fn pending_teach_panels(&self) -> Vec<TeachPanelRequest> {
-        self.teach
+        let mut panels = self
+            .teach
             .panels
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for panel in panels.values_mut() {
+            expire_panel(panel);
+        }
+        panels
             .values()
             .filter(|p| p.answer.is_none())
             .map(|p| p.request.clone())
@@ -186,6 +192,7 @@ impl LocalEngine {
                 presentation: None,
                 consumed: false,
                 ui_closed: false,
+                last_poll: Instant::now(),
             },
         );
         drop(panels);
@@ -231,6 +238,8 @@ impl LocalEngine {
             .get_mut(id)
             .filter(|p| p.request.session_id == session)
             .ok_or_else(|| fail("teach_not_found", "No panel has that id in this session"))?;
+        expire_panel(panel);
+        panel.last_poll = Instant::now();
         if panel.answer.is_none()
             && panel.started.elapsed() >= Duration::from_millis(panel.request.timeout_ms)
         {
@@ -336,7 +345,7 @@ impl LocalEngine {
                     .check_before_dispatch()
                     .and_then(|()| self.require_operator(control, &observation.app))
                 {
-                    break json!({"state":if e.code()=="operator_paused"{"paused"}else if e.code()=="app_stopped_by_user"{"stopped"}else{"cancelled"}});
+                    break json!({"state":if e.code()=="operator_paused"{"operator_paused"}else if e.code()=="app_stopped_by_user"{"app_stopped_by_user"}else{"cancelled"}});
                 }
                 let answer = self.poll_teach_panel(&id, control.session_id())?;
                 for (key, source_key) in [
@@ -454,4 +463,20 @@ fn summarize(observation: &Observation) -> String {
         ));
     }
     output
+}
+fn expire_panel(panel: &mut Panel) {
+    if panel.answer.is_some() || panel.presentation.is_none() {
+        return;
+    }
+    let reason = if panel.started.elapsed() >= Duration::from_millis(panel.request.timeout_ms) {
+        Some("timeout")
+    } else if panel.presentation.is_some() && panel.last_poll.elapsed() > Duration::from_secs(5) {
+        Some("abandoned")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        panel.answer = Some(reason.into());
+        panel.answered_after_ms = Some(panel.started.elapsed().as_millis() as u64);
+    }
 }

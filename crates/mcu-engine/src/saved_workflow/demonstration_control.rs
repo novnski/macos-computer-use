@@ -11,8 +11,20 @@ pub(super) struct DemoRun {
     error: Option<(String, String)>,
     events: usize,
     abandoned: bool,
+    last_poll: Instant,
 }
 impl LocalEngine {
+    pub(super) fn demo_driver_alive(&self, id: &str, session: &str) -> bool {
+        self.workflows
+            .demonstrations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .is_some_and(|r| {
+                r.session == session
+                    && (r.startup.is_none() || r.last_poll.elapsed() <= Duration::from_secs(5))
+            })
+    }
     pub(super) fn demo_has_ownership(&self) -> bool {
         self.workflows
             .demonstrations
@@ -53,6 +65,7 @@ impl LocalEngine {
             run.startup = Some(
                 json!({"demonstrationId":id,"app":app,"panel":shown,"registrations":registrations,"sources":["accessibilityNotifications","mouseButtonsOnly"],"keystrokesRecorded":false}),
             );
+            run.last_poll = Instant::now();
         }
     }
     pub(super) fn demo_progress(&self, id: &str, session: &str, count: usize) {
@@ -114,6 +127,7 @@ impl LocalEngine {
                             error: None,
                             events: 0,
                             abandoned: false,
+                            last_poll: Instant::now(),
                         },
                     );
                 }
@@ -248,7 +262,7 @@ impl LocalEngine {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let run = runs
-                        .get(id)
+                        .get_mut(id)
                         .filter(|r| r.session == control.session_id())
                         .ok_or_else(|| {
                             fail(
@@ -256,6 +270,7 @@ impl LocalEngine {
                                 "No demonstration has that id in this session",
                             )
                         })?;
+                    run.last_poll = Instant::now();
                     if let Some((code, message)) = &run.error {
                         let error = fail(code, message);
                         if stop {

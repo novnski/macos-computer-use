@@ -6,6 +6,7 @@ impl LocalEngine {
         target: &Value,
         options: &Value,
         control: &RequestControl,
+        focus_sink: &mut Vec<Value>,
     ) -> Result<Resolved, EngineError> {
         let started = Instant::now();
         let timeout =
@@ -14,6 +15,7 @@ impl LocalEngine {
             .then(|| step.get("cache"))
             .flatten();
         let mut waited = false;
+        let mut focus_guard_events = Vec::new();
         loop {
             control.check_before_dispatch()?;
             let observation = self.guarded_observe(
@@ -65,6 +67,7 @@ impl LocalEngine {
                     visual_id: None,
                     point,
                     window_id,
+                    focus_guard_events,
                 });
             }
             match select(&observation, target, cache) {
@@ -79,6 +82,7 @@ impl LocalEngine {
                         visual_id: None,
                         point: None,
                         window_id: None,
+                        focus_guard_events,
                     });
                 }
                 Err(error) => {
@@ -105,7 +109,11 @@ impl LocalEngine {
                         let request:EngineRequest=serde_json::from_value(json!({"method":"compatibility_wait","target":{"kind":"query","query":step["app"]},"conditions":[{"kind":"element","state":"appears","match":filter}],"mode":"all","timeoutMs":timeout,"observe":false})).map_err(|_|fail("invalid_condition","Invalid target wait"))?;
                         match self.handle_controlled(request, TraceContext::root(), control.clone())
                         {
-                            Ok(_) => {}
+                            Ok(response) => {
+                                let events = super::super::actions::contract_focus(&response);
+                                focus_guard_events.extend(events.clone());
+                                focus_sink.extend(events);
+                            }
                             Err(e) if e.code() == "wait_timeout" => {}
                             Err(e) => return Err(e),
                         }
@@ -122,6 +130,7 @@ impl LocalEngine {
                                     32,
                                 ),
                                 window_id,
+                                focus_guard_events,
                                 image: ImageOptions::default(),
                                 text: Some(TextReadOptions {
                                     level: "fast".into(),

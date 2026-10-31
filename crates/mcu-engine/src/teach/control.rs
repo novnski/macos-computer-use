@@ -83,6 +83,10 @@ impl LocalEngine {
         };
         panel.panel_key |= presentation["panelIsKey"] == true;
         panel.worker_active |= presentation["workerIsActive"] == true;
+        if panel.presentation.is_none() {
+            panel.started = Instant::now();
+            panel.last_poll = Instant::now();
+        }
         panel.presentation = Some(presentation);
         drop(panels);
         self.refresh_presentation();

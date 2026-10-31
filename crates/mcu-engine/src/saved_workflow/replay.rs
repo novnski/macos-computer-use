@@ -89,6 +89,7 @@ impl LocalEngine {
         let mut rows = Vec::new();
         let mut caches = Vec::new();
         let mut unverified = Vec::new();
+        let mut focus_guard_events = Vec::new();
         let first = number(options, "fromStep", 1).max(1);
         let mut report = json!({"ok":true,"workflow":name,"status":"completed","completedSteps":0,"totalSteps":steps.len(),"steps":[],"unverifiedSteps":[],"cacheUpdates":[],"durationMs":0});
         for (index, step) in steps.iter().enumerate() {
@@ -96,6 +97,7 @@ impl LocalEngine {
                 continue;
             }
             let step_started = Instant::now();
+            let mut step_focus_events = Vec::new();
             let result = (|| {
                 control.check_before_dispatch()?;
                 self.operator.require_allowed(control.session_id(), None)?;
@@ -108,21 +110,23 @@ impl LocalEngine {
                 let outcome = if text(step, "do") == "wait" {
                     let expected =
                         self.prepare_workflow_expectation(step, None, options, control)?;
-                    self.workflow_wait(
+                    let focus_guard_events = self.workflow_wait(
                         step,
                         step.get("conditions").unwrap_or(&json!([])),
                         text(step, "mode") != "all",
                         number(step, "timeoutMs", number(options, "stepTimeoutMs", 5000)),
                         control,
                     )?;
+                    step_focus_events.extend(focus_guard_events.clone());
                     self.finish_workflow_expectation(expected, control)?;
                     StepOutcome {
                         resolved: None,
                         effect: None,
                         verified: true,
+                        focus_guard_events,
                     }
                 } else {
-                    self.workflow_step_action(step, options, control)?
+                    self.workflow_step_action(step, options, control, &mut step_focus_events)?
                 };
                 let verified = outcome.verified;
                 Ok((outcome, verified))
@@ -141,12 +145,25 @@ impl LocalEngine {
                     if let Some(effect) = outcome.effect {
                         row["effect"] = json!(effect);
                     }
+                    let step_events = if step_focus_events.is_empty() {
+                        outcome.focus_guard_events
+                    } else {
+                        step_focus_events
+                    };
+                    if !step_events.is_empty() {
+                        row["focusGuardEvents"] = json!(step_events);
+                        focus_guard_events.extend(step_events);
+                    }
                     if !verified {
                         unverified.push(step["id"].clone());
                     }
                     rows.push(row);
                 }
                 Err(error) => {
+                    if !step_focus_events.is_empty() {
+                        report["stoppedFocusGuardEvents"] = json!(step_focus_events);
+                        focus_guard_events.extend(step_focus_events);
+                    }
                     let status = if error.outcome() == Outcome::Unknown {
                         "uncertain"
                     } else if matches!(error, EngineError::CancelledBeforeDispatch) {
@@ -220,6 +237,9 @@ impl LocalEngine {
         report["cacheUpdates"] = json!(caches);
         report["unverifiedSteps"] = json!(unverified);
         report["durationMs"] = json!(started.elapsed().as_millis() as u64);
+        if !focus_guard_events.is_empty() {
+            report["focusGuardEvents"] = json!(focus_guard_events);
+        }
         Ok(report)
     }
     pub(super) fn workflow_wait(
@@ -229,7 +249,7 @@ impl LocalEngine {
         any: bool,
         timeout: u64,
         control: &RequestControl,
-    ) -> Result<(), EngineError> {
+    ) -> Result<Vec<Value>, EngineError> {
         let conditions = conditions
             .as_array()
             .filter(|a| !a.is_empty() && a.len() <= 16)
@@ -248,7 +268,10 @@ impl LocalEngine {
             .map_err(|_| fail("wait_failed", "Could not serialize wait result"))?;
         let result = &response["data"];
         if result["matched"] == true || result["met"] == true {
-            Ok(())
+            Ok(result["focusGuardEvents"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default())
         } else {
             Err(fail(
                 "wait_timeout",
