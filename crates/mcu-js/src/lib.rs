@@ -111,6 +111,20 @@ pub trait JsBridge: Send + Sync + 'static {
             "native capture is unavailable in this bridge",
         ))
     }
+
+    /// Stage browser upload bytes in the owning session's private Rust-managed files.
+    fn stage_upload(
+        &self,
+        _args: JsonValue,
+        _bytes: Vec<u8>,
+        control: &JsCallContext,
+    ) -> Result<JsonValue, JsError> {
+        control.check()?;
+        Err(JsError::new(
+            "unsupported_api",
+            "browser upload staging is unavailable in this bridge",
+        ))
+    }
 }
 
 #[derive(Default)]
