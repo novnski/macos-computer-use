@@ -9,6 +9,13 @@ export function createInputTracker(
     params: Record<string, unknown>;
   };
   const heldInputs = new Map<string, Map<string, HeldInput>>();
+  const pendingDowns = new Map<string, Map<string, number>>();
+  const inputKey = (
+    debuggee: HeldInput["debuggee"],
+    method: string,
+    params: Record<string, unknown>,
+  ) =>
+    `${debuggee.tabId}:${debuggee.sessionId ?? ""}:${method === "Input.dispatchKeyEvent" ? `key:${params.code ?? params.windowsVirtualKeyCode ?? params.nativeVirtualKeyCode ?? params.key}` : `mouse:${params.button}`}`;
 
   async function sendTrackedCommand(
     clientId: string,
@@ -19,15 +26,39 @@ export function createInputTracker(
     assertClientActive(clientId);
     const releasing =
       params.type === "keyUp" || params.type === "mouseReleased";
+    const down =
+        ["rawKeyDown", "keyDown", "mousePressed"].includes(
+          String(params.type),
+        ) &&
+        ["Input.dispatchKeyEvent", "Input.dispatchMouseEvent"].includes(method),
+      key = inputKey(debuggee, method, params);
+    if (down) {
+      const pending = pendingDowns.get(clientId) ?? new Map<string, number>();
+      pending.set(key, (pending.get(key) ?? 0) + 1);
+      pendingDowns.set(clientId, pending);
+    }
     if (!releasing) rememberInput(clientId, debuggee, method, params);
-    const result = await routingCommand(debuggee, clientId, method, () =>
-      chrome.debugger.sendCommand(debuggee, method, params),
-    );
-    if (releasing) rememberInput(clientId, debuggee, method, params);
-    return result;
+    try {
+      const result = await routingCommand(debuggee, clientId, method, () =>
+        chrome.debugger.sendCommand(debuggee, method, params),
+      );
+      if (releasing && !pendingDowns.get(clientId)?.get(key))
+        rememberInput(clientId, debuggee, method, params);
+      return result;
+    } finally {
+      if (down) {
+        const pending = pendingDowns.get(clientId),
+          remaining = (pending?.get(key) ?? 1) - 1;
+        if (remaining > 0) pending?.set(key, remaining);
+        else pending?.delete(key);
+        if (!pending?.size) pendingDowns.delete(clientId);
+      }
+    }
   }
 
   async function releaseHeldInput(clientId: string) {
+    if ((pendingDowns.get(clientId)?.size ?? 0) > 0)
+      throw new Error("input_cleanup_not_quiescent");
     const held = heldInputs.get(clientId);
     heldInputs.delete(clientId);
     if (!held) return;
@@ -66,7 +97,7 @@ export function createInputTracker(
     const key =
       prefix +
       (keyboard
-        ? `key:${params.code ?? params.key ?? params.windowsVirtualKeyCode}`
+        ? `key:${params.code ?? params.windowsVirtualKeyCode ?? params.nativeVirtualKeyCode ?? params.key}`
         : `mouse:${params.button}`);
     if (params.type === "keyUp" || params.type === "mouseReleased") {
       held.delete(key);

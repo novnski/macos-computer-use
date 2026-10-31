@@ -43,7 +43,7 @@ function makeBrowserHandle(request,info={},scope=[],helpers){
   const ref=()=>call('elementRef').ref;
   const act=async(method,args=[],input)=>{
     const config=options(input,['timeout','timeoutMs','force','trial','position','button','clickCount','delay','noWaitAfter','modifiers']);
-    const result=request('locator',{ref:ref(),frame:scope,method,args,options:config});await helpers.pump();return result.value;
+    const result=await finishBrowserAction(request,request('locator',{ref:ref(),frame:scope,method,args,options:config,defer:true}),{pump:helpers.pump,invalidate:helpers.invalidate,dialog:!['scroll','scrollBy'].includes(method)});await helpers.pump();return result.value;
   };
   const evaluateHandle=(source,arg,asHandle=false)=>{
     live();return evaluate(source,arg,{method:info.id?'handleEvaluate':'valueEvaluate',...(info.id?{handleId:info.id}:{value:info}),frame:scope,asHandle});

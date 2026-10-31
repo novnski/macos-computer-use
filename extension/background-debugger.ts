@@ -61,8 +61,14 @@ export function installBrowserDebugger(context: {
       const sessionId = (params as { sessionId: string }).sessionId;
       nested.set(sessionId, source.tabId);
       const child = { tabId: source.tabId, sessionId };
+      const candidates = new Set([
+        ...(attached.get(source.tabId) ?? []),
+        ...[...scopes]
+          .filter(([, ids]) => ids.has(source.tabId as number))
+          .map(([client]) => client),
+      ]);
       if (
-        ![...(attached.get(source.tabId) ?? [])].some(
+        ![...candidates].some(
           (client) =>
             tasks.has(client) && !stoppedTasks.has(tasks.get(client) ?? ""),
         )

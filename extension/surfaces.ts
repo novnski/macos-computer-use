@@ -23,6 +23,9 @@ const dialogs = new Map<
 const viewports = new Map<string, { width: number; height: number }>();
 const windowStates = new Map<number, `${chrome.windows.WindowState}`>();
 
+export function currentJsDialog(tabId: number) {
+  return dialogs.get(tabId);
+}
 export function forgetSurface(tabId: number) {
   events.delete(tabId);
   counters.delete(tabId);

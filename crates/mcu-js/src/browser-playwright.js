@@ -2,8 +2,8 @@ function makeBrowserPlaywright(request,tab,helpers){
   const {options,freeze,guardCallback,plans,screenshot,downloadMedia}=helpers;
   const activeRequests=new Set();let lastNetworkChange=Date.now();
   const bindings=new Map(),listeners=new Map(),waiters=new Set(),routes=[],seenRoutes=new Set(),requests=new Map();
-  let cursor,enabled=false,pumping=false,page,defaultTimeout=10000,defaultNavigationTimeout=10000;
-  const files=makeBrowserFiles(request,{options,freeze,stageUpload:helpers.stageUpload,page:()=>page,pump:()=>pump(),element:target=>handle(request('evaluate',{method:'backendHandle',...target}).handle,target.frame??[])});
+  let cursor,enabled=false,pumping=false,skippedEvents=false,page,defaultTimeout=10000,defaultNavigationTimeout=10000;
+  const files=makeBrowserFiles(request,{options,freeze,stageUpload:helpers.stageUpload,invalidate:helpers.invalidate,page:()=>page,pump:()=>pump(),element:target=>handle(request('evaluate',{method:'backendHandle',...target}).handle,target.frame??[])});
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const pattern=value=>typeof value==='string'?{text:value}:value instanceof RegExp?{source:value.source,flags:value.flags.replace(/[gy]/g,'')}:undefined;
   const matches=(value,matcher)=>{
@@ -12,12 +12,10 @@ function makeBrowserPlaywright(request,tab,helpers){
     if(typeof matcher==='string'){const expression=matcher.split('**').map(part=>part.split('*').map(token=>token.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('[^/]*')).join('.*');return new RegExp('^'+expression+'$').test(value.url());}
     return true;
   };
-  const ensure=()=>{if(!enabled){const result=request('events',{enable:true});cursor=result.cursor;enabled=true;}};
+  const ensure=(navigationRead=false)=>{if(request('sensitive_site').sensitive){if(navigationRead)return;throw new Error('site_blocked_by_user: event callbacks are unavailable on the legacy-sensitive page');}if(!enabled){const result=request('events',{enable:true});cursor=result.cursor;enabled=true;}};
   const origin=()=>{const value=request('info').tab.url;return new URL(value).origin;};
   const cdp=(method,params={})=>request('cdp',{method,params,origin:origin()});
-  const bytes=text=>new TextEncoder().encode(text);
-  const decode64=value=>{const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',result=[];let buffer=0,bits=0;for(const char of value){if(char==='=')break;const n=alphabet.indexOf(char);if(n<0)continue;buffer=(buffer<<6)|n;bits+=6;if(bits>=8){bits-=8;result.push((buffer>>bits)&255);}}return new Uint8Array(result);};
-  const encode64=value=>{const data=typeof value==='string'?bytes(value):value,alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let result='';for(let i=0;i<data.length;i+=3){const n=(data[i]<<16)|((data[i+1]??0)<<8)|(data[i+2]??0);result+=alphabet[(n>>18)&63]+alphabet[(n>>12)&63]+(i+1<data.length?alphabet[(n>>6)&63]:'=')+(i+2<data.length?alphabet[n&63]:'=');}return result;};
+  const bytes=browserUtf8Bytes,decode64=browserDecode64,encode64=browserEncode64;
   const requestObject=(id,data={})=>{
     let value=requests.get(id);if(value)return value;
     const headers=data.headers??{};
@@ -35,6 +33,7 @@ function makeBrowserPlaywright(request,tab,helpers){
   const pump=async()=>{
     if(pumping)return;pumping=true;
     try {
+      if((routes.length||enabled)&&request('sensitive_site').sensitive){skippedEvents=true;return;}if(skippedEvents&&enabled){cursor=request('events').cursor;skippedEvents=false;}
       if(routes.length) {
         const pending=request('route',{action:'poll'}).requests;
         for(const packet of pending){if(seenRoutes.has(packet.requestId))continue;seenRoutes.add(packet.requestId);const req=requestObject(packet.networkId??packet.requestId,{...packet.request,resourceType:packet.resourceType,frameId:packet.frameId});
@@ -62,7 +61,7 @@ function makeBrowserPlaywright(request,tab,helpers){
           else if(event.method==='Page.frameNavigated')await emit('framenavigated',frame([{id:data.frame.id,deep:true}]));
           else if(event.method==='Runtime.consoleAPICalled')await emit('console',freeze({type:()=>data.type,text:()=>data.args.map(arg=>arg.value===undefined?arg.description:String(arg.value)).join(' '),args:()=>data.args.map(arg=>freeze({jsonValue:async()=>arg.value})),location:()=>({url:data.stackTrace?.callFrames?.[0]?.url??'',lineNumber:data.stackTrace?.callFrames?.[0]?.lineNumber??0,columnNumber:0})}));
           else if(event.method==='Runtime.exceptionThrown')await emit('pageerror',new Error(data.exceptionDetails?.text??'page error'));
-          else if(event.method==='Page.javascriptDialogOpening')await emit('dialog',await tab.getJsDialog());
+          else if(event.method==='Page.javascriptDialogOpening'){const dialog=await tab.getJsDialog();if(dialog)await emit('dialog',freeze({type:()=>dialog.type,message:()=>dialog.message,defaultValue:()=>dialog.defaultValue,accept:dialog.accept,dismiss:dialog.dismiss,page:()=>page}));}
         }
       }
     } finally{pumping=false;}
@@ -85,15 +84,15 @@ function makeBrowserPlaywright(request,tab,helpers){
     return extra.asHandle?handle(result.handle,extra.frame??[]):decode(result);
   };
   const decode=result=>result.unserializableValue==='NaN'?NaN:result.unserializableValue==='Infinity'?Infinity:result.unserializableValue==='-Infinity'?-Infinity:result.unserializableValue==='-0'?-0:/^-?\d+n$/.test(result.unserializableValue??'')?BigInt(result.unserializableValue.slice(0,-1)):result.value;
-  const handle=(info,scope)=>makeBrowserHandle(request,info,scope,{freeze,decode,complete,evaluate,options,pump,files,frame:scope=>scope[0]?.id===request('frame_tree').tree.frame.id?page:frame(scope),screenshot,downloadMedia});
+  const handle=(info,scope)=>makeBrowserHandle(request,info,scope,{freeze,decode,complete,evaluate,options,pump,files,frame:scope=>scope[0]?.id===request('frame_tree').tree.frame.id?page:frame(scope),screenshot,downloadMedia,invalidate:helpers.invalidate});
   const isModifier=value=>['Control','Meta','Alt','Shift'].includes(value);
   const held=new Set(),keyName=value=>({CTRL:'Control',CONTROL:'Control',META:'Meta',CMD:'Meta',COMMAND:'Meta',ALT:'Alt',OPTION:'Alt',SHIFT:'Shift'}[String(value).toUpperCase()]??value);
-  const input=async(kind,params)=>{const result=request('input',{kind,keys:kind==='insertText'?[]:[...held],...params});await pump();return result;};
+  const input=async(kind,params)=>{const result=await finishBrowserAction(request,request('input',{kind,keys:kind==='insertText'?[]:[...held],...params,defer:true}),{pump,invalidate:helpers.invalidate});await pump();return result;};
   const keyboard=freeze({press:(key,inputOptions)=>input('keypress',{key,...options(inputOptions,['delay'])}),insertText:text=>input('insertText',{text}),type:async(text,inputOptions)=>{const config=options(inputOptions,['delay']);if(!config.delay)return input('insertText',{text});for(const key of text){await input('keypress',{key});await sleep(config.delay);}},down:async key=>{if(isModifier(keyName(key)))held.add(keyName(key));try{return await input('down',{key});}catch(error){held.delete(keyName(key));throw error;}},up:async key=>{held.delete(keyName(key));return input('up',{key});}});
   let pointer={x:0,y:0};
-  const mouse=freeze({click:(x,y,config)=>input('click',{x,y,...options(config,['button','clickCount','delay'])}),dblclick:(x,y,config)=>input('click',{x,y,...options(config,['button','delay']),clickCount:2}),move:async(x,y,config)=>{options(config,['steps']);pointer={x,y};return input('move',pointer);},down:config=>input('mouseDown',{...pointer,...options(config,['button','clickCount'])}),up:config=>input('mouseUp',{...pointer,...options(config,['button','clickCount'])}),wheel:(deltaX,deltaY)=>input('wheel',{...pointer,deltaX,deltaY})});
-  const frame=scope=>{
-    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files});
+  const mouse=freeze({click:(x,y,config)=>{pointer={x,y};return input('click',{x,y,...options(config,['button','clickCount','delay'])});},dblclick:(x,y,config)=>{pointer={x,y};return input('click',{x,y,...options(config,['button','delay']),clickCount:2});},move:async(x,y,config)=>{const setting=options(config,['steps']),steps=setting.steps??1;if(!Number.isInteger(steps)||steps<1||steps>1000)throw new TypeError('steps must be 1..1000');const start=pointer,path=Array.from({length:steps},(_,index)=>({x:start.x+(x-start.x)*(index+1)/steps,y:start.y+(y-start.y)*(index+1)/steps}));pointer={x,y};return input('move',{x,y,path});},down:config=>input('mouseDown',{...pointer,...options(config,['button','clickCount'])}),up:config=>input('mouseUp',{...pointer,...options(config,['button','clickCount'])}),wheel:(deltaX,deltaY)=>input('wheel',{...pointer,deltaX,deltaY})});
+  const frame=scope=>{if(scope.length===1&&scope[0].id&&scope[0].deep&&scope[0].id===request('frame_tree').tree.frame.id)return page;
+    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files,timeout:()=>defaultTimeout,invalidate:helpers.invalidate});
     const query=(kind,value,input)=>locators.query(kind,value,input);
     const object={locator:(value,input)=>{const loc=query('css',value);return input===undefined?loc:loc.filter(input);},getByRole:(value,input)=>query('role',value,input),getByText:(value,input)=>query('text',value,input),getByLabel:(value,input)=>query('label',value,input),getByPlaceholder:(value,input)=>query('placeholder',value,input),getByTestId:value=>query('testId',value),getByAltText:(value,input)=>query('alt',value,input),getByTitle:(value,input)=>query('title',value,input),
       evaluate:(source,arg)=>evaluate(source,arg,{frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{frame:scope,asHandle:true}),
@@ -103,8 +102,8 @@ function makeBrowserPlaywright(request,tab,helpers){
       content:()=>evaluate('document.documentElement.outerHTML',undefined,{frame:scope}),
     };
     for(const name of ['click','dblclick','fill','type','press','check','uncheck','selectOption','hover','focus','dispatchEvent','textContent','innerText','innerHTML','inputValue','getAttribute','setInputFiles','isVisible','isHidden','isChecked','isDisabled','isEnabled','isEditable'])object[name]=(selector,...args)=>query('css',selector)[name](...args);
-    installBrowserPageWaits(object,request,scope,{options,pump,sleep,ensure,matches,timeout:()=>defaultNavigationTimeout,networkIdle:()=>activeRequests.size===0&&Date.now()-lastNetworkChange>=500,navigationResponse:url=>[...requests.values()].find(value=>value.url()===url)?._data.response});
-    return addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files})});
+    installBrowserPageWaits(object,request,scope,{options,pump,sleep,ensure:()=>ensure(true),matches,invalidate:helpers.invalidate,timeout:()=>defaultNavigationTimeout,networkIdle:()=>activeRequests.size===0&&Date.now()-lastNetworkChange>=500,navigationResponse:url=>[...requests.values()].find(value=>value.url()===url)?._data.response});
+    const extended=addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files,timeout:()=>defaultTimeout,invalidate:helpers.invalidate})});return scope.length?freeze(extended):extended;
   };
   page=frame([]);
   Object.assign(page,{context:helpers.context,keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),

@@ -13,6 +13,7 @@ export type Input = {
   kind?: string;
   headings?: boolean;
   capture?: { fullPage?: boolean; clip?: Rect };
+  actionability?: boolean;
   expected?: { role: string; name: string };
   operation: string;
   task: string;

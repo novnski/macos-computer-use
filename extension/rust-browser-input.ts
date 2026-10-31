@@ -69,6 +69,7 @@ export async function rustBrowserInput(
   runtime: Awaited<ReturnType<typeof rustDocumentRuntime>>,
   send: Send,
   dispatched: () => void,
+  release: Send = send,
 ): Promise<Reply> {
   const kind = params.kind;
   if (
@@ -87,10 +88,10 @@ export async function rustBrowserInput(
   )
     throw new Refusal("invalid_input");
   let points: Point[] = [];
-  if (kind === "drag") {
+  if (kind === "drag" || (kind === "move" && Array.isArray(params.path))) {
     if (
       !Array.isArray(params.path) ||
-      params.path.length < 2 ||
+      params.path.length < (kind === "drag" ? 2 : 1) ||
       params.path.length > 1000
     )
       throw new Refusal("invalid_drag_path");
@@ -123,6 +124,13 @@ export async function rustBrowserInput(
     const guard = await guardRustPoint(runtime);
     if (!guard.ok) return guard;
     targets.push(guard.data as { point?: Point; frameId: string });
+  }
+  if (params.ref !== undefined) {
+    if (typeof params.ref !== "string") throw new Refusal("invalid_input");
+    for (const point of points) {
+      const hit = await runtime.run("probe", { ref: params.ref, point });
+      if (!hit.ok) return hit;
+    }
   }
   const modifiers = Array.isArray(params.keys) ? params.keys : [];
   if (
@@ -215,13 +223,16 @@ export async function rustBrowserInput(
         { kind: "wheel", deltaX: params.deltaX, deltaY: params.deltaY },
         point,
       );
-    return send("Input.dispatchMouseEvent", {
-      type,
-      x: point.x + origin.x,
-      y: point.y + origin.y,
-      modifiers: mask,
-      ...extra,
-    });
+    return (type === "mouseReleased" ? release : send)(
+      "Input.dispatchMouseEvent",
+      {
+        type,
+        x: point.x + origin.x,
+        y: point.y + origin.y,
+        modifiers: mask,
+        ...extra,
+      },
+    );
   };
   dispatched();
   if (kind === "insertText") {
@@ -229,7 +240,7 @@ export async function rustBrowserInput(
     await send("Input.insertText", { text: params.text });
   } else if (packet) {
     if (kind === "up")
-      await send("Input.dispatchKeyEvent", { ...packet, type: "keyUp" });
+      await release("Input.dispatchKeyEvent", { ...packet, type: "keyUp" });
     else
       try {
         await expect({ kind: "keydown", key: packet.key });
@@ -247,9 +258,10 @@ export async function rustBrowserInput(
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       } finally {
         if (kind !== "down")
-          await send("Input.dispatchKeyEvent", { ...packet, type: "keyUp" });
+          await release("Input.dispatchKeyEvent", { ...packet, type: "keyUp" });
       }
-  } else if (kind === "move") await mouse("mouseMoved", points[0]);
+  } else if (kind === "move")
+    for (const point of points) await mouse("mouseMoved", point);
   else if (kind === "wheel")
     await mouse("mouseWheel", points[0], {
       deltaX: params.deltaX,
