@@ -27,6 +27,7 @@ pub(crate) struct Profile {
     pub path: PathBuf,
     pub task: String,
     disarmed: bool,
+    resource: Option<std::sync::Arc<crate::resources::ServerLease>>,
 }
 fn root() -> PathBuf {
     std::env::var_os("MACOS_COMPUTER_USE_ISOLATED_ROOT")
@@ -57,6 +58,9 @@ fn command(pid: u32) -> String {
         .unwrap_or_default()
 }
 pub(crate) fn cleanup(path: &Path, task: Option<&str>) -> bool {
+    if path.join(crate::resource_marker::MARKER).exists() {
+        return false;
+    }
     let base = root();
     if !private(&base)
         || fs::canonicalize(&base).ok().as_ref() != Some(&base)
@@ -121,11 +125,20 @@ impl Drop for Profile {
         if self.disarmed {
             return;
         }
-        crate::isolated_cleanup::schedule(self.path.clone(), self.task.clone());
+        if let Some(resource) = &self.resource {
+            resource.retire();
+        } else {
+            crate::isolated_cleanup::schedule(self.path.clone(), self.task.clone());
+        }
     }
 }
 impl Profile {
     pub(crate) async fn close(mut self) -> Result<(), BrowserError> {
+        if let Some(resource) = &self.resource {
+            self.disarmed = true;
+            resource.retire();
+            return resource.wait(std::time::Duration::from_secs(20)).await;
+        }
         crate::isolated_cleanup::schedule(self.path.clone(), self.task.clone());
         let result = crate::isolated_cleanup::wait(Some(&self.path), Duration::from_secs(8)).await;
         self.disarmed = true;
@@ -183,6 +196,7 @@ fn prepare(
     task: &str,
     cancellation: &tokio_util::sync::CancellationToken,
     deadline: std::time::Instant,
+    resources: std::sync::Arc<crate::resources::ResourceManager>,
 ) -> Result<Profile, BrowserError> {
     let check = || {
         if cancellation.is_cancelled() {
@@ -287,12 +301,22 @@ fn prepare(
         0o600,
     )
     .map_err(|_| fail())?;
-    let profile = Profile {
+    let mut profile = Profile {
         path: path.clone(),
         task: task.into(),
         disarmed: false,
+        resource: None,
     };
     crate::isolated_cleanup::owned(&path);
+    let resource = resources.reserve(
+        format!("profile:{}", path.display()),
+        task.into(),
+        mcu_engine::SessionResourceKind::IsolatedBrowser,
+        Some(path.clone()),
+        None,
+    )?;
+    profile.resource = Some(resource.clone());
+    let _launch = resource.begin_write()?;
     fs::DirBuilder::new()
         .mode(0o700)
         .create(path.join("NativeMessagingHosts"))
@@ -325,37 +349,67 @@ fn prepare(
     )
     .map_err(|_| fail())?;
     check()?;
-    let mut child = Command::new(chrome)
-        .arg(format!("--user-data-dir={}", path.display()))
-        .args([
-            "--headless",
-            "--disable-field-trial-config",
-            "--use-mock-keychain",
-            "--password-store=basic",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-sync",
-            "--disable-default-apps",
-            "--disable-component-update",
-            "--disable-background-networking",
-            "--mute-audio",
-            "--disk-cache-size=33554432",
-            "--media-cache-size=33554432",
-            "--window-size=1280,800",
-        ])
-        .arg(format!(
-            "--disable-extensions-except={}",
-            extension.display()
-        ))
-        .arg(format!("--load-extension={}", extension.display()))
-        .arg("about:blank")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| fail())?;
+    resources.recheck(&resource)?;
+    let mut resource_marker = resource.marker()?;
+    resource_marker.launch_phase = "launching".into();
+    resource_marker.chrome_executable = Some(fs::canonicalize(&chrome).map_err(|_| fail())?);
+    crate::resource_marker::write(&resource_marker)?;
+    let mut child = {
+        use std::os::unix::process::CommandExt;
+        let mut command = Command::new(chrome);
+        command.process_group(0);
+        command
+    }
+    .arg(format!("--user-data-dir={}", path.display()))
+    .args([
+        "--headless",
+        "--disable-field-trial-config",
+        "--use-mock-keychain",
+        "--password-store=basic",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-sync",
+        "--disable-default-apps",
+        "--disable-component-update",
+        "--disable-background-networking",
+        "--mute-audio",
+        "--disk-cache-size=33554432",
+        "--media-cache-size=33554432",
+        "--window-size=1280,800",
+    ])
+    .arg(format!(
+        "--disable-extensions-except={}",
+        extension.display()
+    ))
+    .arg(format!("--load-extension={}", extension.display()))
+    .arg("about:blank")
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .spawn()
+    .map_err(|_| fail())?;
+    let child_pid = child.id();
+    std::thread::Builder::new()
+        .name("isolated-browser-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })
+        .map_err(|_| {
+            BrowserError::Uncertain(
+                "Chrome reaper could not start; independent cleanup required".into(),
+            )
+        })?;
+    let chrome_identity = mcu_engine::process_owner_identity(child_pid as i32).map_err(|_| {
+        BrowserError::Uncertain(
+            "Chrome was spawned but its process identity was not confirmed".into(),
+        )
+    })?;
+    resource_marker.chrome_owner = Some(chrome_identity);
+    resource_marker.chrome_group = Some(child_pid as i32);
+    resource_marker.launch_phase = "spawned".into();
+    crate::resource_marker::write(&resource_marker)?;
     let info = Marker {
-        chrome: child.id(),
+        chrome: child_pid,
         ..marker
     };
     let bytes = serde_json::to_vec(&info).map_err(|_| fail())?;
@@ -370,13 +424,9 @@ fn prepare(
         file.sync_all()
     })();
     if updated.is_err() {
-        let _ = child.kill();
-        let _ = child.wait();
+        resource.retire();
         return Err(fail());
     }
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
     check()?;
     crate::profile_budget::start(path, task.into());
     Ok(profile)
@@ -384,13 +434,14 @@ fn prepare(
 pub(crate) async fn launch(
     task: String,
     control: &BrowserControl,
+    resources: std::sync::Arc<crate::resources::ResourceManager>,
 ) -> Result<(Profile, BrowserEndpoint), BrowserError> {
     let until = std::time::Instant::now() + control.deadline.min(Duration::from_secs(20));
     let cancellation = control.cancellation.clone();
     let launch = crate::isolated_cleanup::Launch::begin();
     let profile = tokio::task::spawn_blocking(move || {
         let _launch = launch;
-        prepare(&task, &cancellation, until)
+        prepare(&task, &cancellation, until, resources)
     })
     .await
     .map_err(|_| BrowserError::Uncertain("isolated launch worker failed".into()))??;

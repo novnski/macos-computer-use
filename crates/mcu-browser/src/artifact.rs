@@ -92,7 +92,7 @@ pub(crate) fn save_with_frames(
         crate::artifact_budget::admit(&base, bytes.len() as u64 + retained + 1024 * 1024)?;
     let id = uuid::Uuid::new_v4().to_string();
     let directory = base.join(&id);
-    let payload = if matches!(kind, "downloads" | "uploads") {
+    let payload = if (matches!(kind, "downloads" | "uploads") || kind.starts_with("uploads/")) {
         PathBuf::from("payload").join(name)
     } else {
         PathBuf::from(name)
