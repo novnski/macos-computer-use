@@ -135,6 +135,24 @@ fn hash_executable(file: &mut File) -> Result<String, EngineError> {
 
 #[cfg(target_os = "macos")]
 fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> {
+    // Public <mach-o/loader.h> mach_header_64. Declare the tiny ABI here rather
+    // than libc's deprecated Mach bindings; the independent SDK fixture verifies32B.
+    #[repr(C)]
+    struct MachHeader64 {
+        magic: u32,
+        cpu_type: i32,
+        cpu_subtype: i32,
+        file_type: u32,
+        commands: u32,
+        command_bytes: u32,
+        flags: u32,
+        reserved: u32,
+    }
+    const _: () = assert!(size_of::<MachHeader64>() == 32);
+    #[link(name = "System")]
+    unsafe extern "C" {
+        fn _dyld_get_image_header(index: u32) -> *const MachHeader64;
+    }
     // Public ABI: <sys/proc_info.h> proc_regioninfo/proc_regionwithpathinfo and
     // PROC_PIDREGIONPATHINFO (8); <mach-o/dyld.h> image zero is the loaded executable.
     // libc already owns vnode_info_path/vinfo_stat, including platform field widths.
@@ -176,7 +194,7 @@ fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> 
     const _: () = assert!(std::mem::offset_of!(libc::vnode_info_path, vip_path) == 152);
     // SAFETY: dyld owns image zero's header for the lifetime of this process. We use only
     // its address, never dereference arbitrary process memory or an untrusted file pointer.
-    let header = unsafe { libc::_dyld_get_image_header(0) };
+    let header = unsafe { _dyld_get_image_header(0) };
     if header.is_null() {
         return Err(failure(
             "startup_identity_unavailable",
@@ -185,13 +203,13 @@ fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> 
     }
     let address = header as usize as u64;
     // SAFETY: dyld's main-image pointer above names a live Mach-O header, not file input.
-    if unsafe { (*header).magic } != libc::MH_MAGIC_64 {
+    if unsafe { (*header).magic } != 0xfeed_facf {
         return Err(failure(
             "startup_identity_unavailable",
             "The loaded main image is not a supported 64-bit Mach-O executable",
         ));
     }
-    let header_bytes = size_of::<libc::mach_header_64>();
+    let header_bytes = size_of::<MachHeader64>();
     let mut info = std::mem::MaybeUninit::<RegionWithPath>::zeroed();
     // SAFETY: the public kernel query writes at most the supplied live buffer size. Only
     // an exact successful structure result is initialized/read below; the query is self-only.
