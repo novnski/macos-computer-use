@@ -120,6 +120,7 @@ mod native {
             screen_recording: false,
             passive: true,
             screen_capture: super::CaptureConsentStatus::default(),
+            automation_prompt: super::AutomationPromptDefault::Never,
         }
     }
 

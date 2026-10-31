@@ -58,6 +58,14 @@ export async function structuredHarness() {
     "1",
   );
   const root = resolve(import.meta.dir, "..");
+  const binary = resolve(
+    root,
+    "build/rust/macOS Computer Use Worker.app/Contents/MacOS/macos-computer-use-worker",
+  );
+  assert.ok(
+    existsSync(binary),
+    "build the signed Rust application candidate before this suite",
+  );
   const directory = resolve(
     root,
     `artifacts/rust-structured-actions-${Date.now()}`,
@@ -171,14 +179,6 @@ exit 64
   const stop = resolve(privateDir, "stop");
   const operator = resolve(privateDir, "operator.json");
   const settings = `dev.novnski.macos-computer-use.structured.e2e.${process.pid}`;
-  const binary = resolve(
-    root,
-    "build/rust/macOS Computer Use Worker.app/Contents/MacOS/macos-computer-use-worker",
-  );
-  assert.ok(
-    existsSync(binary),
-    "build the signed Rust application candidate before this suite",
-  );
   const engine = spawn(binary, ["--engine-host"], {
     cwd: root,
     env: {
@@ -204,13 +204,27 @@ exit 64
     async () => existsSync(ready) && existsSync(socket),
     Boolean,
     "engine ready",
-  );
+  ).catch(async (error) => {
+    engine.kill("SIGKILL");
+    fixture.kill();
+    await fixture.exited;
+    await writeFile(
+      resolve(directory, "results.json"),
+      JSON.stringify(
+        { status: "failed", error: String(error), stderr },
+        null,
+        2,
+      ),
+    );
+    throw error;
+  });
   const receipts: object[] = [];
   function call(
     action: string,
     args: Data = {},
     session = "structured-e2e",
     timeoutMs = 20_000,
+    requestOverride?: Data,
   ) {
     const id = randomUUID();
     const connection = createConnection(socket);
@@ -243,7 +257,7 @@ exit 64
       });
       connection.once("connect", () =>
         connection.write(
-          `${JSON.stringify({ op: "call", id, session_id: session, timeout_ms: timeoutMs, trace: { traceId: randomUUID(), spanId: randomUUID() }, request: { method: "structured", action, args } })}\n`,
+          `${JSON.stringify({ op: "call", id, session_id: session, timeout_ms: timeoutMs, trace: { traceId: randomUUID(), spanId: randomUUID() }, request: requestOverride ?? { method: "structured", action, args } })}\n`,
         ),
       );
     });
@@ -264,6 +278,10 @@ exit 64
     operator,
     receipts,
     call,
+    permissions: () =>
+      call("permissions", {}, "structured-e2e", 20000, {
+        method: "permissions",
+      }).reply,
     async finish(error?: unknown) {
       await writeFile(stop, "stop");
       await until(
@@ -276,15 +294,23 @@ exit 64
       try {
         execFileSync("defaults", ["delete", settings], { stdio: "ignore" });
       } catch {}
-      const focus = assertUserFocusKept(userFront, "structured services");
+      let focus: unknown;
+      let focusError: unknown;
+      try {
+        focus = assertUserFocusKept(userFront, "structured services");
+      } catch (error) {
+        focusError = error;
+      }
       await writeFile(
         resolve(directory, "results.json"),
         JSON.stringify(
           {
-            status: error ? "failed" : "passed",
+            status: error || focusError ? "failed" : "passed",
             error: error instanceof Error ? error.stack : error,
             receipts,
             focus,
+            focusError:
+              focusError instanceof Error ? focusError.message : focusError,
             stderr,
             repeat: "bun e2e/rust-structured-actions.ts (VM only)",
           },
@@ -293,6 +319,7 @@ exit 64
         ),
       );
       process.stdout.write(`${directory}\n`);
+      if (focusError) throw focusError;
     },
   };
 }
