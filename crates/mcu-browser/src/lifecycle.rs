@@ -6,6 +6,25 @@ use std::{
     time::{Duration, Instant},
 };
 impl BrowserSession {
+    pub(crate) fn release_binding(
+        &self,
+        handle: &str,
+        generation: u64,
+    ) -> Result<Value, BrowserError> {
+        let binding = {
+            let mut state = self.state.lock().expect("browser session");
+            if state.generation != generation {
+                return Err(BrowserError::Cancelled);
+            }
+            state
+                .bindings
+                .remove(handle)
+                .ok_or_else(|| BrowserError::Scope("unknown browser handle".into()))?
+        };
+        self.uploads.clear(Some(handle));
+        binding.client.close();
+        Ok(json!({"closed":true}))
+    }
     pub fn resource_state(&self) -> Value {
         let mut value = crate::isolated_cleanup::state();
         value.as_object_mut().expect("resource state").extend(
