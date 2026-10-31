@@ -229,7 +229,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   );
   assert(marker.chrome > 0);
   evidence.isolated = { id: isolated.id, profile, owner: marker.owner };
-  await h.client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+  await h.client.callTool({ name: "js_reset", arguments: {} });
   await eventually(
     async () => !existsSync(profile),
     Boolean,
