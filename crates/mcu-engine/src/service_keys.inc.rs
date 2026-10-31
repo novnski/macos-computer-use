@@ -37,8 +37,7 @@ impl LocalEngine {
         key: &str,
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
-        self.operator
-            .require_allowed(control.session_id(), None)?;
+        self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(target)?;
         self.require_operator(control, &app)?;
         let intervention_read = self.interventions.begin(app.pid);
@@ -88,28 +87,65 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
+        self.press_key_with_stored(
+            stored,
+            observation_id,
+            key,
+            duration_ms,
+            delivery,
+            true,
+            None,
+            control,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn press_key_with_stored(
+        &self,
+        stored: StoredObservation,
+        observation_id: &str,
+        key: &str,
+        duration_ms: u64,
+        delivery: KeyDelivery,
+        acquire_lease: bool,
+        expected: Option<&str>,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
+        let direct = matches!(delivery, KeyDelivery::ForegroundLease) && !acquire_lease;
+        if direct {
+            self.foreground_policy.authorize("keys in frontmost app")?;
+            if focus::frontmost_pid() != Some(stored.app.pid) {
+                return Err(EngineError::ForegroundChanged);
+            }
+        }
         self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let lease = match delivery {
             KeyDelivery::Background => None,
-            KeyDelivery::ForegroundLease => Some(foreground::ForegroundLease::begin(
-                self.foreground_policy.clone(),
-                self.focus_guard.clone(),
-                &stored.app,
-                Duration::from_millis(duration_ms),
-                "foreground key lease",
-            )?),
+            KeyDelivery::ForegroundLease if acquire_lease => {
+                Some(foreground::ForegroundLease::begin(
+                    self.foreground_policy.clone(),
+                    self.focus_guard.clone(),
+                    &stored.app,
+                    Duration::from_millis(duration_ms),
+                    "foreground key lease",
+                )?)
+            }
+            KeyDelivery::ForegroundLease => None,
         };
-        let result = native::press_key(
+        let result = native::press_key_for_target(
             &stored,
             key,
             duration_ms,
             delivery,
+            expected,
             || self.consume_observation(&stored, observation_id, control),
             || {
                 control.check_after_dispatch()?;
+                if direct && focus::frontmost_pid() != Some(stored.app.pid) {
+                    return Err(EngineError::ForegroundChanged);
+                }
+                self.require_operator(control, &stored.app)?;
                 if let Some(lease) = lease.as_ref() {
                     self.require_operator(control, &stored.app)
                         .map_err(|error| {

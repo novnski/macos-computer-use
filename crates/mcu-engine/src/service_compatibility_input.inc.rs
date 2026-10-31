@@ -34,15 +34,16 @@ impl LocalEngine {
                 element_id
             }
             InputTarget::Focused => {
-                let mut matches = stored
-                    .elements
-                    .iter()
-                    .filter(|row| row.focused == Some(true));
-                let row = matches.next().ok_or(EngineError::NoFocusedElement)?;
-                if matches.next().is_some() {
-                    return Err(EngineError::ElementIdentityUnavailable);
+                stored.allow_unnamed_focused = true;
+                match native::focused_target_id(&stored, control) {
+                    Ok(id) => id,
+                    Err(EngineError::NoFocusedElement)
+                        if matches!(options.operation, Op::Key { .. }) =>
+                    {
+                        "focused-key".into()
+                    }
+                    Err(error) => return Err(error),
                 }
-                row.id.clone()
             }
             InputTarget::Point { x, y, window_id } => {
                 if !pointer {
@@ -251,16 +252,15 @@ impl LocalEngine {
                 key,
                 duration_ms,
                 delivery,
-            } => {
-                if !stored
-                    .elements
-                    .iter()
-                    .any(|row| row.id == element_id && row.focused == Some(true))
-                {
-                    return Err(EngineError::NoFocusedElement);
-                }
-                self.observed_press_key(&observation_id, &key, duration_ms, delivery, control)
-            }
+            } => self.compatibility_press_key(
+                stored,
+                &observation_id,
+                &element_id,
+                &key,
+                duration_ms,
+                delivery,
+                control,
+            ),
             Op::TypeText {
                 text,
                 mode,
@@ -268,7 +268,8 @@ impl LocalEngine {
                 text_route,
                 disable_substitutions,
                 delivery,
-            } => self.observed_type_text(
+            } => self.type_text_with_stored(
+                stored,
                 &TypeTextOptions {
                     observation_id,
                     text,
@@ -287,7 +288,8 @@ impl LocalEngine {
                 delivery,
             } => {
                 if matches!(format, PasteFormat::Text) {
-                    self.observed_type_text(
+                    self.type_text_with_stored(
+                        stored,
                         &TypeTextOptions {
                             observation_id,
                             text,

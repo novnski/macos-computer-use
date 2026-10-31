@@ -1,5 +1,6 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn focused_target_id(_state:&super::StoredObservation,_control:&super::RequestControl)->Result<String,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn warm_input_policy(_app:&super::RunningApplication,_control:&super::RequestControl)->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     #[derive(Clone)]pub(crate) struct DesktopSpaceBaseline;
     pub(crate) fn desktop_focus_baseline()->Option<DesktopSpaceBaseline>{None}
@@ -141,6 +142,8 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn press_key_for_target(_state:&super::StoredObservation,_key:&str,_duration_ms:u64,_delivery:super::KeyDelivery,_expected:Option<&str>,_consume:impl FnOnce()->Result<(),super::EngineError>,_checkpoint:impl FnMut()->Result<(),super::EngineError>)->Result<super::ActionResult,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub fn press_key(
         _state: &StoredObservation,
         _key: &str,

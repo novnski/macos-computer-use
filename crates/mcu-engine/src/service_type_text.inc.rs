@@ -81,6 +81,14 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.type_text_with_stored(stored,options,&bounded)
+    }
+
+    fn type_text_with_stored(&self,stored:StoredObservation,options:&TypeTextOptions,control:&RequestControl)->Result<ActionResult,EngineError>{
+        let mut bounded=control.clone();
+        let own_deadline=Instant::now()+Duration::from_secs(20);
+        bounded.deadline=Some(control.deadline.map_or(own_deadline,|deadline|deadline.min(own_deadline)));
+        bounded.check_before_dispatch()?;
         self.require_operator(&bounded, &stored.app)?;
         let _focus = self.focus_guard.begin(bounded.session_id(), &stored.app);
         let prepared = self.bounded_type_text_prepare(&stored, options, &bounded)?;

@@ -541,6 +541,7 @@ include!("service_menus.inc.rs");
 include!("service_pointer.inc.rs");
 include!("service_compatibility_input.inc.rs");
 include!("service_accessible_click.inc.rs");
+include!("service_compatibility_keys.inc.rs");
 include!("service_rich_paste.inc.rs");
 include!("service_compatibility_wait.inc.rs");
 include!("service_waits.inc.rs");
@@ -584,6 +585,8 @@ mod native {
     include!("native_drag.inc.rs");
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
+    include!("native_structural_identity.inc.rs");
+    include!("native_select_all.inc.rs");
     include!("native_type_text.inc.rs");
     include!("native_rich_paste.inc.rs");
     include!("native_markdown_paste.inc.rs");

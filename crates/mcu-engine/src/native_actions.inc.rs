@@ -249,6 +249,7 @@
             .iter()
             .find(|element| element.id == element_id)
             .ok_or(EngineError::ElementNotObserved)?;
+        if protected_observed_ancestor(&state.elements,element_id){return Err(EngineError::ProtectedTarget("system_dialog".into()));}
         let has_identity = [
             expected.identifier.as_deref(),
             expected.title.as_deref(),
@@ -258,7 +259,9 @@
         .into_iter()
         .flatten()
         .any(|value| !value.trim().is_empty());
-        if expected.frame.is_none() || !has_identity {
+        let structural_scroll=state.structural_scroll_target.as_deref()==Some(element_id) && expected.role.as_deref()==Some("AXScrollArea") && state.selector_tree_complete && expected.parent_id.is_some() && expected.child_count>0;
+        let unnamed_focused=state.allow_unnamed_focused && expected.focused==Some(true);
+        if expected.frame.is_none() || !has_identity && !structural_scroll && !unnamed_focused {
             return Err(EngineError::ElementIdentityUnavailable);
         }
         let app = resolve_target(&AppTarget::Pid { pid: state.app.pid })?;
@@ -282,7 +285,7 @@
                 options: &state.options,
                 rows: &mut elements,
                 truncated: &mut validation_truncated,
-                wanted: Some(element_id),
+                wanted: if structural_scroll{None}else{Some(element_id)},
                 selected: &mut selected,
                 deadline,
                 seen: &mut seen,
@@ -300,6 +303,9 @@
         if let Some(error) = cancelled {
             return Err(error);
         }
+        if structural_scroll && (validation_truncated || !budget.structurally_complete() || !same_structural_scroll(state,&elements,element_id)){return Err(EngineError::ElementChanged);}
+        if structural_scroll {selected=wait_retained_element(app.pid,element_id);}
+        if protected_observed_ancestor(&elements,element_id){return Err(EngineError::ProtectedTarget("system_dialog".into()));}
         let current = elements
             .iter()
             .find(|element| element.id == element_id)
@@ -322,7 +328,13 @@
         if current.enabled == Some(false) {
             return Err(EngineError::ElementDisabled);
         }
+        if structural_scroll && (current.parent_id!=expected.parent_id || current.child_count!=expected.child_count || current.identity_hash!=expected.identity_hash){return Err(EngineError::ElementChanged);}
         let element = selected.ok_or(EngineError::ElementChanged)?;
+        if unnamed_focused && !has_identity{
+            type_focus_matches(&element,app.pid)?;
+            let window=if current.role.as_deref()==Some("AXWindow"){element.clone()}else{element.window().or_else(|_|element.top_level_ui_element()).map_err(|_|EngineError::PointerWindowUnavailable)?};
+            let observed=pointer_observed_window(state,&window)?;pointer_validate_window(state,&window,observed,false)?;
+        }
         Ok(ValidatedTarget {
             app,
             element,

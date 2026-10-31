@@ -10,6 +10,8 @@ struct StoredObservation {
     coordinate_target: Option<compatibility_input::CoordinateAuthority>,
     click_key: Option<String>,
     background_modifier: BackgroundModifier,
+    structural_scroll_target:Option<String>,
+    allow_unnamed_focused:bool,
 }
 struct ObservationStore {
     ttl: Duration,
@@ -60,6 +62,8 @@ impl ObservationStore {
                 coordinate_target: None,
                 click_key: None,
                 background_modifier: BackgroundModifier::Auto,
+                structural_scroll_target:None,
+                allow_unnamed_focused:false,
                 selector_tree_complete: !observation.truncated
                     && !observation.truncated_by_time
                     && observation.app_unresponsive.is_none(),
