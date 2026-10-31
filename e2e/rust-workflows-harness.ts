@@ -50,6 +50,7 @@ export async function harness(
       | "rust-workflows"
       | "rust-js-app"
       | "rust-presentation"
+      | "rust-session-owner-crash"
       | "rust-saved-workflows";
     fixtureSource?: string;
   } = {},

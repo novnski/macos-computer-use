@@ -39,6 +39,8 @@ pub use action_contract::{ActionContractOptions, CommonActionOptions};
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
 pub use lifecycle::{LifecycleRequest, LifecycleStatus};
 mod process_owner;
+mod recovery_attestation;
+mod recovery_snapshot;
 pub use process_owner::{
     ProcessOwnerEvent, ProcessOwnerIdentity, ProcessOwnerWatch, process_owner_identity,
 };

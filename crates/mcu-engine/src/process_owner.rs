@@ -21,6 +21,11 @@ pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineEr
         return Err(error("A positive kernel process identity is required"));
     }
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    // SAFETY: errno is thread-local. Clear stale errno so only this kernel query can
+    // prove ESRCH; other failures must remain unavailable rather than claimed exits.
+    unsafe {
+        *libc::__error() = 0;
+    }
     // SAFETY: fixed public proc_info ABI and a live exact-size writable buffer. Only
     // the exact successful result is read, and identity is not derived from a basename.
     let count = unsafe {
@@ -33,13 +38,25 @@ pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineEr
         )
     };
     if count != size_of::<libc::proc_bsdinfo>() as i32 {
+        if count <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+            return Err(crate::perception::error(
+                "session_owner_exited",
+                "The exact kernel process has exited",
+            ));
+        }
         return Err(error("Cannot establish the kernel process start identity"));
     }
     // SAFETY: the kernel returned the exact initialized public structure above.
     let info = unsafe { info.assume_init() };
     // SZOMB from public <sys/proc.h>. A zombie no longer owns executable work.
-    if info.pbi_pid != pid as u32 || info.pbi_status == 5 {
-        return Err(error("The process owner has already exited"));
+    if info.pbi_pid != pid as u32 {
+        return Err(error("The kernel returned another process identity"));
+    }
+    if info.pbi_status == 5 {
+        return Err(crate::perception::error(
+            "session_owner_exited",
+            "The kernel process is a settled zombie",
+        ));
     }
     Ok(ProcessOwnerIdentity {
         pid,

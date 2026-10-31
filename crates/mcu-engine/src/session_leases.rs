@@ -34,6 +34,7 @@ pub(crate) struct SessionLease {
     pub check_again: bool,
     pub cleanup_failed: bool,
     pub desktop_done: bool,
+    pub recovery_jobs: usize,
     pub resources: HashMap<Uuid, ResourceLease>,
 }
 #[derive(Default)]
@@ -43,6 +44,7 @@ pub(crate) struct SessionRegistry {
     pub controls: HashMap<Uuid, RequestControl>,
     pub retired: HashSet<String>,
     pub engine_socket: Option<PathBuf>,
+    pub active_recoveries: usize,
     pub released_resources:
         HashMap<(String, Uuid, Uuid), (ProcessOwnerIdentity, crate::SessionResourceStatus)>,
 }
@@ -171,6 +173,7 @@ impl SessionRegistry {
                 check_again: false,
                 cleanup_failed: false,
                 desktop_done: false,
+                recovery_jobs: 0,
                 resources: HashMap::new(),
             },
         );
@@ -301,6 +304,7 @@ impl SessionRegistry {
             && engine_done
             && !lease.cleanup_failed
             && lease.resources.is_empty()
+            && lease.recovery_jobs == 0
             && !has_requests;
         let again = lease.check_again;
         lease.check_running = false;

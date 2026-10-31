@@ -33,6 +33,7 @@ impl LocalEngine {
                     validate_private_scope(path)?;
                 }
                 self.capture_admission.with_sessions(|state| {
+                    self.operator.require_allowed(control.session_id(),None)?;
                     if state.engine_socket.is_none() {
                         return Err(error(
                             "session_resource_supervisor_unavailable",
