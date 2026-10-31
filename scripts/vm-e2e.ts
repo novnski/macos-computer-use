@@ -401,7 +401,7 @@ async function prepare() {
   await timed("boot", () => start(false));
   timedSync("sync", sync);
   guest(
-    `${tools}; cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
+    `${tools}; cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
   );
   const sip = guest("csrutil status", { timeoutMs: 10000 });
   if (/disabled/.test(sip)) console.log(timedSync("guest-grants", trust));

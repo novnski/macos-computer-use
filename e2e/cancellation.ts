@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { NativeWorker } from "../src/native.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
@@ -22,13 +23,11 @@ const client = new Client({ name: "cancellation-e2e", version: "1" });
 // A private socket even though these cells never reach the worker: a test process never uses
 // the user's own (docs/FAILURE-CONTRACT.md).
 const transport = new StdioClientTransport({
-  command: "node",
-  args: [resolve(root, "dist/server.js")],
-  stderr: "pipe",
-  env: {
+  ...productLaunch(root, "mcp", {
     ...process.env,
     MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
-  } as Record<string, string>,
+  } as Record<string, string>),
+  stderr: "pipe",
 });
 const native = new NativeWorker();
 const waitForFile = async (path: string) => {
