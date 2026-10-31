@@ -18,6 +18,8 @@ pub enum EngineRequest {
     PerceiveDisplay {capture:DisplayCaptureOptions,image:ImageOptions},
     CaptureDisplay(DisplayCaptureOptions),
     RecordingStart(RecordingOptions),
+    RecordingList,
+    RecordingStopAll,
     RecordingStatus {
         recording_id: Option<String>,
     },
@@ -73,6 +75,7 @@ pub enum EngineResponse {
     Image(PerceptionImage),
     CaptureDisplay(DisplayCapture),
     Recording(RecordingStatus),
+    Recordings(Vec<RecordingStatus>),
     SessionDisconnected,
     Press(ActionResult),
     PressKey(ActionResult),

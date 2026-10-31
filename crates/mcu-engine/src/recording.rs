@@ -21,6 +21,12 @@ pub struct RecordingOptions {
     pub engine: String,
     /// The trusted transport supplies its own process ID, never a model argument.
     pub owner_pid: u32,
+    #[serde(default)]
+    pub directory: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub max_duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +46,7 @@ pub struct RecordingStatus {
     pub pixel_width: u32,
     pub pixel_height: u32,
     pub max_duration_seconds: u16,
+    pub max_duration_ms: u64,
     pub max_bytes: u64,
     pub stop_reason: Option<String>,
     pub error_code: Option<String>,
@@ -127,6 +134,74 @@ impl RecordingRegistry {
                     "No recording with this ID belongs to this session",
                 )
             })
+    }
+    pub fn list(&self, control: &RequestControl) -> Vec<RecordingStatus> {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.owner == control.session_id())
+            .map(|entry| {
+                entry
+                    .status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        entries.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+        entries
+    }
+    pub fn stop_all(&self, control: &RequestControl) -> Result<Vec<RecordingStatus>, EngineError> {
+        control.check_before_dispatch()?;
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| {
+                entry.owner == control.session_id()
+                    && matches!(
+                        entry
+                            .status
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .state
+                            .as_str(),
+                        "starting" | "recording" | "finishing"
+                    )
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for entry in &entries {
+            entry
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert("requested");
+            entry.control.cancel();
+        }
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while entries
+            .iter()
+            .any(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire))
+        {
+            if control.check_before_dispatch().is_err() || Instant::now() >= deadline {
+                return Err(pending("recording_stop_pending", "Stop all"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .collect())
     }
     pub fn status(
         &self,

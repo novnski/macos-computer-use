@@ -61,6 +61,8 @@ impl EngineService for LocalEngine {
                 EngineRequest::CaptureDisplay(options) => self
                     .guarded_display_capture(options, &control)
                     .map(EngineResponse::CaptureDisplay),
+                EngineRequest::RecordingList=>Ok(EngineResponse::Recordings(self.recordings.list(&control))),
+                EngineRequest::RecordingStopAll=>self.recordings.stop_all(&control).map(EngineResponse::Recordings),
                 EngineRequest::RecordingStart(options) => {
                     recording::start(self, options, &control).map(EngineResponse::Recording)
                 }

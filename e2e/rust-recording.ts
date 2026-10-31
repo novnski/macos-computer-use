@@ -27,6 +27,7 @@ import {
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
 import { recordingRaceEvidence } from "./rust-recording-races.js";
+import { continuousRecordingEvidence } from "./rust-recording-stream.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -208,7 +209,7 @@ try {
     app: String(fixture.pid),
     window_id: fixtureState.windowNumber,
     fps: 2,
-    max_duration_seconds: 3,
+    max_duration_seconds: 8,
   };
   const screenshot = await connection.client.callTool({
     name: "mcu_rust_screenshot",
@@ -342,6 +343,16 @@ try {
     );
   }
   checks.push({ name: "playable_masked_video", status: completed, video });
+  checks.push({
+    name: "continuous_native_stream",
+    evidence: await continuousRecordingEvidence(
+      connection.client,
+      args,
+      probe,
+      query,
+      artifact,
+    ),
+  });
   assert.deepEqual(
     await data(connection, "stop", { recording_id: completed.recordingId }),
     completed,

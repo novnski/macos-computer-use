@@ -16,6 +16,8 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Zoom(_) => "engine.zoom",
         EngineRequest::PerceiveDisplay {..} => "engine.perceive_display",
         EngineRequest::CaptureDisplay(_) => "engine.capture_display",
+        EngineRequest::RecordingList=>"engine.recording_list",
+        EngineRequest::RecordingStopAll=>"engine.recording_stop_all",
         EngineRequest::RecordingStart(_) => "engine.recording_start",
         EngineRequest::RecordingStatus { .. } => "engine.recording_status",
         EngineRequest::RecordingStop { .. } => "engine.recording_stop",

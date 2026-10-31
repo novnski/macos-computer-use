@@ -76,13 +76,14 @@ impl StreamPointer {fn take(mut self)->usize{let pointer=self.0;self.0=0;pointer
 impl Drop for StreamPointer {fn drop(&mut self){if self.0!=0{drop(unsafe{Retained::<AnyObject>::from_raw(self.0 as *mut AnyObject)});}}}
 struct StreamQueueKeep(usize);
 impl Drop for StreamQueueKeep {fn drop(&mut self){unsafe{dispatch_release(self.0 as *mut c_void);}}}
-pub(super) struct ScreenStream {stream:Retained<AnyObject>,output:Retained<AnyObject>,queue:*mut c_void,state:Arc<StreamState>,template:ScreenCapture}
+pub(super) struct ScreenStream {job:Arc<CaptureJob>,stream:Retained<AnyObject>,output:Retained<AnyObject>,queue:*mut c_void,state:Arc<StreamState>,template:ScreenCapture}
 impl ScreenStream {
     pub(super) fn new(first:&ScreenCapture,fps:u8,control:&RequestControl)->Result<Self,EngineError>{
         use block2::RcBlock;
         use objc2::AnyThread;
         use objc2_screen_capture_kit::{SCContentFilter,SCShareableContent,SCStream,SCStreamConfiguration};
         capture_checkpoint(control)?;
+        let job=CaptureJob::begin();
         let output:Retained<AnyObject>=unsafe{msg_send![stream_output_class()?,new]};
         let state=Arc::new(StreamState{frames:Mutex::new(StreamFrames::default()),width:first.pixel_width,height:first.pixel_height,scale:first.pixels_per_point});
         let output_pointer=(&*output as *const AnyObject) as usize;
@@ -92,10 +93,11 @@ impl ScreenStream {
         let queue_pointer=queue as usize;let pid=first.app.pid;let id=first.window_id;
         let width=first.pixel_width as usize;let height=first.pixel_height as usize;let expected=first.frame;
         let callback_control=control.clone();let (sender,receiver)=std::sync::mpsc::sync_channel(1);
+        let retained_job=job.clone();
         let retained_output=output.clone();unsafe{dispatch_retain(queue);}
         let retained_queue=StreamQueueKeep(queue_pointer);
         let callback=RcBlock::new(move|content:*mut SCShareableContent,native_error:*mut objc2_foundation::NSError|{
-            let _retained_native=(&retained_output,&retained_queue);
+            let _retained_native=(&retained_output,&retained_queue,&retained_job);
             let result=(||{
                 capture_checkpoint(&callback_control)?;
                 if !native_error.is_null(){return Err(sck_error(unsafe{&*native_error}));}
@@ -125,7 +127,7 @@ impl ScreenStream {
         unsafe{SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true,false,&callback);}
         let pointer=match stream_wait(&receiver,control){Ok(pointer)=>pointer.take(),Err(error)=>{unsafe{dispatch_release(queue);}stream_outputs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&output_pointer);return Err(error);}};
         let stream=unsafe{Retained::<AnyObject>::from_raw(pointer as *mut AnyObject)}.ok_or_else(||super::perception::error("recording_stream_unavailable","Native stream was not retained"))?;
-        let result=Self{stream,output,queue,state,template:first.clone()};
+        let result=Self{job,stream,output,queue,state,template:first.clone()};
         let (sender,receiver)=std::sync::mpsc::sync_channel(1);
         let completion=RcBlock::new(move|native_error:*mut objc2_foundation::NSError|{let outcome=if native_error.is_null(){Ok(())}else{Err(sck_error(unsafe{&*native_error}))};let _=sender.send(outcome);});
         capture_require_confirmation_before_dispatch()?;capture_checkpoint(control)?;
@@ -164,7 +166,8 @@ fn stream_wait<T>(receiver:&std::sync::mpsc::Receiver<Result<T,EngineError>>,con
 }
 impl Drop for ScreenStream {
     fn drop(&mut self){
-        let completion=block2::RcBlock::new(|_: *mut objc2_foundation::NSError|{});
+        let job=self.job.clone();
+        let completion=block2::RcBlock::new(move|_: *mut objc2_foundation::NSError|{let _job=&job;});
         unsafe{let _:()=msg_send![&*self.stream,stopCaptureWithCompletionHandler:&*completion];}
         stream_outputs().lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(&((&*self.output as *const AnyObject) as usize));
         {let mut frames=self.state.frames.lock().unwrap_or_else(std::sync::PoisonError::into_inner);frames.latest=None;}
