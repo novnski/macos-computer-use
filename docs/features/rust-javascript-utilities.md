@@ -78,3 +78,8 @@ user output and issued images remain. A later successful entry point receives th
 while intervening pure cells keep their own output. Completion values are printed after issued
 images settle and only when the cell emitted no explicit output; background diagnostics retain
 the existing Rust E2E completion behavior. Reset generations restore the production guide policy.
+
+The same private task tracker drains actually issued browser API promises, including waits and
+auto-waiting actions, before success or ordinary-error replies. Awaited/caught rejections remain
+observed; ignored failures fail their originating cell. Plain timers and arbitrary detached
+promises do not acquire this tracking authority, and all draining uses the original cell control.

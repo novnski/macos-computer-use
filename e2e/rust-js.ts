@@ -255,7 +255,7 @@ try {
     "await cua.getState({emit:false}); nodeRepl.write('native-state-without-auto-output')",
     /(?:^|\n)native-state-without-auto-output$/,
   );
-  await verifyJsUtilities(artifact, run, ok, transport.pid);
+  await verifyJsUtilities(artifact, run, ok, transport.pid ?? undefined);
   await verifyJsUtilityCancellation(client, artifact);
   await ok("typeof FinalizationRegistry", /^undefined$/);
   const blocking = await run(
