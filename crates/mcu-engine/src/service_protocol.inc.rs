@@ -1,6 +1,9 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    Clipboard(ClipboardOptions),
+    CompatibilityAction(CompatibilityActionOptions),
+    CompatibilityWait(CompatibilityWaitOptions),
     Structured(StructuredOptions),
     Activity {
         limit: usize,
@@ -70,6 +73,9 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    Clipboard(ClipboardResult),
+    CompatibilityAction(ActionResult),
+    CompatibilityWait(CompatibilityWaitResult),
     Structured(serde_json::Value),
     Activity(Vec<ActivityEntry>),
     BrowserActivity,

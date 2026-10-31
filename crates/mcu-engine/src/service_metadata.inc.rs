@@ -1,5 +1,8 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::Clipboard(_)=>"engine.clipboard",
+        EngineRequest::CompatibilityWait(_)=>"engine.compatibility_wait",
+        EngineRequest::CompatibilityAction(_)=>"engine.compatibility_action",
         EngineRequest::Structured(options) => match options.action.as_str() {
             "script_run" => "engine.script_run",
             "shortcut_run" => "engine.shortcut_run",
@@ -53,7 +56,9 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
         || matches!(
             request,
-            EngineRequest::BrowserClipboard { text: Some(_), .. }
+            EngineRequest::Clipboard(ClipboardOptions {operation:ClipboardOperation::Write{..}|ClipboardOperation::WriteText{..},..})
+                | EngineRequest::CompatibilityAction(_)
+                | EngineRequest::BrowserClipboard { text: Some(_), .. }
                 | EngineRequest::Press(_)
                 | EngineRequest::PressKey(_)
                 | EngineRequest::MenuInvoke(_)

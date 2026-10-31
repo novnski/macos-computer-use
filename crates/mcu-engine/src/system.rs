@@ -59,6 +59,37 @@ enum SystemActionWire {
         width: f64,
         height: f64,
     },
+    Minimize {
+        observation_id: String,
+        window_id: String,
+    },
+    Unminimize {
+        observation_id: String,
+        window_id: String,
+    },
+    Close {
+        observation_id: String,
+        window_id: String,
+    },
+    Fullscreen {
+        observation_id: String,
+        window_id: String,
+        enabled: bool,
+        allow_space_switch: bool,
+    },
+    SetFrame {
+        observation_id: String,
+        window_id: String,
+        x: Option<f64>,
+        y: Option<f64>,
+        width: Option<f64>,
+        height: Option<f64>,
+    },
+    MoveToDisplay {
+        observation_id: String,
+        window_id: String,
+        display_id: u32,
+    },
 }
 
 impl From<SystemActionWire> for SystemActionOptions {
@@ -69,6 +100,59 @@ impl From<SystemActionWire> for SystemActionOptions {
                 (observation_id, SystemAction::Activate)
             }
             SystemActionWire::Quit { observation_id } => (observation_id, SystemAction::Quit),
+            SystemActionWire::Minimize {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Minimize { window_id }),
+            SystemActionWire::Unminimize {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Unminimize { window_id }),
+            SystemActionWire::Close {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Close { window_id }),
+            SystemActionWire::Fullscreen {
+                observation_id,
+                window_id,
+                enabled,
+                allow_space_switch,
+            } => (
+                observation_id,
+                SystemAction::Fullscreen {
+                    window_id,
+                    enabled,
+                    allow_space_switch,
+                },
+            ),
+            SystemActionWire::SetFrame {
+                observation_id,
+                window_id,
+                x,
+                y,
+                width,
+                height,
+            } => (
+                observation_id,
+                SystemAction::SetFrame {
+                    window_id,
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            ),
+            SystemActionWire::MoveToDisplay {
+                observation_id,
+                window_id,
+                display_id,
+            } => (
+                observation_id,
+                SystemAction::MoveToDisplay {
+                    window_id,
+                    display_id,
+                },
+            ),
             SystemActionWire::Raise {
                 observation_id,
                 window_id,
@@ -122,6 +206,39 @@ pub enum SystemAction {
         width: f64,
         height: f64,
     },
+    Minimize {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
+    Unminimize {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
+    Close {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
+    Fullscreen {
+        #[serde(rename = "windowId")]
+        window_id: String,
+        enabled: bool,
+        #[serde(rename = "allowSpaceSwitch")]
+        allow_space_switch: bool,
+    },
+    SetFrame {
+        #[serde(rename = "windowId")]
+        window_id: String,
+        x: Option<f64>,
+        y: Option<f64>,
+        width: Option<f64>,
+        height: Option<f64>,
+    },
+    MoveToDisplay {
+        #[serde(rename = "windowId")]
+        window_id: String,
+        #[serde(rename = "displayId")]
+        display_id: u32,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -134,6 +251,11 @@ pub struct SystemWindow {
     pub movable: bool,
     pub resizable: bool,
     pub raisable: bool,
+    pub minimized: bool,
+    pub minimizable: bool,
+    pub full_screen: Option<bool>,
+    pub full_screen_supported: bool,
+    pub closable: bool,
     /// False for ambiguous CG/AX identity, modal windows and incomplete reads.
     pub actionable: bool,
 }
@@ -215,9 +337,6 @@ pub(crate) const SYSTEM_UNSUPPORTED: &[&str] = &[
     "notifications",
     "dock",
     "spaces",
-    "window_close",
-    "window_minimize",
-    "window_fullscreen",
     "discard_changes",
     "force_quit",
     "document_open",

@@ -74,6 +74,16 @@ pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
 mod blockers;
 mod browser_policy;
 mod clipboard;
+mod clipboard_types;
+pub use clipboard_types::{ClipboardEntry, ClipboardItem, ClipboardOperation, ClipboardOptions, ClipboardResult};
+#[cfg(target_os = "macos")]
+mod native_clipboard;
+mod compatibility_input;
+mod compatibility_wait;
+pub use compatibility_wait::{CompatibilityWaitOptions, CompatibilityWaitCondition, CompatibilityWaitResult, WaitMatch, WaitMode};
+pub use compatibility_input::{CompatibilityActionOptions, CompatibilityOperation, InputTarget, PasteFormat, PasteResult, BackgroundModifier};
+mod pasteboard_lease;
+pub use pasteboard_lease::clipboard_lease_child;
 pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
 pub use browser_policy::BrowserPolicy;
 mod windows;
@@ -469,6 +479,8 @@ pub struct ActionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typing: Option<TypingResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub paste: Option<PasteResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub substitutions: Option<substitutions::SubstitutionReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<ActionEffect>,
@@ -531,6 +543,9 @@ include!("service_blockers.inc.rs");
 include!("service_keys.inc.rs");
 include!("service_menus.inc.rs");
 include!("service_pointer.inc.rs");
+include!("service_compatibility_input.inc.rs");
+include!("service_rich_paste.inc.rs");
+include!("service_compatibility_wait.inc.rs");
 include!("service_waits.inc.rs");
 include!("service_workflows.inc.rs");
 
@@ -552,18 +567,23 @@ mod native {
     include!("native_structured_prompt.inc.rs");
     include!("native_system_launch.inc.rs");
     include!("native_system_actions.inc.rs");
+    include!("native_system_window_states.inc.rs");
     include!("native_keys.inc.rs");
     include!("native_menus.inc.rs");
     include!("native_menu_reads.inc.rs");
     include!("native_menu_commands.inc.rs");
     include!("native_pointer.inc.rs");
+    include!("native_pointer_target.inc.rs");
     include!("native_pointer_routes.inc.rs");
+    include!("native_coordinate_pointer.inc.rs");
+    include!("native_click_modifiers.inc.rs");
     include!("native_scroll.inc.rs");
     include!("native_scroll_effect.inc.rs");
     include!("native_drag.inc.rs");
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
     include!("native_type_text.inc.rs");
+    include!("native_rich_paste.inc.rs");
     include!("native_type_text_routes.inc.rs");
     include!("native_type_text_key_plan.inc.rs");
     include!("native_type_text_key_focus.inc.rs");

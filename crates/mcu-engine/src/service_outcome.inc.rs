@@ -1,5 +1,7 @@
 fn finish_engine_span(mut span:mcu_telemetry::Span,telemetry:&Telemetry,trace:&TraceContext,result:&Result<EngineResponse,EngineError>){
         match result {
+            Ok(EngineResponse::Clipboard(_))=>span.finish(Outcome::Success,None),
+            Ok(EngineResponse::CompatibilityWait(result))=>span.finish(if result.matched{Outcome::Success}else{Outcome::Timeout},None),
             Ok(EngineResponse::Structured(_))=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::BrowserClipboard{..})=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::Activity(_)|EngineResponse::BrowserActivity)=>span.finish(Outcome::Success,None),
@@ -108,7 +110,7 @@ fn finish_engine_span(mut span:mcu_telemetry::Span,telemetry:&Telemetry,trace:&T
                 span.finish(Outcome::Success, None);
             }
             Ok(
-                EngineResponse::Press(result)
+                EngineResponse::CompatibilityAction(result) | EngineResponse::Press(result)
                 | EngineResponse::PressKey(result)
                 | EngineResponse::MenuInvoke(result)
                 | EngineResponse::Click(result)

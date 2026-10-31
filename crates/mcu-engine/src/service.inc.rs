@@ -32,6 +32,9 @@ impl EngineService for LocalEngine {
             };
             self.presentation_acting(activity.as_deref());
             match request {
+                EngineRequest::Clipboard(options)=>self.clipboard_request(options,&control).map(EngineResponse::Clipboard),
+                EngineRequest::CompatibilityWait(options)=>self.compatibility_wait(options,&control).map(EngineResponse::CompatibilityWait),
+                EngineRequest::CompatibilityAction(options)=>self.compatibility_action(options,&control).map(EngineResponse::CompatibilityAction),
                 EngineRequest::Structured(options) => {
                     structured::handle(self, options, &control).map(EngineResponse::Structured)
                 }

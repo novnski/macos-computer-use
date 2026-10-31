@@ -83,6 +83,7 @@
             .transpose()?;
         let effect_before = prepare_scroll_effect(&prepared.element, options.direction);
         consume()?;
+        revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)
                 .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
