@@ -1,4 +1,4 @@
-use objc2::{msg_send,rc::Retained,runtime::{AnyClass,AnyObject,Bool}};
+use objc2::{msg_send,rc::{Allocated,Retained},runtime::{AnyClass,AnyObject,Bool}};
 use objc2_foundation::{NSArray,NSRange,NSRect,NSString};
 use std::sync::{Mutex,atomic::{AtomicBool,AtomicUsize,Ordering}};
 use crate::{OcrLine,OcrResult,OcrWord,ScreenCapture,TextReadOptions};
@@ -45,8 +45,8 @@ fn vision_perform(image:&CGImage,request:&AnyObject)->Result<(),EngineError>{
     let dictionary=object(c"NSDictionary")?;
     let requests=NSArray::from_slice(&[request]);
     unsafe {
-        let allocated:Retained<AnyObject>=msg_send![class,alloc];
-        let handler:Retained<AnyObject>=msg_send![allocated,initWithCGImage:image.as_ptr(),options:&*dictionary];
+        let allocated:Allocated<AnyObject>=msg_send![class,alloc];
+        let handler:Retained<AnyObject>=msg_send![allocated,initWithCGImage:image.as_ptr().cast::<objc2_core_graphics::CGImage>(),options:&*dictionary];
         let mut native_error:*mut AnyObject=std::ptr::null_mut();
         let success:Bool=msg_send![&*handler,performRequests:&*requests,error:&mut native_error];
         if !success.as_bool(){return Err(error("ocr_failed","The public Vision request failed on this Mac"));}
