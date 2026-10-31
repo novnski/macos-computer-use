@@ -17,7 +17,7 @@ pub(super) fn desktop_spawn(
         .spawn(move || {
             let mut owner = DesktopOwner::new(operator, interventions, focus, foreground);
             objc2::rc::autoreleasepool(|_| owner.recover_desk());
-            active.store(owner.desk.has_active(), Ordering::Release);
+            active.store(owner.has_active(), Ordering::Release);
             loop {
                 let command = receiver.recv_timeout(Duration::from_millis(150));
                 let stop = objc2::rc::autoreleasepool(|_| match command {
@@ -26,19 +26,28 @@ pub(super) fn desktop_spawn(
                         false
                     }
                     Ok(DesktopCommand::Action(options, control, reply)) => {
+                        active.store(true, Ordering::Release);
                         let _ = reply.send(owner.act_desktop(options, &control));
                         false
                     }
                     Ok(DesktopCommand::Desk(options, control, reply)) => {
+                        active.store(true, Ordering::Release);
                         let _ = reply.send(owner.handle_desk(options, &control));
                         false
                     }
                     Ok(DesktopCommand::ReleaseSession(session, reply)) => {
+                        active.store(true, Ordering::Release);
                         owner.desk.owners.remove(&session);
                         let released = owner.release_desk(Some(&session), None, None);
-                        let failed = released
+                        owner.cleanup_desktop_menus(Some(&session), None, true);
+                        let pending = owner
+                            .pending_menus
                             .iter()
-                            .any(|row| row["restored"] == false && row["terminal"] != true);
+                            .any(|(owner, _)| owner == &session);
+                        let failed = pending
+                            || released
+                                .iter()
+                                .any(|row| row["restored"] == false && row["terminal"] != true);
                         let result = if failed {
                             Err(EngineError::AccessibilityActionOutcomeUnknown(
                                 "agent_desk_restore_unconfirmed".into(),
@@ -51,12 +60,14 @@ pub(super) fn desktop_spawn(
                         false
                     }
                     Ok(DesktopCommand::Cleanup(reply)) => {
+                        active.store(true, Ordering::Release);
                         owner.desk.owners.clear();
                         let released = owner.release_desk(None, None, None);
                         owner.desk.display = None;
                         owner.menu_lists.clear();
-                        active.store(owner.desk.has_active(), Ordering::Release);
-                        let result = if owner.desk.has_active() {
+                        owner.cleanup_desktop_menus(None, None, true);
+                        active.store(owner.has_active(), Ordering::Release);
+                        let result = if owner.has_active() {
                             Err(EngineError::AccessibilityActionOutcomeUnknown(
                                 "agent_desk_restore_unconfirmed".into(),
                             ))
@@ -67,17 +78,19 @@ pub(super) fn desktop_spawn(
                         false
                     }
                     Ok(DesktopCommand::StopTarget(key)) => {
+                        active.store(true, Ordering::Release);
                         owner.stop_desktop(key.as_deref());
                         false
                     }
                     Ok(DesktopCommand::Shutdown)
                     | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => true,
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        owner.cleanup_desktop_menus(None, None, false);
                         owner.sweep_desk();
                         false
                     }
                 });
-                active.store(owner.desk.has_active(), Ordering::Release);
+                active.store(owner.has_active(), Ordering::Release);
                 if stop {
                     break;
                 }
@@ -96,6 +109,7 @@ struct DesktopOwner {
     focus: std::sync::Arc<super::focus::FocusGuard>,
     foreground: std::sync::Arc<super::foreground::ForegroundPolicy>,
     menu_lists: HashMap<String, DesktopMenuList>,
+    pending_menus: Vec<(String, DesktopMenuRef)>,
     desk: NativeAgentDesk,
 }
 impl DesktopOwner {
@@ -111,8 +125,12 @@ impl DesktopOwner {
             focus,
             foreground,
             menu_lists: HashMap::new(),
+            pending_menus: Vec::new(),
             desk: NativeAgentDesk::default(),
         }
+    }
+    fn has_active(&self) -> bool {
+        self.desk.has_active() || !self.pending_menus.is_empty()
     }
     fn allowed(
         &self,
@@ -154,6 +172,7 @@ impl DesktopOwner {
         }
     }
     fn stop_desktop(&mut self, key: Option<&str>) {
+        self.cleanup_desktop_menus(None, key, true);
         if let Some(key) = key {
             let pids = self
                 .desk
