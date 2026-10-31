@@ -1,149 +1,73 @@
-function browserBindings(call, encode, capture, emitImage, write) {
+function browserBindings(call, encode, capture, emitImage, write, guardCallback=callback=>callback) {
   const parse=JSON.parse,stringify=JSON.stringify,freeze=Object.freeze,setPrototype=Object.setPrototypeOf;
   const keys=Object.keys,isArray=Array.isArray,integer=Number.isSafeInteger;
   const includes=Function.prototype.call.bind(Array.prototype.includes);
-  const lower=Function.prototype.call.bind(String.prototype.toLowerCase);
-  const contains=Function.prototype.call.bind(String.prototype.includes);
-  const InputError=TypeError,ErrorType=Error;
-  const options=(value,allowed)=>{
-    const result=value===undefined?{}:parse(encode(value));
-    if(!result||typeof result!=="object"||isArray(result))throw new InputError("options must be an object");
-    const names=keys(result);for(let i=0;i<names.length;i++)if(!includes(allowed,names[i]))throw new InputError(`unsupported browser option: ${names[i]}`);
-    return setPrototype(result,null);
-  };
-  const emit=(config)=>{if(config.emit!==undefined&&typeof config.emit!=="boolean")throw new InputError("emit must be boolean");return config.emit!==false;};
-  const request=(handle,operation,params={})=>call("browser.request",{handle,operation,params});
-  const capabilities=freeze({
-    supported:freeze(["tabs","navigation","snapshot","find","locators","downloads","keyboard","clipboard","history","refActions","pngScreenshot","dialogs","logs","markDeliverable","nameSession"]),
-    unavailable:freeze(["fullPlaywright","coordinates","recording","isolatedProfiles","crossOriginFrames"]),
-  });
+  const lower=Function.prototype.call.bind(String.prototype.toLowerCase),contains=Function.prototype.call.bind(String.prototype.includes);
+  const descriptors=Object.getOwnPropertyDescriptors,prototype=Object.getPrototypeOf;
+  const clean=(value,depth=0)=>{if(depth>64)throw new TypeError('browser data nesting limit');if(value===null||typeof value!=='object')return value;if(!isArray(value)&&prototype(value)!==Object.prototype&&prototype(value)!==null)throw new TypeError('browser arguments must contain data');const result=isArray(value)?[]:{};for(const [key,descriptor]of Object.entries(descriptors(value))){if(!descriptor.enumerable)continue;if(!('value'in descriptor))throw new TypeError('browser arguments cannot contain getters');if(descriptor.value!==undefined)result[key]=clean(descriptor.value,depth+1);else if(isArray(value))throw new TypeError('browser arrays cannot contain undefined');}return result;};
+  const options=(value,allowed)=>{const result=value===undefined?{}:parse(encode(clean(value)));if(!result||typeof result!=='object'||isArray(result))throw new TypeError('options must be an object');for(const key of keys(result))if(!includes(allowed,key))throw new TypeError(`unsupported browser option: ${key}`);return setPrototype(result,null);};
+  const emit=config=>{if(config.emit!==undefined&&typeof config.emit!=='boolean')throw new TypeError('emit must be boolean');return config.emit!==false;};
+  const request=(handle,operation,params={})=>call('browser.request',{handle,operation,params:clean(params)});
+  const api=value=>freeze(setPrototype(value,null));
+  const capabilities=entries=>api({supported:freeze(keys(entries)),unavailable:freeze(['fullPlaywrightNodeObjects','crossTargetCDP']),list:async()=>keys(entries).map(id=>({id,description:entries[id].description})),get:async id=>{const entry=entries[id];if(!entry)throw new Error('Unsupported capability; inspect capabilities.list()');return typeof entry.api==='function'?entry.api():entry.api;}});
   const makeTab=info=>{
-    let refs=[];
-    let focusedRef;
-    const target=value=>{
-      const ref=typeof value==="number"&&integer(value)?refs[value]:value;
-      if(typeof ref!=="string"||!includes(refs,ref))throw new ErrorType("stale_ref: snapshot this tab and use one of its current refs");
-      return ref;
-    };
-    const action=(operation,value,params={})=>{
-      const ref=target(value);refs=[];
-      return request(info.handle,operation,{...params,ref});
-    };
+    let refs=[],focusedRef,previous,pw,services;const nodes=new Map(),plans=new WeakMap();
+    const bound=(operation,params={})=>request(info.handle,operation,params);
+    const target=value=>{const ref=typeof value==='number'&&integer(value)?refs[value]:value;if(typeof ref!=='string'||!includes(refs,ref))throw new Error('stale_ref: snapshot this tab and use one of its current refs');return ref;};
+    const action=(operation,value,params={})=>{const ref=target(value);refs=[];return bound(operation,{...params,ref});};
+    const locatorAction=(value,method,args=[],config={})=>{const ref=target(value);refs=[];return bound('locator',{ref,method,args,options:config});};
     const snapshot=config=>{
       const params={};if(config.limit!==undefined)params.limit=config.limit;
-      const data=request(info.handle,"snapshot",params);
-      refs=[];focusedRef=undefined;let text=`${data.title} · ${data.url}\nSnapshot ${data.snapshotId}\n`;
-      for(let index=0;index<data.elements.length;index++){
-        const row=data.elements[index];refs.push(row.ref);
-        if(row.focused)focusedRef=row.ref;
-        text+=`[${index}] ${row.ref} ${row.role} ${stringify(row.name)}${row.secure?" secure":row.value!==undefined?` value=${stringify(row.value)}`:""}${row.disabled?" disabled":""}${row.focused?" focused":""}\n`;
-      }
-      if(data.truncated)text+="[Partial snapshot: narrow the page or inspect another region.]\n";
-      if(data.intervention?.requiresObservation)text+="[User input: wait for quiet and snapshot again before acting.]\n";
-      return {...data,text};
+      const data=bound('snapshot',params);refs=[];focusedRef=undefined;let text=`${data.title} · ${data.url}\nSnapshot ${data.snapshotId}\n`;
+      for(let index=0;index<data.elements.length;index++){const row=data.elements[index];refs.push(row.ref);if(row.focused)focusedRef=row.ref;text+=`[${index}] ${row.ref} ${row.role} ${stringify(row.name)}${row.secure?' secure':row.value!==undefined?` value=${stringify(row.value)}`:''}${row.disabled?' disabled':''}${row.focused?' focused':''}\n`;}
+      if(data.truncated)text+='[Partial snapshot: narrow the page or inspect another region.]\n';
+      if(data.intervention?.requiresObservation)text+='[User input: wait for quiet and snapshot again before acting.]\n';
+      const signature=stringify(data.elements.map(({ref,...row})=>row));const unchanged=previous===signature;previous=signature;
+      return {...data,text,diff:config.diff!==false&&unchanged?'[No changes]':text};
     };
-    const locator=(selector,index,filter)=>{
-      const rows=()=>{const data=request(info.handle,"query",{selector,limit:1000});if(data.truncated)throw new ErrorType("locator_incomplete: narrow the selector");let matches=data.elements;if(filter!==undefined){const selected=[];for(let i=0;i<matches.length;i++)if(contains(matches[i].text,filter))selected.push(matches[i]);matches=selected;}if(index!==undefined){const chosen=index<0?matches.length+index:index;matches=matches[chosen]?[matches[chosen]]:[];}return matches;};
-      const one=()=>{const matches=rows();if(matches.length!==1)throw new ErrorType(matches.length?"strict_mode_violation: locator matches multiple elements":"locator_not_found");return matches[0];};
-      const mutate=(operation,params={})=>{const row=one();refs=[];return request(info.handle,operation,{ref:row.ref,...params});};
-      const object={
-        count:async()=>rows().length,
-        allTextContents:async()=>rows().map(row=>row.text),
-        textContent:async()=>one().text,innerText:async()=>one().text,inputValue:async()=>{const row=one();if(row.secure)throw new ErrorType("secure_field");return row.value??"";},
-        isVisible:async()=>{const found=rows();if(found.length>1)throw new ErrorType("strict_mode_violation");return found.length===1&&found[0].visible;},
-        isEnabled:async()=>!one().disabled,
-        click:async input=>{options(input,[]);return mutate("click");},
-        fill:async(text,input)=>{options(input,[]);if(typeof text!=="string")throw new InputError("fill expects text");return mutate("fill",{text});},
-        type:async(text,input)=>{options(input,[]);if(typeof text!=="string")throw new InputError("type expects text");return mutate("type",{text});},
-        press:async(key,input)=>{options(input,[]);return mutate("keypress",{key});},
-        check:async()=>mutate("check"),uncheck:async()=>mutate("uncheck"),
-        selectOption:async value=>{if(typeof value!=="string")throw new InputError("selectOption expects a value string");return mutate("select",{text:value});},
-        scrollIntoViewIfNeeded:async()=>mutate("scroll"),
-        download:async input=>{const config=options(input,["timeoutMs"]);return mutate("download",config);},
-        first:()=>locator(selector,0,filter),last:()=>locator(selector,-1,filter),nth:value=>{if(!integer(value)||value<0)throw new InputError("nth expects a nonnegative integer");return locator(selector,value,filter);},
-        filter:input=>{const config=options(input,["hasText"]);if(typeof config.hasText!=="string")throw new InputError("filter expects hasText string");return locator(selector,index,config.hasText);},
-        waitFor:async input=>{const config=options(input,["state","timeout"]),state=config.state??"visible",timeout=config.timeout??10000;
-          if(!includes(["visible","hidden","attached","detached"],state)||!integer(timeout)||timeout<1||timeout>30000)throw new InputError("invalid wait state/timeout");
-          const started=Date.now();while(true){const found=rows();if(found.length>1)throw new ErrorType("strict_mode_violation");const present=found.length===1,visible=present&&found[0].visible;
-            if(state==="attached"?present:state==="detached"?!present:state==="visible"?visible:!visible)return;
-            if(Date.now()-started>=timeout)throw new ErrorType("wait_timeout");await new Promise(resolve=>setTimeout(resolve,100));}
-        },
-      };return freeze(setPrototype(object,null));
+    const point=value=>{if(isArray(value)&&value.length===2&&value.every(Number.isFinite))return {x:value[0],y:value[1]};const ref=target(value),box=bound('locator',{ref,method:'boundingBox'}).value;if(!box)throw new Error('element_not_visible');return {x:box.x+box.width/2,y:box.y+box.height/2};};
+    const input=async(kind,params={})=>{refs=[];const result=bound('input',{kind,...params});if(pw)await pw.pump();return result;};
+    const screenshot=async input=>{const config=options(input,['emit','fullPage','clip','locator','frame','timeout','animations','caret','scale']);const args={browserHandle:info.handle};for(const key of ['fullPage','clip','locator','frame'])if(config[key]!==undefined)args[key]=config[key];const image=capture(args);if(emit(config))emitImage(image.bytes,'image/png');return image.bytes;};
+    const tab={id:info.id,browserId:info.browserId,providerTabId:info.providerTabId,
+      async snapshot(input){const config=options(input,['emit','limit','diff','maxBytes','headings']),data=snapshot(config);if(emit(config))write(data.text);return data;},
+      async getAXState(input){const config=options(input,['emit','limit','disableDiffing']),data=snapshot(config);if(emit(config))write(data.text);return data.text;},
+      async getAXStateAndScreenshot(input){const config=options(input,['emit']);return {state:await tab.getAXState(config),screenshot:await tab.getScreenshot(config),atomic:false};},
+      async find(query,input){if(typeof query!=='string'||query.length>500)throw new TypeError('find expects a short text query');const config=options(input,['emit','limit']),data=snapshot({limit:1000}),terms=lower(query).split(/\s+/).filter(Boolean);const matches=data.elements.map(row=>({...row,score:terms.reduce((score,term)=>score+(contains(lower(row.name),term)?4:contains(lower(row.role),term)?1:0),0)})).filter(row=>row.score>0).sort((a,b)=>b.score-a.score).slice(0,config.limit??20);const result={matches,truncated:data.truncated,snapshotId:data.snapshotId};if(emit(config))write(stringify(result));return result;},
+      async click(value,input){const config=options(input,['mouseButton','clickCount','key','durationMs']);if(isArray(value))return tab.cua.click({...point(value),button:({l:1,r:3,m:2,left:1,right:3,middle:2})[config.mouseButton??'left'],keypress:config.key?[config.key]:undefined,clickCount:config.clickCount,delay:config.durationMs});return locatorAction(value,'click',[],{button:config.mouseButton,clickCount:config.clickCount,modifiers:config.key?[config.key]:undefined,delay:config.durationMs});},
+      async setValue(value,text){if(typeof text!=='string')throw new TypeError('setValue expects text');return action('fill',value,{text});},async fill(value,text){return tab.setValue(value,text);},
+      async typeText(targetOrText,textOrInput){if(typeof textOrInput==='string'){if(targetOrText===null)return input('insertText',{text:textOrInput});return action('type',targetOrText,{text:textOrInput});}const config=options(textOrInput,['target']);if(typeof targetOrText!=='string')throw new TypeError('typeText expects text');return config.target===undefined&&focusedRef===undefined?input('insertText',{text:targetOrText}):action('type',config.target??focusedRef,{text:targetOrText});},
+      async pressKey(targetOrKey,keyOrInput,maybeInput){if(typeof keyOrInput==='string'){if(targetOrKey===null)return input('keypress',{key:keyOrInput,delay:options(maybeInput,['durationMs']).durationMs});return locatorAction(targetOrKey,'press',[keyOrInput],{delay:options(maybeInput,['durationMs']).durationMs});}const config=options(keyOrInput,['target','durationMs']);return config.target===undefined&&focusedRef===undefined?input('keypress',{key:targetOrKey,delay:config.durationMs}):locatorAction(config.target??focusedRef,'press',[targetOrKey],{delay:config.durationMs});},
+      async selectText(value,text,input){if(typeof text!=='string')throw new TypeError('selectText expects text');return locatorAction(value,'selectText',[text,options(input,['prefix','suffix','selectionType'])]);},
+      async paste(value,text,inputOptions){const config=options(inputOptions,['format']);if(config.format!==undefined&&!['text','html'].includes(config.format))throw new TypeError('paste format must be text or html');if(value!==null)return locatorAction(value,config.format==='html'?'pasteHTML':'type',[text]);if(config.format==='html')return bound('locator',{method:'pasteHTML',args:[text],focused:true});return input('insertText',{text});},
+      async drag(from,to){const start=point(from),end=point(to);return input('drag',{path:Array.from({length:21},(_,index)=>({x:start.x+(end.x-start.x)*index/20,y:start.y+(end.y-start.y)*index/20}))});},
+      async scroll(value,direction,pages=1){const directions={u:'up',d:'down',l:'left',r:'right'},d=directions[direction]??direction;if(!['up','down','left','right'].includes(d)||!Number.isFinite(pages)||pages<=0)throw new TypeError('Invalid scroll arguments');const p=point(value);return input('wheel',{...p,deltaX:d==='left'?-500*pages:d==='right'?500*pages:0,deltaY:d==='up'?-500*pages:d==='down'?500*pages:0});},
+      async performSecondaryAction(value,action){if(!['AXPress','press'].includes(action))throw new Error('unsupported_secondary_action');return tab.click(value);},
+      async download(value,input){const config=options(input,['timeoutMs']);return action('download',value,config);},
+      clipboard:{readText:async()=>bound('clipboard_read').text,writeText:async text=>bound('clipboard_write',{text})},
+      async selectOption(value,text){return locatorAction(value,'selectOption',[text]);},async check(value){return action('check',value);},async uncheck(value){return action('uncheck',value);},async scrollIntoView(value){return action('scroll',value);},
+      async goto(url){if(typeof url!=='string')throw new TypeError('goto expects a URL');refs=[];const result=bound('goto',{url});if(pw)await pw.pump();return result;},async back(){refs=[];return bound('back');},async forward(){refs=[];return bound('forward');},async reload(){refs=[];return bound('reload');},async close(){refs=[];return bound('close');},
+      async title(){return bound('info').tab.title??'';},async url(){return bound('info').tab.url??'';},async markDeliverable(){return bound('mark',{mode:'deliverable'});},async markHandoff(){return bound('mark',{mode:'handoff'});},
+      async getJsDialog(){const dialog=bound('dialog').dialog;if(!dialog)return undefined;return api({...dialog,dismiss:async()=>bound('resolve_dialog',{id:dialog.id,accept:false}),accept:async text=>bound('resolve_dialog',{id:dialog.id,accept:true,...(text!==undefined?{text}:{})})});},
+      async resolveDialog(id,accept,text){return bound('resolve_dialog',{id,accept,...(text!==undefined?{text}:{})});},getScreenshot:screenshot,screenshot,
+      dev:{logs:async input=>bound('logs',options(input,['filter','levels','limit'])).logs},
     };
-    const query=(kind,value,input)=>{if(typeof value!=="string"||value.length>2000)throw new InputError("selector expects a bounded string");const config=options(input,kind==="role"?["name","exact"]:["exact"]);if(config.name!==undefined&&typeof config.name!=="string"||config.exact!==undefined&&typeof config.exact!=="boolean")throw new InputError("invalid selector options");return locator({kind,value,...config});};
-    const tab={
-      id:info.id,browserId:info.browserId,providerTabId:info.providerTabId,capabilities,
-      async snapshot(input){const config=options(input,["emit","limit"]);const data=snapshot(config);if(emit(config))write(data.text);return data;},
-      async getAXState(input){const config=options(input,["emit","limit","disableDiffing"]);const data=snapshot(config);if(emit(config))write(data.text);return data.text;},
-      async find(query,input){
-        if(typeof query!=="string"||query.length>500)throw new InputError("find expects a short text query");
-        const config=options(input,["emit","limit"]),data=snapshot({limit:config.limit??500});const matches=[];
-        for(let index=0;index<data.elements.length;index++){const row=data.elements[index];if(contains(lower(`${row.name} ${row.role}`),lower(query)))matches.push(row);}
-        const result={matches,truncated:data.truncated,snapshotId:data.snapshotId};if(emit(config))write(stringify(result));return result;
-      },
-      async click(value){action("click",value);},
-      async setValue(value,text){if(typeof text!=="string")throw new InputError("setValue expects text");action("fill",value,{text});},
-      async fill(value,text){return tab.setValue(value,text);},
-      async typeText(targetOrText,textOrInput){
-        if(typeof textOrInput === "string")return action("type",targetOrText??focusedRef,{text:textOrInput});
-        const config=options(textOrInput,["target"]);if(typeof targetOrText!=="string")throw new InputError("typeText expects text");return action("type",config.target??focusedRef,{text:targetOrText});
-      },
-      async pressKey(key,input){const config=options(input,["target"]);return action("keypress",config.target??focusedRef,{key});},
-      async download(value,input){const config=options(input,["timeoutMs"]);return action("download",value,config);},
-      async getAXStateAndScreenshot(input){const config=options(input,["emit"]);return {state:await tab.getAXState(config),screenshot:await tab.getScreenshot(config),atomic:false};},
-      clipboard:freeze({readText:async()=>request(info.handle,"clipboard_read").text,writeText:async text=>request(info.handle,"clipboard_write",{text})}),
-      async selectOption(value,text){if(typeof text!=="string")throw new InputError("selectOption expects an option value");action("select",value,{text});},
-      async check(value){action("check",value);},async uncheck(value){action("uncheck",value);},
-      async scrollIntoView(value){action("scroll",value);},
-      async goto(url){if(typeof url!=="string")throw new InputError("goto expects a URL");refs=[];return request(info.handle,"goto",{url});},
-      async back(){refs=[];return request(info.handle,"back");},async forward(){refs=[];return request(info.handle,"forward");},
-      async reload(){refs=[];return request(info.handle,"reload");},async close(){refs=[];return request(info.handle,"close");},
-      async title(){return request(info.handle,"info").tab.title??"";},async url(){return request(info.handle,"info").tab.url??"";},
-      async markDeliverable(){return request(info.handle,"mark",{mode:"deliverable"});},async markHandoff(){return request(info.handle,"mark",{mode:"handoff"});},
-      async getJsDialog(){return request(info.handle,"dialog").dialog;},
-      async resolveDialog(id,accept,text){const params={id,accept};if(text!==undefined)params.text=text;return request(info.handle,"resolve_dialog",params);},
-      async getScreenshot(input){const config=options(input,["emit"]);const image=capture({browserHandle:info.handle});if(emit(config))emitImage(image.bytes,"image/png");return image.bytes;},
-      async screenshot(input){return tab.getScreenshot(input);},
-      dev:freeze({logs:async()=>request(info.handle,"logs")}),
-    };
-    tab.playwright=freeze({locator:css=>query("css",css),getByRole:(role,input)=>query("role",role,input),getByText:(text,input)=>query("text",text,input),getByLabel:(text,input)=>query("label",text,input),getByPlaceholder:(text,input)=>query("placeholder",text,input),getByTestId:id=>query("testId",id),
-      domSnapshot:()=>tab.getAXState({emit:false}),title:tab.title,url:tab.url,goto:tab.goto,goBack:tab.back,goForward:tab.forward,reload:tab.reload,close:tab.close,screenshot:tab.screenshot,
-    });
-    tab.dom_cua=freeze({get_visible_dom:()=>tab.snapshot({emit:false}),click:ref=>tab.click(ref),type:(ref,text)=>tab.setValue(ref,text),keypress:(ref,key)=>tab.pressKey(key,{target:ref}),scroll:ref=>tab.scrollIntoView(ref)});
-    return freeze(setPrototype(tab,null));
+    services=makeBrowserServices(bound,info,tab,{options,emit,write,emitImage,capture,freeze,setPrototype});
+    pw=makeBrowserPlaywright(bound,tab,{options,freeze,guardCallback,plans,screenshot,downloadMedia:services.downloadMedia});tab.playwright=pw.page;
+    tab.cua=api({click:config=>{const value=options(config,['x','y','button','keypress','clickCount','delay']);const {keypress,...coordinates}=value;return input('click',{...coordinates,keys:keypress});},double_click:config=>{const value=options(config,['x','y','button','keypress']);const {keypress,...coordinates}=value;return input('click',{...coordinates,keys:keypress,clickCount:2});},move:config=>input('move',options(config,['x','y','keys'])),drag:config=>input('drag',options(config,['path','keys'])),scroll:config=>{const value=options(config,['x','y','scrollX','scrollY','keypress']);return input('wheel',{x:value.x,y:value.y,deltaX:value.scrollX,deltaY:value.scrollY,keys:value.keypress});},keypress:config=>{const value=options(config,['keys']);if(!isArray(value.keys)||!value.keys.length)throw new TypeError('Expected nonempty keys array');return input('keypress',{key:value.keys.join('+')});},type:config=>input('insertText',options(config,['text'])),downloadMedia:services.downloadMedia});
+    const domTarget=value=>{const id=typeof value==='string'?value:value?.node_id,scope=nodes.get(id);if(!scope)throw new Error('stale_ref: call get_visible_dom');return {ref:id,frame:scope};};
+    const domClick=(value,method)=>{const target=domTarget(value);nodes.delete(target.ref);return bound('locator',{...target,method});};
+    tab.dom_cua=api({get_visible_dom:async()=>{nodes.clear();const tree=bound('frame_tree').tree,frames=[];const visit=(node,frame)=>{const data=bound('query',{plan:{kind:'selector',selector:{kind:'css',value:'a,button,input,textarea,select,summary,[role],[contenteditable=true],[tabindex],img,video,audio,h1,h2,h3,p,label'}},frame,limit:600});const visible=data.elements.filter(row=>row.visible);for(const row of visible)nodes.set(row.ref,frame);frames.push({url:data.url,nodes:visible.map(row=>({node_id:row.ref,tag:row.role,role:row.role,name:row.name,value:row.value}))});for(const child of node.childFrames??[])visit(child,[{id:child.frame.id,deep:true}]);};visit(tree,[]);return {generation:Date.now().toString(),frames,truncated:frames.some(frame=>frame.nodes.length>=600)};},click:value=>domClick(value,'click'),double_click:value=>domClick(value,'dblclick'),keypress:tab.cua.keypress,type:tab.cua.type,scroll:config=>{const value=options(config,['node_id','x','y']);if(value.node_id)return bound('locator',{...domTarget(value),method:'scrollBy',args:[{x:value.x,y:value.y}]});return input('wheel',{x:1,y:1,deltaX:value.x,deltaY:value.y});},downloadMedia:config=>services.downloadMedia({...domTarget(config),...options(config,['node_id','timeoutMs'])})});
+    tab.capabilities=capabilities({cdp:{description:'Selected-tab CDP bound to the current origin.',api:()=>{let origin;return api({documentation:async()=> 'send(method, params?, options?) and readEvents(options). Commands stay in this tab and current origin.',send:async(method,params,input)=>{const config=options(input,['target']);if(config.target)throw new Error('child_target_unavailable');origin??=new URL(await tab.url()).origin;return bound('cdp',{method,params:params??{},origin});},readEvents:async input=>{origin??=new URL(await tab.url()).origin;if(new URL(await tab.url()).origin!==origin)throw new Error('cdp_origin_changed');return bound('events',options(input,['afterSequence','limit','methods','timeoutMs']));}});}}});
+    return api(tab);
   };
   const makeBrowser=info=>{
-    const list=input=>{
-      const config=options(input,["limit","offset"]);const data=request(info.handle,"list_tabs",config);
-      const tabs=[];for(let index=0;index<data.tabs.length;index++){const tab=data.tabs[index];tabs.push({id:`${info.id}:${tab.id}`,providerTabId:String(tab.id),browserId:info.id,title:tab.title,url:tab.url,active:tab.active});}
-      return {tabs,total:data.total,truncated:data.truncated};
-    };
-    const browser={id:info.id,name:info.name,capabilities,
-      tabs:freeze({
-        list:async input=>list(input).tabs,
-        listPage:async input=>list(input),
-        get:async id=>makeTab(call("browser.tab",{browser:info.handle,tabId:String(id)})),
-        new:async input=>{
-          const config=typeof input==="string"?{url:input}:options(input,["url"]);
-          const result=request(info.handle,"new_tab",{url:config.url??"about:blank"});
-          return makeTab(call("browser.tab",{browser:info.handle,tabId:String(result.tab.id)}));
-        },
-        selected:async()=>{const tabs=list().tabs;let active;for(let i=0;i<tabs.length;i++)if(tabs[i].active){if(active)throw new ErrorType("ambiguous_tab: choose an explicit tab id");active=tabs[i];}
-          if(!active)throw new ErrorType("tab_not_found");return makeTab(call("browser.tab",{browser:info.handle,tabId:active.id}));},
-      }),
-      user:freeze({openTabs:async()=>list().tabs}),
-      history:freeze({search:async input=>request(info.handle,"history",options(input,["queries","from","to","limit"]))}),
-      async nameSession(name){return request(info.handle,"name_session",{name});},
-    };
-    return freeze(setPrototype(browser,null));
+    const list=input=>{const config=options(input,['limit','offset']),data=request(info.handle,'list_tabs',config);return {...data,tabs:data.tabs.map(tab=>({id:`${info.id}:${tab.id}`,providerTabId:String(tab.id),browserId:info.id,title:tab.title,url:tab.url,active:tab.active}))};};
+    const history=async input=>request(info.handle,'history',options(input,['queries','from','to','limit']));history.search=history;
+    const browser={id:info.id,browserId:info.id,name:info.name,isolated:info.isolated===true,documentation:async()=> 'Browser API with scoped locators, frame locators, evaluation, events, routing, input, snapshots, downloads and optional services. Read after uncertain actions; actions are never automatically replayed.',
+      tabs:api({list:async input=>list(input).tabs,listPage:async input=>list(input),get:async id=>makeTab(call('browser.tab',{browser:info.handle,tabId:String(id)})),new:async input=>{const config=typeof input==='string'?{url:input}:options(input,['url','visible','sessionName']);const result=request(info.handle,'new_tab',{url:config.url??'about:blank',...(config.visible!==undefined?{visible:config.visible}:{}),...(config.sessionName!==undefined?{sessionName:config.sessionName}:{})});return makeTab(call('browser.tab',{browser:info.handle,tabId:String(result.tab.id)}));},selected:async()=>{const tabs=list().tabs,selected=tabs.filter(tab=>tab.active);if(selected.length!==1)throw new Error(selected.length?'ambiguous_tab: choose an explicit tab id':'tab_not_found');return makeTab(call('browser.tab',{browser:info.handle,tabId:selected[0].id}));}}),
+      user:api({openTabs:async()=>list().tabs,claimTab:async value=>makeTab(call('browser.tab',{browser:info.handle,tabId:String(typeof value==='string'?value:value.id)}))}),history:freeze(history),async nameSession(name){return request(info.handle,'name_session',{name});},async close(){return call('browser.close',{handle:info.handle});},
+    };browser.capabilities=capabilities({viewport:{description:'Viewport for this task’s owned tabs.',api:api({set:async size=>request(info.handle,'browser_surface',{kind:'viewport',...options(size,['width','height'])}),reset:async()=>request(info.handle,'browser_surface',{kind:'viewport',reset:true})})},visibility:{description:'Visibility for this task’s browser windows.',api:api({get:async()=>request(info.handle,'browser_surface',{kind:'visibility'}),set:async visible=>request(info.handle,'browser_surface',{kind:'visibility',visible})})}});return api(browser);
   };
-  const getBrowser=async input=>{const args=typeof input==="string"?{id:input}:options(input,["id"]);return makeBrowser(call("browser.get",args));};
-  return freeze({
-    getBrowser,
-    async listBrowsers(input){const config=options(input,["emit"]);const data=call("browser.list",{});if(emit(config))write(stringify(data));return data;},
-    async listTabs(input){const config=options(input,["browser","emit","limit","offset"]);const browser=await getBrowser(config.browser);const args={};if(config.limit!==undefined)args.limit=config.limit;if(config.offset!==undefined)args.offset=config.offset;const data=await browser.tabs.list(args);if(emit(config))write(stringify(data));return data;},
-    async getTab(id){if(typeof id!=="string")throw new InputError("getTab expects a listed tab id");const colon=id.lastIndexOf(":");const browser=await getBrowser(colon<0?undefined:{id:id.slice(0,colon)});return browser.tabs.get(id);},
-    async createBrowserTab(input){const config=options(input,["browser","url"]);const browser=await getBrowser(config.browser);return browser.tabs.new({url:config.url??"about:blank"});},
-    browsers:freeze({list:async()=>call("browser.list",{}),get:getBrowser,getDefault:()=>getBrowser()}),
-  });
+  const getBrowser=async input=>{const args=typeof input==='string'?{id:input}:options(input,['id','extensionInstanceId','url','isolated','visible']);if(args.extensionInstanceId!==undefined){args.id=args.extensionInstanceId;delete args.extensionInstanceId;}const url=args.url;delete args.url;const browser=makeBrowser(call('browser.get',args));if(url!==undefined){const tabs=await browser.tabs.list();if(!tabs.some(tab=>tab.url===url))throw new Error('browser_url_not_found');}return browser;};
+  return api({getBrowser,async listBrowsers(input){const config=options(input,['emit']),data=call('browser.list',{});if(emit(config))write(stringify(data));return data;},async listTabs(input){const config=options(input,['browser','emit','limit','offset']),browser=await getBrowser(config.browser),args={};if(config.limit!==undefined)args.limit=config.limit;if(config.offset!==undefined)args.offset=config.offset;const data=await browser.tabs.list(args);if(emit(config))write(stringify(data));return data;},async getTab(id,input){const config=options(input,['browser']);if(id&&typeof id==='object'&&typeof id.url==='string'){const browser=await getBrowser(config.browser),tabs=(await browser.tabs.list()).filter(tab=>tab.url===id.url);if(tabs.length!==1)throw new Error('tab_url_missing_or_ambiguous');return browser.tabs.get(tabs[0].id);}if(typeof id!=='string')throw new TypeError('getTab expects a listed tab id');const colon=id.lastIndexOf(':'),browser=await getBrowser(config.browser??(colon<0?undefined:{id:id.slice(0,colon)}));return browser.tabs.get(id);},async createBrowserTab(input){const config=typeof input==='string'?{browser:input}:options(input,['browser','url','visible','sessionName']),browser=await getBrowser(config.browser);return browser.tabs.new({url:config.url??'about:blank',...(config.visible!==undefined?{visible:config.visible}:{}),...(config.sessionName!==undefined?{sessionName:config.sessionName}:{})});},browsers:api({list:async()=>call('browser.list',{}),get:getBrowser,getDefault:()=>getBrowser()})});
 }
