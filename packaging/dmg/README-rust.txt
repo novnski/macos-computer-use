@@ -11,7 +11,7 @@ macOS Computer Use {{VERSION}}
 
    Setup opens the app's native controls. Only you can grant Accessibility and Screen Recording.
    Other supported clients: claude-desktop, codex, cursor, gemini, opencode and vscode.
-   Homebrew puts the same native command on PATH as mcu.
+   Homebrew stages the same signed app and prints its native installation command.
 
 3. Optional browsers: run "$MCU" install-browser, then open the browser's Extensions page,
    enable Developer mode, choose Load unpacked and select:

@@ -41,7 +41,9 @@ repairs interrupted directory swaps on the next installer call. Client, skill an
 remain separate commands, with dry-run and exact backups. Uninstall preserves those user files.
 The public MCP and raw JSON entrypoints (`mcu mcp`, `mcu gateway`, `mcu worker-stdio`,
 `mcu worker-daemon SOCKET`) launch the normal signed app before connecting to its engine.
-`mcu stop` uses the same idle-aware handshake; Homebrew invokes it before replacing the app.
+`mcu stop` uses the same idle-aware handshake. The cask stages the signed download and prints
+the native `mcu install` command; Homebrew never copies over a running app itself. Removing the
+cask removes the staged download; `mcu uninstall` removes the durable native installation.
 `mcu setup` explicitly requests native setup in an already running app. Ordinary CLI startup
 never opens setup or requests grants. `observe --window` returns the matching real AX subtree;
 `--menu-bar` adds the native menu listing as `menuBar`, without inventing reusable AX authority.
@@ -58,3 +60,12 @@ fixture PNG, dependency report, fixture state and permission-window observations
 It never publishes. Notarization requires explicit `--notarize`, a Developer ID Application
 identity and `MACOS_COMPUTER_USE_NOTARY_PROFILE`. Development previews remain
 `distributable: false`; a local certificate signature is not a notarization claim.
+
+Private VM instances require `MACOS_COMPUTER_USE_PRIVATE_ENGINE=1`, both explicit VM/test-grant
+guards, a verified hypervisor, and a real owner-only directory with a bounded custom engine
+socket. In App mode, when `MACOS_COMPUTER_USE_SOCKET_PATH` is present the engine path must equal
+it plus `.engine`. Default private launches use the normal signed AppKit app with LaunchServices `-n`;
+`MACOS_COMPUTER_USE_PRIVATE_ENGINE_MODE=engine-host` explicitly chooses the headless host instead.
+Headless mode also requires `MACOS_COMPUTER_USE_RUST_APP_PREVIEW=1` and accepts a standalone
+private engine socket without a legacy worker socket.
+Neither mode is a production default or an embedded-server fallback.

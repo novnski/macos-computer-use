@@ -177,7 +177,11 @@ impl Lock {
             .custom_flags(libc::O_NOFOLLOW)
             .open(parent.join(".macos-computer-use-install.lock"))?;
         let meta = file.metadata()?;
-        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o077 != 0 {
+        if !meta.is_file()
+            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.mode() & 0o777 != 0o600
+            || meta.nlink() != 1
+        {
             return Err(Failure::new(
                 "unsafe_installation",
                 "Unsafe installer lock",
@@ -188,6 +192,14 @@ impl Lock {
             return Err(Failure::new(
                 "install_busy",
                 "Another installation is in progress",
+                1,
+            ));
+        }
+        let current = fs::symlink_metadata(parent.join(".macos-computer-use-install.lock"))?;
+        if !current.is_file() || current.dev() != meta.dev() || current.ino() != meta.ino() {
+            return Err(Failure::new(
+                "unsafe_installation",
+                "Installer lock path changed while acquiring admission",
                 1,
             ));
         }
@@ -310,6 +322,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     recover(parent, &destination, &rollback)?;
     if args.command == "restart" {
         let running = stop()?;
+        drop(_lock);
         runtime::launch(&runtime::app_path())?;
         return Ok(json!({"restarted":true,"previouslyRunning":running}));
     }
@@ -424,10 +437,13 @@ pub fn run(args: &Arguments) -> Result<Value> {
     }
     fs::remove_file(journal)?;
     let cli = link(&destination)?;
+    let build_id = runtime::bundle_build_id(&destination)?;
+    let source_build_id = runtime::plist(&destination, "MacOSComputerUseBuildID")?;
+    drop(_lock);
     if was_running || args.flag("restart") {
         runtime::launch(&destination)?;
     }
     Ok(
-        json!({"installed":destination,"buildId":runtime::bundle_build_id(&destination)?,"sourceBuildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?,"rollback":if had_destination{Some(rollback)}else{None},"restarted":was_running||args.flag("restart"),"cli":cli}),
+        json!({"installed":destination,"buildId":build_id,"sourceBuildId":source_build_id,"rollback":if had_destination{Some(rollback)}else{None},"restarted":was_running||args.flag("restart"),"cli":cli}),
     )
 }

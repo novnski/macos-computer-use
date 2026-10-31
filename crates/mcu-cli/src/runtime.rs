@@ -54,6 +54,7 @@ pub fn durable_executable(path: PathBuf) -> Result<PathBuf> {
     let text = path.to_string_lossy();
     if text.contains("/_npx/")
         || text.contains("/fnm_multishells/")
+        || text.contains("/Caskroom/")
         || text.starts_with("/private/var/folders/")
         || text.starts_with("/var/folders/")
         || text.starts_with("/tmp/")
@@ -137,6 +138,8 @@ pub fn bundle_build_id(app: &Path) -> Result<String> {
     Ok(format!("{:x}", hash.finalize()))
 }
 pub fn launch(app: &Path) -> Result<()> {
+    let private = mcu_engine::private_engine_configuration()
+        .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
     if !app.is_dir() {
         return Err(Failure::new(
             "worker_missing",
@@ -151,10 +154,30 @@ pub fn launch(app: &Path) -> Result<()> {
             .ok_or_else(|| Failure::usage("Invalid app path"))?
             .to_string(),
     ];
+    if private.is_some() {
+        arguments.insert(1, "-n".into());
+    }
     // LaunchServices does not inherit the calling shell's product overrides automatically.
     // Pass only this product's namespace, never arbitrary shell credentials or environment.
-    for (key, value) in env::vars().filter(|(key, _)| key.starts_with("MACOS_COMPUTER_USE_")) {
+    for (key, value) in env::vars().filter(|(key, _)| {
+        key.starts_with("MACOS_COMPUTER_USE_")
+            && !(key == "MACOS_COMPUTER_USE_RUST_APP_PREVIEW"
+                && private
+                    .as_ref()
+                    .is_some_and(|config| config.mode == mcu_engine::PrivateEngineMode::EngineHost))
+    }) {
         arguments.extend(["--env".into(), format!("{key}={value}")]);
+    }
+    if private
+        .as_ref()
+        .is_some_and(|config| config.mode == mcu_engine::PrivateEngineMode::EngineHost)
+    {
+        arguments.extend([
+            "--env".into(),
+            "MACOS_COMPUTER_USE_RUST_APP_PREVIEW=1".into(),
+            "--args".into(),
+            "--engine-host".into(),
+        ]);
     }
     let borrowed: Vec<_> = arguments.iter().map(String::as_str).collect();
     command("/usr/bin/open", &borrowed)?;
@@ -178,6 +201,8 @@ pub struct Worker {
 }
 impl Worker {
     pub fn connect(args: &Arguments) -> Result<Self> {
+        mcu_engine::private_engine_configuration()
+            .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
         if std::os::unix::net::UnixStream::connect(socket_path()).is_err() {
             if args.flag("no-launch") {
                 return Err(Failure::new(

@@ -6,22 +6,15 @@ cask "macos-computer-use" do
   desc "Native background computer use for AI agents over MCP"
   homepage "https://github.com/novnski/macos-computer-use"
   depends_on macos: ">= :sonoma"
-  app "macOS Computer Use Worker.app"
-  binary "#{appdir}/macOS Computer Use Worker.app/Contents/MacOS/mcu", target: "mcu"
-  preflight do
-    installed_app = "#{appdir}/macOS Computer Use Worker.app"
-    installed_cli = "#{installed_app}/Contents/MacOS/mcu"
-    if File.directory?(installed_app)
-      raise "Existing app has no safe native lifecycle. Quit it explicitly and migrate with mcu install first." unless File.executable?(installed_cli)
-      system_command installed_cli, args: ["stop", "--json"], must_succeed: true
-    end
-  end
-  uninstall_preflight do
-    installed_cli = "#{appdir}/macOS Computer Use Worker.app/Contents/MacOS/mcu"
-    system_command installed_cli, args: ["stop", "--json"], must_succeed: true if File.executable?(installed_cli)
-  end
+  stage_only true
   caveats <<~EOS
-    Run mcu setup to open native permission controls, then mcu doctor.
-    Connect an agent with mcu install-client <client>.
+    This cask stages the signed app. Install or upgrade it with the native transaction:
+      "#{staged_path}/macOS Computer Use Worker.app/Contents/MacOS/mcu" install
+    Then use the durable installed command:
+      ~/.local/bin/mcu setup
+      ~/.local/bin/mcu doctor
+      ~/.local/bin/mcu install-client <client>
+    To remove the installed app, run ~/.local/bin/mcu uninstall.
+    brew uninstall removes the staged download only.
   EOS
 end
