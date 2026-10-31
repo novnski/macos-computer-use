@@ -86,6 +86,7 @@ fn handle_connection(
     } else {
         120_000
     };
+    let ceiling = ceiling.max(crate::workflow_request_budget_ms(&request).unwrap_or(0));
     let mut timeout = Duration::from_millis(timeout_ms.clamp(1, ceiling));
     if let Some(deadline) = deadline_monotonic_ns {
         // An unavailable clock fails closed. Old clients without the optional field retain

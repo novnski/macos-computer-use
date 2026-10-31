@@ -23,7 +23,7 @@ impl EngineService for LocalEngine {
         self.perception_lifecycle(&request, &control);
         let activity = self.presentation_begin(&request, &control);
         let operation = engine_operation(&request);
-        let recording_candidate=self.workflow_prepare(&request,&control);
+        let recording_candidate = self.workflow_prepare(&request, &control);
         let mut span = self
             .telemetry
             .span(SafeLabel::from_static(operation), trace.clone());
@@ -54,7 +54,7 @@ impl EngineService for LocalEngine {
         });
         finish_engine_span(span, &self.telemetry, &trace, &result);
         self.presentation_finish(activity.as_deref(), &result);
-        self.workflow_finished(recording_candidate,&request,&result,&control);
+        self.workflow_finished(recording_candidate, &request, &result, &control);
         result
     }
 }

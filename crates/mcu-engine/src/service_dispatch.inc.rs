@@ -5,9 +5,15 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
-                EngineRequest::SecondaryAction(options)=>self.secondary_action_request(options,control).map(EngineResponse::SecondaryAction),
-                EngineRequest::ScrollTo(options)=>self.scroll_to_request(options,control).map(EngineResponse::ScrollTo),
-                EngineRequest::ContextMenu(options)=>self.context_menu_request(options,control).map(EngineResponse::ContextMenu),
+            EngineRequest::SecondaryAction(options) => self
+                .secondary_action_request(options, control)
+                .map(EngineResponse::SecondaryAction),
+            EngineRequest::ScrollTo(options) => self
+                .scroll_to_request(options, control)
+                .map(EngineResponse::ScrollTo),
+            EngineRequest::ContextMenu(options) => self
+                .context_menu_request(options, control)
+                .map(EngineResponse::ContextMenu),
             EngineRequest::PlacementStatus => Ok(EngineResponse::PlacementStatus(
                 self.start_placement_status(control.session_id()),
             )),
@@ -208,11 +214,21 @@ impl LocalEngine {
             EngineRequest::Workflow(options) => self
                 .run_sequence(options, control)
                 .map(EngineResponse::Workflow),
-            EngineRequest::SavedWorkflow(options)=>self.saved_workflow(options,control).map(EngineResponse::SavedWorkflow),
-            EngineRequest::NativeBatch(options)=>self.native_batch(options,control).map(EngineResponse::NativeBatch),
-            EngineRequest::Teach(options)=>self.run_teach(options,control).map(EngineResponse::Teach),
-            EngineRequest::TeachControl(options)=>self.teach_control(options,control).map(EngineResponse::TeachControl),
-            EngineRequest::DemonstrationControl(options)=>self.demonstration_control(options,control).map(EngineResponse::DemonstrationControl),
+            EngineRequest::SavedWorkflow(options) => self
+                .saved_workflow(options, control)
+                .map(EngineResponse::SavedWorkflow),
+            EngineRequest::NativeBatch(options) => self
+                .native_batch(options, control)
+                .map(EngineResponse::NativeBatch),
+            EngineRequest::Teach(options) => {
+                self.run_teach(options, control).map(EngineResponse::Teach)
+            }
+            EngineRequest::TeachControl(options) => self
+                .teach_control(options, control)
+                .map(EngineResponse::TeachControl),
+            EngineRequest::DemonstrationControl(options) => self
+                .demonstration_control(options, control)
+                .map(EngineResponse::DemonstrationControl),
             EngineRequest::OperatorStatus {
                 session_id,
                 target_key,
