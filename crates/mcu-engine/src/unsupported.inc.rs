@@ -160,7 +160,7 @@ mod native {
         _authority: &super::system::SystemAuthority,
         _action: &super::SystemAction,
         _control: &super::RequestControl,
-        _consume: impl FnOnce() -> Result<(), super::EngineError>,
+        _consume: impl FnOnce(bool) -> Result<(), super::EngineError>,
         _checkpoint: impl Fn() -> Result<(), super::EngineError>,
         _launched: impl Fn(&super::RunningApplication),
     ) -> Result<super::SystemActionResult, super::EngineError> {

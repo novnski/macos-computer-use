@@ -148,7 +148,7 @@ pub use windows::{ObservedWindow, WindowBounds};
 mod system;
 pub use system::{
     SystemAction, SystemActionOptions, SystemActionResult, SystemDisplay, SystemReadOptions,
-    SystemSnapshot, SystemWindow,
+    SystemSnapshot, SystemWindow, SystemFrontmost,
 };
 mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
@@ -273,12 +273,15 @@ mod native {
     include!("native_system_reads.inc.rs");
     include!("native_structured.inc.rs");
     include!("native_structured_prompt.inc.rs");
+    include!("native_system_window_metadata.inc.rs");
+    include!("native_system_placement.inc.rs");
     include!("native_system_launch.inc.rs");
     include!("native_contract_expectation.inc.rs");
     include!("native_lifecycle_resolve.inc.rs");
     include!("native_lifecycle_start.inc.rs");
     include!("native_lifecycle_quit.inc.rs");
     include!("native_system_actions.inc.rs");
+    include!("native_system_confirmation.inc.rs");
     include!("native_system_window_states.inc.rs");
     include!("native_fullscreen_frames.inc.rs");
     include!("native_keys.inc.rs");
@@ -290,10 +293,7 @@ mod native {
     include!("native_pointer_window.inc.rs");
     include!("native_input_status.inc.rs");
     include!("native_pointer_routes.inc.rs");
-    include!("native_input_policy.inc.rs");
-    include!("native_input_classification.inc.rs");
-    include!("native_pointer_policy_guards.inc.rs");
-    include!("native_background_rows.inc.rs");
+    include!("native_input_policy_modules.inc.rs");
     include!("native_coordinate_pointer.inc.rs");
     include!("native_click_modifiers.inc.rs");
     include!("native_scroll.inc.rs");

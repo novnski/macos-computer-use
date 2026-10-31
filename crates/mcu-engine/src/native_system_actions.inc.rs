@@ -13,8 +13,14 @@ fn system_window_target(
         .snapshot
         .windows
         .iter()
-        .find(|window| window.id == id && window.actionable)
+        .find(|window| window.id == id)
         .ok_or(EngineError::ElementNotObserved)?;
+    if expected.protected {
+        return Err(EngineError::ProtectedTarget("system_dialog".into()));
+    }
+    if !expected.actionable {
+        return Err(EngineError::ElementNotObserved);
+    }
     let (rows, elements, truncated) = system_windows(identity.app.pid, control)?;
     if truncated {
         return Err(EngineError::ElementChanged);
@@ -27,6 +33,7 @@ fn system_window_target(
     if !current.actionable
         || current.window_id != expected.window_id
         || current.title != expected.title
+        || current.title_fingerprint != expected.title_fingerprint
         || !system_bounds_equal(current.bounds, expected.bounds)
         || current.movable != expected.movable
         || current.resizable != expected.resizable
@@ -46,11 +53,12 @@ pub(super) fn system_action(
     authority: &SystemAuthority,
     action: &SystemAction,
     control: &RequestControl,
-    consume: impl FnOnce() -> Result<(), EngineError>,
+    consume: impl FnOnce(bool) -> Result<(), EngineError>,
     checkpoint: impl Fn() -> Result<(), EngineError>,
     launched: impl Fn(&RunningApplication),
 ) -> Result<SystemActionResult, EngineError> {
     let started = Instant::now();
+    let front_before = super::focus::frontmost_pid();
     control.check_before_dispatch()?;
     if authority.snapshot.displays != system_displays()? {
         return Err(EngineError::ElementChanged);
@@ -67,6 +75,11 @@ pub(super) fn system_action(
     };
     let mut window = None;
     let mut frame_restored = None;
+    let mut app_window_order = None;
+    let mut front_within_app = None;
+    let mut became_main = None;
+    let mut gtk_focused = None;
+    let mut sheet_presented = None;
     let prepared = match action {
         SystemAction::Start => {
             let launch = authority
@@ -100,11 +113,32 @@ pub(super) fn system_action(
                 control,
                 native.as_deref().ok_or(EngineError::StaleObservation)?,
             )?;
-            let requested = system_window_request(&row, action, &authority.snapshot.displays)?;
+            let placement =
+                match action {
+                    SystemAction::MoveToDisplay { display_id, .. } => Some(
+                        system_display_placement(&row, *display_id, &authority.snapshot.displays)?,
+                    ),
+                    _ => None,
+                };
+            let requested = if let Some(placement) = placement {
+                system_window_request(
+                    &row,
+                    &SystemAction::SetFrame {
+                        window_id: row.id.clone(),
+                        x: Some(placement.frame.x),
+                        y: Some(placement.frame.y),
+                        width: Some(placement.frame.width),
+                        height: Some(placement.frame.height),
+                    },
+                    &authority.snapshot.displays,
+                )?
+            } else {
+                system_window_request(&row, action, &authority.snapshot.displays)?
+            };
             element
                 .set_messaging_timeout(system_action_timeout(control, 0.5)?)
                 .map_err(|_| EngineError::ActionPreparation("window_timeout_setup".to_string()))?;
-            Some((row, element, requested))
+            Some((row, element, requested, placement))
         }
         _ => {
             return Err(EngineError::InvalidInput(
@@ -112,7 +146,37 @@ pub(super) fn system_action(
             ));
         }
     };
-    consume()?;
+    let before_window = prepared.as_ref().map(|(row, _, _, _)| row.clone());
+    let requested_frame = if matches!(
+        action,
+        SystemAction::Move { .. }
+            | SystemAction::Resize { .. }
+            | SystemAction::SetFrame { .. }
+            | SystemAction::MoveToDisplay { .. }
+    ) {
+        prepared.as_ref().map(|(_, _, frame, _)| *frame)
+    } else {
+        None
+    };
+    let placement = prepared
+        .as_ref()
+        .and_then(|(_, _, _, placement)| *placement);
+    let dispatched = before_window.as_ref().is_none_or(|before| match action {
+        SystemAction::Minimize { .. } => before.minimized != Some(true),
+        SystemAction::Unminimize { .. } => before.minimized != Some(false),
+        SystemAction::Fullscreen { enabled, .. } => before.full_screen != Some(*enabled),
+        SystemAction::Move { .. }
+        | SystemAction::Resize { .. }
+        | SystemAction::SetFrame { .. }
+        | SystemAction::MoveToDisplay { .. } => requested_frame.is_some_and(|frame| {
+            (frame.x - before.bounds.x).abs() > 0.5
+                || (frame.y - before.bounds.y).abs() > 0.5
+                || (frame.width - before.bounds.width).abs() > 0.5
+                || (frame.height - before.bounds.height).abs() > 0.5
+        }),
+        _ => true,
+    });
+    consume(dispatched)?;
     // Close the token-consumption race. No second action is sent after a failed recheck.
     let unknown = |error: EngineError| EngineError::SystemOutcomeUnknown(error.code().to_string());
     checkpoint().map_err(unknown)?;
@@ -202,7 +266,7 @@ pub(super) fn system_action(
             }
         }
         _ => {
-            let (before, _, requested) = prepared.ok_or(EngineError::StaleObservation)?;
+            let (before, _, requested, _) = prepared.ok_or(EngineError::StaleObservation)?;
             let (_, element) = system_window_target(
                 authority,
                 &before.id,
@@ -242,6 +306,15 @@ pub(super) fn system_action(
             let mut stable = None;
             let confirmed = loop {
                 checkpoint().map_err(unknown)?;
+                if matches!(action, SystemAction::Close { .. })
+                    && (native
+                        .as_deref()
+                        .is_some_and(NSRunningApplication::isTerminated)
+                        || process_missing(target.app.pid))
+                {
+                    window = None;
+                    break true;
+                }
                 let (rows, _, truncated) =
                     system_windows(target.app.pid, control).map_err(unknown)?;
                 let done = system_confirm_window(
@@ -289,11 +362,40 @@ pub(super) fn system_action(
                         .find(|row| row.id == before.id && row.window_id == before.window_id);
                 }
             }
+            if matches!(action, SystemAction::Raise { .. }) {
+                let order = system_window_order(target.app.pid, control).map_err(unknown)?;
+                front_within_app = Some(order.first().copied() == before.window_id);
+                app_window_order = Some(order);
+                became_main = window.as_ref().and_then(|window| window.main);
+                if cached_input_policy(&target.app)
+                    .ok()
+                    .is_some_and(|policy| policy.gtk)
+                {
+                    let deadline = Instant::now() + Duration::from_secs(2);
+                    loop {
+                        checkpoint().map_err(unknown)?;
+                        gtk_focused = system_window_focused(target.app.pid, &before.id, control);
+                        if gtk_focused == Some(true) || Instant::now() >= deadline {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(30));
+                    }
+                }
+            }
+            if matches!(action, SystemAction::Close { .. }) && !confirmed {
+                sheet_presented = system_window_sheet(&element, control);
+            }
             confirmed
         }
     };
     checkpoint().map_err(unknown)?;
-    if matches!(action, SystemAction::Quit) && confirmed {
+    if (matches!(action, SystemAction::Quit)
+        || matches!(action, SystemAction::Close { .. })
+            && native
+                .as_deref()
+                .is_some_and(NSRunningApplication::isTerminated))
+        && confirmed
+    {
         app = None;
     } else if let Some(expected) = identity.as_ref() {
         app = Some(
@@ -304,8 +406,23 @@ pub(super) fn system_action(
             .map_err(unknown)?,
         );
     }
+    let front_after = super::focus::frontmost_pid();
+    let target_pid = identity.as_ref().map(|identity| identity.app.pid);
+    let matched = before_window.as_ref().map(|_| {
+        if matches!(action, SystemAction::Raise { .. }) {
+            front_within_app.unwrap_or(false)
+        } else {
+            confirmed
+        }
+    });
+    let on_target_display = placement.and_then(|placement| {
+        window
+            .as_ref()
+            .and_then(|window| window.display_id)
+            .map(|display| display == placement.target)
+    });
     Ok(SystemActionResult {
-        focus_guard_events:Vec::new(),
+        focus_guard_events: Vec::new(),
         status: if confirmed {
             "confirmed"
         } else {
@@ -313,87 +430,34 @@ pub(super) fn system_action(
         }
         .to_string(),
         confirmed,
+        dispatched,
+        unchanged: before_window.as_ref().map(|_| !dispatched),
+        before: before_window.clone(),
+        after: window.clone(),
+        frontmost: SystemFrontmost {
+            before_pid: front_before,
+            after_pid: front_after,
+            changed: front_before != front_after,
+            target_activated: front_after == target_pid && front_before != target_pid,
+        },
+        matched,
+        settled: before_window.as_ref().map(|_| confirmed),
+        closed: matches!(action, SystemAction::Close { .. }).then_some(confirmed),
+        sheet_presented,
+        became_main,
+        front_within_app,
+        app_window_order,
+        gtk_focused,
+        requested: requested_frame,
+        source_display_id: placement.map(|placement| placement.source),
+        target_display_id: placement.map(|placement| placement.target),
+        on_target_display,
+        clamped: placement.map(|placement| placement.clamped),
+        placement: None,
         frame_restored,
         app,
         window,
         requires_observation: true,
         elapsed_ms: started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
     })
-}
-
-fn system_set_geometry(
-    element: &AXUIElement,
-    name: &'static str,
-    kind: u32,
-    value: *const c_void,
-) -> Result<(), accessibility::Error> {
-    let raw = unsafe { AXValueCreate(kind, value) };
-    if raw.is_null() {
-        return Err(accessibility::Error::NotFound);
-    }
-    let value = unsafe { CFType::wrap_under_create_rule(raw.cast()) };
-    element.set_attribute(
-        &AXAttribute::<CFType>::new(&CFString::from_static_string(name)),
-        value,
-    )
-}
-
-fn system_action_timeout(control: &RequestControl, cap: f32) -> Result<f32, EngineError> {
-    control.check_before_dispatch()?;
-    Ok(control
-        .remaining()
-        .map_or(cap, |remaining| remaining.as_secs_f32().min(cap)))
-}
-
-fn system_front_confirmed(pid: i32, control: &RequestControl) -> bool {
-    system_passive_read(control, Duration::from_millis(150), move |control| {
-        Ok(system_front_confirmed_inner(pid, control))
-    })
-    .unwrap_or(false)
-}
-
-fn system_front_confirmed_inner(pid: i32, control: &RequestControl) -> bool {
-    if super::focus::frontmost_pid() != Some(pid) {
-        return false;
-    }
-    let root = AXUIElement::system_wide();
-    if !system_action_timeout(control, 0.1)
-        .is_ok_and(|timeout| root.set_messaging_timeout(timeout).is_ok())
-    {
-        return false;
-    }
-    let attribute =
-        AXAttribute::<CFType>::new(&CFString::from_static_string("AXFocusedApplication"));
-    let Ok(value) = root.attribute(&attribute) else {
-        return false;
-    };
-    let Some(focused) = value.downcast::<AXUIElement>() else {
-        return false;
-    };
-    let mut focused_pid = 0;
-    unsafe {
-        accessibility_sys::AXUIElementGetPid(focused.as_concrete_TypeRef(), &raw mut focused_pid)
-            == 0
-            && focused_pid == pid
-    }
-}
-
-fn system_window_is_raised(pid: i32, id: &str, control: &RequestControl) -> bool {
-    let id = id.to_owned();
-    system_passive_read(control, Duration::from_millis(150), move |control| {
-        Ok(system_window_is_raised_inner(pid, &id, control))
-    })
-    .unwrap_or(false)
-}
-
-fn system_window_is_raised_inner(pid: i32, id: &str, control: &RequestControl) -> bool {
-    let root = AXUIElement::application(pid);
-    if !system_action_timeout(control, 0.1)
-        .is_ok_and(|timeout| root.set_messaging_timeout(timeout).is_ok())
-    {
-        return false;
-    }
-    root.main_window()
-        .ok()
-        .is_some_and(|window| stable_element_id(pid, &window) == id)
 }

@@ -123,6 +123,11 @@ impl ObservationStore {
             self.retired_order.push_back(id.to_string());
         }
     }
+
+    fn retire_app(&mut self,pid:i32){
+        let ids=self.active.iter().filter(|(_,observation)|observation.app.pid==pid).map(|(id,_)|id.clone()).collect::<Vec<_>>();
+        for id in ids{self.retire(&id);}
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
