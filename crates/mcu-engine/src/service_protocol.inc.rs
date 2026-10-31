@@ -1,6 +1,7 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    KeepAwake {display:Option<bool>},
     Lifecycle(LifecycleRequest),
     SessionConnected,
     FocusGuard(FocusGuardOptions),
@@ -107,6 +108,7 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    KeepAwake(KeepAwakeStatus),
     Lifecycle(LifecycleStatus),
     SessionConnected,
     FocusGuard(serde_json::Value),

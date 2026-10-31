@@ -113,9 +113,68 @@ pub fn read() -> Result<Value, String> {
             result[key] = value.clone();
         }
     }
+    let scale = result["cursorScale"]
+        .as_f64()
+        .filter(|n| n.is_finite())
+        .unwrap_or(1.)
+        .clamp(0.75, 1.75);
+    result["cursorScale"] = json!(scale);
+    for (key, valid, fallback) in [
+        (
+            "cursorColor",
+            &["wallpaper", "accent", "palette"][..],
+            "palette",
+        ),
+        (
+            "cursorLabel",
+            &["client", "client_app", "none"][..],
+            "client_app",
+        ),
+        (
+            "soundName",
+            &["Tink", "Pop", "Glass", "Purr", "Submarine", "Funk"][..],
+            "Tink",
+        ),
+    ] {
+        if !valid.contains(&result[key].as_str().unwrap_or("")) {
+            result[key] = json!(fallback);
+        }
+    }
+    for (key, limit) in [("blockedApps", 500), ("blockedSites", 1000)] {
+        if let Some(rows) = result[key].as_array_mut() {
+            rows.truncate(limit);
+        }
+    }
+    let activity = crate::activity_settings::read()?;
+    if let Some(values) = activity.as_object() {
+        for (key, value) in values {
+            result[key] = value.clone();
+        }
+    }
+    result["rustHistoryDays"] = result["maxAgeDays"].clone();
+    result["rustHistoryEnabled"] = result["enabled"].clone();
     Ok(result)
 }
 pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
+    let activity_key = match key {
+        "rustHistoryDays" => "maxAgeDays",
+        "rustHistoryEnabled" => "enabled",
+        other => other,
+    };
+    if [
+        "maxAgeDays",
+        "enabled",
+        "maxEntries",
+        "thumbnails",
+        "displayAwakeAllowed",
+        "notices",
+        "noticePosition",
+    ]
+    .contains(&activity_key)
+    {
+        crate::activity_settings::update(activity_key, value)?;
+        return read();
+    }
     match key {
         "cursorScale" => {
             let n = value
@@ -240,4 +299,35 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
     mcu_engine::refresh_interface_settings()
         .map_err(|_| "Settings saved, but policy readback failed".to_owned())?;
     Ok(readback)
+}
+/// Reset only keys owned by this app. Unknown/foreign keys and retained history survive.
+pub fn reset() -> Result<(), String> {
+    for (key, value) in [
+        ("cursorScale", json!(1.0)),
+        ("cursorColor", json!("palette")),
+        ("cursorLabel", json!("client_app")),
+        ("cursorThinking", json!(true)),
+        ("clickRipples", json!(true)),
+        ("windowShadow", json!(true)),
+        ("menuBarAlways", json!(false)),
+        ("soundsEnabled", json!(false)),
+        ("soundName", json!("Tink")),
+        ("soundEvents", json!(["finished", "blocked", "stopped"])),
+        ("blockedApps", json!([])),
+        ("blockedSites", json!([])),
+        ("blockPasswordManagers", json!(false)),
+        ("blockFinance", json!(false)),
+        ("blockDeveloperTools", json!(false)),
+        ("rustCursorEnabled", json!(true)),
+        ("enabled", json!(true)),
+        ("maxAgeDays", json!(30)),
+        ("maxEntries", json!(5000)),
+        ("thumbnails", json!(false)),
+        ("displayAwakeAllowed", json!(false)),
+        ("notices", json!(false)),
+        ("noticePosition", json!("top-center")),
+    ] {
+        update(key, value)?;
+    }
+    Ok(())
 }

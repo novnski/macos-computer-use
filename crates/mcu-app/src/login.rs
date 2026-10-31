@@ -10,9 +10,11 @@ unsafe extern "C" {}
 fn service() -> Result<Retained<AnyObject>, String> {
     let bundle = NSBundle::mainBundle();
     if !bundle.bundlePath().to_string().ends_with(".app")
-        || bundle
-            .executablePath()
-            .is_none_or(|path| !path.to_string().ends_with("/mcu-app"))
+        || bundle.executablePath().is_none_or(|path| {
+            !["/mcu-app", "/macos-computer-use-worker"]
+                .iter()
+                .any(|name| path.to_string().ends_with(name))
+        })
     {
         return Err("Available after installing a signed Rust app bundle".into());
     }

@@ -1,5 +1,6 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::KeepAwake { .. } => "engine.keep_awake",
         EngineRequest::Lifecycle(_) => "engine.lifecycle",
         EngineRequest::SessionConnected => "engine.session_connected",
         EngineRequest::FocusGuard(_) => "engine.focus_guard",
@@ -82,7 +83,7 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
         || matches!(
             request,
-            EngineRequest::StartApp(_)
+            EngineRequest::KeepAwake { display:Some(_) } | EngineRequest::StartApp(_)
                 | EngineRequest::QuitApp(_)
                 | EngineRequest::ObservationMenu { .. }
                 | EngineRequest::DesktopAction(_)

@@ -6,7 +6,7 @@ guard ProcessInfo.processInfo.environment["MACOS_COMPUTER_USE_E2E_VM"] == "1",
       CommandLine.arguments.count == 3,
       let pid = Int32(CommandLine.arguments[1]), pid > 0 else { exit(64) }
 let title = CommandLine.arguments[2]
-guard ["Pause computer use", "Resume computer use", "Stop all computer use", "Refresh status", "Quit Computer Use", "Settings…", "Activity Timeline…", "Permissions and control…"].contains(title) else { exit(64) }
+guard ["Pause computer use", "Resume computer use", "Stop all computer use", "Refresh status", "Quit Computer Use", "Settings…", "Activity Timeline…", "Permissions and control…", "Capture Privacy…"].contains(title) else { exit(64) }
 let app = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(app, 0.5)
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {

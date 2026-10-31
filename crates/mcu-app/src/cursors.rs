@@ -46,12 +46,12 @@ impl Cursor {
 pub struct Cursors {
     panels: HashMap<String, Cursor>,
 }
-struct Window {
-    id: i64,
-    pid: i32,
-    bounds: [f64; 4],
+pub(crate) struct Window {
+    pub id: i64,
+    pub pid: i32,
+    pub bounds: [f64; 4],
 }
-fn windows() -> Vec<Window> {
+pub(crate) fn windows() -> Vec<Window> {
     let Some(array) = core_graphics::window::copy_window_info(
         core_graphics::window::kCGWindowListOptionOnScreenOnly
             | core_graphics::window::kCGWindowListExcludeDesktopElements,

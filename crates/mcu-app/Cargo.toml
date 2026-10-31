@@ -13,8 +13,8 @@ serde.workspace = true
 core-foundation.workspace = true
 core-foundation-sys.workspace = true
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["NSAlert", "NSPanel", "NSWindow", "NSView", "NSColor", "NSImage", "NSImageView", "NSBezierPath", "NSFont", "NSTextField", "NSControl", "NSScreen", "NSButton", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSApplication", "NSShadow", "NSSound", "NSStatusBarButton", "block2", "NSResponder", "NSGraphics", "objc2-core-foundation", "objc2-quartz-core", "objc2-core-graphics"] }
-objc2-foundation = { workspace = true, features = ["NSGeometry", "NSValue", "NSBundle"] }
+objc2-app-kit = { workspace = true, features = ["NSAlert", "NSPanel", "NSWindow", "NSView", "NSColor", "NSImage", "NSImageView", "NSBezierPath", "NSFont", "NSTextField", "NSControl", "NSScreen", "NSButton", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSApplication", "NSShadow", "NSSound", "NSStatusBarButton", "NSScrollView", "NSTableView", "NSTableColumn", "NSSavePanel", "NSOpenPanel", "NSAccessibility", "NSAccessibilityProtocols", "NSAccessibilityConstants", "NSUserInterfaceItemIdentification", "block2", "NSResponder", "NSGraphics", "objc2-core-foundation", "objc2-quartz-core", "objc2-core-graphics"] }
+objc2-foundation = { workspace = true, features = ["NSGeometry", "NSValue", "NSBundle", "NSNotification", "NSURL"] }
 core-graphics.workspace = true
 libc.workspace = true
 

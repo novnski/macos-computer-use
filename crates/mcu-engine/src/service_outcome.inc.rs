@@ -5,6 +5,7 @@ fn finish_engine_span(
     result: &Result<EngineResponse, EngineError>,
 ) {
     match result {
+        Ok(EngineResponse::KeepAwake(_)) => span.finish(Outcome::Success,None),
         Ok(EngineResponse::Lifecycle(_) | EngineResponse::SessionConnected) => span.finish(Outcome::Success,None),
         Ok(EngineResponse::FocusGuard(_)) => span.finish(Outcome::Success,None),
         Ok(

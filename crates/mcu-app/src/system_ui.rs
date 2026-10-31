@@ -1,9 +1,9 @@
 use mcu_engine::{ActivityEntry, LocalEngine, OperatorCommand};
 use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventMask, NSEventModifierFlags, NSSound, NSStatusBar, NSStatusItem,
+    NSEvent, NSEventMask, NSEventModifierFlags, NSSound, NSStatusBar, NSStatusItem,
 };
-use objc2_foundation::{NSCopying, NSString};
+use objc2_foundation::NSString;
 use serde_json::Value;
 use std::time::{Duration, Instant};
 
@@ -13,12 +13,17 @@ pub struct SystemUi {
     last_sound: Instant,
     last_event: Option<String>,
     started: u64,
-    menu_bound: bool,
+    menu_delegate: Retained<crate::operator_menu::MenuDelegate>,
 }
 impl SystemUi {
-    pub fn new(engine: LocalEngine) -> Option<Self> {
+    pub fn new(
+        engine: LocalEngine,
+        sender: futures::channel::mpsc::UnboundedSender<crate::native_ui::Action>,
+    ) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(28.);
+        let menu_delegate = crate::operator_menu::MenuDelegate::new(engine.clone(), sender, mtm);
+        item.setMenu(Some(&menu_delegate.menu()));
         if let Some(button) = item.button(mtm) {
             button.setTitle(&NSString::from_str("◈"));
             button.setToolTip(Some(&NSString::from_str("Computer Use")));
@@ -40,29 +45,22 @@ impl SystemUi {
             last_sound: Instant::now() - Duration::from_secs(1),
             last_event: None,
             started: mcu_engine::now_ms(),
-            menu_bound: false,
+            menu_delegate,
         })
     }
-    pub fn update(&mut self, entries: &[ActivityEntry], settings: &Value, paused: bool) {
+    pub fn update(
+        &mut self,
+        entries: &[ActivityEntry],
+        settings: &Value,
+        paused: bool,
+        tasks: usize,
+    ) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        if !self.menu_bound
-            && let Some(menu) = NSApplication::sharedApplication(mtm)
-                .mainMenu()
-                .and_then(|m| m.itemAtIndex(0))
-                .and_then(|i| i.submenu())
-        {
-            self.item.setMenu(Some(&menu.copy()));
-            self.menu_bound = true;
-        }
-        self.item.setVisible(
-            paused
-                || settings["menuBarAlways"] == true
-                || entries
-                    .iter()
-                    .any(|row| matches!(row.state.as_str(), "waiting" | "acting")),
-        );
+        let _ = &self.menu_delegate;
+        self.item
+            .setVisible(paused || settings["menuBarAlways"] == true || tasks > 0);
         if let Some(button) = self.item.button(mtm) {
             button.setTitle(&NSString::from_str(if paused { "Ⅱ" } else { "◈" }));
         }

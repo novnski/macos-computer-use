@@ -1,6 +1,7 @@
 impl EngineError {
     pub fn code(&self) -> &str {
         match self {
+            Self::DisplayAwakeNotAllowed=>"display_awake_not_allowed",
             Self::ActionBusy => "action_busy",
             Self::ActionLockUnavailable(_) => "action_lock_unavailable",
             Self::InvalidStep(_) => "invalid_step",
@@ -95,9 +96,7 @@ impl EngineError {
 
     pub fn outcome(&self) -> Outcome {
         match self {
-            Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => {
-                Outcome::Refused
-            }
+            Self::DisplayAwakeNotAllowed | Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => Outcome::Refused,
             Self::ProtectedTarget(_)
             | Self::CaptureExcluded(_)
             | Self::ScreenRecordingConsentRequired

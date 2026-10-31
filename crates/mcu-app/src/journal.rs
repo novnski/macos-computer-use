@@ -78,17 +78,7 @@ fn uuid_name() -> String {
 }
 impl Journal {
     pub fn new() -> Arc<Self> {
-        let root = std::env::var_os("MACOS_COMPUTER_USE_ACTIVITY_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(
-                    if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") {
-                        "Library/Caches/macos-computer-use/rust-activity-e2e"
-                    } else {
-                        "Library/Application Support/macos-computer-use/rust-activity"
-                    },
-                )
-            });
+        let root = crate::activity_settings::directory();
         let mut rows = Vec::new();
         let mut error = None;
         let loaded = (|| {
@@ -116,7 +106,7 @@ impl Journal {
             }
             let rows: Vec<ActivityEntry> =
                 serde_json::from_value(value["entries"].clone()).map_err(|e| e.to_string())?;
-            if rows.len() > 2048 {
+            if rows.len() > 5000 {
                 return Err("Too many activity entries".into());
             }
             Ok(Some(rows))
@@ -165,6 +155,9 @@ impl Journal {
                         state.rows.clone()
                     };
                     let error = write(&worker_root, "history.json", &rows).err();
+                    if error.is_none() {
+                        prune_thumbnails(&worker_root, &rows);
+                    }
                     worker_state
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -201,12 +194,13 @@ impl Journal {
             let mut row = row.clone();
             row.target = None;
             row.window_bounds = None;
+            row.thumbnail = rows.get(&row.id).and_then(|old| old.thumbnail.clone());
             rows.insert(row.id.clone(), row);
         }
         let mut rows: Vec<_> = rows.into_values().collect();
         rows.sort_by_key(|row| row.started_ms);
-        if rows.len() > 2048 {
-            rows.drain(..rows.len() - 2048);
+        if rows.len() > 5000 {
+            rows.drain(..rows.len() - 5000);
         }
         let cutoff = now_ms().saturating_sub(state.days * 86_400_000);
         rows.retain(|row| row.started_ms >= cutoff);
@@ -277,6 +271,9 @@ impl Journal {
             state.writable = true;
         }
         let error = write(&self.root, "history.json", &[]).err();
+        if error.is_none() {
+            prune_thumbnails(&self.root, &[]);
+        }
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -290,5 +287,94 @@ impl Journal {
         }
         write(&self.root, &path, &rows)?;
         Ok(self.root.join(path))
+    }
+    pub fn storage_bytes(&self) -> u64 {
+        fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.metadata().ok())
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+            .sum()
+    }
+    pub fn export_to(&self, path: &std::path::Path) -> Result<(), String> {
+        let parent = path.parent().ok_or("Export needs a destination folder")?;
+        let temporary = parent.join(format!(".mcu-activity-{}.partial", uuid_name()));
+        let result = (|| {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&temporary)
+                .map_err(|e| e.to_string())?;
+            file.write_all(
+                &serde_json::to_vec(&envelope(&self.rows())).map_err(|e| e.to_string())?,
+            )
+            .and_then(|()| file.sync_all())
+            .map_err(|e| e.to_string())?;
+            fs::rename(&temporary, path).map_err(|e| e.to_string())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temporary);
+        }
+        result
+    }
+    pub fn save_thumbnail(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() > 256 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+            return Err("Thumbnail is not a bounded JPEG".into());
+        }
+        if id.is_empty()
+            || id.len() > 80
+            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err("Invalid thumbnail identity".into());
+        }
+        let _gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.enabled || !state.writable || !state.rows.iter().any(|r| r.id == id) {
+            return Ok(());
+        }
+        let root = crate::activity_settings::secure_directory()?;
+        let name = format!("thumb-{id}.jpg");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(root.join(&name))
+            .map_err(|e| e.to_string())?;
+        file.write_all(bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|e| e.to_string())?;
+        if let Some(row) = state.rows.iter_mut().find(|r| r.id == id) {
+            row.thumbnail = Some(name);
+        }
+        drop(state);
+        let _ = self.wake.try_send(());
+        Ok(())
+    }
+}
+fn prune_thumbnails(root: &std::path::Path, rows: &[ActivityEntry]) {
+    let keep = rows
+        .iter()
+        .filter_map(|r| r.thumbnail.as_deref())
+        .collect::<std::collections::HashSet<_>>();
+    if let Ok(files) = fs::read_dir(root) {
+        for file in files.flatten() {
+            let name = file.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("thumb-") && name.ends_with(".jpg") && !keep.contains(name.as_ref())
+            {
+                let _ = fs::remove_file(file.path());
+            }
+        }
     }
 }

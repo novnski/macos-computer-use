@@ -12,6 +12,7 @@ pub struct BrowserStatus {
     pub protocol: u32,
     pub policy_ready: bool,
 }
+#[derive(Clone)]
 pub struct Status {
     pub native: EngineSnapshot,
     pub browsers: Vec<BrowserStatus>,

@@ -1,5 +1,7 @@
 #[derive(Debug, Error)]
 pub enum EngineError {
+    #[error("display_awake_not_allowed: the user has not allowed display sleep prevention in Activity settings")]
+    DisplayAwakeNotAllowed,
     #[error("action_busy: another native action is running; nothing was sent")]
     ActionBusy,
     #[error("action_lock_unavailable: native action coordination failed ({0}); nothing was sent")]
