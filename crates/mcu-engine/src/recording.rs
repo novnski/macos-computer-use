@@ -106,14 +106,9 @@ impl RecordingRegistry {
     }
     pub(crate) fn has_active(&self) -> bool {
         match self.entries.try_lock() {
-            Ok(entries) => entries.values().any(|entry| {
-                entry.status.try_lock().map_or(true, |status| {
-                    matches!(
-                        status.state.as_str(),
-                        "starting" | "recording" | "finishing"
-                    )
-                })
-            }),
+            Ok(entries) => entries
+                .values()
+                .any(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire)),
             Err(_) => true,
         }
     }
@@ -238,10 +233,7 @@ impl RecordingRegistry {
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
             let status = entry.status.lock().unwrap().clone();
-            if !matches!(
-                status.state.as_str(),
-                "starting" | "recording" | "finishing"
-            ) {
+            if entry.settled.load(std::sync::atomic::Ordering::Acquire) {
                 return Ok(status);
             }
             if control.check_before_dispatch().is_err() || Instant::now() >= deadline {
