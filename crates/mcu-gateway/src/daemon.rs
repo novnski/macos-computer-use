@@ -34,7 +34,7 @@ use uuid::Uuid;
 use crate::{
     config::{Config, MAX_MESSAGE_BYTES, MAX_SESSIONS},
     error::GatewayError,
-    wire::{DaemonMessage, ElicitAnswer, GatewayStatus, OpenedSession, Packet},
+    wire::{DaemonMessage, ElicitAnswer, GatewayStatus, OpenedSession, Packet, RuntimePacket},
 };
 
 type InnerService = RunningService<RoleClient, BridgeClient>;
@@ -224,6 +224,8 @@ impl DaemonState {
                 sessions: self.sessions.read().await.len(),
                 idle_ms: self.config.idle_timeout.as_millis() as u64,
                 runtime: "rust",
+                session_runtime: self.config.runtime.name(),
+                runtime_identity: self.config.runtime_identity.clone(),
             })
             .map_err(|error| error.to_string()),
             Packet::Catalog { .. } => {
@@ -270,8 +272,9 @@ impl DaemonState {
                 )
             })
             .unwrap_or_else(|| "macos-computer-use-gateway".to_string());
-        let (service, peer, child, pid, current) = create_inner_client(&self.config, name).await?;
         let id = Uuid::new_v4().to_string();
+        let (service, peer, child, pid, current) =
+            create_inner_client(&self.config, name, &id).await?;
         let session = Arc::new(Session {
             peer,
             service: Mutex::new(Some(service)),

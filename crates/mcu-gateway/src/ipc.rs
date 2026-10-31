@@ -18,7 +18,7 @@ use tokio_util::codec::{Framed, LinesCodec};
 use crate::{
     config::{Config, MAX_MESSAGE_BYTES},
     error::GatewayError,
-    wire::{DaemonMessage, ElicitAnswer, Packet},
+    wire::{DaemonMessage, ElicitAnswer, Packet, RuntimePacket},
 };
 
 pub async fn rpc(
@@ -30,7 +30,10 @@ pub async fn rpc(
     let stream = UnixStream::connect(&config.socket_path).await?;
     let mut framed = Framed::new(stream, LinesCodec::new_with_max_length(MAX_MESSAGE_BYTES));
     framed
-        .send(serde_json::to_string(packet)?)
+        .send(serde_json::to_string(&RuntimePacket {
+            runtime_identity: Some(config.runtime_identity.clone()),
+            packet: packet.clone(),
+        })?)
         .await
         .map_err(|error| GatewayError::Frame(error.to_string()))?;
 
@@ -125,8 +128,10 @@ async fn relay_elicitation(
 
 pub async fn ensure_daemon(config: &Config) -> Result<(), GatewayError> {
     config.prepare_private_directory()?;
-    if status_probe(config).await.is_ok() {
-        return Ok(());
+    match status_probe(config).await {
+        Ok(_) => return Ok(()),
+        Err(error) if error.connection_absent() => {}
+        Err(error) => return Err(error),
     }
 
     let lock_path = config.directory.join("startup.lock");
@@ -140,8 +145,10 @@ pub async fn ensure_daemon(config: &Config) -> Result<(), GatewayError> {
             use std::io::Write as _;
             let _ = write!(lock_file, "{}", std::process::id());
             let _guard = StartupLock { path: lock_path };
-            if status_probe(config).await.is_ok() {
-                return Ok(());
+            match status_probe(config).await {
+                Ok(_) => return Ok(()),
+                Err(error) if error.connection_absent() => {}
+                Err(error) => return Err(error),
             }
             remove_safe_stale_socket(config)?;
             spawn_daemon(config)?;
@@ -155,7 +162,7 @@ pub async fn ensure_daemon(config: &Config) -> Result<(), GatewayError> {
 }
 
 async fn status_probe(config: &Config) -> Result<serde_json::Value, GatewayError> {
-    rpc(
+    let status = rpc(
         config,
         &Packet::Status {
             trace: TraceContext::root().with_benchmark_env(),
@@ -163,7 +170,19 @@ async fn status_probe(config: &Config) -> Result<serde_json::Value, GatewayError
         Duration::from_millis(1500),
         None,
     )
-    .await
+    .await?;
+    if status
+        .get("sessionRuntime")
+        .and_then(serde_json::Value::as_str)
+        != Some(config.runtime.name())
+        || status
+            .get("runtimeIdentity")
+            .and_then(serde_json::Value::as_str)
+            != Some(config.runtime_identity.as_str())
+    {
+        return Err(GatewayError::RuntimeMismatch);
+    }
+    Ok(status)
 }
 
 async fn wait_for_daemon(config: &Config) -> Result<(), GatewayError> {
@@ -203,11 +222,11 @@ fn spawn_daemon(config: &Config) -> Result<(), GatewayError> {
     let executable = std::env::current_exe()?;
     let log = config.open_private_append("daemon.log")?;
     let stderr = log.try_clone()?;
-    std::process::Command::new(executable)
+    let mut command = std::process::Command::new(executable);
+    config.runtime.configure_daemon(&mut command);
+    command
         .arg("--daemon")
         .env("MACOS_COMPUTER_USE_GATEWAY_DIR", &config.directory)
-        .env("MACOS_COMPUTER_USE_LEGACY_SERVER", &config.legacy_server)
-        .env("MACOS_COMPUTER_USE_NODE_PATH", &config.node)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(stderr))

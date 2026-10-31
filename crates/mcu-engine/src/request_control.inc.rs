@@ -3,6 +3,7 @@ pub struct RequestControl {
     cancelled: Arc<AtomicBool>,
     deadline: Option<Instant>,
     session_id: Arc<str>,
+    input_wait: Duration,
 }
 
 impl RequestControl {
@@ -11,6 +12,7 @@ impl RequestControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: None,
             session_id: Arc::from("embedded"),
+            input_wait: Duration::ZERO,
         }
     }
 
@@ -19,6 +21,7 @@ impl RequestControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: None,
             session_id: Arc::from(session_id.into()),
+            input_wait: Duration::ZERO,
         }
     }
 
@@ -27,6 +30,7 @@ impl RequestControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Some(Instant::now() + timeout),
             session_id: Arc::from("embedded"),
+            input_wait: Duration::ZERO,
         }
     }
 
@@ -35,11 +39,22 @@ impl RequestControl {
             cancelled: Arc::new(AtomicBool::new(false)),
             deadline: Some(Instant::now() + timeout),
             session_id: Arc::from(session_id.into()),
+            input_wait: Duration::ZERO,
         }
     }
 
     pub fn session_id(&self) -> &str {
         &self.session_id
+    }
+
+    /// Opt-in bounded contention waiting; existing callers keep immediate refusal.
+    pub fn with_input_wait(mut self, timeout: Duration) -> Self {
+        self.input_wait = timeout.min(Duration::from_secs(5));
+        self
+    }
+
+    pub fn input_wait(&self) -> Duration {
+        self.input_wait
     }
 
     pub fn cancel(&self) {

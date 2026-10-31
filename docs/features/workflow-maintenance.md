@@ -4,6 +4,44 @@ Use `bun run vm status`, `bun run vm verify`, and `bun run vm maintain --plan`.
 The existing `run`, `refresh`, `stop`, recovery and capped benchmark commands remain available.
 Read [VM recovery and invariants](reusable-vm.md) before VM operations.
 
+## Prepare now, verify later
+
+`bun run vm prepare` runs the required host checks and build without booting or refreshing
+a VM. It prints an immutable `prepared.json` path. This proves preparation only, not runtime
+behavior. Continue later with:
+
+```sh
+bun run vm verify --prepared /absolute/session/prepared.json --suite rust-js --suite rust-engine-ipc
+```
+
+All selected suites share one refreshed VM session. `--all` selects the complete ordinary
+matrix. Use `--plan` to inspect the selection without executing it; the actual run validates
+the preparation before any guest work. `bun run vm prepare --prepared <path>` validates an
+existing preparation without starting a VM or repeating checks/build. `vm check` remains
+compatible with the host-only preparation path.
+
+Reuse checks the checkout, tracked/untracked source bytes, product bytes/modes/link targets,
+dependency bytes, Bun/Node/Rust/Swift/SDK identity, relevant build configuration and successful
+check-log hashes. Changed or missing inputs refuse reuse; run `prepare` again. Dependency links
+outside their dependency tree are not reusable. No timestamps or Git commit alone authorize
+reuse. A later guest receipt links the original preparation and retains new build provenance;
+guest permissions, readiness, fixture cleanup and shutdown still run normally.
+
+Preparation can also be reused with `vm bench 15 --prepared <path> ...`. Repeat `--suite` to
+run benchmark families serially in the same canonical VM, with one aggregate `--max-usd` cap:
+
+```sh
+bun run vm bench 15 --suite macarena --suite osworld-port --max-usd 5 --approved --plan
+```
+
+The example only prints a plan. Executing benchmarks still requires explicit authorization
+and a cap. The first baseline restore is followed by one product sync; families retain normal
+per-episode cleanup/readiness. The next family receives only the remaining budget. Missing
+spend evidence, infrastructure failure, a stopped run or cap exhaustion stops the batch.
+`benchmark-batch.json` records each run, spending and completion; partial batches are not passes.
+Resume one family at a time. Historical 2026-10-23 timings and the implementation failure
+inventory are in [the consolidation plan](../rust-migration/consolidation-plan.md).
+
 ## Verification
 
 `verify --plan` reads tracked changes and untracked source, computes SHA-256 identities,

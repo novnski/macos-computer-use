@@ -354,6 +354,13 @@ export async function labReset(
   log: (line: string) => void,
 ): Promise<void> {
   await labUp(root, lab);
+  // Only the restore script is needed before restoring the baseline. Staging the whole
+  // product here would immediately discard it and repeat the same sync after reboot.
+  await rsyncTo(
+    lab,
+    resolve(root, "eval/lab/refresh.sh"),
+    `${labDefaults.guestRoot}/refresh.sh`,
+  );
   await labSsh(lab, softResetScript, 60000);
   const restored = await labSsh(
     lab,

@@ -22,6 +22,47 @@ use uuid::Uuid;
 mod action_lock;
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
+pub fn default_engine_socket() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+        .join("Library/Caches/macos-computer-use/rust-engine/control.sock")
+}
+pub fn engine_socket_identity(path: &std::path::Path) -> Result<String, EngineError> {
+    #[cfg(unix)]
+    {
+        use std::{
+            hash::{Hash, Hasher},
+            os::unix::fs::{FileTypeExt, MetadataExt},
+        };
+        let path = path
+            .canonicalize()
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let metadata = path
+            .metadata()
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        if !metadata.file_type().is_socket() {
+            return Err(EngineError::Transport(
+                "engine endpoint is not a socket".into(),
+            ));
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hash);
+        (metadata.dev(), metadata.ino()).hash(&mut hash);
+        Ok(format!("engine-{:016x}", hash.finish()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(EngineError::UnsupportedPlatform)
+    }
+}
+pub fn interface_settings_domain() -> String {
+    native::settings_domain()
+}
+pub fn refresh_interface_settings() -> Result<(), EngineError> {
+    native::browser_blocked_sites().map(|_| ())
+}
+mod presentation;
+pub use presentation::{ActivityEntry, now_ms};
 mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 mod focus;
@@ -29,7 +70,10 @@ pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
 mod foreground;
 pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
 mod blockers;
+mod browser_policy;
+mod clipboard;
 pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
+pub use browser_policy::BrowserPolicy;
 mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
 mod system;
@@ -524,6 +568,7 @@ mod native {
     include!("native_recording_policy.inc.rs");
     include!("native_capture_confirmation_probe.inc.rs");
     include!("native_policy.inc.rs");
+    include!("native_browser_policy.inc.rs");
     include!("native_blockers.inc.rs");
     include!("native_distractions.inc.rs");
     include!("native_settings_blockers.inc.rs");

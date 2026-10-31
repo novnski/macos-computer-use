@@ -1,13 +1,19 @@
 # macOS Computer Use MCP
 
-Daily development uses three commands:
+Daily development separates coding/preparation from VM verification:
 
 ```sh
 bun run vm status                 # VMs, storage owners/budgets, last result
+bun run vm prepare                # host checks/build now; no VM boot
 bun run vm verify --plan          # inspect source identity and selected coverage
 bun run vm verify                 # checks, build, guest E2Es, evidence, stop
 bun run vm maintain --plan        # protected maintenance preview
 ```
+
+To test an already prepared candidate later, use `bun run vm verify --prepared
+/absolute/session/prepared.json --suite <name>` with the receipt printed by `prepare`.
+Repeat `--suite` to batch coverage into one VM session. Source, dependencies, toolchain or
+product drift refuses reuse. Preparation alone is not a runtime pass.
 
 Use `verify --suite <name>` for deliberate focused coverage, `--all` for the full ordinary
 release matrix and `--os 14` (or 15/26) for compatibility. Performance lanes require explicit

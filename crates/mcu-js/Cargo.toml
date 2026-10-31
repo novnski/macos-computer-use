@@ -6,6 +6,9 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64.workspace = true
+mcu-protocol = { path = "../mcu-protocol" }
+png.workspace = true
 rquickjs.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

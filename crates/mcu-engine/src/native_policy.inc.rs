@@ -57,6 +57,7 @@
                         return;
                     };
                     let matched = app.name.eq_ignore_ascii_case(query)
+                        || (query.starts_with('/') && candidate.bundleURL().and_then(|url|url.path()).is_some_and(|path|path.to_string()==*query))
                         || app
                             .bundle_id
                             .as_deref()
@@ -263,7 +264,7 @@
         }
     }
 
-    fn settings_domain() -> String {
+    pub(super) fn settings_domain() -> String {
         std::env::var("MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN")
             .ok()
             .filter(|value| {
@@ -273,7 +274,7 @@
                         byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')
                     })
             })
-            .unwrap_or_else(|| DEFAULT_SETTINGS_DOMAIN.to_string())
+            .unwrap_or_else(|| if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref()==Ok("1"){format!("{DEFAULT_SETTINGS_DOMAIN}.e2e")}else{DEFAULT_SETTINGS_DOMAIN.to_string()})
     }
 
     fn read_block_policy(domain: &str) -> BlockPolicyValues {

@@ -1,8 +1,12 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::Activity{..} => "engine.activity",
+        EngineRequest::BrowserActivity{..} => "engine.browser_activity",
+        EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
         EngineRequest::Snapshot => "engine.snapshot",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
+        EngineRequest::BrowserPolicy { .. } => "engine.browser_policy",
         EngineRequest::SystemRead(_) => "engine.system_read",
         EngineRequest::SystemAction(_) => "engine.system_action",
         EngineRequest::Observe(_) => "engine.observe",
@@ -38,7 +42,8 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(
         request,
-        EngineRequest::Press(_)
+        EngineRequest::BrowserClipboard{text:Some(_),..}
+            | EngineRequest::Press(_)
             | EngineRequest::PressKey(_)
             | EngineRequest::MenuInvoke(_)
             | EngineRequest::SystemAction(_)

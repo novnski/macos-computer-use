@@ -39,6 +39,8 @@ source/build receipts, storage ownership and protected worktree retirement.
 Finish a coherent feature/edit batch first. Then, from this checkout:
 
 ```sh
+bun run vm prepare                                 # checks/build now; no VM
+bun run vm verify --prepared /absolute/session/prepared.json --suite native-actions
 bun run vm run 27 vm-workflow native native-actions  # core + the feature's suites
 bun run vm run 27                                   # full ordinary matrix, sequential
 bun run vm run 14 native                            # deliberate compatibility check
@@ -49,6 +51,8 @@ bun run vm status
 `run` performs `bun run check`, `bun run check:rust`, `bunx tsc -p eval --noEmit` and
 `bun run build` before boot. `native` is `bun run e2e`, executed INSIDE the guest. Don't
 run that package command on the host. Suite names live in `scripts/vm-e2e-suites.ts`.
+`verify --prepared` reuses those host steps only after checking an immutable preparation
+receipt; it still refreshes and verifies the guest. See [workflow maintenance](workflow-maintenance.md).
 Keep paired performance suites in one invocation because refresh clears guest artifacts.
 The explicit capture-comparison lanes still need `scripts/stage-rust-capture-perf.ts` and a
 plan bound to the current VM boot. Build first, prepare the canonical VM, stage the paired

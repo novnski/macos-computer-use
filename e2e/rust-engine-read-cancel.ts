@@ -17,13 +17,15 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { resultText } from "./rust-js-connection.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
+const javascript = process.argv.includes("--javascript");
 const artifact = resolve(
   root,
-  `artifacts/rust-engine-read-cancel-${Date.now()}`,
+  `artifacts/${javascript ? "rust-js-native-cancel" : "rust-engine-read-cancel"}-${Date.now()}`,
 );
 const privateDirectory = resolve(artifact, "private");
 const socketPath = resolve(privateDirectory, "engine.sock");
@@ -121,12 +123,26 @@ async function eventually<T>(
 }
 const callObserve = (client: Client, limit: number, signal?: AbortSignal) =>
   client.callTool(
-    {
-      name: "mcu_rust_observe",
-      arguments: { app: bundleId, limit, max_depth: 32 },
-    },
+    javascript
+      ? {
+          name: "mcu_rust_js",
+          arguments: {
+            code: `var observed = await cua.call('native.observe',${JSON.stringify({ app: bundleId, limit, max_depth: 32 })}); nodeRepl.write(JSON.stringify(observed));`,
+            timeout_ms: 30000,
+          },
+        }
+      : {
+          name: "mcu_rust_observe",
+          arguments: { app: bundleId, limit, max_depth: 32 },
+        },
     { timeout: 30_000, signal },
   );
+const elements = (
+  result: Awaited<ReturnType<typeof callObserve>>,
+): unknown[] =>
+  javascript
+    ? JSON.parse(resultText(result)).elements
+    : rustObservation<{ elements: unknown[] }>(result).elements;
 
 const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
@@ -141,6 +157,8 @@ const recoveryTransport = makeTransport(recoveryTrace);
 let serverStderr = "";
 let abortError = "";
 let disconnectError = "";
+let resetError: string | undefined;
+let resetFreshElements: number | undefined;
 let freshElements = 0;
 let recoveredElements = 0;
 let hostExit: number | null = null;
@@ -208,9 +226,37 @@ try {
   const freshText =
     fresh.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(fresh.isError, false, freshText);
-  freshElements = rustObservation<{ elements: unknown[] }>(fresh).elements
-    .length;
+  freshElements = elements(fresh).length;
   assert.ok(freshElements > 0);
+
+  if (javascript) {
+    const startedReads = (events: TraceEvent[]) =>
+      events.filter(
+        (event) =>
+          event.event === "span_start" &&
+          event.fields?.operation === "engine.observe",
+      ).length;
+    const beforeReset = startedReads(await traceEvents());
+    const reading = callObserve(primary, 2_000);
+    await eventually(
+      traceEvents,
+      (events) => startedReads(events) > beforeReset,
+      "JavaScript native read started",
+    );
+    const reset = await primary.callTool({
+      name: "mcu_rust_js_reset",
+      arguments: {},
+    });
+    assert.notEqual(reset.isError, true, resultText(reset));
+    const resetRead = await reading;
+    assert.equal(resetRead.isError, true, resultText(resetRead));
+    resetError = resultText(resetRead);
+    assert.match(resetError, /generation_invalidated|cancelled/);
+    const afterReset = await callObserve(primary, 20);
+    assert.notEqual(afterReset.isError, true, resultText(afterReset));
+    resetFreshElements = elements(afterReset).length;
+    assert(resetFreshElements > 0);
+  }
 
   await disconnect.connect(disconnectTransport);
   const disconnected = callObserve(disconnect, 2_000).then(
@@ -238,8 +284,7 @@ try {
   const recoveredText =
     recovered.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(recovered.isError, false, recoveredText);
-  recoveredElements = rustObservation<{ elements: unknown[] }>(recovered)
-    .elements.length;
+  recoveredElements = elements(recovered).length;
   assert.ok(recoveredElements > 0);
   assertUserFocusKept(userFront, "safe read cancellation");
 
@@ -286,7 +331,7 @@ const observeEnds = finalTrace.filter(
 );
 assert.equal(
   observeEnds.filter((event) => event.fields?.outcome === "cancelled").length,
-  2,
+  javascript ? 3 : 2,
 );
 assert.ok(
   observeEnds
@@ -298,15 +343,18 @@ assert.ok(
 );
 assert.equal(
   observeEnds.filter((event) => event.fields?.outcome === "success").length,
-  2,
+  javascript ? 3 : 2,
 );
 await writeFile(
   resolve(artifact, "result.json"),
   `${JSON.stringify(
     {
       outcome: "passed",
+      javascript,
       abortError,
       disconnectError,
+      resetError,
+      resetFreshElements,
       freshElements,
       recoveredElements,
       hostExit,

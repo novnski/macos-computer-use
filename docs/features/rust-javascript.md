@@ -1,102 +1,138 @@
 # Rust JavaScript migration checkpoint (RM-050)
 
-`mcu-js` embeds pinned **rquickjs 0.14.0** and its bundled QuickJS-NG C engine. The
-binding and engine are MIT licensed. Cargo.lock pins the source checksums; builds
-compile bundled C and never fetch a JavaScript runtime at startup. The server does
-not launch Node, Bun, a shell, or another evaluator process. This is an explicit
-migration checkpoint: it does not replace the production `js` catalog.
+## Native-app integration candidate (2026-10-31)
 
-The Rust MCP process exposes `mcu_rust_js({code, timeout_ms?})` and
-`mcu_rust_js_reset({})`. Each connection owns a dedicated isolate thread and a
-bounded queue of 32 cells. Globals and top-level var/let/const, destructuring,
-functions, and classes persist; declarations can be repeated in later cells.
-The small declaration scanner is a dependency-free port of `src/repl-hoist.ts`.
-It preserves nested function scopes, strings, templates, comments and regexes,
-and supports the production cell-level `return` convention. It is not a full
-JavaScript parser; QuickJS performs syntax validation after rewriting.
+The current candidate connects `cua.listApps`, native-only `cua.getState`, `cua.getApp`,
+native observation/actions and PNG output to Rust. `getApp` targets an already-running app;
+it never launches or activates one implicitly. The resulting object advertises its implemented
+methods in `capabilities`: `getAXState`, `getScreenshot`, `press`, `click`, `setValue`,
+`selectText`, `insertText`, `typeText`, `pressKey`, `performSecondaryAction`, `getLastResult`,
+`hover`, `scroll`, `getMenu`, `invokeMenu`, `getBlockers`, `getWindows`, `setWindowFrame`,
+`raiseWindow`, `activate`, `quit`, `drag`, `contextMenu`, `waitFor`, `background` and
+`getAXStateAndScreenshot`. Drag endpoints resolve from the current observed refs. The current
+wait adapter supports exact element identifiers (appears/disappears, optional expected value),
+and refuses other legacy conditions. Combined reads explicitly report `atomic:false`. Window mutations require a preceding `getWindows`;
+combined move/resize stops if the move is unconfirmed. Explicit launch through
+`cua.computer.launch_app({app:"/absolute/Bundle.app"})` uses the engine launch plan.
+Coordinate/focused clicks, rich paste, automatic launch, force quit, Node APIs and the rest
+of the legacy app surface remain unsupported. This is not production `js` parity.
 
-Cells return synchronous completion values and settled promises, including
-top-level await. QuickJS-NG's async global evaluator returns a `{value}` envelope;
-the pinned adapter unwraps that envelope and then uses `Promise.resolve` to settle
-the final value, including arbitrary thenables and throwing `then` getters/proxies.
-Thrown values, syntax errors, and rejected promises become prompt
-`javascript_exception` errors. Unhandled promise rejections are reported as
-background errors after draining the cell's jobs; attaching a handler in that same
-drain does not produce a false failure. Timer callbacks also assimilate thenables.
-Output from `console` and `nodeRepl.write` shares
-a 24 KiB UTF-8 byte limit and a truncation notice. Object inspection has bounded
-depth/property counts, handles cycles, and does not invoke property getters.
-Private scanner, inspection, Promise and timer operations retain their original
-built-ins; private Promise chains also use a frozen internal species. Changing
-public prototypes cannot retain old timers, intercept private microtask scheduling,
-or replace argument validation. Functions print as `[Function]` without coercion
-hooks. Timer callbacks are invoked with an undefined receiver rather than the
-private timer record.
-Code is capped at 256 KiB, the heap at 64 MiB, and the native stack at 512 KiB.
+### Browser and operator UI candidate
 
-Deadlines cover queue time and execution (default 30 seconds, clamped to 1–300000
-ms). The interpreter interrupt hook checks deadlines, MCP cancellation, connection
-lifetime and the current generation, including inside CPU loops. Timers and
-promise jobs use that same control. A reset invalidates running and queued cells
-immediately; a timeout or active cancellation advances the generation before its
-terminal reply. Cancelled queued cells never run and do not cancel their active
-predecessor. A failed generation is dropped, so fresh calls get a fresh context.
-There is no retry path. A client must observe before deciding to repeat an effect.
-Session destruction closes its queue, cancels its lifetime and joins its isolate
-thread, so an executing evaluator is never detached from its owner.
+`cua.getBrowser`, `listBrowsers`, `listTabs`, `getTab` and `createBrowserTab` now use the Rust
+browser transport. Browser objects expose session names and tab list/get/new/selected;
+tab objects expose navigation, DOM snapshots/find, ref click/fill/type/select/check/scroll,
+PNG screenshots, dialogs, logs, close and deliverable/handoff marking. The next slice adds:
 
-Timers exist to settle the active cell. On success or error, the cell clears its
-remaining timers and drains its microtasks before replying. A cell that still owns
-unresolved promises is refused with `background_work_refused` and resets its
-generation before replying. This checkpoint deliberately does not support saving
-a pending resolver for a later cell: its old continuation must not inherit that
-later cell's output or bridge authority. Settled promises and ordinary bindings
-remain persistent. No callback runs after a terminal response. This checkpoint has
-no `FinalizationRegistry` because garbage-collection callbacks have no cell lifetime;
-the engine also refuses blocking `Atomics.wait`. It has no Node compatibility APIs (`require`, `process`,
-`Buffer`, filesystem modules), image emission, or native/browser implementations.
-Those calls fail explicitly with `unsupported_api`; they cannot silently enter
-the legacy TypeScript controller. It is an execution environment, not a security
-sandbox for hostile JavaScript.
+- `tab.playwright` CSS/role/text/label/placeholder/test-id locators with strict single-target
+  mutations, first/last/nth/filter, counts/text/value reads and bounded read-only waits.
+- Tab-targeted keypresses, text clipboard access, history search and `dom_cua` ref aliases.
+- One-shot `tab.download(ref)` / `locator.download()` using the existing scoped extension
+  collector, not a second fetch. Completed artifacts are published privately under
+  `MACOS_COMPUTER_USE_DOWNLOAD_DIR` or the Rust downloads cache. The current bound is 16 MiB;
+  partial artifacts are not published and uncertain clicks are never replayed.
+- Both legacy `tab.typeText(target,text)` and the focused-text convenience form.
 
-`JsBridge::call(method, args, &JsCallContext)` is the binding boundary. It receives
-the exact method and JSON arguments, a deadline, MCP/lifetime/reset cancellation
-tokens, generation, and `check()`. Adapters must honor every control while blocked,
-settle before returning, and never replay a request. A captured Tokio handle may
-drive RM-051's async browser transport from the isolate thread. Method policy and
-native/browser ownership stay in their owning crates; no browser implementation
-is embedded here. Binding method names contain 1–256 UTF-8 bytes. JSON bridge
-arguments and results each have a 1 MiB limit. Arguments contain plain objects
-(including null-prototype objects), dense arrays and JSON primitives, nested at
-most 64 levels. Serialization reads enumerable own data descriptors, ignores
-inherited JSON hooks, and refuses enumerable getters/functions (including own
-`toJSON`), nonplain objects, sparse arrays, enumerable symbol keys, cycles, BigInt,
-non-finite numbers and values that JSON would otherwise silently omit. Errors do
-not echo the method or arguments. These checks run before the adapter receives a call.
+These are explicit API subsets. Full Playwright evaluation/events/routing, arbitrary locator
+chaining, browser tracing/recording, coordinate input, isolated-profile launch and cross-origin
+frame actions still require their remaining migration work. Unsupported options refuse.
 
-`rust-js` is a VM-only real-MCP-process E2E suite. It covers persistent/repeated
-bindings, rewrite scopes, completion/promise/error behavior, timers and recovery,
-UTF-8 output limits, connection isolation, absent Node APIs, unsupported bindings,
-CPU timeout, reset/timeout/active-cancellation queue invalidation and queued-only
-cancellation. Review coverage adds final/timer thenables, throwing proxies,
-detached versus handled rejections, unresolved-continuation refusal, serialization
-and trace privacy, unsupported image data URLs, heap/stack recovery, prototype
-mutation between cells, private timer cleanup, Promise/inspection interception,
-timer receiver isolation, and bridge method/depth/size/data-descriptor limits.
-Acceptance records and trace paths are retained in
-`artifacts/rust-js-<stamp>/result.json`, including failed runs. Repeat with:
+Content requires extension protocol 4 and the same app-owned engine socket identity as the
+MCP server. Old or unpaired hosts refuse content. Each command checks current operator and
+app/site policy; the host also monitors policy to stop queued/in-flight clients. Snapshots
+bind refs to a document and task, consume authority per action, and detect trusted user input.
+Screenshot output masks detected password fields and frame regions, refuses incomplete or
+changed capture geometry, and does not grant coordinate input authority. It is not atomic
+evidence of page state. Reset/disconnect releases handles; marked deliverables retain the
+existing extension ownership rules. Uncertain actions are recorded and never replayed.
 
-```sh
-"$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
-  bun scripts/vm-e2e.ts run mcu-macos-27 rust-js rust-foundation
-```
+The GPUI preview has native application menus and a permission/control window. Pause/Resume,
+Stop all and per-browser Stop use app-owned engine state. Permission checks refresh off the UI
+thread on demand and window activation; opening Settings does not imply permission was granted.
+Browser status distinguishes protocol reload and app pairing requirements. The preview now has
+General, Appearance, Blocked, Activity and Advanced pages, with native Settings/Timeline menus,
+readback-backed preferences, category/app/site blocks, menu-bar visibility, sound selection,
+foreground policy, login-item status, cursor size/label/colour/motion/shadow controls and history
+retention/export/clear. Unknown preference keys are preserved. VM mode uses the test domain.
+Login registration requires a signed Rust `.app` whose executable is actually `mcu-app`; a bare
+preview cannot accidentally register the Swift production bundle.
 
-The central integration lane owns VM execution. Static compilation does not
-certify these runtime cases; the VM artifact remains the acceptance evidence.
-The artifact handler also covers the MCP startup/initialize handshake and records
-stderr and trace paths for every constructed connection, including a peer whose
-handshake fails. Peer connections are registered for cleanup and diagnostics before
-their handshake starts. A failed startup is never reported as a completed cell run.
+Native request metadata feeds a bounded 2048-entry activity ring. `cua.getActivity` reads only
+its owning session. Browser mutations add best-effort metadata reports through a bounded
+background queue. No input text, window title, URL or screenshot is retained in the timeline.
+The app's single coalescing writer retains at most 2048 entries / 8 MiB and configurable 1–365
+day retention, with atomic snapshots and exclusive exports. Corrupt/unknown history is preserved
+and shown as an error until an explicit clear. Clear serializes with the writer; shutdown flushes
+within a bounded wait. This is separate operator history, using the existing engine outcomes;
+telemetry remains the diagnostic trace authority.
+
+Cursors are nonactivating, click-through panels, one per native session, ordered immediately
+above the target window; the soft shadow is below it. Stop, pause, disconnect and turn-end clear
+presentation. Window movement/loss hides stale presentation. Active geometry checks run at 4 Hz;
+there is no polling when idle. Core Animation handles waiting/press feedback and respects Reduce
+Motion. Browser cursors retain their existing extension renderer. The global Stop shortcut uses
+a passive event monitor; missing Accessibility permission does not trigger a prompt.
+
+Permission-preserving installation/restart, the remaining capture-privacy/setup controls,
+activity thumbnails/notifications/keep-awake parity, and the broader compatibility items above
+remain pending. The Swift app is still the production default.
+
+Prepared VM coverage adds `rust-browser-api` (real Chrome/extension/native host/MCP, refs,
+privacy pixels, site policy, Pause and reset cleanup), compatibility assertions in `rust-js-app`,
+real menu/readback/pixel assertions in `rust-app`, locator/download assertions in
+`rust-browser-api`, and the headed native-fixture/journal `rust-presentation` suite. These cases passed in the selected 22-suite macOS 27 gate at
+`/Volumes/iulianT7/mcu-vm/mcu-macos-27/out/2026-10-31T19-06-10-254Z/summary.json`
+(source `4afcce75a62a8ab2d61c62522a62e2ba8f7a21bdfa02feb977da75d09c23d44b`).
+Later refactors require their own gate; remaining API/installation parity is still open.
+
+`getAXState({emit:false})` returns a full compact text tree. Rows carry a displayed numeric
+index and a snapshot-qualified `@<observation>:<native-id>` ref. Each action consumes the
+wrapper's observation; explicitly observe before the next action, even after a refusal.
+It never guesses a replacement target, auto-refreshes a ref or replays a failed cell. The
+engine revalidates the original authority at dispatch. `getLastResult` exposes a copy of
+the last successful result; a successor is not silently substituted for previously seen refs.
+`disableDiffing` is accepted but this candidate always returns the full tree.
+
+The lower-level `cua.call("native.observe", {app, limit?, max_depth?, includeBlockers?})`
+returns structured passive AX evidence. `cua.call("native.action", {...})` accepts only the
+typed implemented actions and a one-use observation issued to this JavaScript session and
+generation. Foreign, consumed and reset-generation tokens refuse before native dispatch.
+The small ownership index is bounded to 64 entries; native identity/expiry stays in the engine.
+
+Direct MCP and JavaScript share `EngineCaller`, session ownership, cancellation and bounded
+cleanup. Cell deadlines/reset tokens reach this boundary and trace context reaches native
+spans. Native exceptions expose `code` and bounded `details` including the native code,
+outcome and delivery classification. A failed cell reports up to 64 attempted actions using
+metadata only, including earlier actions that completed before a later JavaScript exception.
+Delivered input is not a claim of application-level persistence. Never replay the cell.
+
+`waitForInputMs` opts an action into at most 5000 ms of input-lock contention waiting, still
+bounded by the cell deadline. The default remains immediate `action_busy`. At most four
+requests per engine process wait, leaving host admission capacity for reads/cancellation
+alongside the active writer. Queueing is not FIFO fairness. Native policy/intervention/target
+checks run after ownership is acquired; atomic batches retain their existing lock scope.
+The engine trace records `inputWaitMs` without content.
+
+`getScreenshot({emit:false, windowId?})` returns PNG bytes through a binary bridge and preserves
+the engine's capture policy/redaction checks. It is not a paired/atomic AX+image observation and
+does not authorize coordinate input. `nodeRepl.emitImage` accepts `Uint8Array` subviews,
+`ArrayBuffer`, `{bytes, mimeType:"image/png"}` or a PNG data URL. Local/remote file URLs, JPEG
+and animation are not supported by this candidate. Limits are 8 MiB per image, four images
+and 16 MiB total per cell, 8192 pixels per side and 16,777,216 pixels. PNG rows/CRCs are decoded
+under a bounded allocation limit without allocating a second complete frame. Image bytes
+never enter the 1 MiB JSON bridge or text output. Binary completion values print a byte-count
+summary, and no inactive-cell callback may emit an image.
+
+Host checks/build and VM evidence are separate. Guest execution is deferred at the user's
+request. New cases in `rust-js`, `rust-js-images`, `rust-js-app`, `rust-engine-ipc` and
+`rust-js-native-cancel` await the VM gate; historical evidence below does not certify them.
+The [Rust gateway backend](rust-session-runtime.md) enables the same candidate over reconnecting
+gateway sessions without a Node/TypeScript runtime.
+
+## Previously verified runtime checkpoint
+
+The embedded evaluator, generation/cancellation rules, timers, serialization, privacy and
+historical runtime evidence are documented in the [runtime contract](rust-javascript-runtime.md).
 
 ## Integrated current-main checkpoint
 

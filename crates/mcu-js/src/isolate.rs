@@ -1,4 +1,4 @@
-use crate::{JsBridge, JsCallContext, JsError, JsResult, TEXT_LIMIT};
+use crate::{JsBridge, JsCallContext, JsError, JsResult, output::Output};
 use rquickjs::{
     Context, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
     promise::{PromiseHookType, PromiseState},
@@ -16,36 +16,6 @@ const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 struct AsyncState {
     promises: HashSet<Persistent<Value<'static>>>,
     rejections: HashMap<Persistent<Value<'static>>, Persistent<Value<'static>>>,
-}
-
-#[derive(Default)]
-struct Output {
-    items: Vec<String>,
-    bytes: usize,
-    truncated: bool,
-}
-impl Output {
-    fn write(&mut self, text: String) {
-        let remaining = TEXT_LIMIT.saturating_sub(self.bytes);
-        let length = text.len().min(remaining);
-        let mut end = length;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        if end > 0 {
-            self.items.push(text[..end].to_string());
-            self.bytes += end;
-        }
-        self.truncated |= end < text.len();
-    }
-    fn take(&mut self) -> Vec<String> {
-        if self.truncated {
-            self.items.push(
-                "[output truncated: first 24,576 bytes shown; write a summary or a slice]".into(),
-            );
-        }
-        std::mem::take(self).items
-    }
 }
 
 pub(super) struct Isolate {
@@ -87,6 +57,7 @@ impl Isolate {
                     "__mcuNow",
                     Function::new(ctx.clone(), move || clock.elapsed().as_secs_f64() * 1000.0)?,
                 )?;
+                crate::media::install(&ctx, bridge.clone(), active.clone(), output.clone())?;
                 let call_control = active.clone();
                 ctx.globals().set(
                     "__mcuBridge",
@@ -130,12 +101,8 @@ impl Isolate {
                                     "invalid_input: binding arguments are not JSON",
                                 )
                             })?;
-                            let value = bridge.call(&method, args, &control).map_err(|error| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    &format!("{}: {}", error.code, error.message),
-                                )
-                            })?;
+                            let value = bridge.call(&method, args, &control)
+                                .map_err(|error| throw_bridge_error(&ctx, &error))?;
                             control.check().map_err(|error| {
                                 Exception::throw_message(
                                     &ctx,
@@ -161,8 +128,10 @@ impl Isolate {
                 let source = format!(
                     // Parenthesize on the return line before bootstrap's leading comment. A
                     // newline after a bare `return // ...` triggers ASI and yields undefined.
-                    "(() => {{ {}\nreturn (\n{}\n); }})()",
+                    "(() => {{ {}\n{}\n{}\nreturn (\n{}\n); }})()",
                     include_str!("hoist.js"),
+                    include_str!("native.js"),
+                    include_str!("browser.js"),
                     include_str!("bootstrap.js")
                 );
                 let object = ctx.eval::<Object, _>(source)?;
@@ -318,7 +287,27 @@ impl Isolate {
             output: self.output.lock().expect("cell output").take(),
             error: result.err(),
             generation: control.generation,
+            effects: control.effects.snapshot(),
         }
+    }
+}
+
+pub(crate) fn throw_bridge_error(ctx: &Ctx<'_>, error: &JsError) -> rquickjs::Error {
+    let message = format!("{}: {}", error.code, error.message);
+    let build = || -> rquickjs::Result<Exception<'_>> {
+        let exception = Exception::from_message(ctx.clone(), &message)?;
+        exception.as_object().prop("code", error.code)?;
+        if let Some(details) = &error.details {
+            let json = serde_json::to_string(details).map_err(|_| rquickjs::Error::Unknown)?;
+            exception
+                .as_object()
+                .prop("details", ctx.json_parse(json)?)?;
+        }
+        Ok(exception)
+    };
+    match build() {
+        Ok(exception) => exception.throw(),
+        Err(_) => Exception::throw_message(ctx, &message),
     }
 }
 

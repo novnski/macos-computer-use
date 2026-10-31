@@ -2,6 +2,8 @@
 (() => {
   const emit = globalThis.__mcuEmit;
   const bridge = globalThis.__mcuBridge;
+  const binaryCapture = globalThis.__mcuCapture;
+  const binaryImage = globalThis.__mcuEmitImage;
   const now = globalThis.__mcuNow;
   const settle = Promise.resolve.bind(Promise);
   // Public Promise species/constructor hooks must not intercept private job chaining.
@@ -19,6 +21,9 @@
   const objectPrototype = Object.prototype;
   const keys = Object.keys;
   const isArray = Array.isArray;
+  const isView = ArrayBuffer.isView;
+  const bufferLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "byteLength").get;
+  const viewLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "byteLength").get;
   const stringify = JSON.stringify;
   const parse = JSON.parse;
   const isFinite = Number.isFinite;
@@ -38,6 +43,8 @@
   const mapNext = uncurry(Object.getPrototypeOf(new Map().entries()).next);
   delete globalThis.__mcuEmit;
   delete globalThis.__mcuBridge;
+  delete globalThis.__mcuCapture;
+  delete globalThis.__mcuEmitImage;
   delete globalThis.__mcuNow;
   // GC callbacks have no cell lifetime and can otherwise acquire a later cell's authority.
   delete globalThis.FinalizationRegistry;
@@ -50,6 +57,11 @@
     if (typeof value === "string") return stringSlice(value, 0, 24577);
     if (typeof value === "function") return "[Function]";
     if (value === null || typeof value !== "object") return string(value);
+    if (isView(value)) {
+      try { return `[Binary view: ${apply(viewLength, value, [])} bytes]`; }
+      catch { return "[Binary view]"; }
+    }
+    try { return `[ArrayBuffer: ${apply(bufferLength, value, [])} bytes]`; } catch {}
     if (setHas(seen, value)) return "[Circular]";
     if (depth >= 8) return isArray(value) ? "[Array]" : "[Object]";
     setAdd(seen, value);
@@ -136,19 +148,55 @@
     }
     return parse(bridge(method, json));
   };
+  const readState = (method, args) => {
+    const value = call(method, args);
+    // The bridge validated JSON data descriptors before an options property is consulted.
+    if (!args.length || descriptor(args[0], "emit")?.value !== false) write(stringify(value));
+    return value;
+  };
+  const capture = args => {
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    return binaryCapture(encode(args));
+  };
+  const emitImage = (value, mime = "image/png") => {
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    // Plain byte objects are accepted without invoking user getters.
+    if (value && typeof value === "object" && (prototype(value) === objectPrototype || prototype(value) === null)) {
+      const imageKeys = ownKeys(value);
+      for (let index = 0; index < imageKeys.length; index++) {
+        const key = imageKeys[index];
+        if (key !== "bytes" && key !== "mimeType") throw new InputError("unsupported image option");
+      }
+      const bytes = descriptor(value, "bytes");
+      if (!bytes || !hasOwn(bytes, "value")) throw new InputError("image object requires byte data, not getters");
+      const type = descriptor(value, "mimeType");
+      if (type && !hasOwn(type, "value")) throw new InputError("mimeType must be data");
+      mime = type ? type.value : mime;
+      value = bytes.value;
+    }
+    if (typeof mime !== "string") throw new InputError("mimeType must be a string");
+    binaryImage(value, mime);
+  };
+  const native = nativeBindings(call, encode, capture, emitImage, write);
+  const browsers = browserBindings(call, encode, capture, emitImage, write);
   globalThis.cua = Object.freeze({
+    computer: native.computer,
     call: async (method, args = {}) => call(method, args),
-    getApp: async (...args) => call("cua.getApp", args),
-    getBrowser: async (...args) => call("cua.getBrowser", args),
-    getTab: async (...args) => call("cua.getTab", args),
-    createBrowserTab: async (...args) => call("cua.createBrowserTab", args),
-    getState: async (...args) => call("cua.getState", args),
-    listApps: async (...args) => call("cua.listApps", args),
+    getApp: native.getApp,
+    getActivity: native.getActivity,
+    getBrowser: browsers.getBrowser,
+    getTab: browsers.getTab,
+    createBrowserTab: browsers.createBrowserTab,
+    listBrowsers: browsers.listBrowsers,
+    listTabs: browsers.listTabs,
+    browsers: browsers.browsers,
+    getState: async (...args) => readState("cua.getState", args),
+    listApps: async (...args) => readState("cua.listApps", args),
     rewriteDocumentation: async (...args) => call("cua.rewriteDocumentation", args),
   });
   globalThis.nodeRepl = Object.freeze({
     write,
-    emitImage: async () => call("nodeRepl.emitImage", {}),
+    emitImage: async value => emitImage(value),
   });
   globalThis.console = Object.freeze(Object.fromEntries(
     ["log", "info", "warn", "error", "debug", "dir", "table", "trace"].map(key => [key, write]),

@@ -19,6 +19,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { verifyJsNativeReads } from "./rust-js-native-reads.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -193,6 +194,9 @@ let serverAStderr = "";
 let serverBStderr = "";
 let observationA!: Observation;
 let observationB!: Observation;
+let javascriptReads:
+  | Awaited<ReturnType<typeof verifyJsNativeReads>>
+  | undefined;
 let staleRefusal = "";
 let pressResult = "";
 let invalidReply!: Record<string, unknown>;
@@ -286,6 +290,7 @@ try {
   });
   await clientA.connect(transportA);
   await clientB.connect(transportB);
+  javascriptReads = await verifyJsNativeReads(clientA, bundleId, fixture.pid);
   observationA = await observe(clientA);
   observationB = await observe(clientB);
   assert.equal(observationA.app.pid, fixture.pid);
@@ -380,7 +385,8 @@ const mcpEngineSpans = appEngineSpans.filter(
     event.fields?.operation !== "engine.snapshot" &&
     event.fields?.operation !== "engine.session_disconnected",
 );
-assert.equal(mcpEngineSpans.length, 4, JSON.stringify(mcpEngineSpans));
+// Four direct observe/press calls plus JavaScript applications and observation reads.
+assert.equal(mcpEngineSpans.length, 6, JSON.stringify(mcpEngineSpans));
 assert.ok(
   // Snapshot readiness and per-connection SessionDisconnected cleanup are host-internal
   // operations, not children of an MCP tool span.
@@ -407,6 +413,7 @@ await writeFile(
       oversizedReply,
       observationA,
       observationB,
+      javascriptReads,
       staleRefusal,
       pressResult: JSON.parse(pressResult),
       fixture: await readState(),

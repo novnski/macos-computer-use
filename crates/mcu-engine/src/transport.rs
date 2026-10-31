@@ -53,6 +53,8 @@ enum EngineMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deadline_monotonic_ns: Option<u64>,
         session_id: String,
+        #[serde(default)]
+        input_wait_ms: u64,
         request: Box<EngineRequest>,
     },
     Cancel {
@@ -270,6 +272,7 @@ impl EngineSocketClient {
                         ),
                     ),
                 session_id: control.session_id().to_string(),
+                input_wait_ms: control.input_wait().as_millis() as u64,
                 request: Box::new(request),
             },
         )

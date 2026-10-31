@@ -26,6 +26,21 @@ async function readProgress(directory: string): Promise<Progress> {
     done.set(result.task, result);
     spentUsd += result.costUsd;
   }
+  // Final episode rows omit earlier infrastructure attempts. A completed run's receipt
+  // retains their spending so a resumed run cannot spend the same allowance again.
+  const previous = resolve(directory, "run-result.json");
+  if (existsSync(previous)) {
+    const receipt = JSON.parse(await readFile(previous, "utf8"));
+    if (
+      receipt.version !== 1 ||
+      !Number.isFinite(receipt.spentUsd) ||
+      receipt.spentUsd < 0
+    )
+      throw new Error(
+        "Previous benchmark spend receipt is invalid; refusing resume",
+      );
+    spentUsd = Math.max(spentUsd, receipt.spentUsd);
+  }
   return { done, spentUsd };
 }
 function summaryMarkdown(
@@ -187,6 +202,24 @@ export async function execute(options: {
   await writeFile(
     resolve(directory, "summary.md"),
     summaryMarkdown(options.title, plan, results, stopped),
+  );
+  await writeFile(
+    resolve(directory, "run-result.json"),
+    JSON.stringify(
+      {
+        version: 1,
+        maxUsd: options.maxUsd,
+        // Includes spending in failed/retried attempts, not just the final episode rows.
+        spentUsd: budget.spentUsd,
+        episodes: results.length,
+        infrastructureFailures: results.filter(
+          (result) => result.status === "infrastructure",
+        ).length,
+        stopped,
+      },
+      null,
+      2,
+    ),
   );
   console.log(
     JSON.stringify({ artifact: directory, episodes: results.length, stopped }),

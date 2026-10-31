@@ -236,6 +236,14 @@ impl FocusGuard {
     }
 
     pub(crate) fn status(&self, session_id: &str) -> FocusGuardStatus {
+        self.status_for(Some(session_id))
+    }
+
+    pub(crate) fn overview(&self) -> FocusGuardStatus {
+        self.status_for(None)
+    }
+
+    fn status_for(&self, session_id: Option<&str>) -> FocusGuardStatus {
         let state = self
             .state
             .lock()
@@ -244,7 +252,7 @@ impl FocusGuard {
         let mut targets = state
             .targets
             .iter()
-            .filter(|(_, target)| target.sessions.contains(session_id))
+            .filter(|(_, target)| session_id.is_none_or(|id| target.sessions.contains(id)))
             .map(|(pid, target)| {
                 let mut sessions = target.sessions.iter().cloned().collect::<Vec<_>>();
                 sessions.sort();

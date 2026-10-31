@@ -3,6 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RuntimePacket {
+    #[serde(default)]
+    pub runtime_identity: Option<String>,
+    #[serde(flatten)]
+    pub packet: Packet,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Packet {
     Catalog {
@@ -100,4 +108,6 @@ pub struct GatewayStatus {
     pub sessions: usize,
     pub idle_ms: u64,
     pub runtime: &'static str,
+    pub session_runtime: &'static str,
+    pub runtime_identity: String,
 }

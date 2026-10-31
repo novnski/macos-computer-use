@@ -14,6 +14,9 @@ export type NativePacket = {
   taskIds?: string[];
   /** "policy" packets: the user's blocked website patterns. */
   blockedSites?: string[];
+  rustPolicy?: boolean;
+  rules?: unknown;
+  clientIds?: string[];
   transferId?: string;
   messageId?: number;
   sessionId?: string;

@@ -39,7 +39,7 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, request) = match message {
+    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, request) = match message {
         EngineMessage::Cancel { id } => {
             // Hold the registration guard until the pending cancel is recorded. Otherwise a
             // call can register and check pending between these two operations, losing Stop.
@@ -65,6 +65,7 @@ fn handle_connection(
             timeout_ms,
             deadline_monotonic_ns,
             session_id,
+            input_wait_ms,
             request,
         } => (
             id,
@@ -72,6 +73,7 @@ fn handle_connection(
             timeout_ms,
             deadline_monotonic_ns,
             session_id,
+            input_wait_ms,
             *request,
         ),
     };
@@ -83,7 +85,14 @@ fn handle_connection(
             deadline.saturating_sub(monotonic_nanos().unwrap_or(u64::MAX)),
         ));
     }
-    let control = RequestControl::with_timeout_for_session(timeout, session_id);
+    if input_wait_ms > 5_000 {
+        let _ = write_json_line(&mut stream, &EngineReply::failure(
+            id, "invalid_input", "input_wait_ms must be at most 5000".to_string(), Outcome::Refused,
+        ));
+        return;
+    }
+    let control = RequestControl::with_timeout_for_session(timeout, session_id)
+        .with_input_wait(Duration::from_millis(input_wait_ms));
     let mut registered = controls
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

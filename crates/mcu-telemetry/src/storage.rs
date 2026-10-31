@@ -89,7 +89,32 @@ pub(super) fn writer_loop(
         .and_then(|writer| writer.get_ref().metadata().ok())
         .map_or(0, |metadata| metadata.len());
 
-    while let Ok(message) = receiver.recv() {
+    // A final sparse event must become visible without another event or shutdown. The
+    // writer blocks indefinitely when clean; only pending bytes arm a bounded flush.
+    let mut flush_at: Option<Instant> = None;
+    loop {
+        if flush_at.is_some_and(|at| Instant::now() >= at) {
+            if let Some(writer) = file.as_mut()
+                && let Err(error) = writer.flush()
+            {
+                counters.writer_errors.fetch_add(1, Ordering::Relaxed);
+                reporter.report(error);
+            }
+            flush_at = None;
+        }
+        let message = if let Some(at) = flush_at {
+            match receiver.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                Ok(message) => message,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match receiver.recv() {
+                Ok(message) => message,
+                Err(_) => break,
+            }
+        };
+
         match message {
             WriterMessage::Event(mut event) => {
                 counters.queued.fetch_sub(1, Ordering::Relaxed);
@@ -137,6 +162,9 @@ pub(super) fn writer_loop(
                     if let Some(writer) = file.as_mut() {
                         match writer.write_all(&encoded) {
                             Ok(()) => {
+                                flush_at.get_or_insert_with(|| {
+                                    Instant::now() + Duration::from_millis(100)
+                                });
                                 bytes = bytes.saturating_add(encoded.len() as u64);
                                 delivered = true;
                             }
@@ -152,6 +180,7 @@ pub(super) fn writer_loop(
                 }
             }
             WriterMessage::Flush(done) => {
+                flush_at = None;
                 if let Some(writer) = file.as_mut()
                     && let Err(error) = writer.flush()
                 {

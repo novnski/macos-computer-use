@@ -174,6 +174,15 @@ if (command === "keygen") {
   const maxUsd = Number(flag("max-usd"));
   if (!Number.isFinite(maxUsd) || maxUsd <= 0)
     throw new Error("--max-usd <dollars> is required");
+  if (argv.includes("--out")) {
+    const output = flag("out");
+    if (!output || output.startsWith("--") || argv.includes("--resume"))
+      throw new Error(
+        "--out requires a new directory and cannot be combined with --resume",
+      );
+    if (existsSync(resolve(output)))
+      throw new Error("--out already exists; use --resume deliberately");
+  }
   const modelId = flag("model") ?? "claude-sonnet-5-5";
   if (!prices[modelId]) throw new Error(`unknown model ${modelId}`);
   const build = await hostBuild();
@@ -230,6 +239,8 @@ if (command === "keygen") {
   const selected = all
     .filter((task) => !only || only.includes(task.id))
     .slice(0, flag("limit") ? Number(flag("limit")) : undefined);
+  if (!selected.length)
+    throw new Error(`No runnable tasks selected for ${suite}; no benchmark was executed`);
   // MacArena's UTM provider starts vm_files/allow_permission.py in the guest before every task to
   // click Allow/OK on permission dialogs that task setup, graders and apps raise. That script walks
   // every process's windows through System Events and timed out (5 s) whenever several apps were
@@ -303,10 +314,12 @@ if (command === "keygen") {
     hostBuild,
     directory: flag("resume")
       ? resolve(flag("resume") as string)
-      : resolve(
-          root,
-          `artifacts/${noAgent ? "no-agent" : "macarena"}-run-${stamp()}`,
-        ),
+      : flag("out")
+        ? resolve(flag("out") as string)
+        : resolve(
+            root,
+            `artifacts/${noAgent ? "no-agent" : "macarena"}-run-${stamp()}`,
+          ),
     title: `MacArena run (${suite}${noAgent ? `, no agent: ${noAgent}` : ""})`,
     provider,
     model: noAgent

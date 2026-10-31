@@ -99,6 +99,7 @@ export function sourceIdentity(root: string) {
 }
 export function verificationPlan(root: string, args: string[]) {
   const explicit: string[] = [];
+  let preparedReceipt: string | undefined;
   let full = false,
     approved = false,
     cap = 0;
@@ -106,7 +107,12 @@ export function verificationPlan(root: string, args: string[]) {
     const arg = args[i];
     if (arg === "--plan") continue;
     if (arg === "--all") full = true;
-    else if (arg === "--suite") {
+    else if (arg === "--prepared") {
+      const path = args[++i];
+      if (!path || path.startsWith("--") || preparedReceipt)
+        throw new Error("--prepared requires one preparation receipt path");
+      preparedReceipt = resolve(path);
+    } else if (arg === "--suite") {
       const name = args[++i];
       if (!name || !allSuites[name]) throw new Error(`Unknown suite ${name}`);
       explicit.push(name);
@@ -176,5 +182,6 @@ export function verificationPlan(root: string, args: string[]) {
     guestInputs,
     approvedPerformance: approved && cap > 0,
     costCapUsd: cap || null,
+    preparedReceipt,
   };
 }

@@ -153,7 +153,7 @@ pub(crate) fn valid_endpoint(endpoint: &BrowserEndpoint, task: &str) -> bool {
         && endpoint.token.len() == 64
         && endpoint.token.bytes().all(|byte| byte.is_ascii_hexdigit())
         && endpoint.kind == "extension"
-        && (1..=3).contains(&endpoint.protocol_version)
+        && (1..=4).contains(&endpoint.protocol_version)
         && endpoint.isolated.as_ref().is_none_or(|isolated| {
             isolated.task_id == task
                 && valid_identity(&isolated.task_id)

@@ -22,6 +22,12 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+mod engine_call;
+mod js_browser;
+mod js_native;
+mod js_native_actions;
+mod js_native_compat;
+
 #[derive(Clone)]
 struct MigrationServer {
     telemetry: Telemetry,
@@ -51,95 +57,25 @@ impl MigrationServer {
         })
     }
 
+    fn engine_caller(&self) -> engine_call::EngineCaller {
+        engine_call::EngineCaller {
+            engine: self.engine.clone(),
+            remote_engine: self.remote_engine.clone(),
+            lifetime: self.lifetime.clone(),
+            session_id: self.session_id.clone(),
+            telemetry: self.telemetry.clone(),
+        }
+    }
+
     async fn cancellable_engine_call(
         &self,
         request: EngineRequest,
         trace: TraceContext,
         cancellation: CancellationToken,
     ) -> Result<EngineResponse, EngineError> {
-        // Establish inline workflow budgets at admission, before Tokio can queue a blocking
-        // task. Engine-local bounds only begin after that queue has already been drained.
-        let timeout_ms = match &request {
-            EngineRequest::Wait(options) if (1..=30_000).contains(&options.timeout_ms) => {
-                Some(options.timeout_ms)
-            }
-            EngineRequest::Batch(options) | EngineRequest::Workflow(options)
-                if (1..=60_000).contains(&options.timeout_ms) =>
-            {
-                Some(options.timeout_ms)
-            }
-            _ => None,
-        };
-        let control = timeout_ms.map_or_else(
-            || RequestControl::for_session(self.session_id.clone()),
-            |timeout| {
-                RequestControl::with_timeout_for_session(
-                    Duration::from_millis(timeout),
-                    self.session_id.clone(),
-                )
-            },
-        );
-        let lifetime = self.lifetime.clone();
-        if let Some(remote) = self.remote_engine.clone() {
-            let id = Uuid::new_v4();
-            let call_remote = remote.clone();
-            let call_control = control.clone();
-            let mut task = tokio::task::spawn_blocking(move || {
-                call_remote.handle_with_id(id, request, trace, call_control)
-            });
-            let cancelled = async move {
-                tokio::select! {
-                    _ = cancellation.cancelled() => {},
-                    _ = lifetime.cancelled() => {},
-                }
-            };
-            tokio::select! {
-                result = &mut task => join_engine(result),
-                _ = cancelled => {
-                    // A remote cancel can precede the queued local task's first connection.
-                    // Retire both controls so that task cannot dispatch after cancellation.
-                    control.cancel();
-                    // A saturated host can reject the separate cancel connection. Preserve the
-                    // original request's own terminal outcome. Watched calls also cancel through
-                    // peer EOF without needing another host admission slot.
-                    let _ = remote.cancel(id);
-                    tokio::time::timeout(Duration::from_secs(5), &mut task)
-                        .await
-                        .map_err(|_| EngineError::Transport(
-                            "cancelled engine call did not return its terminal outcome".to_string(),
-                        ))
-                        .and_then(join_engine)
-                }
-            }
-        } else {
-            // Only a task that has not entered after cancellation is provably unable to dispatch.
-            let mutating = cancellation_can_mutate(&request);
-            let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let task_claimed = claimed.clone();
-            let lifetime = self.lifetime.clone();
-            let engine = self.engine.clone();
-            let call_control = control.clone();
-            let cancellation_trace = trace.clone();
-            let mut task = tokio::task::spawn_blocking(move || {
-                if task_claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
-                    return Err(EngineError::CancelledBeforeDispatch);
-                }
-                engine.handle_controlled(request, trace, call_control)
-            });
-            let cancelled = async move {
-                tokio::select! {
-                    _ = cancellation.cancelled() => {},
-                    _ = lifetime.cancelled() => {},
-                }
-            };
-            tokio::select! {
-                result = &mut task => join_engine(result),
-                _ = cancelled => {
-                    control.cancel();
-                    cancelled_local_engine_call(&mut task, &claimed, mutating, &self.telemetry, &cancellation_trace).await
-                }
-            }
-        }
+        self.engine_caller()
+            .call(request, trace, cancellation, None, Duration::ZERO)
+            .await
     }
 }
 

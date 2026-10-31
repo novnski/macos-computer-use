@@ -108,11 +108,23 @@ async fn main() -> ExitCode {
         inner: tokio::io::stdin(),
         lifetime: lifetime.clone(),
     };
+    let native_bridge = js_native::NativeJsBridge {
+        caller: engine_call::EngineCaller {
+            engine: engine.clone(),
+            remote_engine: remote_engine.clone(),
+            lifetime: lifetime.clone(),
+            session_id: session_id.clone(),
+            telemetry: telemetry.clone(),
+        },
+        runtime: tokio::runtime::Handle::current(),
+        observations: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        browser: mcu_browser::BrowserSession::new(session_id.clone(), std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").map(PathBuf::from).as_deref()),
+    };
     let service = match (MigrationServer {
         telemetry: telemetry.clone(),
         engine,
         remote_engine,
-        javascript: JsSession::new(Arc::new(mcu_js::UnsupportedBridge), lifetime.clone()),
+        javascript: JsSession::new(Arc::new(native_bridge), lifetime.clone()),
         lifetime,
         session_id,
     })

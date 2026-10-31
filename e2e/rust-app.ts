@@ -11,6 +11,11 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { rustObservation } from "./rust-observation-result.js";
 
 const run = promisify(execFile);
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only UI suite");
+assert.equal(
+  (await run("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"])).stdout.trim(),
+  "1",
+);
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-app-${Date.now()}`);
 const privateDirectory = resolve(artifact, "private");
@@ -24,9 +29,19 @@ const binary =
 
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
+const menuDriver = resolve(artifact, "control-menu");
+await run(
+  "xcrun",
+  ["swiftc", "e2e/RustControlMenu.swift", "-O", "-o", menuDriver],
+  { cwd: root, timeout: 60000 },
+);
 const baseEnv = {
   ...process.env,
   MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
+  MACOS_COMPUTER_USE_UI_STATE_FILE: resolve(privateDirectory, "ui-state.txt"),
+  MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(privateDirectory, "activity"),
+  MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
+    "dev.novnski.macos-computer-use.worker.e2e",
   MACOS_COMPUTER_USE_LOG_STDERR: "0",
   MACOS_COMPUTER_USE_RUN_ID: "rust-app-e2e",
   MACOS_COMPUTER_USE_SUITE: "rust-app",
@@ -81,7 +96,7 @@ const app = spawn(binary, [], {
     MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
     MACOS_COMPUTER_USE_READY_FILE: readyFile,
-    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "8000",
+    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "60000",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -140,6 +155,35 @@ const remoteObservation = rustObservation<{
 }>(remoteObserve);
 assert.equal(remoteObservation.app.pid, targetPid);
 assert.ok(remoteObservation.elements.length > 0);
+const controlReadbacks: unknown[] = [];
+for (const [title, paused, stoppedAll] of [
+  ["Pause computer use", true, false],
+  ["Resume computer use", false, false],
+  ["Stop all computer use", true, true],
+  ["Resume computer use", false, false],
+] as const) {
+  assert(app.pid);
+  await run(menuDriver, [String(app.pid), title], { timeout: 5000 });
+  let actual: { paused?: boolean; stoppedAll?: boolean } = {};
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const reply = await client.callTool({
+      name: "mcu_rust_operator_status",
+      arguments: {},
+    });
+    actual = JSON.parse(
+      reply.content
+        .filter((item) => item.type === "text")
+        .map((item) => item.text)
+        .join("\n"),
+    );
+    if (actual.paused === paused && actual.stoppedAll === stoppedAll) break;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 30));
+  }
+  assert.equal(actual.paused, paused, title);
+  assert.equal(actual.stoppedAll, stoppedAll, title);
+  controlReadbacks.push({ title, actual });
+}
 await client.close();
 assert.equal(serverStderr, "");
 
@@ -167,16 +211,57 @@ assert.ok(
   `GPUI permission content is visible in real pixels: ${JSON.stringify(recognized)}`,
 );
 
+const settingsViews: unknown[] = [];
+for (const [menu, expected, name] of [
+  ["Settings…", /General|Action sounds/i, "settings"],
+  ["Activity Timeline…", /Activity Timeline|Record activity/i, "activity"],
+] as const) {
+  assert(app.pid);
+  await run(menuDriver, [String(app.pid), menu], { timeout: 5000 });
+  const path = resolve(artifact, `${name}.png`);
+  const deadline = Date.now() + 5000;
+  let text: string[] = [];
+  do {
+    await run("screencapture", ["-x", path], { timeout: 10000 });
+    text = JSON.parse(
+      (await run(imageText, [path], { timeout: 30000 })).stdout,
+    ) as string[];
+    if (text.some((line) => expected.test(line))) break;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  } while (Date.now() < deadline);
+  const actualPage = await readFile(
+    resolve(privateDirectory, "ui-state.txt"),
+    "utf8",
+  ).catch(() => "missing");
+  assert(
+    text.some((line) => expected.test(line)),
+    `${menu}; page readback=${actualPage}; actual pixels: ${JSON.stringify(text)}`,
+  );
+  settingsViews.push({ menu, path, text });
+}
+await writeFile(
+  resolve(artifact, "settings-activity-views.json"),
+  JSON.stringify(settingsViews, null, 2),
+);
+assert(app.pid);
+const appExit = new Promise<{
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}>((resolveExit) => {
+  if (app.exitCode !== null || app.signalCode !== null)
+    resolveExit({ code: app.exitCode, signal: app.signalCode });
+  else app.once("exit", (code, signal) => resolveExit({ code, signal }));
+});
+// Quit through the actual menu; the timer is only a bounded fallback for a failed UI path.
+await run(menuDriver, [String(app.pid), "Quit Computer Use"], {
+  timeout: 5000,
+}).catch(() => {});
 const exit = await Promise.race([
-  new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-    (resolveExit) => {
-      app.once("exit", (code, signal) => resolveExit({ code, signal }));
-    },
-  ),
+  appExit,
   new Promise<never>((_, reject) =>
     setTimeout(
       () =>
-        reject(new Error("GPUI preview did not exit after its fixture timer")),
+        reject(new Error("GPUI preview did not exit after its Quit action")),
       10_000,
     ),
   ),
@@ -242,6 +327,7 @@ await writeFile(
       screenshotBytes: pixels.length,
       recognized,
       remoteObservation,
+      controlReadbacks,
       socketMode: (engineSocketStat.mode & 0o777).toString(8),
       socketRemoved: !existsSync(engineSocket),
       serverTraceEvents: serverEvents.length,
