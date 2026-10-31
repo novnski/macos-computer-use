@@ -6,10 +6,13 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import {
   cp,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
   readFile,
+  readlink,
+  rename,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -55,13 +58,21 @@ const env = {
 };
 type ResultData = {
   runtime: string;
+  path: string;
   written: boolean;
   action: string;
   backup: string;
   ok: boolean;
   launcher: string;
   extensionId: string;
-  results: { path: string; action: string; installed: boolean }[];
+  results: {
+    id?: string;
+    target?: string;
+    path: string;
+    action: string;
+    installed: boolean;
+    backup?: string;
+  }[];
 };
 const transcript: unknown[] = [];
 const checks: string[] = [];
@@ -153,6 +164,98 @@ try {
   env.CLAUDE_CONFIG_DIR = previousClaude;
   assert.ok((await readFile(linked, "utf8")).includes("macos-computer-use"));
   checks.push("corrupt refusal/forced exact backup/symlinked config target");
+  assert.ok((await lstat(resolve(linkHome, ".claude.json"))).isSymbolicLink());
+  const cursorPath = resolve(home, ".cursor/mcp.json");
+  const cursorOriginal = await readFile(cursorPath, "utf8");
+  for (const malformed of [
+    "[]",
+    '{"mcpServers":null}',
+    '{"mcpServers":[]}',
+    '{"mcpServers":"invalid"}',
+  ]) {
+    await writeFile(cursorPath, malformed);
+    const beforeBackups = (await readdir(dirname(cursorPath))).filter((file) =>
+      file.includes("mcu-backup"),
+    );
+    await mcu(["install-client", "cursor"], 1);
+    assert.equal(await readFile(cursorPath, "utf8"), malformed);
+    assert.deepEqual(
+      (await readdir(dirname(cursorPath))).filter((file) =>
+        file.includes("mcu-backup"),
+      ),
+      beforeBackups,
+    );
+  }
+  await writeFile(cursorPath, cursorOriginal);
+  const codexPath = resolve(home, ".codex/config.toml");
+  const codexOriginal = await readFile(codexPath, "utf8");
+  const malformedToml = '[mcp_servers]\nmacos-computer-use = "invalid"\n';
+  await writeFile(codexPath, malformedToml);
+  await mcu(["install-client", "codex"], 1);
+  assert.equal(await readFile(codexPath, "utf8"), malformedToml);
+  await writeFile(codexPath, codexOriginal);
+  checks.push(
+    "malformed JSON/TOML container shapes refused byte-identically without backups",
+  );
+  const envConfig =
+    '{"keep":true,"mcpServers":{"macos-computer-use":{"command":"old-placeholder","args":["old"],"env":{"LOCAL_CANARY":"keep-value"},"custom":true},"other":{"command":"keep-other"}}}\n';
+  await writeFile(cursorPath, envConfig);
+  const envUpdate = await mcu(["install-client", "cursor", "--gateway"]);
+  const envReadback = JSON.parse(await readFile(cursorPath, "utf8"));
+  assert.deepEqual(envReadback.mcpServers["macos-computer-use"].env, {
+    LOCAL_CANARY: "keep-value",
+  });
+  assert.equal(envReadback.mcpServers["macos-computer-use"].custom, true);
+  assert.equal(envReadback.mcpServers.other.command, "keep-other");
+  assert.deepEqual(envReadback.mcpServers["macos-computer-use"].args, [
+    "gateway",
+  ]);
+  assert.equal(await readFile(envUpdate.backup, "utf8"), envConfig);
+  const tomlEnv =
+    '[mcp_servers.macos-computer-use]\ncommand = "old-placeholder"\nargs = ["old"]\ntool_timeout_sec = 90\n[mcp_servers.macos-computer-use.env]\nLOCAL_CANARY = "keep-value"\n';
+  await writeFile(codexPath, tomlEnv);
+  await mcu(["install-client", "codex", "--gateway"]);
+  const envToml = await readFile(codexPath, "utf8");
+  assert.ok(envToml.includes('LOCAL_CANARY = "keep-value"'));
+  assert.ok(envToml.includes("tool_timeout_sec = 90"));
+  checks.push(
+    "client runtime updates preserve user env, custom fields, other servers and timeout",
+  );
+  const defaultCodex = await readFile(codexPath, "utf8");
+  const defaultClaude = await readFile(resolve(home, ".claude.json"), "utf8");
+  const originalCodexHome = env.CODEX_HOME;
+  const originalClaudeHome = env.CLAUDE_CONFIG_DIR;
+  try {
+    env.CODEX_HOME = resolve(home, "alternate-codex");
+    env.CLAUDE_CONFIG_DIR = resolve(home, "alternate-claude");
+    assert.equal(
+      (await mcu(["install-client", "codex"])).path,
+      resolve(env.CODEX_HOME, "config.toml"),
+    );
+    assert.equal(
+      (await mcu(["install-client", "claude"])).path,
+      resolve(env.CLAUDE_CONFIG_DIR, ".claude.json"),
+    );
+    const alternateSkills = await mcu(["install-skill", "all"]);
+    assert.ok(
+      alternateSkills.results.every((row) =>
+        row.path.startsWith(
+          row.target === "codex" ? env.CODEX_HOME : env.CLAUDE_CONFIG_DIR,
+        ),
+      ),
+    );
+    assert.equal(await readFile(codexPath, "utf8"), defaultCodex);
+    assert.equal(
+      await readFile(resolve(home, ".claude.json"), "utf8"),
+      defaultClaude,
+    );
+  } finally {
+    env.CODEX_HOME = originalCodexHome;
+    env.CLAUDE_CONFIG_DIR = originalClaudeHome;
+  }
+  checks.push(
+    "CODEX_HOME/CLAUDE_CONFIG_DIR overrides keep default configs untouched",
+  );
   const cached = resolve(
     artifact,
     "_npx/native-cache/app/macOS Computer Use Worker.app",
@@ -185,14 +288,74 @@ try {
     ),
   );
   checks.push("skill create/unchanged/frontmatter");
+  const claudeSkill = skill.results.find((row) => row.target === "claude");
+  const codexSkill = skill.results.find((row) => row.target === "codex");
+  assert.ok(claudeSkill && codexSkill);
+  await writeFile(resolve(claudeSkill.path, "SKILL.md"), "user-edited skill\n");
+  const editedSkill = await mcu(["install-skill", "claude"]);
+  assert.ok(editedSkill.results[0].backup);
+  assert.equal(
+    await readFile(resolve(editedSkill.results[0].backup, "SKILL.md"), "utf8"),
+    "user-edited skill\n",
+  );
+  const sharedSkill = resolve(home, "shared-skill");
+  await rename(codexSkill.path, sharedSkill);
+  const sharedText = await readFile(resolve(sharedSkill, "SKILL.md"), "utf8");
+  await symlink(sharedSkill, codexSkill.path);
+  await mcu(["install-skill", "codex"], 1);
+  assert.ok((await lstat(codexSkill.path)).isSymbolicLink());
+  assert.equal(
+    await readFile(resolve(sharedSkill, "SKILL.md"), "utf8"),
+    sharedText,
+  );
+  const drySkill = await mcu([
+    "install-skill",
+    "codex",
+    "--force",
+    "--dry-run",
+  ]);
+  assert.equal(drySkill.results[0].action, "update");
+  assert.ok((await lstat(codexSkill.path)).isSymbolicLink());
+  const forcedSkill = await mcu(["install-skill", "codex", "--force"]);
+  const skillBackup = forcedSkill.results[0].backup;
+  assert.ok(skillBackup);
+  assert.ok((await lstat(skillBackup)).isSymbolicLink());
+  assert.equal(await readlink(skillBackup), sharedSkill);
+  assert.equal((await lstat(codexSkill.path)).isSymbolicLink(), false);
+  assert.equal(
+    await readFile(resolve(sharedSkill, "SKILL.md"), "utf8"),
+    sharedText,
+  );
+  checks.push(
+    "edited skill backup and symlink refusal/forced copy preserve external target",
+  );
   for (const [name, bundle] of [
     ["Google Chrome", "com.google.Chrome"],
+    ["Microsoft Edge", "com.microsoft.edgemac"],
+    ["Arc", "company.thebrowser.Browser"],
     ["Helium", "net.imput.helium"],
+    ["Brave Browser", "example.impostor"],
   ])
     await seed(
       resolve(browserApps, `${name}.app/Contents/Info.plist`),
       `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string></dict></plist>`,
     );
+  const listed = await mcu(["browsers"]);
+  assert.deepEqual(
+    listed.results.filter((row) => row.installed).map((row) => row.id),
+    ["chrome", "edge", "arc", "helium"],
+  );
+  await mcu(["install-browser", "--dry-run"]);
+  assert.equal(
+    existsSync(
+      resolve(
+        home,
+        "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
+      ),
+    ),
+    false,
+  );
+  await mcu(["install-browser", "--browser", "not-a-browser"], 64);
   const foreign = resolve(
     home,
     "Library/Application Support/net.imput.helium/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
@@ -204,6 +367,9 @@ try {
   assert.equal(partial.ok, false);
   assert.equal(await readFile(foreign, "utf8"), foreignText);
   const browser = await mcu(["install-browser", "--replace"]);
+  const replaced = browser.results.find((row) => row.id === "helium");
+  assert.ok(replaced?.backup);
+  assert.equal(await readFile(replaced.backup, "utf8"), foreignText);
   assert.equal(browser.ok, true);
   assert.ok(browser.launcher.endsWith("/mcu-browser-host"));
   const native = Bun.spawn([browser.launcher], {
