@@ -35,6 +35,7 @@ import {
   type CaptureMetadata,
 } from "./rust-capture-pixels.js";
 import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(
@@ -300,7 +301,7 @@ try {
     const transport = new StdioClientTransport({
       command: resolve(directory(role), "dist/mcu-server"),
       stderr: "pipe",
-      env: {
+      env: migrationProbeEnvironment({
         ...Object.fromEntries(
           Object.entries(process.env).filter(
             (entry): entry is [string, string] =>
@@ -317,7 +318,7 @@ try {
         MACOS_COMPUTER_USE_LOG_STDERR: "0",
         MACOS_COMPUTER_USE_SUITE: "rust-capture-perf",
         MACOS_COMPUTER_USE_RUN_ID: runId,
-      },
+      }),
     });
     const log = createWriteStream(
       resolve(privateDirectory, `${role}.stderr.log`),

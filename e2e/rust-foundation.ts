@@ -5,6 +5,7 @@ import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { schemaAcceptsBoolean } from "./rust-type-text-d3-schema.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -21,7 +22,7 @@ await chmod(traceDirectory, 0o700);
 const transport = new StdioClientTransport({
   command: binary,
   args: [],
-  env: {
+  env: migrationProbeEnvironment({
     ...Object.fromEntries(
       Object.entries(process.env).filter(
         (entry): entry is [string, string] => entry[1] !== undefined,
@@ -34,7 +35,7 @@ const transport = new StdioClientTransport({
     MACOS_COMPUTER_USE_SUITE: "rust-foundation",
     MACOS_COMPUTER_USE_TASK_ID: "mcp-conformance",
     MACOS_COMPUTER_USE_EPISODE_ID: "single",
-  },
+  }),
   stderr: "pipe",
 });
 const client = new Client({ name: "rust-foundation-e2e", version: "1" });

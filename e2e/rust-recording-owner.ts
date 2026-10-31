@@ -7,6 +7,10 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 
 export async function recordingOwnerEvidence(h: {
   root: string;
@@ -31,16 +35,20 @@ export async function recordingOwnerEvidence(h: {
   };
   const engine = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
     cwd: h.root,
-    env: {
-      ...environment,
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_TRACE_FILE: resolve(
-        h.directory,
-        "owner-engine-trace.jsonl",
-      ),
-    },
+    env: privateEngineEnvironment(
+      h.root,
+      {
+        ...environment,
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_READY_FILE: ready,
+        MACOS_COMPUTER_USE_STOP_FILE: stop,
+        MACOS_COMPUTER_USE_TRACE_FILE: resolve(
+          h.directory,
+          "owner-engine-trace.jsonl",
+        ),
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";
@@ -68,7 +76,7 @@ export async function recordingOwnerEvidence(h: {
     });
     const transport = new StdioClientTransport({
       command: resolve(h.root, "dist/mcu-server"),
-      env: {
+      env: migrationProbeEnvironment({
         ...environment,
         MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
         MACOS_COMPUTER_USE_ENGINE_SESSION_ID: id,
@@ -76,7 +84,7 @@ export async function recordingOwnerEvidence(h: {
           h.directory,
           `${id}-trace.jsonl`,
         ),
-      },
+      }),
     });
     await client.connect(transport);
     sessions.push(client);

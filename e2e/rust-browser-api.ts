@@ -12,6 +12,7 @@ import { pngPixel } from "../src/png-pixel.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import { verifyRustBrowserServices } from "./rust-browser-services";
+import { privateEngineEnvironment } from "./rust-environment.js";
 import { resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -37,15 +38,19 @@ const socket = socketPath("browser-api-engine.sock"),
   blocked = resolve(privateDir, "sites.txt");
 await writeFile(blocked, "");
 const host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
-  env: {
-    ...processEnv(),
-    MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-    MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-    MACOS_COMPUTER_USE_READY_FILE: ready,
-    MACOS_COMPUTER_USE_STOP_FILE: stop,
-    MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
-    MACOS_COMPUTER_USE_LOG_STDERR: "0",
-  },
+  env: privateEngineEnvironment(
+    root,
+    {
+      ...processEnv(),
+      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+      MACOS_COMPUTER_USE_READY_FILE: ready,
+      MACOS_COMPUTER_USE_STOP_FILE: stop,
+      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
+    "engine-host",
+  ),
   stdio: ["ignore", "ignore", "pipe"],
 });
 let hostErrors = "";

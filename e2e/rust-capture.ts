@@ -21,6 +21,7 @@ import {
   waitForNativeTarget,
 } from "./rust-capture-readiness.js";
 import { captureRefusal, windowNotFound } from "./rust-capture-refusals.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { captureJs } from "./rust-js-native-coexistence.js";
 import { signForTests } from "./sign.js";
 
@@ -82,7 +83,7 @@ async function client(): Promise<Client> {
   await result.connect(
     new StdioClientTransport({
       command: resolve(root, "dist/mcu-server"),
-      env: {
+      env: migrationProbeEnvironment({
         ...Object.fromEntries(
           Object.entries(process.env).filter(
             (entry): entry is [string, string] => entry[1] !== undefined,
@@ -93,7 +94,7 @@ async function client(): Promise<Client> {
         MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
         MACOS_COMPUTER_USE_LOG_STDERR: "0",
         MACOS_COMPUTER_USE_SUITE: "rust-capture",
-      },
+      }),
     }),
   );
   return result;

@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 
 const run = promisify(execFile);
@@ -120,12 +121,12 @@ assert.equal(engineSocketStat.mode & 0o777, 0o600);
 
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...baseEnv,
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
     MACOS_COMPUTER_USE_TRACE_FILE: serverTrace,
-  },
+  }),
   stderr: "pipe",
 });
 let serverStderr = "";

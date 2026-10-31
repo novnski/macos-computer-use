@@ -18,6 +18,7 @@ import {
   resultText,
   type ToolResponse,
 } from "./rust-action-settle-helpers.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -108,7 +109,7 @@ export async function harness(
     clients.push(client);
     const transport = new StdioClientTransport({
       command: resolve(root, "dist/mcu-server"),
-      env: {
+      env: migrationProbeEnvironment({
         ...processEnv(),
         TMPDIR: tmp,
         MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
@@ -117,7 +118,7 @@ export async function harness(
         MACOS_COMPUTER_USE_RUN_ID: "rust-workflows-e2e",
         MACOS_COMPUTER_USE_SUITE: "rust-workflows",
         ...extraEnv,
-      },
+      }),
       stderr: "pipe",
     });
     transport.stderr?.on("data", (chunk) => {

@@ -20,6 +20,7 @@ import {
 import { assertNativeDisplayPixels } from "./rust-capture-display-oracle.js";
 import type { CaptureMetadata } from "./rust-capture-pixels.js";
 import { eventually, waitForNativeTarget } from "./rust-capture-readiness.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -127,7 +128,7 @@ try {
     await connection.connect(
       new StdioClientTransport({
         command: resolve(root, "dist/mcu-server"),
-        env: {
+        env: migrationProbeEnvironment({
           ...Object.fromEntries(
             Object.entries(process.env).filter(
               (entry): entry is [string, string] => entry[1] !== undefined,
@@ -138,7 +139,7 @@ try {
           MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
           MACOS_COMPUTER_USE_LOG_STDERR: "0",
           MACOS_COMPUTER_USE_SUITE: "rust-capture-displays",
-        },
+        }),
       }),
     );
     await waitForNativeTarget(connection, fixture.pid);

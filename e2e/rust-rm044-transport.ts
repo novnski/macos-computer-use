@@ -6,6 +6,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import {
   type DriverReply,
   driverCall,
@@ -73,7 +74,7 @@ export async function verifyRm044Transport(
         await client.connect(
           new StdioClientTransport({
             command: resolve(lab.root, "dist/mcu-server"),
-            env: {
+            env: migrationProbeEnvironment({
               ...Object.fromEntries(
                 Object.entries(process.env).filter(
                   (entry): entry is [string, string] => entry[1] !== undefined,
@@ -83,7 +84,7 @@ export async function verifyRm044Transport(
               MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
               MACOS_COMPUTER_USE_ENGINE_SOCKET: proxy.path,
               MACOS_COMPUTER_USE_LOG_STDERR: "0",
-            },
+            }),
           }),
         );
         const menu = (await client.listTools()).tools.find(
