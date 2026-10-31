@@ -264,6 +264,11 @@ impl DesktopOwner {
         if desktop_item_signature(&item.element, &mut budget)? != item.signature {
             return Err(EngineError::ElementChanged);
         }
+        if matches!(options.operation, DesktopMenuOperation::Open)
+            && matches!(options.route, DesktopMenuRoute::AttachedMenu)
+        {
+            return Err(desktop_error("attached_menu_requires_select"));
+        }
         let opening = matches!(options.route, DesktopMenuRoute::OpenMenu);
         if opening {
             self.foreground.authorize("status_item_menu")?;
