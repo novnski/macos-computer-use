@@ -2,8 +2,8 @@ import AppKit
 
 // Fixture for e2e/permissions.ts, bundle id dev.novnski.macos-computer-use.fixture.permissions. It has no
 // macOS privacy grants. It reports, for its own identity:
-// - raw symbol and class presence, looked up independently of native/Capabilities.swift
-// - the passive status from the shared native/PrivacyStatus.swift
+// - raw symbol and class presence, looked up independently of product capability implementation
+// - the passive status from the independent e2e/PermissionStatusOracle.swift
 // - who macOS holds responsible for it (LaunchServices launch versus a direct spawn)
 // Read-only: no capture, no clipboard content and no prompts.
 @main enum PermissionsFixture {

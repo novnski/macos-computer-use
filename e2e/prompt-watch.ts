@@ -1,15 +1,18 @@
 // Proof that a suite showed the user nothing: no permission, security or Gatekeeper window from the
 // system agents macOS uses for them, no setup or helper window from the worker, and the worker
-// never in front. The agents come from ProtectedSystemUI in native/Blockers.swift (one list, read
-// at run time).
+// never in front. The independent observer inventory is retained in test-only code.
 //
 // The watcher is a JavaScript for Automation script run by /usr/bin/osascript, an Apple platform
 // binary. It compiles and executes no binary of its own: an earlier compiled helper (ad-hoc signed,
 // with com.apple.provenance) made Gatekeeper show "could not verify … free of malware". It needs no
 // permission either: window owners and layers come from CGWindowList without titles, and it sends
 // no Apple Events.
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import {
+  protectedPromptBundles,
+  protectedPromptExecutables,
+} from "./protected-prompt-oracle.js";
 
 export type WatchedWindow = {
   kind: "protected" | "watched";
@@ -99,24 +102,8 @@ export async function startPromptWatch(
   root: string,
   watched: string[],
 ): Promise<PromptWatch> {
-  const blockers = await readFile(
-    resolve(root, "native/Blockers.swift"),
-    "utf8",
-  );
-  const section = blockers.slice(
-    blockers.indexOf("enum ProtectedSystemUI"),
-    blockers.indexOf("static let systemSettings"),
-  );
-  const bundles = [...section.matchAll(/"([\w.-]+)": "system_\w+"/g)].map(
-    (match) => match[1],
-  );
-  const executables = [
-    ...section.matchAll(/"(\w+)": "com\.apple\.[\w.-]+"/g),
-  ].map((match) => match[1]);
-  if (bundles.length < 5 || executables.length < 5)
-    throw new Error(
-      "Could not read ProtectedSystemUI from native/Blockers.swift",
-    );
+  const bundles = protectedPromptBundles;
+  const executables = protectedPromptExecutables;
   const file = resolve(root, `build/prompt-watch-${process.pid}.js`);
   const stopFile = `${file}.stop`;
   await writeFile(file, script);

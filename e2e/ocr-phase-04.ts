@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname } from "node:path";
 import type { Box, FixtureState, Ocr } from "./ocr.js";
+import { rustOcrRefusalEvidence } from "./rust-ocr-refusals.js";
 export async function phase4(suiteContext: {
   call: typeof import("./ocr.js").call;
   app: string;
@@ -138,38 +138,18 @@ export async function phase4(suiteContext: {
     summary.network,
   );
 
-  // 12. Missing-permission and consent-pending branches are verified by reading the code only:
-  // no permission is revoked and no unprivileged worker copy is ever launched.
-  const source = await readFile(
-    resolve(root, "native/TextRecognition.swift"),
-    "utf8",
-  );
-  const observation = await readFile(
-    resolve(root, "native/Observation.swift"),
-    "utf8",
-  );
-  const capture = await readFile(resolve(root, "native/Capture.swift"), "utf8");
-  const readTextBody = source.slice(source.indexOf("func readText("));
-  const preflight = readTextBody.indexOf(
-    'guard CGPreflightScreenCaptureAccess() else {\n            try fail("screen_recording_permission_required"',
-  );
-  const pairedRead = readTextBody.indexOf("try observeWithScreenshot(args)");
+  // Real Rust denial execution preserves the early pixel-permission guard without changing TCC.
+  const refusal = await rustOcrRefusalEvidence(root, dirname(fixtureStatePath));
+  summary.nativeRefusalEvidence = refusal;
   check(
-    "missing Screen Recording refuses read_text before capture (source inspection)",
-    preflight >= 0 && pairedRead > preflight,
-    { verifiedBy: "source inspection", preflight, pairedRead },
+    "Rust pixel preflight refuses OCR/marks before AX or target resolution",
+    refusal.simulatedDenial && refusal.captures === 0,
+    refusal,
   );
   check(
-    "missing Accessibility and consent-pending errors come from the shared paired capture (source inspection)",
-    observation.includes("func observeWithScreenshot") &&
-      observation.includes("try requireAX()") &&
-      capture.includes("throw ScreenCaptureConsent.failure") &&
-      capture.includes('code: "screen_recording_consent_required"'),
-    {
-      verifiedBy: "source inspection",
-      currentConsent: (summary.permissions as Record<string, unknown>)
-        .screenCapture,
-    },
+    "OCR uses shared Rust secure-field and confirmation pipeline",
+    refusal.guardAudit,
+    refusal,
   );
 
   suiteContext.status = checks.every((entry) => entry.passed)

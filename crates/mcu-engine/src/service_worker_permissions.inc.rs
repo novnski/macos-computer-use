@@ -52,6 +52,7 @@ impl LocalEngine {
         #[cfg(target_os = "macos")]
         {
             result["policyCache"] = native::policy_cache_status();
+            result["screenAccess"] = native::screen_access_metadata(permissions);
         }
         #[cfg(target_os = "macos")]
         match native::input_runtime_status() {

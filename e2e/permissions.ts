@@ -173,7 +173,7 @@ export async function buildFixture() {
     "-parse-as-library",
     "-O",
     "e2e/PermissionsFixture.swift",
-    "native/PrivacyStatus.swift",
+    "e2e/PermissionStatusOracle.swift",
     "-o",
     resolve(fixtureApp, "Contents/MacOS/permissions-fixture"),
   ]);

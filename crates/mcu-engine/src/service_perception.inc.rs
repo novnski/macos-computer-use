@@ -64,6 +64,18 @@ impl LocalEngine {
         }
         control.check_before_dispatch()?;
         self.operator.require_allowed(control.session_id(), None)?;
+        #[cfg(target_os = "macos")]
+        if options.include_screenshot || options.text.is_some() || options.marks.is_some() {
+            let grants = native::permissions();
+            if !grants.screen_recording {
+                return Err(EngineError::ScreenRecordingNotAllowed);
+            }
+            if grants.screen_capture.unresolved
+                || grants.screen_capture.prompt == CapturePromptState::Visible
+            {
+                return Err(EngineError::ScreenRecordingConsentRequired);
+            }
+        }
         let before = self.guarded_observe(options.observe.clone(), control)?;
         if !options.include_screenshot && options.text.is_none() && options.marks.is_none() {
             return Ok(PerceptionResult {
