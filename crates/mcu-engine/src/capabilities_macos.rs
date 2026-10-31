@@ -170,7 +170,11 @@ pub(super) fn report() -> &'static Value {
             Entry::public("NSPasteboard.accessBehavior","15.4","AppKit","Paste from Other Apps status","objc_selector",at_least(15,4)&&pasteboard),
         ];
         let mut rows=Map::new();let mut available=Vec::new();let mut unavailable=Vec::new();
-        for entry in entries {if rows.contains_key(entry.id){continue;}if entry.available{available.push(entry.id);}else{unavailable.push(entry.id);}rows.insert(entry.id.into(),entry.json());}
+        for entry in entries {
+            if rows.contains_key(entry.id) { continue; }
+            if entry.available { available.push(entry.id); } else { unavailable.push(entry.id); }
+            rows.insert(entry.id.into(), entry.json());
+        }
         let arch=match std::env::consts::ARCH{"aarch64"=>"arm64",other=>other};
         json!({"schema":1,"os":{"name":"macOS","version":version_string,"build":sysctl_string(c"kern.osversion")},"arch":arch,"translated":translated(),"entries":rows,"available":available,"unavailable":unavailable})
     })
