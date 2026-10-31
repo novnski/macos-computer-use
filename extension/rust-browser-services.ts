@@ -20,9 +20,15 @@ import {
 } from "./rust-browser-streams";
 import { summarizeTrace } from "./rust-browser-trace-summary";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
+import {
+  browserUploadEvent,
+  disposeBrowserUploads,
+  stageBrowserUpload,
+} from "./rust-browser-upload";
 
 export { recordBrowserAction };
 export const serviceFields: Record<string, string[]> = {
+  upload_stage: ["id", "frame"],
   snapshot_export: ["text"],
   download_arm: ["timeoutMs"],
   download_poll: ["id"],
@@ -96,7 +102,9 @@ export function browserServiceEvent(
   tabId: number,
   method: string,
   params: Record<string, unknown>,
+  sessionId?: string,
 ) {
+  browserUploadEvent(tabId, method, params, sessionId);
   recordingEvent(tabId, method, params);
   for (const session of sessions.values()) {
     if (session.tabId !== tabId) continue;
@@ -116,6 +124,7 @@ export async function disposeBrowserServices(
   filter: { client?: string; task?: string; tabId?: number } = {},
 ) {
   discardBrowserBytes(filter);
+  disposeBrowserUploads(filter);
   await disposeDownloadWaits(filter);
   await disposeRecordings(filter);
   for (const [id, s] of sessions) {
@@ -214,6 +223,8 @@ export async function runBrowserService(
   resolveMedia?: () => Promise<Reply>,
 ): Promise<Reply | undefined> {
   if (!(operation in serviceFields)) return;
+  if (operation === "upload_stage")
+    return stageBrowserUpload(params, tabId, context, send, checkUrl);
   if (["download_arm", "download_poll", "download_cancel"].includes(operation))
     return downloadEventOperation(
       operation,

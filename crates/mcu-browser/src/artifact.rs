@@ -92,6 +92,11 @@ pub(crate) fn save_with_frames(
         crate::artifact_budget::admit(&base, bytes.len() as u64 + retained + 1024 * 1024)?;
     let id = uuid::Uuid::new_v4().to_string();
     let directory = base.join(&id);
+    let payload = if matches!(kind, "downloads" | "uploads") {
+        PathBuf::from("payload").join(name)
+    } else {
+        PathBuf::from(name)
+    };
     let temporary = base.join(format!(".{id}.partial"));
     fs::DirBuilder::new()
         .mode(0o700)
@@ -116,9 +121,14 @@ pub(crate) fn save_with_frames(
                 .to_string()
                 .as_bytes(),
         )?;
-        write_verified(&temporary.join(name), bytes)?;
+        if payload.parent().is_some_and(|p| !p.as_os_str().is_empty()) {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(temporary.join("payload"))?;
+        }
+        write_verified(&temporary.join(&payload), bytes)?;
         let mut value = metadata.as_object().cloned().unwrap_or_default();
-        value.insert("path".into(), json!(directory.join(name)));
+        value.insert("path".into(), json!(directory.join(&payload)));
         value.insert("bytes".into(), json!(bytes.len()));
         value.insert("sha256".into(), json!(crate::hash::sha256(bytes)));
         if !frames.is_empty() {

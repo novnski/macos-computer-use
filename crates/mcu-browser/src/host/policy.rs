@@ -39,7 +39,7 @@ pub(super) async fn authorize_packet(state: &State, packet: &mut Value) -> bool 
     };
     match rules {
         Ok(rules) => {
-            packet["message"]["params"]["policy"] = json!({"rules":rules});
+            packet["message"]["params"]["policy"] = json!(rules);
             true
         }
         Err(error) => {
@@ -102,7 +102,7 @@ pub(super) async fn watch(state: Arc<State>) {
                     if encoded != last_rules {
                         if state
                             .native
-                            .try_send(json!({"type":"rust_policy","rules":rules}))
+                            .try_send(json!({"type":"rust_policy","rules":rules.rules,"legacy":rules.legacy}))
                             .is_err()
                         {
                             state.stopped.cancel();
