@@ -81,7 +81,7 @@ fn prepared_helper() -> Result<(PathBuf, PathBuf), EngineError> {
             "none",
         )
     })?;
-    let key = hashes[1].get(..24).unwrap_or_default();
+    let key = hashes.iter().map(|hash| &hash[..16]).collect::<String>();
     let base = PathBuf::from(home)
         .join("Library/Application Support/macos-computer-use/scripts-helper-rust")
         .join(key);
@@ -233,9 +233,13 @@ pub(super) fn run(
     // the engine's grants. -g/-j preserve background execution and -n isolates concurrent runs.
     guard(engine, &run, &app)?;
     invalidate(engine, Some(app.pid));
-    command(
-        "/usr/bin/open",
-        vec![
+    let runner = Runner {
+        directory: directory.0.clone(),
+        binary,
+    };
+    let launch = process::run(
+        Path::new("/usr/bin/open"),
+        &[
             "-g".into(),
             "-j".into(),
             "-n".into(),
@@ -245,11 +249,21 @@ pub(super) fn run(
             "--request".into(),
             directory.0.to_string_lossy().into_owned(),
         ],
+        Duration::from_secs(15),
+        4096,
+        || guard(engine, &run, &app),
     )?;
-    let _runner = Runner {
-        directory: directory.0.clone(),
-        binary,
-    };
+    if launch.status != 0 || launch.ended.is_some() {
+        return Err(failure(
+            "script_runner_failed",
+            "LaunchServices could not complete the helper launch; inspect the target before deciding what to do.",
+            if directory.0.join("delivered").exists() {
+                "unknown"
+            } else {
+                "none"
+            },
+        ));
+    }
     let result = wait(
         engine,
         &run,
@@ -259,6 +273,7 @@ pub(super) fn run(
         language,
         started,
         timeout,
+        &runner.binary,
     );
     invalidate(engine, Some(app.pid));
     result
@@ -273,6 +288,7 @@ fn wait(
     language: &str,
     started: Instant,
     timeout: u64,
+    binary: &Path,
 ) -> Result<Value, EngineError> {
     let response = directory.join("response.json");
     let delivered = directory.join("delivered");
@@ -354,6 +370,17 @@ fn wait(
         let ended = guard(engine, run, app).err();
         if ended.is_some() || started.elapsed() >= Duration::from_millis(timeout + 5000) {
             return Err(EngineError::Structured{code:ended.as_ref().map_or("script_timeout",EngineError::code).into(),message:"The Scripts helper was stopped. Observe the target before deciding what to do and never replay an unknown result.".into(),details:json!({"app":target,"outcome":outcome(),"elapsedMs":started.elapsed().as_millis() as u64,"source":"worker_fallback"})});
+        }
+        if directory.join("pid").exists() && helper_pid(directory, binary).is_none() {
+            return Err(failure(
+                if started.elapsed() >= Duration::from_millis(timeout) {
+                    "script_timeout"
+                } else {
+                    "script_runner_failed"
+                },
+                "The Scripts helper ended without a reply. Observe before deciding what to do.",
+                outcome(),
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }

@@ -4,6 +4,24 @@ use std::{
     io::Read,
     process::{Command, Stdio},
 };
+struct ChildGuard(std::process::Child);
+impl std::ops::Deref for ChildGuard {
+    type Target = std::process::Child;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl std::ops::DerefMut for ChildGuard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 pub(super) struct Output {
     pub status: i32,
     pub stdout: Vec<u8>,
@@ -21,19 +39,21 @@ pub(super) fn run(
 ) -> Result<Output, EngineError> {
     use std::os::fd::AsRawFd;
     checkpoint()?;
-    let mut child = Command::new(path)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| {
-            failure(
-                "shortcuts_unavailable",
-                format!("Could not start {}: {e}", path.display()),
-                "none",
-            )
-        })?;
+    let mut child = ChildGuard(
+        Command::new(path)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                failure(
+                    "shortcuts_unavailable",
+                    format!("Could not start {}: {e}", path.display()),
+                    "none",
+                )
+            })?,
+    );
     let mut stdout = child
         .stdout
         .take()

@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -133,14 +133,25 @@ pub(crate) fn handle(
     if !options.args.is_object() && !options.args.is_null() {
         return Err(invalid("args must be an object"));
     }
-    match options.action.as_str() {
+    let result = match options.action.as_str() {
         "structured_cancel" => engine.structured.cancel(&options.args),
         "shortcuts" => shortcuts::list_result(&options.args, control),
         "app_actions" => intents::report(&options.args, control),
         "shortcut_run" => shortcuts::run(engine, &options.args, control),
         "script_run" => scripts::run(engine, &options.args, control),
         _ => Err(invalid("Unknown structured action")),
-    }
+    };
+    result.map_err(|error| {
+        if error.details().is_some() {
+            return error;
+        }
+        let outcome = if error.outcome() == mcu_protocol::Outcome::Unknown {
+            "unknown"
+        } else {
+            "none"
+        };
+        failure(error.code(), error.to_string(), outcome)
+    })
 }
 fn invalid(message: impl Into<String>) -> EngineError {
     failure("invalid_input", message, "none")
