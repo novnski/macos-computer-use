@@ -25,6 +25,7 @@ export function rustDocumentTools(input: Input, world: World) {
     const host = url.hostname.toLowerCase().replace(/\.+$/, "");
     const port = Number(url.port || (url.protocol === "https:" ? 443 : 80));
     for (const rule of input.rules) {
+      if (input.legacyRead && rule.origin === "legacy") continue;
       if (
         (host === rule.host ||
           (rule.subdomains && host.endsWith(`.${rule.host}`)) ||
@@ -41,6 +42,17 @@ export function rustDocumentTools(input: Input, world: World) {
   const rect = (node: Element): Rect => {
     const r = node.getBoundingClientRect();
     return { x: r.x, y: r.y, width: r.width, height: r.height };
+  };
+  const rendered = (node: Element) => {
+    const box = rect(node),
+      style = getComputedStyle(node);
+    return (
+      box.width > 0 &&
+      box.height > 0 &&
+      style.visibility !== "hidden" &&
+      style.display !== "none" &&
+      !node.closest('[aria-hidden="true"]')
+    );
   };
   const visible = (node: Element) => {
     const box = rect(node),
@@ -264,6 +276,7 @@ export function rustDocumentTools(input: Input, world: World) {
     allowed,
     rect,
     visible,
+    rendered,
     secure,
     role,
     name,

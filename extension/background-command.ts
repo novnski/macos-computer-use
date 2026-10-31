@@ -85,6 +85,7 @@ export function createCommandHandler(context: CommandContext) {
     if (message.method === "MacOSComputerUse.rust") {
       return rustBrowserOperation(params, {
         client: clientId,
+        emit: (method, params) => emit(clientId, { method, params }),
         task: tasks.get(clientId) ?? clientId,
         selected: scopes.get(clientId) ?? new Set(),
         active: () => assertClientActive(clientId),

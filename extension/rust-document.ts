@@ -21,9 +21,11 @@ export function rustDocumentOperation(
     Array.from(crypto.getRandomValues(new Uint32Array(4)), (value) =>
       value.toString(16),
     ).join("");
-  if (!scope.__mcuRustDocument) {
+  if (!scope.__mcuRustDocument?.nodeRefs) {
     const world: World = {
       documentId: nonce(),
+      nodeRefs: new WeakMap(),
+      nextNode: 1,
       snapshots: new Map(),
       inputGeneration: 0,
       lastInput: Number.NEGATIVE_INFINITY,
@@ -32,6 +34,8 @@ export function rustDocumentOperation(
     addEventListener("pagehide", () => world.snapshots.clear());
     addEventListener("pageshow", () => {
       world.documentId = nonce();
+      world.nodeRefs = new WeakMap();
+      world.nextNode = 1;
       world.snapshots.clear();
     });
     for (const kind of ["pointerdown", "keydown", "beforeinput", "wheel"])
@@ -79,6 +83,7 @@ export function rustDocumentOperation(
     allowed,
     rect,
     visible,
+    rendered,
     secure,
     role,
     name,
@@ -150,7 +155,7 @@ export function rustDocumentOperation(
       url: location.href,
       inputGeneration: world.inputGeneration,
       acknowledged: performance.now() - world.lastInput >= 750,
-      entries: new Map(),
+      entries: new Map(world.snapshots.get(input.task)?.entries ?? []),
     };
     const elements: Record<string, unknown>[] = [];
     const selected =
@@ -182,14 +187,20 @@ export function rustDocumentOperation(
         if (
           input.operation === "query"
             ? selected?.has(element)
-            : actionable(element) && visible(element)
+            : (actionable(element) ||
+                (input.headings !== false && role(element) === "heading")) &&
+              rendered(element)
         ) {
           if (elements.length >= limit) {
             truncated = true;
             break;
           }
-          const ref = `@${snapshot.id}:e${elements.length + 1}`,
-            currentRole = role(element),
+          let ref = world.nodeRefs.get(element);
+          if (!ref) {
+            ref = `@${world.documentId}:e${world.nextNode++}`;
+            world.nodeRefs.set(element, ref);
+          }
+          const currentRole = role(element),
             currentName = name(element);
           const href =
             element instanceof HTMLAnchorElement ? element.href : undefined;
@@ -217,7 +228,46 @@ export function rustDocumentOperation(
               element.getAttribute("aria-disabled") === "true",
             focused: document.activeElement === element,
             bounds: rect(element),
-            visible: visible(element),
+            visible: rendered(element),
+            inViewport: visible(element),
+            actionable: actionable(element),
+            placeholder: element.getAttribute("placeholder") ?? undefined,
+            description: (
+              element.getAttribute("aria-description") ??
+              element.getAttribute("title") ??
+              ""
+            ).slice(0, 240),
+            nearby: clip(
+              (
+                element.closest(
+                  "article,li,tr,[role=row],[role=listitem],fieldset,form,section",
+                ) as HTMLElement | null
+              )?.innerText?.replace(currentName, "") ?? "",
+              200,
+            ),
+            heading: clip(
+              element
+                .closest("section,article,main")
+                ?.querySelector("h1,h2,h3,h4,h5,h6")?.textContent ?? "",
+              120,
+            ),
+            level: Number(
+              element.getAttribute("aria-level") ||
+                element.tagName.match(/^H(\d)$/)?.[1] ||
+                2,
+            ),
+            states: [
+              ...(element.matches(":disabled") ||
+              element.getAttribute("aria-disabled") === "true"
+                ? ["disabled"]
+                : []),
+              ...(element.hasAttribute("required") ? ["required"] : []),
+              ...(element.hasAttribute("readonly") ? ["readonly"] : []),
+              ...(document.activeElement === element ? ["focused"] : []),
+              ...(element instanceof HTMLInputElement && element.checked
+                ? ["checked"]
+                : []),
+            ],
             text: secure(element)
               ? "[REDACTED]"
               : clip(element.textContent ?? "", 5000),
@@ -227,8 +277,10 @@ export function rustDocumentOperation(
       }
       if (truncated) break;
     }
-    for (const [task, stored] of world.snapshots)
-      if (performance.now() - stored.at > 60000) world.snapshots.delete(task);
+    for (const [ref, entry] of snapshot.entries)
+      if (!entry.node.isConnected) snapshot.entries.delete(ref);
+    while (snapshot.entries.size > 5000)
+      snapshot.entries.delete(snapshot.entries.keys().next().value ?? "");
     if (world.snapshots.size >= 16 && !world.snapshots.has(input.task))
       world.snapshots.delete(world.snapshots.keys().next().value ?? "");
     world.snapshots.set(input.task, snapshot);
@@ -291,7 +343,8 @@ export function rustDocumentOperation(
       }
     }
     if (!node) return failure("element_not_found");
-    if (secure(node)) return failure("secure_field");
+    if (secure(node) && !(input.reading && input.kind === "wheel"))
+      return failure("secure_field");
     if (node instanceof HTMLIFrameElement || node instanceof HTMLFrameElement) {
       const blocked = allowed(node.src);
       if (blocked) return failure(blocked);
@@ -329,12 +382,7 @@ export function rustDocumentOperation(
     return { ok: true, data: {} };
   }
   const snapshot = world.snapshots.get(input.task);
-  if (
-    !snapshot ||
-    snapshot.url !== location.href ||
-    performance.now() - snapshot.at > 60000
-  )
-    return failure("stale_ref");
+  if (!snapshot || snapshot.url !== location.href) return failure("stale_ref");
   if (
     snapshot.inputGeneration !== world.inputGeneration ||
     !snapshot.acknowledged
@@ -347,6 +395,9 @@ export function rustDocumentOperation(
   if (
     !entry?.node.isConnected ||
     entry.role !== role(entry.node) ||
+    (input.expected !== undefined &&
+      (input.expected.role !== role(entry.node) ||
+        input.expected.name !== name(entry.node))) ||
     entry.name !== name(entry.node) ||
     (entry.href !== undefined &&
       (!(entry.node instanceof HTMLAnchorElement) ||
@@ -354,7 +405,22 @@ export function rustDocumentOperation(
   )
     return failure("stale_ref");
   const node = entry.node;
-  if (secure(node)) return failure("secure_field");
+  if (
+    secure(node) &&
+    input.operation !== "scroll" &&
+    !(
+      input.operation === "inspect" &&
+      [
+        "boundingBox",
+        "isVisible",
+        "isHidden",
+        "isEnabled",
+        "isDisabled",
+        "isEditable",
+      ].includes(input.method ?? "")
+    )
+  )
+    return failure("secure_field");
   if (input.operation === "media_source") {
     const media = node.closest("img,video,audio,a") as
       | HTMLImageElement
@@ -384,7 +450,6 @@ export function rustDocumentOperation(
       inline: "nearest",
       behavior: "instant",
     });
-    world.snapshots.delete(input.task);
     return {
       ok: true,
       data: { delivery: "delivered_unverified", requiresObservation: true },
@@ -475,6 +540,8 @@ export function rustDocumentOperation(
   )
     return failure("invalid_input");
   if (input.operation === "probe") return { ok: true, data: { target: box } };
-  world.snapshots.delete(input.task);
-  return actions(input, node, box);
+  const result = actions(input, node, box);
+  if (!result.ok && "error" in result && result.error.delivery === "unknown")
+    world.snapshots.delete(input.task);
+  return result;
 }

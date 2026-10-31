@@ -176,7 +176,7 @@ try {
   await page.waitForSelector("#increment");
   await client.connect(transport);
   await cell(
-    `var browser=await cua.getBrowser(); var listed=await browser.tabs.list(); var info=listed.find(t=>t.url===${JSON.stringify(url)}); if(!info)throw new Error('fixture not listed'); var tab=await browser.tabs.get(info.id); var state=await tab.snapshot({emit:false}); nodeRepl.write(JSON.stringify(state));`,
+    `var browser=await cua.getBrowser(); var listed=await browser.tabs.list(); var info=listed.find(t=>t.url===${JSON.stringify(url)}); if(!info)throw new Error('fixture not listed'); var tab=await browser.tabs.get(info.id); var state=await tab.snapshotData({emit:false}); nodeRepl.write(JSON.stringify(state));`,
   );
   const initial = evidence.at(-1) as {
     result: Awaited<ReturnType<Client["callTool"]>>;
@@ -191,14 +191,14 @@ try {
   );
   await cell("await tab.click(increment.ref)", /stale_ref/);
   await cell(
-    "state=await tab.snapshot({emit:false}); var name=state.elements.find(e=>e.name==='Name'); await tab.setValue(name.ref,'Rust fills this field');",
+    "state=await tab.snapshotData({emit:false}); var name=state.elements.find(e=>e.name==='Name'); await tab.setValue(name.ref,'Rust fills this field');",
   );
   assert.equal(
     await page.locator("#name").inputValue(),
     "Rust fills this field",
   );
   await cell(
-    "state=await tab.snapshot({emit:false}); var secret=state.elements.find(e=>e.secure); await tab.setValue(secret.ref,'must-not-write');",
+    "state=await tab.snapshotData({emit:false}); var secret=state.elements.find(e=>e.secure); await tab.setValue(secret.ref,'must-not-write');",
     /secure_field/,
   );
   assert.equal(
@@ -325,11 +325,11 @@ try {
     },
   });
   await cell(
-    `var browser=await cua.getBrowser(); var info=(await browser.tabs.list()).find(t=>t.url===${JSON.stringify(url)}); var tab=await browser.tabs.get(info.id); var state=await tab.snapshot({emit:false});`,
+    `var browser=await cua.getBrowser(); var info=(await browser.tabs.list()).find(t=>t.url===${JSON.stringify(url)}); var tab=await browser.tabs.get(info.id); var state=await tab.snapshotData({emit:false});`,
   );
   await writeFile(blocked, "blocked.invalid\n");
   await cell(
-    "state=await tab.snapshot({emit:false}); var blocked=state.elements.find(e=>e.name==='Blocked destination'); await tab.click(blocked.ref);",
+    "state=await tab.snapshotData({emit:false}); var blocked=state.elements.find(e=>e.name==='Blocked destination'); await tab.click(blocked.ref);",
     /site_blocked_by_user/,
   );
   assert.equal(page.url(), url);
@@ -339,7 +339,7 @@ try {
   );
   assert.equal(page.url(), url);
   await cell(
-    "state=await tab.snapshot({emit:false}); var old=state.elements.find(e=>e.name==='Increment').ref;",
+    "state=await tab.snapshotData({emit:false}); var old=state.elements.find(e=>e.name==='Increment').ref;",
   );
   await page.evaluate(() => {
     const old = document.querySelector("#increment");
@@ -351,14 +351,14 @@ try {
   );
   await writeFile(operator, JSON.stringify({ action: "pause" }));
   await new Promise((resolveWait) => setTimeout(resolveWait, 700));
-  await cell("await tab.snapshot({emit:false})", /browser_/);
+  await cell("await tab.snapshotData({emit:false})", /browser_/);
   await cell("await tab.dev.trace.stop()", /browser_/);
   await cell("await tab.recording.stop()", /browser_/);
   await writeFile(operator, JSON.stringify({ action: "resume" }));
   await new Promise((resolveWait) => setTimeout(resolveWait, 700));
   await client.callTool({ name: "js_reset", arguments: {} });
   const delivered = await cell(
-    `var browser=await cua.getBrowser(); var tab=await browser.tabs.new({url:${JSON.stringify(url)}}); await tab.snapshot({emit:false}); await tab.markDeliverable(); nodeRepl.write(JSON.stringify({id:tab.providerTabId}));`,
+    `var browser=await cua.getBrowser(); var tab=await browser.tabs.new({url:${JSON.stringify(url)}}); await tab.snapshotData({emit:false}); await tab.markDeliverable(); nodeRepl.write(JSON.stringify({id:tab.providerTabId}));`,
   );
   const deliveredId = Number(JSON.parse(resultText(delivered)).id);
   await client.callTool({ name: "js_reset", arguments: {} });

@@ -87,7 +87,7 @@ export async function rustDocumentRuntime(
       try {
         const value = await target("Page.createIsolatedWorld", {
           frameId: frame.id,
-          worldName: "macos-computer-use-rust-v2",
+          worldName: "macos-computer-use-rust-v3",
           grantUniveralAccess: false,
         });
         const world = {
