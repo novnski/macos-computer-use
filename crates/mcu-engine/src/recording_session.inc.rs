@@ -106,10 +106,7 @@ pub(crate) fn start(
         owner: control.session_id().into(),
         status: Mutex::new(status),
         stop: Mutex::new(None),
-        control: RequestControl::with_timeout_for_session(
-            Duration::from_millis(duration_ms),
-            control.session_id(),
-        ),
+        control: RequestControl::for_session(control.session_id()),
         settled: std::sync::atomic::AtomicBool::new(false),
     });
     let output;
@@ -204,7 +201,6 @@ fn run(
     owner: Owner,
     first: crate::ScreenCapture,
 ) -> Result<(), EngineError> {
-    let started = Instant::now();
     let mut writer = native::Writer::new(
         &output.partial,
         first.pixel_width,
@@ -217,7 +213,10 @@ fn run(
     };
     let app = first.app.clone();
     let stream=if options.engine!="sampled_asset_writer"&&options.fps>5 {Some(crate::native::ScreenStream::new(&first,options.fps,&entry.control)?)}else{None};
-    let mut frame = Some(first);
+    let started=Instant::now();
+    let mut record_control=entry.control.clone();
+    record_control.deadline=Some(started+Duration::from_millis(entry.status.lock().unwrap().max_duration_ms));
+    let mut frame = if stream.is_some(){None}else{Some(first)};
     let mut slots = 0;
     let mut previous_redactions=0;
     let reason = 'recording: loop {
@@ -227,8 +226,7 @@ fn run(
         if owner.exited() {
             break "owner_exited";
         }
-        if entry
-            .control
+        if record_control
             .remaining()
             .is_some_and(|remaining| remaining.is_zero())
         {
@@ -238,11 +236,11 @@ fn run(
             Some(value) => Ok(value),
             None => objc2::rc::autoreleasepool(|_| {
                 if let Some(stream)=&stream {
-                    engine.require_operator(&entry.control,&app)?;
-                    let capture=stream.next_frame(&entry.control)?;
-                    engine.require_operator(&entry.control,&app)?;
+                    engine.require_operator(&record_control,&app)?;
+                    let capture=stream.next_frame(&record_control)?;
+                    engine.require_operator(&record_control,&app)?;
                     Ok(capture)
-                }else{engine.guarded_capture(target.clone(), &entry.control)}
+                }else{engine.guarded_capture(target.clone(), &record_control)}
             }),
         };
         let capture = match captured {
@@ -254,8 +252,7 @@ fn run(
                 if entry.stop.lock().unwrap().is_some() {
                     continue;
                 }
-                if entry
-                    .control
+                if record_control
                     .remaining()
                     .is_some_and(|remaining| remaining.is_zero())
                 {
@@ -283,23 +280,22 @@ fn run(
             // A held frame is already redacted; reuse it to retain wall-clock duration while
             // native/privacy work drops incoming frames. Never duplicate an unvalidated buffer.
             if entry.stop.lock().unwrap().is_some()||owner.exited(){break;}
-            engine.require_operator(&entry.control,&app)?;
-            if let Err(error)=writer.repeat_last(slots,&entry.control){
-                if control_interruption(&error){if entry.stop.lock().unwrap().is_some(){break;}if entry.control.remaining().is_some_and(|remaining|remaining.is_zero()){break 'recording "max_duration";}}return Err(error);
+            engine.require_operator(&record_control,&app)?;
+            if let Err(error)=writer.repeat_last(slots,&record_control){
+                if control_interruption(&error){if entry.stop.lock().unwrap().is_some(){break;}if record_control.remaining().is_some_and(|remaining|remaining.is_zero()){break 'recording "max_duration";}}return Err(error);
             }
             slots+=1;
             let mut status=entry.status.lock().unwrap();status.frames=slots;status.redacted_frames+=u64::from(previous_redactions>0);status.max_redactions=status.max_redactions.max(previous_redactions);status.duration_seconds=slots as f64/f64::from(options.fps);
         }
         if entry.stop.lock().unwrap().is_some()||owner.exited(){continue;}
         if let Err(error) =
-            objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &entry.control))
+            objc2::rc::autoreleasepool(|_| writer.append(&capture.png, slots, &record_control))
         {
             if control_interruption(&error) {
                 if entry.stop.lock().unwrap().is_some() {
                     continue;
                 }
-                if entry
-                    .control
+                if record_control
                     .remaining()
                     .is_some_and(|remaining| remaining.is_zero())
                 {
