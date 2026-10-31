@@ -50,6 +50,13 @@ fn list(args: &[String], control: &RequestControl) -> Result<Vec<Value>, EngineE
                     "none",
                 )
             })?;
+        if id.len() != 36 || [8, 13, 18, 23].iter().any(|i| id.as_bytes()[*i] != b'-') {
+            return Err(failure(
+                "shortcuts_unavailable",
+                "Unexpected shortcut identifier.",
+                "none",
+            ));
+        }
         let id = uuid::Uuid::parse_str(id).map_err(|_| {
             failure(
                 "shortcuts_unavailable",

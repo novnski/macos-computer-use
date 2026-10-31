@@ -1,0 +1,241 @@
+// End-to-end structured automation against the bundled Rust app, real helper and fixture CLI.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  data,
+  refused,
+  structuredHarness,
+  until,
+} from "./rust-structured-harness.js";
+
+const h = await structuredHarness();
+let failure: unknown;
+try {
+  const listed = data(await h.call("shortcuts").reply);
+  assert.equal(listed.count, 5);
+  assert.equal(listed.fixture, true);
+  refused(
+    await h.call("shortcut_run", { name: "MCU Ech" }).reply,
+    "shortcut_not_found",
+  );
+  refused(
+    await h.call("shortcut_run", { name: "MCU Twin" }).reply,
+    "shortcut_ambiguous",
+  );
+  refused(
+    await h.call("shortcut_run", { name: "MCU Echo", text: "a", json: {} })
+      .reply,
+    "invalid_input",
+  );
+  refused(
+    await h.call("shortcut_run", { name: "MCU Echo", files: ["relative"] })
+      .reply,
+    "invalid_input",
+  );
+  const existing = resolve(h.privateDir, "existing.txt");
+  await writeFile(existing, "preserve");
+  refused(
+    await h.call("shortcut_run", { name: "MCU Echo", outputPath: existing })
+      .reply,
+    "invalid_input",
+  );
+  assert.equal(await readFile(existing, "utf8"), "preserve");
+  const echo = data(
+    await h.call("shortcut_run", { name: "MCU Echo", text: "hello 🌎" }).reply,
+  );
+  assert.equal((echo.output as { text: string }).text, "echo:hello 🌎");
+  assert.match((echo.output as { sha256: string }).sha256, /^[a-f0-9]{64}$/);
+  const destination = resolve(h.privateDir, "binary.png");
+  const binary = data(
+    await h.call("shortcut_run", {
+      name: h.ids.binary,
+      outputPath: destination,
+    }).reply,
+  );
+  assert.equal((binary.output as { kind: string }).kind, "binary");
+  assert.ok(existsSync(destination));
+
+  const pre = randomUUID();
+  assert.equal(
+    data(await h.call("structured_cancel", { runIds: [pre] }).reply)
+      .precancelled,
+    1,
+  );
+  refused(
+    await h.call("shortcut_run", { name: "MCU Echo", runId: pre }).reply,
+    "cancelled",
+  );
+  const sleep = h.call("shortcut_run", {
+    name: "MCU Sleep",
+    timeoutMs: 10000,
+    runId: randomUUID(),
+  });
+  await until(async () => existsSync(h.sleeper), Boolean, "shortcut launched");
+  const pid = Number(await readFile(h.sleeper, "utf8"));
+  const logged = await readFile(h.log, "utf8");
+  const runId = sleep.id;
+  // Explicit run IDs are independent of transport IDs; use disconnect to exercise peer EOF.
+  sleep.disconnect();
+  await sleep.reply.catch(() => {});
+  await until(
+    async () => {
+      try {
+        process.kill(pid, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    Boolean,
+    "disconnected shortcut process ended",
+  );
+  assert.equal(
+    (await readFile(h.log, "utf8")).split(`run ${h.ids.sleep}`).length,
+    logged.split(`run ${h.ids.sleep}`).length,
+    `no replay of ${runId}`,
+  );
+  const cancelId = randomUUID();
+  const active = h.call("shortcut_run", {
+    name: "MCU Sleep",
+    timeoutMs: 10000,
+    runId: cancelId,
+  });
+  await Bun.sleep(250);
+  assert.equal(
+    data(await h.call("structured_cancel", { runIds: [cancelId] }).reply)
+      .cancelled,
+    1,
+  );
+  refused(await active.reply, "cancelled", "unknown");
+  refused(
+    await h.call("shortcut_run", { name: "MCU Sleep", timeoutMs: 1000 }).reply,
+    "shortcut_timeout",
+    "unknown",
+  );
+  data(
+    await h.call("shortcut_run", { name: "MCU Echo", text: "recovery" }).reply,
+  );
+
+  const discovered = data(await h.call("app_actions", { app: h.app }).reply);
+  assert.equal(discovered.available, true);
+  assert.equal((discovered.actions as object[]).length, 1);
+  assert.equal(discovered.actionCount, 2);
+  assert.match(String(discovered.howToRun), /cannot invoke.*directly/);
+  const hidden = data(
+    await h.call("app_actions", { app: h.app, includeHidden: true }).reply,
+  );
+  assert.equal((hidden.actions as object[]).length, 2);
+  const real = data(
+    await h.call("app_actions", { app: "/System/Applications/Notes.app" })
+      .reply,
+  );
+  assert.equal(typeof real.available, "boolean");
+  if (real.available)
+    assert.ok(
+      (real.actions as object[]).length > 0,
+      "representative real app metadata",
+    );
+
+  const script = (source: string, extra: Record<string, unknown> = {}) =>
+    h.call("script_run", { app: h.app, script: source, ...extra }).reply;
+  refused(
+    await script('tell application "Finder" to get name'),
+    "script_target_refused",
+  );
+  refused(
+    await script('do shell script "echo unsafe"'),
+    "script_construct_refused",
+  );
+  refused(
+    await script('use framework "Foundation"\nreturn 1'),
+    "script_construct_refused",
+  );
+  refused(
+    await script(
+      'property process : "Finder"\nreturn application process of me',
+    ),
+    "script_construct_refused",
+  );
+  refused(
+    await script('Application("Finder").name()', { language: "javascript" }),
+    "script_target_refused",
+  );
+  refused(
+    await script('ObjC.import("Foundation")', { language: "javascript" }),
+    "script_construct_refused",
+  );
+  refused(
+    await script('({})["constr" + "uctor"]', { language: "javascript" }),
+    "script_construct_refused",
+  );
+  const local = data(await script("return 42"));
+  assert.equal((local.result as { value: number }).value, 42);
+  const runner = local.runner as {
+    path: string;
+    bundleId: string;
+    grants: { accessibility: boolean; screenRecording: boolean };
+  };
+  assert.equal(runner.bundleId, "dev.novnski.macos-computer-use.scripts");
+  assert.deepEqual(runner.grants, {
+    accessibility: false,
+    screenRecording: false,
+  });
+  assert.ok(
+    !runner.path.includes("Worker.app/Contents/Helpers"),
+    "helper is outside privileged bundle",
+  );
+  const jxa = data(await script("1 + 2", { language: "javascript" }));
+  assert.equal((jxa.result as { value: number }).value, 3);
+  const event = await script(
+    `tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to get name`,
+  );
+  if (event.ok) {
+    assert.ok(
+      Number((data(event).events as { delivered: number }).delivered) > 0,
+    );
+  } else {
+    const details = refused(event, "automation_permission_required");
+    assert.equal((details.events as { delivered: number }).delivered, 0);
+  }
+  refused(
+    await script("delay 5\nreturn 1", { timeoutMs: 300 }),
+    "script_timeout",
+  );
+  data(await script("return 43"));
+  const scriptId = randomUUID();
+  const long = h.call("script_run", {
+    app: h.app,
+    script: "delay 10\nreturn 1",
+    runId: scriptId,
+    timeoutMs: 15000,
+  });
+  await Bun.sleep(1000);
+  data(await h.call("structured_cancel", { runIds: [scriptId] }).reply);
+  refused(await long.reply, "cancelled");
+  data(await script("return 44"));
+
+  await writeFile(h.operator, JSON.stringify({ action: "pause" }));
+  await Bun.sleep(500);
+  refused(await script("return 45"), "operator_paused");
+  await writeFile(h.operator, JSON.stringify({ action: "resume" }));
+  await Bun.sleep(500);
+  const plist = resolve(h.privateDir, "blocked.plist");
+  await writeFile(
+    plist,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>InterfaceSettings</key><dict><key>blockedApps</key><array><dict><key>key</key><string>dev.novnski.macos-computer-use.fixture.rust-structured</string><key>name</key><string>Rust Structured Fixture</string></dict></array></dict></dict></plist>`,
+  );
+  execFileSync("defaults", ["import", h.settings, plist]);
+  await Bun.sleep(1200);
+  const blocked = await script("return 46");
+  assert.equal(blocked.ok, false);
+  assert.equal(blocked.error?.code, "consent_denied");
+} catch (error) {
+  failure = error;
+} finally {
+  await h.finish(failure);
+}
+if (failure) throw failure;

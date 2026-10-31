@@ -75,7 +75,9 @@ pub(super) fn report(args: &Value, control: &RequestControl) -> Result<Value, En
         }));
         identity["appShortcuts"] = json!(data["autoShortcuts"].as_array().map_or(0, Vec::len));
         identity["entities"] = json!(data["entities"].as_object().map_or(0, serde_json::Map::len));
-        identity.as_object_mut().map(|row| row.remove("executable"));
+        if let Some(row) = identity.as_object_mut() {
+            row.remove("executable");
+        }
         apps.push(identity);
     }
     apps.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -85,7 +87,9 @@ pub(super) fn report(args: &Value, control: &RequestControl) -> Result<Value, En
 }
 fn app(path: &Path, args: &Value) -> Result<Value, EngineError> {
     let mut result = crate::native::structured_bundle_info(path)?;
-    result.as_object_mut().map(|row| row.remove("executable"));
+    if let Some(row) = result.as_object_mut() {
+        row.remove("executable");
+    }
     result["provenance"] = json!(PROVENANCE);
     let Some(data) = load(path)? else {
         result["available"] = json!(false);
