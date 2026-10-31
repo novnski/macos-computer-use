@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 fn delivery(args: &Value) -> &'static str {
-    if args["foreground"] == "lease" || args["delivery"] == "foreground" {
+    if args["foreground"] == "lease" {
         "foreground_lease"
     } else {
         "background"

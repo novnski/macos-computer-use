@@ -90,6 +90,7 @@ impl NativeJsBridge {
                 "leaseTimeoutMs",
                 "waitForInputMs",
                 "summary",
+                "foregroundAuto",
             ] {
                 if let Some(value) = args.remove(key) {
                     options[key] = value;

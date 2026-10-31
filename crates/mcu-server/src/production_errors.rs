@@ -9,3 +9,16 @@ pub fn code(code: &str) -> &str {
         _ => code,
     }
 }
+
+pub fn message(raw_code: &str, text: &str) -> String {
+    let raw = format!("{raw_code}: ");
+    let public = format!("{}: ", code(raw_code));
+    let mut message = text;
+    while let Some(rest) = message
+        .strip_prefix(&raw)
+        .or_else(|| message.strip_prefix(&public))
+    {
+        message = rest;
+    }
+    message.to_owned()
+}

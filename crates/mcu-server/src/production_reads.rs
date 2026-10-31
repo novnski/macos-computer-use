@@ -281,6 +281,9 @@ impl MigrationServer {
                     })?;
                 state["window"] = selected;
             }
+            for key in ["observationId", "expiresInMs", "expiresInSeconds"] {
+                state.as_object_mut().unwrap().remove(key);
+            }
             return Ok(success(state));
         }
         let observation_id = state["observationId"].as_str().ok_or_else(|| {
@@ -338,6 +341,7 @@ impl MigrationServer {
             .public_action_data("system_action", request, &args, cancellation)
             .await?;
         if name == "macos_window" {
+            super::production_windows::result(&mut data);
             data["operation"] = json!(operation);
         }
         Ok(success(data))

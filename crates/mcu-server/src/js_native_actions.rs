@@ -322,6 +322,7 @@ impl NativeJsBridge {
             "leaseIdleMs",
             "leaseTimeoutMs",
             "summary",
+            "foregroundAuto",
         ] {
             if let Some(value) = args.remove(key) {
                 shared[key] = value;

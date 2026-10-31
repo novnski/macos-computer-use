@@ -47,7 +47,7 @@ function nativeActionBindings(call,encode,capture,emitImage,write,context){
   const apply=Reflect.apply;
   for(const key of Object.keys(app)){
     if(["getLastLease","waitFor","record"].includes(key))continue;
-    const original=app[key];app[key]=async(...args)=>{try{context.refresh();const result=await apply(original,app,args);if(result?.screenshot?.imageHandle){const image=capture({nativeImageHandle:result.screenshot.imageHandle});emitImage(image.bytes,image.mimeType);}return result;}catch(error){context.requireRead();throw error;}};
+    const original=app[key];app[key]=async(...args)=>{try{context.refresh();const result=await apply(original,app,args);if(result?.screenshot?.imageHandle){const image=capture({nativeImageHandle:result.screenshot.imageHandle});emitImage(image.bytes,image.mimeType);}return result;}catch(error){context.requireRead(error);throw error;}};
   }
   return app;
 }

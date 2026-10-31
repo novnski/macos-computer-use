@@ -193,8 +193,8 @@ impl NativeJsBridge {
             JsError::new(
                 "native_error",
                 format!(
-                    "{}: {error}; observe before continuing; do not replay automatically",
-                    public_code
+                    "{}: {}; observe before continuing; do not replay automatically",
+                    public_code,super::production_errors::message(error.code(),&error.to_string())
                 ),
             )
             .with_details(details)
@@ -213,21 +213,40 @@ impl NativeJsBridge {
                     "mismatched native state reply",
                 ));
             };
+            let EngineResponse::WorkerPermissions(permission_report) = self.request(
+                EngineRequest::WorkerPermissions {
+                    recheck_screen_capture: false,
+                },
+                control,
+            )?
+            else {
+                return Err(JsError::new(
+                    "runtime_failure",
+                    "mismatched native capability report",
+                ));
+            };
+            let native_capabilities = &permission_report["capabilities"];
             (
                 snapshot.applications,
                 json!({
+                    "os":native_capabilities["os"]["version"],
+                    "arch":native_capabilities["arch"],
+                    "translated":native_capabilities["translated"],
+                    "available":native_capabilities["available"],
+                    "unavailable":native_capabilities["unavailable"],
                     "platform": snapshot.platform,
                     "permissions": snapshot.permissions,
                     "nativeReads": true,
                     "nativeActions": true,
                     "browser": true,
-                    "browserScope": "ref-based-main-frame",
+                    "browserScope": if self.production_compatibility{"owned-tab-and-descendant-frames"}else{"ref-based-main-frame"},
                     "playwright": false,
+                    "playwrightCompatibility":"documented-subset",
                     "images": true,
                     "imageFormats": ["image/png", "image/jpeg"],
                     "automaticLaunch": true,
                     "coordinateInput": true,
-                    "supportedNativeActions": ["press", "click", "hover", "scroll", "set_value", "select_text", "insert_text", "ax_action", "press_key", "type_text", "menu", "windows"],
+                    "supportedNativeActions": ["press", "click", "hover", "scroll", "drag", "set_value", "select_text", "insert_text", "ax_action", "secondary_action", "press_key", "type_text", "paste", "scroll_to", "context_menu", "menu", "windows", "record"],
                 }),
             )
         } else {
@@ -382,6 +401,9 @@ impl JsBridge for NativeJsBridge {
                 .and_then(|mut data| {
                     if method.starts_with("native.system.") {
                         super::production_windows::adapt(&mut data);
+                    }
+                    if method == "native.system.action" {
+                        super::production_windows::result(&mut data);
                     }
                     self.retain_result_images(data, control)
                 });
