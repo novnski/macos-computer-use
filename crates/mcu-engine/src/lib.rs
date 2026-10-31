@@ -110,6 +110,8 @@ pub use perception::{ImageOptions, ImageSize, TextReadOptions, MarkOptions, Perc
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
 mod capture_consent;
+mod permission_simulation;
+pub use permission_simulation::simulated_missing_grants;
 mod capture_operator;
 pub use capture_operator::{CapturePrivacySetting,CaptureLifecycleStatus};
 pub mod substitutions;

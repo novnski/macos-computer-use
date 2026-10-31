@@ -251,10 +251,11 @@
 
     pub fn permissions() -> Permissions {
         // SAFETY: AXIsProcessTrusted is a parameterless, read-only system permission query.
-        let accessibility = unsafe { AXIsProcessTrusted() };
+        let simulated=super::simulated_missing_grants();
+        let accessibility = !simulated&&unsafe { AXIsProcessTrusted() };
         Permissions {
             accessibility,
-            screen_recording: ScreenCaptureAccess.preflight(),
+            screen_recording: !simulated&&ScreenCaptureAccess.preflight(),
             passive: true,
             screen_capture: capture_consent_snapshot(),
             automation_prompt: if structured_automation_prompt(){super::AutomationPromptDefault::Allow}else{super::AutomationPromptDefault::Never},

@@ -128,7 +128,9 @@ impl LocalEngine {
         let _request = self.capture_admission.enter()?;
         #[cfg(target_os = "macos")]
         {
-            let _ = core_graphics::access::ScreenCaptureAccess.request();
+            if !crate::simulated_missing_grants() {
+                let _ = core_graphics::access::ScreenCaptureAccess.request();
+            }
             Ok(self.operator_permissions())
         }
         #[cfg(not(target_os = "macos"))]

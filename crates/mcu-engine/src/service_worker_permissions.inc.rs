@@ -18,6 +18,7 @@ impl LocalEngine {
         control.check_before_dispatch()?;
         Ok(serde_json::json!({
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
+            "simulation":if simulated_missing_grants(){Some("missing_grants_vm_only")}else{None},
             "passive":!recheck_screen_capture,"screenCapture":permissions.screen_capture,
             "screenRecordingUsable":usable,"screenRecordingUsableKnown":usable.is_some(),
             "screenRecordingPendingRestart":pending,"screenRecordingPendingRestartKnown":pending.is_some(),
