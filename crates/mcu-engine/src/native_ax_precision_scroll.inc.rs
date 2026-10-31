@@ -48,28 +48,11 @@ pub(super) fn precise_scroll(
     };
     dispatch.check()?;
     let legacy = precise_legacy_scrollers(&mut || dispatch.check())?;
-    let from = if matches!(options.mode, ScrollToMode::Reveal) {
-        target.element.parent().map_err(|_| {
-            ax_primitive_error(
-                "not_in_scroll_area",
-                "The target is not inside a scroll area.",
-                false,
-            )
-        })?
-    } else {
-        target.element.clone()
-    };
-    let area = enclosing_scroll_area(&from).ok_or_else(|| {
-        ax_primitive_error(
-            if matches!(options.mode, ScrollToMode::Reveal) {
-                "not_in_scroll_area"
-            } else {
-                "not_scrollable"
-            },
-            "The target has no enclosing accessible scroll area.",
-            false,
-        )
-    })?;
+    let area = precise_enclosing(
+        &target.element,
+        matches!(options.mode, ScrollToMode::Reveal),
+        &mut || dispatch.check(),
+    )?;
     let before = precise_geometry(&area, target.app.pid, legacy).ok_or_else(|| {
         ax_primitive_error(
             "scroll_geometry_unavailable",
@@ -228,13 +211,20 @@ fn precise_page<C: FnOnce() -> Result<(), EngineError>, K: FnMut() -> Result<(),
     let mut after = before.clone();
     let chosen = match strategy {
         ScrollToStrategy::ScrollBar => {
-            let range = axis.range().filter(|range| *range > 0.0).ok_or_else(|| {
+            let range = axis.range().ok_or_else(|| {
                 ax_primitive_error(
                     "scroll_bar_unavailable",
                     "Paging by scroll bar requires a readable document range.",
                     false,
                 )
             })?;
+            if range <= 0.0 {
+                return Err(ax_primitive_error(
+                    "not_scrollable",
+                    "The content fits on this axis; nothing moved.",
+                    false,
+                ));
+            }
             let value = axis.value.ok_or_else(|| {
                 ax_primitive_error(
                     "scroll_bar_unavailable",

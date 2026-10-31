@@ -1,0 +1,376 @@
+// Native AX action/precise scroll/context menu parity against the existing real AppKit fixtures.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  axHarness,
+  type Observation,
+  type Row,
+  refusal,
+  success,
+  until,
+} from "./rust-ax-primitives-harness.js";
+
+type Geometry = {
+  verticalKnob: number;
+  horizontalKnob: number;
+  x: number;
+  y: number;
+  visibleWidth: number;
+  visibleHeight: number;
+  documentWidth: number;
+  documentHeight: number;
+};
+type Result = {
+  observationId?: string;
+  requiresObservation: boolean;
+  axScroll?: Record<string, unknown>;
+  contextMenu?: {
+    method: string;
+    closed: boolean;
+    items: { title: string; items?: { title: string }[] }[];
+    chosen: string[] | null;
+    frontmostChanged: boolean;
+    pointerMoved: boolean;
+  };
+};
+const h = await axHarness();
+let failure: unknown;
+const row = (observation: Observation, match: (row: Row) => boolean) => {
+  const found = observation.elements.find(match);
+  assert.ok(found, "fixture element is observable");
+  return found;
+};
+const area = (observation: Observation, label = "Rows scroll area") =>
+  row(observation, (r) => r.role === "AXScrollArea" && r.description === label);
+const label = (observation: Observation, text: string) =>
+  row(
+    observation,
+    (r) => r.value === text || r.title === text || r.description === text,
+  );
+async function scroll(
+  options: Record<string, unknown>,
+  label = "Rows scroll area",
+) {
+  const seen = await h.observe(h.scroll.pid);
+  const target = area(seen, label);
+  return h.wire({
+    method: "scroll_to",
+    observationId: seen.observationId,
+    elementId: target.id,
+    ...options,
+  }).reply;
+}
+async function menu(path?: string[], method = "auto") {
+  const seen = await h.observe(h.menus.pid);
+  const target = label(seen, "Context target");
+  return h.wire({
+    method: "context_menu",
+    observationId: seen.observationId,
+    elementId: target.id,
+    path,
+    menuMethod: method,
+  }).reply;
+}
+try {
+  const seen = await h.observe(h.scroll.pid);
+  const target = area(seen);
+  const invalid = await h.wire({
+    method: "scroll_to",
+    observationId: seen.observationId,
+    elementId: target.id,
+    mode: "position",
+    vertical: 1.1,
+  }).reply;
+  refusal(invalid, "invalid_scroll_position");
+  const positioned = success<Result>(
+    await h.wire({
+      method: "scroll_to",
+      observationId: seen.observationId,
+      elementId: target.id,
+      mode: "position",
+      vertical: 0.5,
+      horizontal: 0.25,
+    }).reply,
+  );
+  assert.equal(positioned.axScroll?.strategy, "scroll_bar");
+  assert.equal(positioned.axScroll?.withinTolerance, true);
+  const actual = await until(
+    async () => (await h.scroll.read()).scroll as Geometry,
+    (s) =>
+      Math.abs(s.verticalKnob - 0.5) < 0.002 &&
+      Math.abs(s.horizontalKnob - 0.25) < 0.002,
+    "exact normalized position",
+  );
+  const after = positioned.axScroll?.after as {
+    vertical: { visibleLength: number };
+    horizontal: { visibleLength: number };
+  };
+  assert.ok(
+    Math.abs(after.vertical.visibleLength - actual.visibleHeight) < 2,
+    "vertical geometry matches actual viewport",
+  );
+  assert.ok(
+    Math.abs(after.horizontal.visibleLength - actual.visibleWidth) < 2,
+    "horizontal geometry matches actual viewport",
+  );
+  refusal(
+    await h.wire({
+      method: "scroll_to",
+      observationId: seen.observationId,
+      elementId: target.id,
+      mode: "position",
+      vertical: 0,
+    }).reply,
+    "stale_observation",
+  );
+  const beforePage = (await h.scroll.read()).scroll as Geometry;
+  const paged = success<Result>(
+    await scroll({
+      mode: "page",
+      direction: "down",
+      pages: 2,
+      strategy: "scroll_bar",
+    }),
+  );
+  assert.equal(paged.axScroll?.strategy, "scroll_bar");
+  assert.equal(paged.axScroll?.directionMatched, true);
+  await until(
+    async () => (await h.scroll.read()).scroll as Geometry,
+    (s) =>
+      Math.abs(
+        s.y -
+          Math.min(
+            s.documentHeight - s.visibleHeight,
+            beforePage.y +
+              2 *
+                Math.max(
+                  beforePage.visibleHeight - 10,
+                  beforePage.visibleHeight / 2,
+                ),
+          ),
+      ) < 2,
+    "two actual viewport pages",
+  );
+  success(await scroll({ mode: "position", vertical: 0.5 }));
+  const pageSeen = await h.observe(h.scroll.pid);
+  const pageArea = area(pageSeen);
+  const previous = (await h.scroll.read()).scroll as Geometry;
+  const pageAction = await h.wire({
+    method: "scroll_to",
+    observationId: pageSeen.observationId,
+    elementId: pageArea.id,
+    mode: "page",
+    direction: "down",
+    pages: 1,
+    strategy: "page_action",
+  }).reply;
+  if (pageArea.actions.includes("AXScrollDownByPage")) {
+    if (pageAction.ok)
+      assert.equal(
+        success<Result>(pageAction).axScroll?.directionMatched,
+        true,
+      );
+    else {
+      refusal(pageAction, "page_direction_inverted");
+      assert.ok(
+        ((await h.scroll.read()).scroll as Geometry).verticalKnob <
+          previous.verticalKnob,
+        "opposite page movement was read back and stopped",
+      );
+    }
+  } else refusal(pageAction, "page_action_unavailable");
+  success(await scroll({ mode: "position", vertical: 0, horizontal: 0 }));
+  const custom = await h.observe(h.scroll.pid);
+  const offscreen = label(custom, "Row 77");
+  assert.ok(offscreen.actions.includes("AXScrollToVisible"));
+  const revealed = success<Result>(
+    await h.wire({
+      method: "scroll_to",
+      observationId: custom.observationId,
+      elementId: offscreen.id,
+      mode: "reveal",
+      strategy: "scroll_to_visible",
+    }).reply,
+  );
+  assert.equal(revealed.axScroll?.revealed, true);
+  assert.equal(revealed.axScroll?.strategy, "scroll_to_visible");
+  await until(
+    async () => (await h.scroll.read()).invocations as { name: string }[],
+    (events) => events.some((e) => e.name === "scrollToVisible:Row 77"),
+    "fixture AX reveal handler ran",
+  );
+  success(await scroll({ mode: "position", vertical: 0, horizontal: 0 }));
+  const arbitrary = await h.observe(h.scroll.pid);
+  const secondary = label(arbitrary, "Row 87");
+  refusal(
+    await h.wire({
+      method: "secondary_action",
+      observationId: arbitrary.observationId,
+      elementId: secondary.id,
+      action: "AXUndeclaredAction",
+    }).reply,
+    "unsupported_action",
+  );
+  success(
+    await h.wire({
+      method: "secondary_action",
+      observationId: arbitrary.observationId,
+      elementId: secondary.id,
+      action: "AXScrollToVisible",
+    }).reply,
+  );
+  await until(
+    async () => (await h.scroll.read()).invocations as { name: string }[],
+    (events) => events.some((e) => e.name === "scrollToVisible:Row 87"),
+    "non-enumerated supported AX action ran",
+  );
+  success(await scroll({ mode: "position", vertical: 0, horizontal: 0 }));
+  const barReveal = await h.observe(h.scroll.pid);
+  const stock = label(barReveal, "Row 90");
+  const minimal = success<Result>(
+    await h.wire({
+      method: "scroll_to",
+      observationId: barReveal.observationId,
+      elementId: stock.id,
+      mode: "reveal",
+      strategy: "scroll_bar",
+    }).reply,
+  );
+  assert.equal(minimal.axScroll?.revealed, true);
+  assert.equal(minimal.axScroll?.strategy, "scroll_bar");
+  success(await scroll({ mode: "position", vertical: 0, horizontal: 0 }));
+  const rectangle = await h.observe(h.scroll.pid);
+  const rectangleTarget = label(rectangle, "Row 60");
+  const rectangleResult = await h.wire({
+    method: "scroll_to",
+    observationId: rectangle.observationId,
+    elementId: rectangleTarget.id,
+    mode: "reveal",
+    strategy: "make_rect_visible",
+  }).reply;
+  if (rectangleResult.ok) {
+    assert.equal(
+      success<Result>(rectangleResult).axScroll?.strategy,
+      "make_rect_visible",
+    );
+    assert.equal(success<Result>(rectangleResult).axScroll?.revealed, true);
+  } else {
+    refusal(rectangleResult, "reveal_unavailable");
+    const attempts = rectangleResult.error?.details?.attempts as {
+      available: boolean;
+    }[];
+    assert.equal(
+      attempts[0]?.available,
+      false,
+      "forced rectangle route refuses only when the app does not expose it",
+    );
+  }
+  success(
+    await scroll({ mode: "position", vertical: 0.75 }, "Plain scroll area"),
+  );
+  const plain = (await h.scroll.read()).plain as Geometry;
+  const plainPage = success<Result>(
+    await scroll(
+      { mode: "page", direction: "up", pages: 1, strategy: "scroll_bar" },
+      "Plain scroll area",
+    ),
+  );
+  assert.equal(plainPage.axScroll?.directionMatched, true);
+  assert.ok(
+    ((await h.scroll.read()).plain as Geometry).verticalKnob <
+      plain.verticalKnob,
+    "nonflipped document uses normalized top/left direction",
+  );
+
+  const listed = success<Result>(await menu());
+  assert.equal(listed.contextMenu?.closed, true);
+  assert.equal(listed.contextMenu?.chosen, null);
+  assert.equal(listed.contextMenu?.frontmostChanged, false);
+  assert.equal(listed.contextMenu?.pointerMoved, false);
+  assert.ok(listed.contextMenu?.items.some((i) => i.title === "Alpha"));
+  const chosen = success<Result>(await menu(["More", "Gamma"]));
+  assert.deepEqual(chosen.contextMenu?.chosen, ["More", "Gamma"]);
+  assert.equal(chosen.contextMenu?.closed, true);
+  await until(
+    async () =>
+      (await h.menus.read()).events as { kind: string; item?: string }[],
+    (events) =>
+      events.some((e) => e.kind === "menu_choose" && e.item === "Gamma"),
+    "nested context command reached fixture",
+  );
+  const disabled = await menu(["Disabled"]);
+  refusal(disabled, "menu_item_disabled");
+  assert.equal(
+    (disabled.error?.details?.contextMenu as { closed: boolean } | undefined)
+      ?.closed,
+    true,
+  );
+  const missing = await menu(["No such item"]);
+  refusal(missing, "menu_item_not_found");
+  assert.equal(
+    (missing.error?.details?.contextMenu as { closed: boolean } | undefined)
+      ?.closed,
+    true,
+  );
+  const right = success<Result>(await menu(["Alpha"], "right_click"));
+  assert.equal(right.contextMenu?.method, "right_click");
+  assert.equal(right.contextMenu?.closed, true);
+  assert.equal(right.contextMenu?.pointerMoved, false);
+
+  const cancelledSeen = await h.observe(h.menus.pid);
+  const contextTarget = label(cancelledSeen, "Context target");
+  await h.menus.command("menu-stall before 900");
+  const cancel = h.wire({
+    method: "context_menu",
+    observationId: cancelledSeen.observationId,
+    elementId: contextTarget.id,
+    menuMethod: "show_menu",
+  });
+  await until(
+    async () => existsSync(h.menus.openedMarker),
+    Boolean,
+    "fixture proved the menu opener dispatched",
+  );
+  await h.cancel(cancel.id);
+  const cancelled = await cancel.reply;
+  refusal(cancelled, "cancelled");
+  assert.equal(cancelled.error?.details?.outcome, "unknown");
+  assert.equal(
+    (cancelled.error?.details?.contextMenu as { closed: boolean } | undefined)
+      ?.closed,
+    true,
+    "cancelled delayed opener cleaned its own menu",
+  );
+  assert.equal(
+    success<Result>(await menu()).contextMenu?.closed,
+    true,
+    "context action recovers after cancellation",
+  );
+  const plist = resolve(h.privateDir, "blocked.plist");
+  await writeFile(
+    plist,
+    `<?xml version="1.0"?><plist version="1.0"><dict><key>InterfaceSettings</key><dict><key>blockedApps</key><array><dict><key>key</key><string>${h.scroll.bundle}</string><key>name</key><string>Rust AX Scroll Fixture</string></dict></array></dict></dict></plist>`,
+  );
+  const policy = await h.observe(h.scroll.pid);
+  const policyTarget = area(policy);
+  execFileSync("defaults", ["import", h.domain, plist]);
+  await Bun.sleep(1200);
+  refusal(
+    await h.wire({
+      method: "scroll_to",
+      observationId: policy.observationId,
+      elementId: policyTarget.id,
+      mode: "position",
+      vertical: 0,
+    }).reply,
+    "consent_denied",
+  );
+} catch (error) {
+  failure = error;
+} finally {
+  await h.finish(failure);
+}
+if (failure) throw failure;
