@@ -16,6 +16,7 @@ impl LocalEngine {
         control.check_before_dispatch()?;
         self.operator.require_allowed(control.session_id(),None)?;
         let before=self.guarded_observe(options.observe.clone(),control)?;
+        if !options.include_screenshot&&options.text.is_none()&&options.marks.is_none(){return Ok(PerceptionResult{observation:before,screenshot:None,ocr:None,marks:None});}
         let before_id=before.observation_id.clone();
         let result=self.perceive_pair(options,control,before);
         // Before authority never outlives this transaction, even when capture/recognition fails.

@@ -90,7 +90,7 @@ mod perception;
 mod perception_state;
 #[cfg(target_os = "macos")]
 mod perception_native;
-pub use perception::{ImageOptions, ImageSize, TextReadOptions, MarkOptions, PerceptionOptions, ZoomOptions, PerceptionImage, OcrWord, OcrLine, OcrResult, VisualMark, MarksResult, PerceptionResult};
+pub use perception::{ImageOptions, ImageSize, TextReadOptions, MarkOptions, PerceptionOptions, ZoomOptions, PerceptionImage, OcrWord, OcrLine, OcrResult, OcrCaptureGeometry, VisualMark, MarksResult, PerceptionResult};
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
 mod capture_consent;

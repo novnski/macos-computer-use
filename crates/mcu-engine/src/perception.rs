@@ -238,7 +238,20 @@ pub struct OcrLine {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OcrCaptureGeometry {
+    pub window_id: u32,
+    pub bounds: ElementFrame,
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    pub source_pixel_width: u32,
+    pub source_pixel_height: u32,
+    pub pixels_per_point: f64,
+    pub pixels_per_point_y: f64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OcrResult {
+    pub capture: OcrCaptureGeometry,
     pub engine: String,
     pub level: String,
     pub lines: Vec<OcrLine>,

@@ -138,6 +138,9 @@ func record() {
             ["key": item.key, "text": item.text, "rect": topLeft(window.convertToScreen(canvas.convert(item.rect, to: nil)))]
         }
         state["secret"] = "Secret 7731 visible"
+        state["secureControls"] = canvas.subviews.filter { $0 is SecretField }.map { view in
+            topLeft(window.convertToScreen(view.convert(view.bounds, to: nil)))
+        }
     }
     if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
         try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)

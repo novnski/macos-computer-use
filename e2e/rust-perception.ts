@@ -1,0 +1,383 @@
+// VM-only public-product E2E: native AppKit pixels, Vision, marks, retained zoom and click
+// authority through the shipped Rust MCP server. Never run fixtures/capture on the host.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { buildCaptureFixture } from "./rust-capture-fixture.js";
+import { type CaptureFixture, eventually } from "./rust-capture-readiness.js";
+import { verifyPerceptionPrivacy } from "./rust-perception-privacy.js";
+
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run via vm-e2e");
+assert.equal(
+  execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+    encoding: "utf8",
+  }).trim(),
+  "1",
+);
+const root = resolve(import.meta.dir, "..");
+const artifact = resolve(root, `artifacts/rust-perception-${Date.now()}`);
+const privateDirectory = resolve(artifact, "private");
+await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
+const sessions: Client[] = [];
+const fixtures: CaptureFixture[] = [];
+const receipts: object[] = [];
+const focus = frontmostApp();
+let outcome = "failed";
+let stderr = "";
+type Box = { x: number; y: number; width: number; height: number };
+type Line = {
+  id: string;
+  text: string;
+  confidence: number;
+  bounds: Box;
+  words?: { id: string; text: string; bounds: Box }[];
+};
+type Metadata = {
+  captureId: string;
+  windowId: number;
+  pixelWidth: number;
+  pixelHeight: number;
+  sourcePixelWidth: number;
+  sourcePixelHeight: number;
+  bounds: Box;
+  sourceRegion: Box;
+  actedSince: boolean;
+  mimeType: string;
+};
+type Observation = {
+  observationId: string;
+  windows: { windowId: number }[];
+  ocr?: { lines: Line[]; structure?: { available: boolean }; level: string };
+  marks?: {
+    marks: { id: string; source: string; bounds: Box }[];
+    annotated: boolean;
+  };
+  screenshot?: Metadata;
+};
+type FixtureState = {
+  pid: number;
+  window: Box;
+  clicks: { target: string }[];
+  items: { key: string; text: string; rect: Box }[];
+  secureControls: Box[];
+};
+type ToolReply = Awaited<ReturnType<Client["callTool"]>>;
+function data<T>(reply: ToolReply): T {
+  if (reply.structuredContent)
+    return (reply.structuredContent as { data: T }).data;
+  for (const item of reply.content) {
+    if (item.type !== "text") continue;
+    try {
+      const output = JSON.parse(item.text) as { ok?: boolean; data?: T };
+      if (output.ok && output.data) return output.data;
+    } catch {
+      /* Compact AX text is followed by JSON extras. */
+    }
+  }
+  throw new Error("Tool returned no readable structured metadata");
+}
+async function session() {
+  const client = new Client({ name: "rust-perception-e2e", version: "1" });
+  const transport = new StdioClientTransport({
+    command: resolve(root, "dist/mcu-server"),
+    env: {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      ),
+      MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
+      MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
+    stderr: "pipe",
+  });
+  transport.stderr?.on("data", (chunk) => {
+    stderr += String(chunk);
+  });
+  await client.connect(transport);
+  sessions.push(client);
+  return client;
+}
+async function call(
+  client: Client,
+  name: string,
+  args: Record<string, unknown>,
+  expectedError?: string,
+) {
+  const reply = await client.callTool(
+    { name, arguments: args },
+    { timeout: 65_000 },
+  );
+  receipts.push({
+    name,
+    args,
+    isError: reply.isError,
+    structured: reply.structuredContent,
+    text: reply.content.filter((item) => item.type === "text"),
+    images: reply.content.filter((item) => item.type === "image").length,
+  });
+  await writeFile(
+    resolve(artifact, "receipts.json"),
+    JSON.stringify(receipts, null, 2),
+  );
+  if (expectedError) {
+    assert.equal(reply.isError, true, JSON.stringify(reply));
+    assert.match(JSON.stringify(reply), new RegExp(expectedError));
+  } else assert.notEqual(reply.isError, true, JSON.stringify(reply));
+  return reply;
+}
+async function image(reply: ToolReply, name: string) {
+  const pixels = reply.content.find((item) => item.type === "image");
+  assert.ok(pixels?.type === "image", "Expected real native image content");
+  const bytes = Buffer.from(pixels.data, "base64");
+  assert.ok(bytes.length > 100);
+  await writeFile(resolve(artifact, name), bytes);
+  return bytes;
+}
+function inside(inner: Box, outer: Box) {
+  return (
+    inner.x >= outer.x - 2 &&
+    inner.y >= outer.y - 2 &&
+    inner.x + inner.width <= outer.x + outer.width + 2 &&
+    inner.y + inner.height <= outer.y + outer.height + 2
+  );
+}
+try {
+  const fixture = await buildCaptureFixture(
+    root,
+    privateDirectory,
+    fixtures,
+    "Native Perception Canvas",
+    "dev.novnski.macos-computer-use.native-perception",
+    "e2e/OcrFixture.swift",
+  );
+  const readState = async () =>
+    JSON.parse(await readFile(fixture.state, "utf8")) as FixtureState;
+  await eventually(
+    async () => (await readState()).items?.length > 10,
+    "Native canvas did not publish drawn-item geometry",
+  );
+  const initial = await readState();
+  await writeFile(
+    resolve(artifact, "native-fixture.json"),
+    JSON.stringify(initial, null, 2),
+  );
+  const client = await session();
+  const isolated = await session();
+  const tools = (await client.listTools()).tools.map((tool) => tool.name);
+  for (const name of [
+    "macos_observe",
+    "macos_read_text",
+    "macos_screenshot",
+    "macos_zoom",
+    "macos_click",
+  ])
+    assert.ok(tools.includes(name), `${name} absent from public catalog`);
+  assert.ok(
+    !tools.some((name) => name.startsWith("mcu_rust_")),
+    "Public session unexpectedly exposes migration probes",
+  );
+  await call(
+    client,
+    "macos_zoom",
+    { imageRegion: { x: 0, y: 0, width: 20, height: 20 } },
+    "no_capture",
+  );
+  const ax = data<Observation>(
+    await call(client, "macos_observe", {
+      app: fixture.bundle,
+      format: "json",
+      limit: 500,
+    }),
+  );
+  assert.ok(ax.windows.length > 0);
+  const windowId = ax.windows[0]?.windowId;
+  assert.ok(windowId);
+  const smallReply = await call(client, "macos_screenshot", {
+    app: fixture.bundle,
+    windowId,
+    maxLongEdge: 400,
+    maxPixels: 120_000,
+  });
+  const small = data<Metadata>(smallReply);
+  const smallBytes = await image(smallReply, "native-small.png");
+  assert.ok(small.pixelWidth <= 400 && small.pixelHeight <= 400);
+  assert.ok(small.pixelWidth * small.pixelHeight <= 120_000);
+  assert.equal(smallBytes.readUInt32BE(16), small.pixelWidth);
+  assert.equal(smallBytes.readUInt32BE(20), small.pixelHeight);
+  await call(
+    isolated,
+    "macos_zoom",
+    { imageRegion: { x: 0, y: 0, width: 20, height: 20 } },
+    "no_capture",
+  );
+  await call(
+    client,
+    "macos_zoom",
+    {
+      windowId: windowId + 100_000,
+      imageRegion: { x: 0, y: 0, width: 20, height: 20 },
+    },
+    "capture_mismatch",
+  );
+  await call(
+    client,
+    "macos_zoom",
+    { imageRegion: { x: -100, y: -100, width: 10, height: 10 } },
+    "invalid_region",
+  );
+  const item = initial.items.find((item) => item.key === "invoice");
+  assert.ok(item);
+  const zoomReply = await call(client, "macos_zoom", {
+    region: item.rect,
+    maxLongEdge: 8192,
+    maxPixels: 40_000_000,
+  });
+  const zoom = data<Metadata>(zoomReply);
+  await image(zoomReply, "native-invoice-zoom.png");
+  assert.equal(zoom.captureId, small.captureId);
+  assert.ok(
+    Math.abs(
+      zoom.pixelWidth -
+        (item.rect.width * small.sourcePixelWidth) / small.bounds.width,
+    ) <= 3,
+    "Full-density zoom did not preserve native pixels",
+  );
+  assert.equal(zoom.actedSince, false);
+  await verifyPerceptionPrivacy(
+    client,
+    artifact,
+    privateDirectory,
+    initial.secureControls[0],
+    initial.window,
+  );
+  const ocrReply = await call(client, "macos_read_text", {
+    app: fixture.bundle,
+    windowId,
+    level: "fast",
+    includeWords: true,
+    structure: true,
+    maxLines: 300,
+    timeoutMs: 45_000,
+  });
+  const ocr = data<Observation>(ocrReply);
+  assert.ok(ocr.ocr?.lines.length);
+  const texts = ocr.ocr.lines.map((line) => line.text).join("\n");
+  assert.match(texts, /4471.?B/);
+  assert.match(texts, /9081.*Lighthouse/i);
+  assert.doesNotMatch(texts, /7731|Secret.*visible/i);
+  assert.ok(ocr.ocr.lines.every((line) => inside(line.bounds, initial.window)));
+  assert.ok(ocr.ocr.lines.some((line) => (line.words?.length ?? 0) > 1));
+  assert.equal(
+    ocrReply.content.filter((item) => item.type === "image").length,
+    0,
+    "Text-only OCR returned pixels",
+  );
+  const afterText = data<Metadata>(
+    await call(client, "macos_zoom", { region: item.rect }),
+  );
+  assert.equal(
+    afterText.captureId,
+    small.captureId,
+    "Text read replaced the session's retained screenshot",
+  );
+  const target = ocr.ocr.lines.find((line) => /Approve Order/i.test(line.text));
+  assert.ok(target, "Native OCR did not find the drawn Approve Order target");
+  await call(client, "macos_click", {
+    app: fixture.bundle,
+    observationId: ocr.observationId,
+    textId: target.id,
+  });
+  await eventually(
+    async () =>
+      (await readState()).clicks.some((click) => click.target === "approve"),
+    "OCR target click did not reach the native canvas",
+  );
+  await call(
+    client,
+    "macos_click",
+    {
+      app: fixture.bundle,
+      observationId: ocr.observationId,
+      textId: target.id,
+    },
+    "stale_observation",
+  );
+  const marksReply = await call(client, "macos_observe", {
+    app: fixture.bundle,
+    format: "json",
+    marks: {
+      level: "fast",
+      sources: ["ax", "text", "shapes"],
+      annotate: true,
+      timeoutMs: 45_000,
+    },
+    includeScreenshot: true,
+    image: { maxLongEdge: 1100, maxPixels: 1_150_000 },
+  });
+  const marked = data<Observation>(marksReply);
+  await image(marksReply, "native-annotated-marks.png");
+  assert.ok(marked.marks?.marks.length);
+  assert.equal(marked.marks.annotated, true);
+  assert.ok(marked.marks.marks.some((mark) => mark.source === "text"));
+  assert.ok(
+    marked.marks.marks.every((mark) => inside(mark.bounds, initial.window)),
+  );
+  const jpegReply = await call(client, "macos_screenshot", {
+    app: fixture.bundle,
+    windowId,
+    image: { format: "jpeg", quality: 70, maxLongEdge: 500 },
+  });
+  const jpeg = await image(jpegReply, "native-budgeted.jpeg");
+  assert.equal(jpeg.readUInt16BE(0), 0xffd8);
+  const shot = data<Metadata>(jpegReply);
+  const approve = initial.items.find((item) => item.key === "approve");
+  assert.ok(approve);
+  const x =
+    ((approve.rect.x + approve.rect.width / 2 - shot.bounds.x) *
+      shot.pixelWidth) /
+    shot.bounds.width;
+  const y =
+    ((approve.rect.y + approve.rect.height / 2 - shot.bounds.y) *
+      shot.pixelHeight) /
+    shot.bounds.height;
+  const beforeClicks = (await readState()).clicks.length;
+  await call(client, "macos_click", {
+    app: fixture.bundle,
+    observationId: shot.captureId,
+    x,
+    y,
+  });
+  await eventually(
+    async () => (await readState()).clicks.length > beforeClicks,
+    "Screenshot-pixel authority did not reach native canvas",
+  );
+  assert.equal((await readState()).clicks.at(-1)?.target, "approve");
+  assertUserFocusKept(focus, "Rust native perception");
+  outcome = "passed";
+} finally {
+  for (const client of sessions) await client.close().catch(() => {});
+  for (const fixture of fixtures) fixture.process.kill();
+  await Promise.all(fixtures.map((fixture) => fixture.process.exited));
+  await writeFile(resolve(privateDirectory, "server.log"), stderr);
+  await writeFile(
+    resolve(artifact, "result.json"),
+    JSON.stringify(
+      {
+        outcome,
+        receipts: receipts.length,
+        fixture: "AppKit drawn canvas; no AX text substitutes",
+        hardwareAcceptance: false,
+        repeat: "bun run vm run 27 rust-perception",
+      },
+      null,
+      2,
+    ),
+  );
+}
+console.log(JSON.stringify({ outcome, artifact }));
