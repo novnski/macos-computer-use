@@ -1,0 +1,114 @@
+function makeBrowserPlaywright(request,tab,helpers){
+  const {options,freeze,guardCallback,plans,screenshot,downloadMedia}=helpers;
+  const listeners=new Map(),waiters=new Set(),routes=[],seenRoutes=new Set(),requests=new Map();
+  let cursor,enabled=false,pumping=false,page,defaultTimeout=10000,defaultNavigationTimeout=10000;
+  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const pattern=value=>typeof value==='string'?{text:value}:value instanceof RegExp?{source:value.source,flags:value.flags.replace(/[gy]/g,'')}:undefined;
+  const matches=(value,matcher)=>{
+    if(typeof matcher==='function')return matcher(value);
+    if(matcher instanceof RegExp)return matcher.test(value.url());
+    if(typeof matcher==='string'){const expression=matcher.split('**').map(part=>part.split('*').map(token=>token.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('[^/]*')).join('.*');return new RegExp('^'+expression+'$').test(value.url());}
+    return true;
+  };
+  const ensure=()=>{if(!enabled){const result=request('events',{enable:true});cursor=result.cursor;enabled=true;}};
+  const origin=()=>{const value=request('info').tab.url;return new URL(value).origin;};
+  const cdp=(method,params={})=>request('cdp',{method,params,origin:origin()});
+  const bytes=text=>new TextEncoder().encode(text);
+  const decode64=value=>{const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',result=[];let buffer=0,bits=0;for(const char of value){if(char==='=')break;const n=alphabet.indexOf(char);if(n<0)continue;buffer=(buffer<<6)|n;bits+=6;if(bits>=8){bits-=8;result.push((buffer>>bits)&255);}}return new Uint8Array(result);};
+  const encode64=value=>{const data=typeof value==='string'?bytes(value):value,alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let result='';for(let i=0;i<data.length;i+=3){const n=(data[i]<<16)|((data[i+1]??0)<<8)|(data[i+2]??0);result+=alphabet[(n>>18)&63]+alphabet[(n>>12)&63]+(i+1<data.length?alphabet[(n>>6)&63]:'=')+(i+2<data.length?alphabet[n&63]:'=');}return result;};
+  const requestObject=(id,data={})=>{
+    let value=requests.get(id);if(value)return value;
+    const headers=data.headers??{};
+    value=freeze({url:()=>data.url??'',method:()=>data.method??'GET',headers:()=>({...headers}),allHeaders:async()=>({...headers}),postData:()=>data.postData??null,postDataJSON:()=>data.postData?JSON.parse(data.postData):null,resourceType:()=>String(data.resourceType??'other').toLowerCase(),isNavigationRequest:()=>data.resourceType==='Document',failure:()=>data.failure??null,frame:()=>frame([{id:data.frameId,deep:true}]),response:async()=>data.response??null,_data:data});
+    if(requests.size>=500)requests.delete(requests.keys().next().value);requests.set(id,value);return value;
+  };
+  const responseObject=(id,data,req)=>{
+    const body=async()=>{const result=cdp('Network.getResponseBody',{requestId:id});return result.base64Encoded?decode64(result.body):bytes(result.body);};
+    return freeze({url:()=>data.url,status:()=>data.status,statusText:()=>data.statusText,ok:()=>data.status>=200&&data.status<300,headers:()=>({...data.headers}),allHeaders:async()=>({...data.headers}),request:()=>req,frame:()=>req.frame(),body,text:async()=>new TextDecoder().decode(await body()),json:async()=>JSON.parse(new TextDecoder().decode(await body())),finished:async()=>null,fromServiceWorker:()=>data.fromServiceWorker===true});
+  };
+  const emit=async(name,value)=>{
+    for(const entry of [...(listeners.get(name)??[])]){if(entry.once)remove(name,entry.original);await entry.callback(value);}
+    for(const waiter of [...waiters])if(waiter.name===name&&(!waiter.predicate||await waiter.predicate(value))){waiters.delete(waiter);waiter.resolve(value);}
+  };
+  const pump=async()=>{
+    if(pumping)return;pumping=true;
+    try {
+      if(routes.length) {
+        const pending=request('route',{action:'poll'}).requests;
+        for(const packet of pending){if(seenRoutes.has(packet.requestId))continue;seenRoutes.add(packet.requestId);const req=requestObject(packet.networkId??packet.requestId,{...packet.request,resourceType:packet.resourceType,frameId:packet.frameId});
+          let done=false;
+          const send=(action,data={})=>{if(done)throw new Error('route_already_handled');done=true;return request('route',{action,requestId:packet.requestId,...data});};
+          const headers=value=>Object.entries(value??{}).map(([name,value])=>({name,value:String(value)}));
+          const route=freeze({request:()=>req,abort:async reason=>send('abort',{errorReason:({aborted:'Aborted',accessdenied:'AccessDenied',addressunreachable:'AddressUnreachable',blockedbyclient:'BlockedByClient',connectionfailed:'ConnectionFailed',failed:'Failed',timedout:'TimedOut'}[reason??'failed']??reason)}),continue:async input=>{const config=options(input,['url','method','headers','postData']);if(config.headers)config.headers=headers(config.headers);if(config.postData!==undefined)config.postData=encode64(config.postData);return send('continue',config);},fallback:async()=>{},fulfill:async input=>{const config=options(input,['status','headers','contentType','body','json']);const values={...config.headers};if(config.contentType)values['content-type']=config.contentType;let body=config.body??'';if(config.json!==undefined){body=JSON.stringify(config.json);values['content-type']??='application/json';}return send('fulfill',{status:config.status??200,headers:headers(values),body:encode64(body)});}});
+          try{for(const registered of [...routes].reverse())if(matches(req,registered.matcher)){await registered.callback(route,req);if(registered.times!==undefined&&--registered.times===0)routes.splice(routes.indexOf(registered),1);if(done)break;}if(!done)send('continue');}catch(error){if(!done)send('abort',{errorReason:'Aborted'});throw error;}
+        }
+        if(seenRoutes.size>1000)seenRoutes.clear();
+      }
+      if(enabled){const batch=request('events',{afterSequence:cursor,limit:500});cursor=batch.cursor;if(batch.truncated)throw new Error('browser_event_loss: observe again');
+        for(const event of batch.events){const data=event.params??{},id=data.requestId;
+          if(event.method==='Network.requestWillBeSent'){const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId});await emit('request',req);}
+          else if(event.method==='Network.responseReceived'){const req=requestObject(id,{url:data.response.url,resourceType:data.type,frameId:data.frameId});const response=responseObject(id,data.response,req);req._data.response=response;await emit('response',response);}
+          else if(event.method==='Network.loadingFinished')await emit('requestfinished',requestObject(id));
+          else if(event.method==='Network.loadingFailed'){const req=requestObject(id);req._data.failure={errorText:data.errorText};await emit('requestfailed',req);}
+          else if(event.method==='Page.loadEventFired')await emit('load',page);
+          else if(event.method==='Page.domContentEventFired')await emit('domcontentloaded',page);
+          else if(event.method==='Page.frameNavigated')await emit('framenavigated',frame([{id:data.frame.id,deep:true}]));
+          else if(event.method==='Runtime.consoleAPICalled')await emit('console',freeze({type:()=>data.type,text:()=>data.args.map(arg=>arg.value===undefined?arg.description:String(arg.value)).join(' '),args:()=>data.args.map(arg=>freeze({jsonValue:async()=>arg.value})),location:()=>({url:data.stackTrace?.callFrames?.[0]?.url??'',lineNumber:data.stackTrace?.callFrames?.[0]?.lineNumber??0,columnNumber:0})}));
+          else if(event.method==='Runtime.exceptionThrown')await emit('pageerror',new Error(data.exceptionDetails?.text??'page error'));
+          else if(event.method==='Page.javascriptDialogOpening')await emit('dialog',await tab.getJsDialog());
+        }
+      }
+    } finally{pumping=false;}
+  };
+  const remove=(name,callback)=>{const entries=listeners.get(name)??[];listeners.set(name,entries.filter(entry=>entry.original!==callback));return page;};
+  const on=(name,callback,once=false)=>{if(typeof callback!=='function')throw new TypeError('listener expects callback');ensure();const entries=listeners.get(name)??[];entries.push({original:callback,callback:guardCallback(callback),once});listeners.set(name,entries);return page;};
+  const waitForEvent=async(name,input={})=>{
+    if(name==='download'&&helpers.waitForDownload)return helpers.waitForDownload(input);
+    const setting=typeof input==='function'?{predicate:input}:input;
+    const timeout=setting.timeoutMs??setting.timeout??defaultTimeout;if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');
+    ensure();let value,error,finished=false;const waiter={name,predicate:setting.predicate?guardCallback(setting.predicate):undefined,resolve:result=>{value=result;finished=true;}};waiters.add(waiter);
+    const deadline=Date.now()+timeout;
+    try{while(!finished&&Date.now()<=deadline){await sleep(25);await pump();}if(!finished)throw new Error('wait_timeout');return value;}finally{waiters.delete(waiter);}
+  };
+  const evaluate=async(source,arg,extra={})=>{
+    if(typeof source!=='function'&&typeof source!=='string')throw new TypeError('evaluate expects function or source');
+    const result=request('evaluate',{source:typeof source==='function'?Function.prototype.toString.call(source):source,arg,...extra});await pump();
+    return extra.asHandle?handle(result.handle,extra.frame??[]):decode(result);
+  };
+  const decode=result=>result.unserializableValue==='NaN'?NaN:result.unserializableValue==='Infinity'?Infinity:result.unserializableValue==='-Infinity'?-Infinity:result.unserializableValue==='-0'?-0:result.value;
+  const handle=(info,scope)=>{
+    if(!info?.id)return freeze({jsonValue:async()=>decode(info??{}),dispose:async()=>{}});
+    const call=(method,extra={})=>request('evaluate',{method,handleId:info.id,frame:scope,...extra});
+    return freeze({jsonValue:async()=>decode(call('jsonValue')),dispose:async()=>call('dispose'),evaluate:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope,asHandle:true}),getProperty:async name=>handle(call('getProperty',{arg:name,asHandle:true}).handle,scope),getProperties:async()=>new Map(Object.entries(call('getProperties').properties).map(([name,value])=>[name,handle(value,scope)])),asElement:()=>info.subtype==='node'?handle(info,scope):null,toString:()=>info.description??'JSHandle'});
+  };
+  const input=async(kind,params)=>{const result=request('input',{kind,...params});await pump();return result;};
+  const keyboard=freeze({press:(key,inputOptions)=>input('keypress',{key,...options(inputOptions,['delay'])}),insertText:text=>input('insertText',{text}),type:async(text,inputOptions)=>{const config=options(inputOptions,['delay']);if(!config.delay)return input('insertText',{text});for(const key of text){await input('keypress',{key});await sleep(config.delay);}},down:key=>input('down',{key}),up:key=>input('up',{key})});
+  let pointer={x:0,y:0};
+  const mouse=freeze({click:(x,y,config)=>input('click',{x,y,...options(config,['button','clickCount','delay'])}),dblclick:(x,y,config)=>input('click',{x,y,...options(config,['button','delay']),clickCount:2}),move:async(x,y,config)=>{options(config,['steps']);pointer={x,y};return input('move',pointer);},down:config=>input('mouseDown',{...pointer,...options(config,['button','clickCount'])}),up:config=>input('mouseUp',{...pointer,...options(config,['button','clickCount'])}),wheel:(deltaX,deltaY)=>input('wheel',{...pointer,deltaX,deltaY})});
+  const frame=scope=>{
+    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot});
+    const query=(kind,value,input)=>locators.query(kind,value,input);
+    const object={locator:(value,input)=>{const loc=query('css',value);return input===undefined?loc:loc.filter(input);},getByRole:(value,input)=>query('role',value,input),getByText:(value,input)=>query('text',value,input),getByLabel:(value,input)=>query('label',value,input),getByPlaceholder:(value,input)=>query('placeholder',value,input),getByTestId:value=>query('testId',value),getByAltText:(value,input)=>query('alt',value,input),getByTitle:(value,input)=>query('title',value,input),
+      evaluate:(source,arg)=>evaluate(source,arg,{frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{frame:scope,asHandle:true}),
+      frameLocator:selector=>frame([...scope,{selector}]),
+      waitForSelector:async(selector,input)=>{const loc=query('css',selector);await loc.waitFor(input);return loc;},
+      waitForFunction:async(source,arg,input)=>{const config=options(input,['timeout','timeoutMs','polling']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultTimeout);do{if(await evaluate(source,arg,{frame:scope}))return;await sleep(typeof config.polling==='number'?config.polling:50);}while(Date.now()<deadline);throw new Error('wait_timeout');},
+      content:()=>evaluate('document.documentElement.outerHTML',undefined,{frame:scope}),
+    };
+    for(const name of ['click','dblclick','fill','type','press','check','uncheck','selectOption','hover','focus','dispatchEvent','textContent','innerText','innerHTML','inputValue','getAttribute','isVisible','isHidden','isChecked','isDisabled','isEnabled','isEditable'])object[name]=(selector,...args)=>query('css',selector)[name](...args);
+    return object;
+  };
+  page=frame([]);
+  Object.assign(page,{keyboard,mouse,title:tab.title,url:tab.url,goto:async(url)=>{const result=await tab.goto(url);await pump();return result;},goBack:tab.back,goForward:tab.forward,reload:tab.reload,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
+    frame:selector=>frame([{...(typeof selector==='string'?{name:selector}:{...selector,url:selector.url instanceof RegExp?pattern(selector.url):selector.url}),deep:true}]),mainFrame:()=>page,frames:()=>{const tree=request('frame_tree').tree,all=[page];const walk=node=>{for(const child of node.childFrames??[]){all.push(frame([{id:child.frame.id,deep:true}]));walk(child);}};walk(tree);return all;},
+    on:(name,callback)=>on(name,callback),once:(name,callback)=>on(name,callback,true),addListener:(name,callback)=>on(name,callback),off:remove,removeListener:remove,removeAllListeners:async(name)=>{if(name===undefined)listeners.clear();else listeners.delete(name);},waitForEvent,
+    waitForRequest:(matcher,input)=>waitForEvent('request',{...input,predicate:request=>matches(request,matcher)}),waitForResponse:(matcher,input)=>waitForEvent('response',{...input,predicate:response=>matches(response,matcher)}),
+    waitForTimeout:async ms=>{if(!Number.isFinite(ms)||ms<0||ms>30000)throw new TypeError('invalid timeout');const end=Date.now()+ms;do{await sleep(Math.min(50,Math.max(0,end-Date.now())));await pump();}while(Date.now()<end);},
+    waitForLoadState:async(state='load',input)=>{if(!['load','domcontentloaded','networkidle'].includes(state))throw new TypeError('invalid load state');const config=options(input,['timeout','timeoutMs']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultNavigationTimeout);do{await pump();const readiness=request('frame_tree').readyState;if(state==='domcontentloaded'?readiness!=='loading':readiness==='complete'){if(state==='networkidle')await sleep(500);return;}await sleep(25);}while(Date.now()<deadline);throw new Error('wait_timeout');},
+    waitForURL:async(matcher,input)=>{const config=options(input,['timeout','timeoutMs','waitUntil']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultNavigationTimeout);do{await pump();if(matches({url:()=>request('info').tab.url},matcher))return;await sleep(25);}while(Date.now()<deadline);throw new Error('wait_timeout');},
+    route:async(matcher,callback,input)=>{if(typeof callback!=='function'||!pattern(matcher))throw new TypeError('route expects URL pattern and callback');const config=options(input,['times']);if(config.times!==undefined&&(!Number.isInteger(config.times)||config.times<1))throw new TypeError('invalid route times');request('route',{action:'enable'});routes.push({matcher,callback:guardCallback(callback),original:callback,times:config.times});ensure();},
+    unroute:async(matcher,callback)=>{for(let index=routes.length-1;index>=0;index--)if(String(routes[index].matcher)===String(matcher)&&(!callback||routes[index].original===callback))routes.splice(index,1);if(!routes.length)request('route',{action:'disable'});},unrouteAll:async()=>{routes.length=0;request('route',{action:'disable'});},
+    setDefaultTimeout:timeout=>{if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');defaultTimeout=timeout;},setDefaultNavigationTimeout:timeout=>{if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');defaultNavigationTimeout=timeout;},
+  });
+  return {page:freeze(Object.setPrototypeOf(page,null)),pump,evaluate,frame,cdp};
+}
