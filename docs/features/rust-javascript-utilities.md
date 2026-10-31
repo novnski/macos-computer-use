@@ -22,6 +22,8 @@ Failure cases to prevent:
    cell cleanup. Ordinary saved objects and already loaded modules remain reusable.
 10. A compatibility implementation quietly executes Node/Bun, or unsupported builtin/native addon
     behavior is represented as successful Node compatibility.
+11. Rich clipboard items within their retained binary budgets fail the generic 1 MiB JSON limit;
+    increasing that narrow transfer budget accidentally permits oversized unrelated bridge calls.
 
 Acceptance uses the real Rust MCP process in the VM-only `rust-js` and `rust-js-images` suites.
 Utility E2Es retain round-trip binary files, JSON/CommonJS fixtures, cancellation markers and
