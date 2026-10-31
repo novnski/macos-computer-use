@@ -12,6 +12,20 @@ pub(super) struct StoredImage {
 }
 
 impl NativeJsBridge {
+    pub(super) fn retain_result_images(&self,mut data:Value,control:&JsCallContext)->Result<Value,JsError>{
+        let extracted=super::production_images::extract(&mut data)?;
+        let mut images=self.images.lock().expect("JS images");
+        images.retain(|image|image.generation==control.generation);
+        let mut handles=Vec::new();
+        for image in extracted{let token=uuid::Uuid::new_v4().to_string();if images.len()>=4{images.remove(0);}images.push(StoredImage{app:token.clone(),generation:control.generation,image});handles.push(token);}
+        super::production_images::handles(&mut data,&handles);
+        Ok(data)
+    }
+
+    pub(super) fn result_image(&self,args:&Value,control:&JsCallContext)->Result<JsImage,JsError>{
+        let token=args["nativeImageHandle"].as_str().ok_or_else(||JsError::new("invalid_input","native image handle is required"))?;
+        self.images.lock().expect("JS images").iter().find(|image|image.app==token&&image.generation==control.generation).map(|image|image.image.clone()).ok_or_else(||JsError::new("stale_image","native image is expired or belongs to another generation"))
+    }
     fn extra_request(&self, method: &str, args: Value, control: &JsCallContext, operation: Option<&'static str>) -> Result<EngineResponse, JsError> {
         let Value::Object(mut args) = args else { return Err(JsError::new("invalid_input","binding arguments must be an object")); };
         args.insert("method".into(),json!(method));
@@ -27,6 +41,13 @@ impl NativeJsBridge {
     }
 
     pub(super) fn extra_call(&self, method: &str, args: Value, control: &JsCallContext) -> Result<Value, JsError> {
+        if method=="native.record" {
+            let (engine_method,request,multiple)=super::production_recording::request(&args).map_err(|error|JsError::new("invalid_input",error.message))?;
+            let response=self.extra_request(engine_method,request,control,if args["action"]=="status"{None}else{Some("record")})?;
+            let mut response=serde_json::to_value(response).map_err(|_|JsError::new("runtime_failure","cannot encode recording result"))?;
+            let data=response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
+            return Ok(super::production_recording::result(data,multiple));
+        }
         if method == "native.pixel" {
             let app = args["app"].as_str().ok_or_else(||JsError::new("invalid_input","pixel requires app"))?;
             let x = args["x"].as_u64().and_then(|value|u32::try_from(value).ok()).ok_or_else(||JsError::new("invalid_input","pixel x must be a nonnegative integer"))?;
@@ -44,6 +65,8 @@ impl NativeJsBridge {
             "native.clipboard" => ("clipboard", if args["operation"]["kind"].as_str().is_some_and(|kind|kind.starts_with("write")) {Some("clipboard_write")} else {None},false),
             "native.public_wait" => ("compatibility_wait",None,false),
             "native.keep_awake" => ("keep_awake",Some("keep_awake"),false),
+            "native.start_app" => ("start_app",Some("start_app"),false),
+            "native.quit_app" => ("quit_app",Some("quit_app"),false),
             "native.public_batch" => ("native_batch",Some("batch"),true),
             "native.saved_workflow" => ("saved_workflow",Some("workflow"),false),
             "native.teach" => ("teach",Some("teach"),false),
@@ -68,8 +91,7 @@ impl NativeJsBridge {
         let mut data = response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
         if let Some(id) = data["observation"]["observationId"].as_str().or_else(||data["observationId"].as_str()) { self.remember_observation(id,control); }
         // Bytes travel only through the binary capture channel, never a huge JSON number array.
-        if data.get("screenshot").is_some_and(|image| !image.is_null()) { data["screenshot"].as_object_mut().map(|image|image.remove("data")); }
-        Ok(data)
+        self.retain_result_images(data,control)
     }
 
     pub(super) fn perception_capture(&self, args: Value, control: &JsCallContext) -> Result<JsImage, JsError> {

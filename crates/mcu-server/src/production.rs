@@ -28,15 +28,15 @@ impl PublicError {
 }
 
 pub fn success(mut data: Value) -> CallToolResult {
-    let image = data.get_mut("screenshot").and_then(Value::as_object_mut).and_then(|image| {
-        let bytes = image.remove("data")?.as_str()?.to_owned();
-        let mime = image.get("mimeType")?.as_str()?.to_owned();
-        Some(ContentBlock::image(bytes,mime))
-    });
+    use base64::Engine as _;
+    let images=super::production_images::extract(&mut data);
     let output = json!({"ok":true,"data":data});
     let mut result = CallToolResult::success(vec![ContentBlock::text(output.to_string())]);
     result.structured_content = Some(output);
-    if let Some(image) = image { result.content.push(image); }
+    match images {
+        Ok(images)=>for image in images{result.content.push(ContentBlock::image(base64::engine::general_purpose::STANDARD.encode(image.bytes),image.mime_type));},
+        Err(error)=>{result.is_error=Some(true);result.content.push(ContentBlock::text(format!("{}: {}; preserve action result and never replay",error.code,error.message)));}
+    }
     result
 }
 
@@ -109,7 +109,7 @@ impl MigrationServer {
         }
     }
 
-    async fn production_native(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
+    pub(super) async fn production_native(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
         if matches!(name, "macos_click" | "macos_type_text" | "macos_press_key" | "macos_scroll" | "macos_drag" | "macos_move" | "macos_set_value" | "macos_select_text" | "macos_secondary_action" | "macos_context_menu" | "macos_scroll_to") {
             return self.production_action(name, args, cancellation).await;
         }

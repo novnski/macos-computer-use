@@ -32,9 +32,17 @@ mod production;
 mod production_actions;
 mod production_catalog;
 mod production_reads;
+mod production_recording;
 mod production_perception;
+mod production_images;
 mod production_shape;
+mod production_resources;
 mod production_validation;
+mod runtime_session;
+mod worker_transport;
+mod worker_dispatch;
+mod worker_waits;
+mod worker_daemon;
 
 #[derive(Clone)]
 struct MigrationServer {
@@ -47,6 +55,8 @@ struct MigrationServer {
     migration_probe: bool,
     catalog: Arc<production_catalog::Catalog>,
     result_shape: Arc<production_shape::ResultShape>,
+    client_label: Arc<std::sync::Mutex<Option<String>>>,
+    native_bridge:Arc<js_native::NativeJsBridge>,
 }
 
 impl MigrationServer {
@@ -75,6 +85,7 @@ impl MigrationServer {
             lifetime: self.lifetime.clone(),
             session_id: self.session_id.clone(),
             telemetry: self.telemetry.clone(),
+            client_label: self.client_label.clone(),
         }
     }
 

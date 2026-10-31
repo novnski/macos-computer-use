@@ -344,7 +344,7 @@ impl NativeJsBridge {
         let result = match response {
             EngineResponse::ActionContract(result) => {
                 if let Some(id)=result["observationId"].as_str(){self.remember_observation(id,control);}
-                return Ok(result);
+                return self.retain_result_images(result,control);
             }
             EngineResponse::Drag(result)
             | EngineResponse::Press(result)

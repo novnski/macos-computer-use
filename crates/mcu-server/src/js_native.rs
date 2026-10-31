@@ -134,6 +134,9 @@ impl NativeJsBridge {
             }
         });
         let delivery = match &result {
+            Ok(EngineResponse::ActionContract(result)) => {
+                match result["dispatched"].as_bool(){Some(true)=>"delivered_unverified",Some(false)=>"not_delivered",None=>"unknown"}
+            }
             Ok(
                 EngineResponse::Drag(result)
                 | EngineResponse::Press(result)
@@ -265,6 +268,7 @@ impl JsBridge for NativeJsBridge {
         self.browser.reset(generation);
     }
     fn capture(&self, args: Value, control: &JsCallContext) -> Result<JsImage, JsError> {
+        if args.get("nativeImageHandle").is_some(){return self.result_image(&args,control);}
         if args.get("nativePerceive").is_some() || args.get("nativeZoom").is_some() {
             return self.perception_capture(args, control);
         }
@@ -311,7 +315,7 @@ impl JsBridge for NativeJsBridge {
     fn call(&self, method: &str, args: Value, control: &JsCallContext) -> Result<Value, JsError> {
         control.check()?;
         if method=="native.configuration" {return Ok(json!({"productionCompatibility":self.production_compatibility}));}
-        if ["native.pixel", "native.compatibility_action", "native.precise_scroll", "native.context_menu", "native.clipboard", "native.public_wait", "native.public_batch", "native.saved_workflow", "native.teach", "native.structured", "native.desktop.read", "native.desktop.action", "native.agent_desk", "native.perceive", "native.keep_awake"].contains(&method) {
+        if ["native.pixel", "native.compatibility_action", "native.precise_scroll", "native.context_menu", "native.clipboard", "native.public_wait", "native.public_batch", "native.saved_workflow", "native.teach", "native.structured", "native.desktop.read", "native.desktop.action", "native.agent_desk", "native.perceive", "native.keep_awake", "native.start_app", "native.quit_app", "native.record"].contains(&method) {
             return self.extra_call(method,args,control);
         }
         if method.starts_with("browser.") {

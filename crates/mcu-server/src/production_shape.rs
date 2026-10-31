@@ -9,6 +9,7 @@ pub struct ResultShape {
     images: String,
     directory: PathBuf,
     count: AtomicU64,
+    pub resources: super::production_resources::ResultLinks,
 }
 
 fn choice(name: &str, allowed: &[&str]) -> Result<String, String> {
@@ -23,11 +24,13 @@ impl ResultShape {
     pub fn from_env() -> Result<Self, String> {
         let base = std::env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR")
             .map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("macos-computer-use-gateway"));
+        let base=if base.is_absolute(){base}else{std::env::current_dir().map_err(|error|error.to_string())?.join(base)};
         Ok(Self {
             structured: choice("MACOS_COMPUTER_USE_STRUCTURED_CONTENT", &["auto", "on", "off"])? ,
             images: choice("MACOS_COMPUTER_USE_IMAGE_OUTPUT", &["auto", "inline", "file"])? ,
             directory: base.join("images").join(uuid::Uuid::new_v4().to_string()),
             count: AtomicU64::new(0),
+            resources: super::production_resources::ResultLinks::from_env()?,
         })
     }
 
@@ -47,6 +50,15 @@ impl ResultShape {
         let bytes = STANDARD.decode(data).map_err(|_| "invalid base64 image")?;
         if bytes.len() > mcu_js::IMAGE_BYTES_LIMIT { return Err("image exceeds byte budget".into()); }
         let extension = match mime { "image/png" => "png", "image/jpeg" => "jpg", "image/gif" => "gif", _ => return Err("unsupported image type".into()) };
+        let path=self.private_file(&bytes,extension)?;
+        let mut image = json!({"path":path,"mimeType":mime,"bytes":bytes.len(),"expiresInSeconds":1800});
+        if mime == "image/png" && let Ok((width, height)) = mcu_js::png_dimensions(&bytes) {
+            image["width"] = json!(width); image["height"] = json!(height);
+        }
+        Ok(json!({"imageFile": image}))
+    }
+
+    fn private_file(&self,bytes:&[u8],extension:&str)->Result<PathBuf,String>{
         let mut builder = std::fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)] {
@@ -66,15 +78,30 @@ impl ResultShape {
             options.mode(0o600);
         }
         let mut file = options.open(&path).map_err(|error| error.to_string())?;
-        file.write_all(&bytes).map_err(|error| error.to_string())?;
-        let mut image = json!({"path":path,"mimeType":mime,"bytes":bytes.len(),"expiresInSeconds":1800});
-        if mime == "image/png" && let Ok((width, height)) = mcu_js::png_dimensions(&bytes) {
-            image["width"] = json!(width); image["height"] = json!(height);
-        }
-        Ok(json!({"imageFile": image}))
+        file.write_all(bytes).map_err(|error| error.to_string())?;
+        if let Ok(entries)=std::fs::read_dir(&self.directory){for entry in entries.flatten(){
+            if entry.metadata().ok().and_then(|metadata|metadata.modified().ok()).and_then(|at|at.elapsed().ok()).is_some_and(|age|age>std::time::Duration::from_secs(1800)){let _=std::fs::remove_file(entry.path());}
+        }}
+        Ok(path)
     }
 
-    pub fn apply(&self, name: &str, mut result: CallToolResult) -> CallToolResult {
+    pub fn apply(&self, name: &str, tool_name:&str, mut result: CallToolResult) -> CallToolResult {
+        result.content=result.content.into_iter().flat_map(|item|{
+            let value=serde_json::to_value(&item).unwrap_or_default();
+            let Some(text)=value["text"].as_str() else{return vec![item];};
+            if self.resources.threshold==0 || text.chars().count()<=self.resources.threshold{return vec![item];}
+            let head=text.chars().take(12_000).collect::<String>();
+            if self.file_images(name){
+                return match self.save_text(text){
+                    Ok(file)=>vec![ContentBlock::text(head),ContentBlock::text(json!({"resultFile":file,"message":"Result shortened; narrow the request or read the complete private file"}).to_string())],
+                    Err(error)=>vec![item,ContentBlock::text(format!("result_file_error: {error}"))],
+                };
+            }
+            match self.resources.store(text,tool_name).and_then(|resource|serde_json::from_value(resource).map_err(|error|error.to_string())){
+                Ok(resource)=>vec![ContentBlock::text(format!("{head}\n[Result shortened; narrow the request or read the linked resource.]")),resource],
+                Err(error)=>vec![item,ContentBlock::text(format!("result_link_error: {error}"))],
+            }
+        }).collect();
         if self.file_images(name) {
             result.content = result.content.into_iter().flat_map(|item| {
                 let value = serde_json::to_value(&item).unwrap_or_default();
@@ -87,6 +114,11 @@ impl ResultShape {
         }
         if self.single_form(name) { result.structured_content = None; }
         result
+    }
+
+    fn save_text(&self,text:&str)->Result<serde_json::Value,String>{
+        let path=self.private_file(text.as_bytes(),"txt")?;
+        Ok(json!({"path":path,"bytes":text.len(),"expiresInSeconds":1800}))
     }
 }
 

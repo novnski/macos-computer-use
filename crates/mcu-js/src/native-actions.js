@@ -1,5 +1,5 @@
 // App mutations share the engine's observation, policy and no-replay boundary.
-function nativeActionBindings(call,encode,write,context){
+function nativeActionBindings(call,encode,capture,emitImage,write,context){
   const {options,clone}=context,finite=Number.isFinite,round=Math.round,max=Math.max;
   const common=["summary","expect","settleMs","effect","includeScreenshot","foreground","leaseIdleMs","leaseTimeoutMs","waitForInputMs"];
   const delivery=config=>{if(config.foreground!==undefined&&config.foreground!=="lease")throw new TypeError("foreground must be lease");return config.foreground==="lease"?"foreground_lease":"background";};
@@ -47,7 +47,7 @@ function nativeActionBindings(call,encode,write,context){
   const apply=Reflect.apply;
   for(const key of Object.keys(app)){
     if(["getLastLease","waitFor","record"].includes(key))continue;
-    const original=app[key];app[key]=async(...args)=>{try{context.refresh();return await apply(original,app,args);}catch(error){context.requireRead();throw error;}};
+    const original=app[key];app[key]=async(...args)=>{try{context.refresh();const result=await apply(original,app,args);if(result?.screenshot?.imageHandle){const image=capture({nativeImageHandle:result.screenshot.imageHandle});emitImage(image.bytes,image.mimeType);}return result;}catch(error){context.requireRead();throw error;}};
   }
   return app;
 }

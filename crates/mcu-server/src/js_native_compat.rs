@@ -50,9 +50,15 @@ impl NativeJsBridge {
     pub(super) fn compatibility(
         &self,
         method: &str,
-        args: Value,
+        mut args: Value,
         control: &JsCallContext,
     ) -> Result<Value, JsError> {
+        let mut shared=serde_json::json!({});
+        if let Some(args)=args.as_object_mut(){
+            for key in ["expect","settleMs","effect","includeScreenshot","leaseIdleMs","leaseTimeoutMs","waitForInputMs","summary"] {
+                if let Some(value)=args.remove(key){shared[key]=value;}
+            }
+        }
         match method {
             "native.activity" => {
                 let args: ActivityRead = parse(args)?;
@@ -127,15 +133,16 @@ impl NativeJsBridge {
                     ));
                 }
                 let response = self.request_controlled(
-                    EngineRequest::MenuInvoke(MenuInvokeOptions {
+                    serde_json::from_value(serde_json::json!({"method":"action_contract","options":shared,"request":EngineRequest::MenuInvoke(MenuInvokeOptions {
                         target: app_target(args.app),
                         path: args.path,
-                    }),
+                    })})).map_err(|error|JsError::new("invalid_input",error.to_string()))?,
                     control,
                     Duration::ZERO,
                     Some("menu_invoke"),
                 )?;
                 match response {
+                    EngineResponse::ActionContract(value) => json(value),
                     EngineResponse::MenuInvoke(value) => json(value),
                     _ => Err(JsError::new(
                         "runtime_failure",
@@ -182,12 +189,13 @@ impl NativeJsBridge {
                 let request: SystemActionOptions = parse(args)?;
                 self.take_observation(&request.observation_id, control)?;
                 let response = self.request_controlled(
-                    EngineRequest::SystemAction(request),
+                    serde_json::from_value(serde_json::json!({"method":"action_contract","options":shared,"request":EngineRequest::SystemAction(request)})).map_err(|error|JsError::new("invalid_input",error.to_string()))?,
                     control,
                     Duration::ZERO,
                     Some("system_action"),
                 )?;
                 match response {
+                    EngineResponse::ActionContract(value) => json(value),
                     EngineResponse::SystemAction(value) => json(value),
                     _ => Err(JsError::new(
                         "runtime_failure",

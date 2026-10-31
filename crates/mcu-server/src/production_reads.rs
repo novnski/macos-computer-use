@@ -7,7 +7,7 @@ impl MigrationServer {
     pub(super) async fn production_read(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
         match name {
             "macos_observe" | "macos_find" | "macos_read_text" | "macos_screenshot" | "macos_zoom" => self.production_perception(name, args, cancellation).await,
-            "macos_permissions" => Ok(success(self.public_data("permissions", json!({}), cancellation).await?)),
+            "macos_permissions" => Ok(success(self.public_data("worker_permissions", json!({"recheckScreenCapture":false}), cancellation).await?)),
             "macos_list_apps" => {
                 let mut result = self.public_data("applications", json!({}), cancellation).await?;
                 let apps = result["running"].as_array_mut().map(|apps| {
@@ -20,21 +20,27 @@ impl MigrationServer {
                 let entries = self.public_data("activity", json!({"limit":args["limit"]}), cancellation).await?;
                 Ok(success(json!({"entries":entries})))
             }
-            "turn_ended" => Ok(success(self.public_data("turn_ended", json!({"session_id":self.session_id}), cancellation).await?)),
-            "macos_feedback" => Ok(success(self.public_data("operator_status", json!({"session_id":self.session_id,"target_key":null}), cancellation).await?)),
-            "macos_consent" => Ok(success(self.public_data("desktop_read", json!({"kind":"consent","classify":args.get("classify").cloned().unwrap_or_else(||json!([]))}), cancellation).await?)),
+            "turn_ended" => {
+                let browser=self.native_bridge.browser.turn_ended().await;
+                let mut data=self.public_data("turn_ended",json!({"session_id":self.session_id}),cancellation).await?;
+                let browser=browser.map_err(|error|PublicError{code:"browser_cleanup_failed".into(),message:error.to_string(),details:json!({"delivery":"unknown","replay":false})})?;
+                data["browser"]=browser;Ok(success(data))
+            },
+            "macos_feedback" => Ok(success(self.public_data("feedback", json!({}), cancellation).await?)),
+            "macos_consent" => Ok(success(self.public_data("consent", json!({"classify":args.get("classify").cloned().unwrap_or_else(||json!([]))}), cancellation).await?)),
             "macos_blockers" => {
                 let target = args["app"].as_str().map(target);
                 Ok(success(self.public_data("blockers", json!({"target":target,"limit":500,"maxDepth":16}), cancellation).await?))
             }
             "macos_start_app" | "macos_activate_app" | "macos_quit_app" | "macos_window" => self.production_system(name, args, cancellation).await,
             "macos_menu" => {
-                refuse_options(&args, &["expect","settleMs","effect","includeScreenshot"])?;
                 let method = text(&args,"action")?;
-                let target = if let Some(app) = args["app"].as_str() { target(app) } else { return Err(PublicError::unsupported("menu invoke with observationId only")); };
-                let request = if method == "list" { json!({"target":target,"menu":args["menu"],"depth":args["depth"].as_u64().unwrap_or(4),"limit":args["limit"].as_u64().unwrap_or(500)}) }
-                else { json!({"target":target,"path":args["path"]}) };
-                Ok(success(self.public_data(if method == "list" {"menu_list"} else {"menu_invoke"}, request, cancellation).await?))
+                if method=="list" {
+                    return Ok(success(self.public_data("menu_list",json!({"target":target(text(&args,"app")?),"menu":args["menu"],"depth":args["depth"].as_u64().unwrap_or(4),"limit":args["limit"].as_u64().unwrap_or(500)}),cancellation).await?));
+                }
+                let (method,request)=if args["observationId"].is_string(){("observation_menu",json!({"observationId":args["observationId"],"path":args["path"]}))}
+                else{("menu_invoke",json!({"target":target(text(&args,"app")?),"path":args["path"]}))};
+                Ok(success(self.public_action_data(method,request,&args,cancellation).await?))
             }
             "macos_layout" => Ok(success(self.public_data("desktop_read", json!({"kind":"topology","limit":args["limit"]}), cancellation).await?)),
             "macos_menu_extras" => {
@@ -65,22 +71,28 @@ impl MigrationServer {
                 Ok(success(self.public_data("compatibility_wait", request, cancellation).await?))
             },
             "macos_record" => {
-                refuse_options(&args,&["directory"])?;
-                let action = text(&args,"action")?;
-                let (method, request) = match action {
-                    "start" => ("recording_start",json!({"target":target(text(&args,"app")?),"windowId":args["windowId"],"fps":args["fps"].as_u64().unwrap_or(5),"maxDurationSeconds":args["maxDurationMs"].as_u64().unwrap_or(30000).div_ceil(1000),"maxBytes":args["maxBytes"].as_u64().unwrap_or(64*1024*1024),"audio":false,"engine":args["engine"].as_str().unwrap_or("auto"),"ownerPid":std::process::id()})),
-                    "stop" => ("recording_stop",json!({"recording_id":text(&args,"recordingId")?})),
-                    _ => ("recording_status",json!({"recording_id":args["recordingId"]})),
-                };
-                Ok(success(self.public_data(method,request,cancellation).await?))
+                let (method,request,multiple)=super::production_recording::request(&args)?;
+                Ok(success(super::production_recording::result(self.public_data(method,request,cancellation).await?,multiple)))
             }
             _ => Err(PublicError::unsupported(name)),
         }
     }
 
     async fn production_system(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
+        if name=="macos_start_app" {return Ok(success(self.public_data("start_app",args,cancellation).await?));}
+        if name=="macos_quit_app" {
+            let data=self.public_data("quit_app",args,cancellation).await?;
+            let mut result=success(data.clone());
+            if ["quit_blocked","quit_timeout"].contains(&data["status"].as_str().unwrap_or("")){result.is_error=Some(true);}
+            return Ok(result);
+        }
         refuse_options(&args,&["open","onAgentDesk","force"])?;
         let app = text(&args,"app")?;
+        if name=="macos_window" && args["operation"]=="move_to_agent_display" {
+            let mut request=json!({"action":"move","target":target(app)});
+            if let Some(window)=args.get("windowId"){request["windowId"]=window.clone();}
+            return Ok(success(self.public_data("agent_desk",request,cancellation).await?));
+        }
         let launch = name == "macos_start_app";
         let read = if launch { json!({"kind":"launch","bundlePath":app}) } else { json!({"kind":"app","target":target(app)}) };
         let state = self.public_data("system_read",read,cancellation.clone()).await?;
@@ -100,6 +112,6 @@ impl MigrationServer {
                 _ => {}
             }
         }
-        Ok(success(self.public_data("system_action",request,cancellation).await?))
+        Ok(success(self.public_action_data("system_action",request,&args,cancellation).await?))
     }
 }

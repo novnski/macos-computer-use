@@ -23,3 +23,16 @@ Written before the production catalog implementation. No host UI or native fixtu
 Acceptance uses real stdio/gateway processes in the existing VM, compares the whole public catalog,
 retains machine-readable assertions and representative image artifacts, and identifies unsupported
 legacy capabilities explicitly. Build and VM execution are owned by the integrating root task.
+
+## Raw worker transport extension (before implementation)
+
+8. NativeWorker's flattened JSON line protocol is accidentally interpreted as MCP, its native
+   result loses paired image bytes, aliases change semantics, or the bridge starts an embedded
+   engine under an unsigned process identity. All routes must reuse the production adapters.
+9. A daemon connection inherits another client's refs, wait cancellation or activity metadata;
+   partial lines grow without bounds, writes interleave, duplicate IDs are accepted, or EOF leaves
+   tasks detached. Cancellation may never replay an admitted action.
+10. The canonical session is registered after browser/native resources exist or disconnected before
+    JS, browser sockets, profiles and pending requests settle. Failed cleanup must retain its lease.
+11. Worker startup/daemon aliases ignore app-owned readiness; raw permissions invent app PID/buildId.
+    Forward the actual Lifecycle status and fail closed when the real app cannot answer.
