@@ -30,6 +30,7 @@ impl EngineError {
             Self::ActionUnsupported(_) => "unsupported_action",
             Self::ActionPreparation(_) => "action_preparation_failed",
             Self::InvalidInput(_) => "invalid_input",
+            Self::InvalidExpectation(_) => "invalid_expectation",
             Self::AppUnresponsive(_) => "app_unresponsive",
             Self::InvalidDragPath(_) => "invalid_drag_path",
             Self::SecureField => "secure_field",
@@ -75,9 +76,7 @@ impl EngineError {
             Self::SuccessorInterrupted(_) => "successor_interrupted",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
-            Self::UserInterventionRequiresObservation => {
-                "user_intervention_requires_observation"
-            }
+            Self::UserInterventionRequiresObservation => "user_intervention_requires_observation",
             Self::Remote { code, .. } => code,
             Self::Transport(_) => "engine_transport_failed",
             Self::CancelledBeforeDispatch => "cancelled",
@@ -95,7 +94,9 @@ impl EngineError {
 
     pub fn outcome(&self) -> Outcome {
         match self {
-            Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => Outcome::Refused,
+            Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => {
+                Outcome::Refused
+            }
             Self::ProtectedTarget(_)
             | Self::CaptureExcluded(_)
             | Self::ScreenRecordingConsentRequired
@@ -110,6 +111,7 @@ impl EngineError {
             | Self::ActionUnsupported(_)
             | Self::ActionPreparation(_)
             | Self::InvalidInput(_)
+            | Self::InvalidExpectation(_)
             | Self::AppUnresponsive(_)
             | Self::InvalidDragPath(_)
             | Self::SecureField

@@ -19,7 +19,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+mod action_contract;
 mod action_lock;
+mod lifecycle;
+pub use lifecycle::{QuitAppOptions, StartAppOptions};
+mod contract_expectation;
+pub use action_contract::{ActionContractOptions, CommonActionOptions};
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 pub fn default_engine_socket() -> std::path::PathBuf {
@@ -507,6 +512,11 @@ include!("service_trait.inc.rs");
 include!("service_public.inc.rs");
 include!("service_state.inc.rs");
 include!("service_system.inc.rs");
+include!("service_dispatch.inc.rs");
+include!("service_action_contract.inc.rs");
+include!("service_lifecycle.inc.rs");
+include!("service_lifecycle_quit.inc.rs");
+include!("service_contract_expectation.inc.rs");
 include!("service.inc.rs");
 include!("service_type_text.inc.rs");
 include!("service_telemetry.inc.rs");
@@ -537,6 +547,10 @@ mod native {
     include!("native_base.inc.rs");
     include!("native_system_reads.inc.rs");
     include!("native_system_launch.inc.rs");
+    include!("native_lifecycle_resolve.inc.rs");
+    include!("native_lifecycle_start.inc.rs");
+    include!("native_lifecycle_quit.inc.rs");
+    include!("native_contract_expectation.inc.rs");
     include!("native_system_actions.inc.rs");
     include!("native_keys.inc.rs");
     include!("native_menus.inc.rs");

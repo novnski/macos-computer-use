@@ -6,6 +6,8 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+base64.workspace = true
+url.workspace = true
 futures.workspace = true
 chrono.workspace = true
 mcu-protocol = { path = "../mcu-protocol" }

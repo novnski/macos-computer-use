@@ -6,7 +6,9 @@ pub enum EngineError {
     ActionLockUnavailable(String),
     #[error("invalid_step: {0}; nothing was sent")]
     InvalidStep(String),
-    #[error("system_action_outcome_unknown: dispatch authority was consumed ({0}); observe again before deciding what happened and do not replay")]
+    #[error(
+        "system_action_outcome_unknown: dispatch authority was consumed ({0}); observe again before deciding what happened and do not replay"
+    )]
     SystemOutcomeUnknown(String),
     #[error("native engine is available only on macOS")]
     UnsupportedPlatform,
@@ -40,11 +42,17 @@ pub enum EngineError {
     Capture(String),
     #[error("capture_excluded: this app is on the never-capture list ({0}); no image was returned")]
     CaptureExcluded(String),
-    #[error("screen_recording_consent_required: macOS Screen Recording confirmation is visible or unresolved, or ScreenCaptureKit declined capture; the user must answer/check the system prompt before a fresh capture; no image was returned")]
+    #[error(
+        "screen_recording_consent_required: macOS Screen Recording confirmation is visible or unresolved, or ScreenCaptureKit declined capture; the user must answer/check the system prompt before a fresh capture; no image was returned"
+    )]
     ScreenRecordingConsentRequired,
-    #[error("capture_privacy_incomplete: secure-field scan could not complete ({0}); no image was returned")]
+    #[error(
+        "capture_privacy_incomplete: secure-field scan could not complete ({0}); no image was returned"
+    )]
     CapturePrivacyIncomplete(String),
-    #[error("capture_timeout: ScreenCaptureKit did not finish before the capture deadline; no image was returned")]
+    #[error(
+        "capture_timeout: ScreenCaptureKit did not finish before the capture deadline; no image was returned"
+    )]
     CaptureTimeout,
     #[error("capture_cancelled: capture was cancelled; no image was returned")]
     CaptureCancelled,
@@ -74,6 +82,8 @@ pub enum EngineError {
     ActionPreparation(String),
     #[error("invalid_input: {0}; nothing was sent")]
     InvalidInput(String),
+    #[error("invalid_expectation: {0}; nothing was sent")]
+    InvalidExpectation(String),
     #[error(
         "app_unresponsive: the app timed out on {0} Accessibility reads and returned no usable elements; nothing was sent; wait and observe again"
     )]
@@ -144,7 +154,9 @@ pub enum EngineError {
     AmbiguousMenuItem,
     #[error("menu_item_not_command: the path ends at a submenu; nothing was sent")]
     MenuItemNotCommand,
-    #[error("menu_item_protected: system UI, Apple menu and app-menu submenus are protected; nothing was sent")]
+    #[error(
+        "menu_item_protected: system UI, Apple menu and app-menu submenus are protected; nothing was sent"
+    )]
     MenuItemProtected,
     #[error(
         "pointer_frame_unavailable: the observed element has no finite non-empty frame; nothing was sent"
@@ -204,13 +216,21 @@ pub enum EngineError {
         "type_text_outcome_unknown: the focused text target changed or became unreadable after observation consumption; observe again before deciding what happened and do not replay"
     )]
     TypeTextOutcomeUnknown,
-    #[error("substitution_guard_failed: the independent substitution owner failed before typing; nothing was sent")]
+    #[error(
+        "substitution_guard_failed: the independent substitution owner failed before typing; nothing was sent"
+    )]
     SubstitutionGuardFailed,
-    #[error("substitution_guard_timeout: the independent substitution owner did not become ready; nothing was sent")]
+    #[error(
+        "substitution_guard_timeout: the independent substitution owner did not become ready; nothing was sent"
+    )]
     SubstitutionGuardTimeout,
-    #[error("substitution_journal_failed: app-domain preferences could not be journaled or recovered; nothing was sent")]
+    #[error(
+        "substitution_journal_failed: app-domain preferences could not be journaled or recovered; nothing was sent"
+    )]
     SubstitutionJournalFailed,
-    #[error("substitution_restore_unconfirmed: app-domain preference restoration was not confirmed; observe before deciding what happened and do not replay")]
+    #[error(
+        "substitution_restore_unconfirmed: app-domain preference restoration was not confirmed; observe before deciding what happened and do not replay"
+    )]
     SubstitutionRestoreUnconfirmed,
     #[error(
         "successor_interrupted: follow-up observation after dispatch was interrupted ({0}); observe again before deciding what to do and do not replay"

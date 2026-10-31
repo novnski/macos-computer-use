@@ -1,16 +1,82 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
-    pub(super) fn settings_domain()->String {"dev.novnski.macos-computer-use.worker".into()}
+    pub(super) fn contract_surfaces(
+        _pid: i32,
+        _control: &super::RequestControl,
+    ) -> Result<Vec<serde_json::Value>, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn contract_element(
+        _id: &str,
+        _pid: i32,
+        _read_value: bool,
+        _control: &super::RequestControl,
+    ) -> Result<serde_json::Value, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn prepare_start(
+        _options: &super::StartAppOptions,
+        _control: &super::RequestControl,
+    ) -> Result<super::lifecycle::StartPlan, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn start_application(
+        _plan: &super::lifecycle::StartPlan,
+        _control: &super::RequestControl,
+        _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+        _launched: impl Fn(&super::RunningApplication),
+    ) -> Result<super::RunningApplication, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn place_start_windows(
+        _app: &super::RunningApplication,
+        _display_id: u32,
+        _seen: &mut std::collections::HashSet<u32>,
+        _control: &super::RequestControl,
+    ) -> Result<(), super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn quit_application(
+        _options: &super::QuitAppOptions,
+        _app: &super::RunningApplication,
+        _control: &super::RequestControl,
+        _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+    ) -> Result<serde_json::Value, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+
+    pub(super) fn settings_domain() -> String {
+        "dev.novnski.macos-computer-use.worker".into()
+    }
     pub(super) fn browser_blocked_sites() -> Result<Vec<String>, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
-    pub(super) fn system_resolve_target(_target: &super::AppTarget) -> Result<super::RunningApplication, super::EngineError> {
+    pub(super) fn system_resolve_target(
+        _target: &super::AppTarget,
+    ) -> Result<super::RunningApplication, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
-    pub(super) fn system_read(_options: &super::SystemReadOptions, _control: &super::RequestControl) -> Result<(super::SystemSnapshot, Option<super::system::AppIdentity>, Option<super::system::LaunchIdentity>), super::EngineError> {
+    pub(super) fn system_read(
+        _options: &super::SystemReadOptions,
+        _control: &super::RequestControl,
+    ) -> Result<
+        (
+            super::SystemSnapshot,
+            Option<super::system::AppIdentity>,
+            Option<super::system::LaunchIdentity>,
+        ),
+        super::EngineError,
+    > {
         Err(super::EngineError::UnsupportedPlatform)
     }
-    pub(super) fn system_action(_authority: &super::system::SystemAuthority, _action: &super::SystemAction, _control: &super::RequestControl, _consume: impl FnOnce() -> Result<(), super::EngineError>, _checkpoint: impl Fn() -> Result<(), super::EngineError>, _launched: impl Fn(&super::RunningApplication)) -> Result<super::SystemActionResult, super::EngineError> {
+    pub(super) fn system_action(
+        _authority: &super::system::SystemAuthority,
+        _action: &super::SystemAction,
+        _control: &super::RequestControl,
+        _consume: impl FnOnce() -> Result<(), super::EngineError>,
+        _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+        _launched: impl Fn(&super::RunningApplication),
+    ) -> Result<super::SystemActionResult, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     use std::{
@@ -106,7 +172,10 @@ mod native {
         Err(EngineError::UnsupportedPlatform)
     }
 
-    pub fn capture(_options: &CaptureOptions, _control: &RequestControl) -> Result<ScreenCapture, EngineError> {
+    pub fn capture(
+        _options: &CaptureOptions,
+        _control: &RequestControl,
+    ) -> Result<ScreenCapture, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 

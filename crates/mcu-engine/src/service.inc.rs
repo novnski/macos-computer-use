@@ -7,9 +7,19 @@ impl EngineService for LocalEngine {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
-        if matches!(&request,EngineRequest::SessionDisconnected){self.presentation.stop(Some(control.session_id()),None);}
-        if let EngineRequest::TurnEnded{session_id}=&request{self.presentation.stop(Some(session_id),None);}
-        let activity=self.presentation_begin(&request,&control);
+        let control = match &request {
+            EngineRequest::ActionContract(options) => control.with_input_wait(
+                Duration::from_millis(options.options.wait_for_input_ms.unwrap_or(0)),
+            ),
+            _ => control,
+        };
+        if matches!(&request, EngineRequest::SessionDisconnected) {
+            self.presentation.stop(Some(control.session_id()), None);
+        }
+        if let EngineRequest::TurnEnded { session_id } = &request {
+            self.presentation.stop(Some(session_id), None);
+        }
+        let activity = self.presentation_begin(&request, &control);
         let operation = engine_operation(&request);
         let mut span = self
             .telemetry
@@ -18,153 +28,27 @@ impl EngineService for LocalEngine {
             let _action_lock = if is_native_mutation(&request) {
                 let started = Instant::now();
                 let acquired = action_lock::ActionLock::acquire_controlled(&control);
-                span.count("inputWaitMs", started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64);
+                span.count(
+                    "inputWaitMs",
+                    started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                );
                 Some(acquired?)
             } else {
                 None
             };
             self.presentation_acting(activity.as_deref());
-            match request {
-                EngineRequest::BrowserClipboard{browser_pid,text,authority}=>self.browser_clipboard(browser_pid,text,&authority,&control).map(|text|EngineResponse::BrowserClipboard{text}),
-                EngineRequest::Activity{limit}=>Ok(EngineResponse::Activity(self.activity_snapshot().into_iter().filter(|row|row.session==control.session_id()).rev().take(limit.min(200)).map(|mut row|{row.target=None;row.window_bounds=None;row}).collect())),
-                EngineRequest::BrowserActivity{browser_pid,operation,delivery}=>self.record_browser_activity(browser_pid,operation,delivery,control.session_id()).map(|()|EngineResponse::BrowserActivity),
-                EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
-                EngineRequest::Permissions => {
-                    Ok(EngineResponse::Permissions(
-                        native::permissions_with_confirmation(),
-                    ))
-                }
-                EngineRequest::Applications => {
-                    native::applications().map(EngineResponse::Applications)
-                }
-                EngineRequest::BrowserPolicy { browser_pid } => self.browser_policy(browser_pid, &control).map(EngineResponse::BrowserPolicy),
-                EngineRequest::SystemRead(options) => self
-                    .system_read(options, &control)
-                    .map(EngineResponse::SystemRead),
-                EngineRequest::SystemAction(options) => self
-                    .system_action(options, &control)
-                    .map(EngineResponse::SystemAction),
-                EngineRequest::Observe(options) => self
-                    .guarded_observe(options, &control)
-                    .map(EngineResponse::Observe),
-                EngineRequest::Blockers(options) => self
-                    .guarded_blockers(options, &control)
-                    .map(EngineResponse::Blockers),
-                EngineRequest::Capture(options) => self
-                    .guarded_capture(options, &control)
-                    .map(EngineResponse::Capture),
-                EngineRequest::CaptureDisplay(options) => self
-                    .guarded_display_capture(options, &control)
-                    .map(EngineResponse::CaptureDisplay),
-                EngineRequest::RecordingStart(options) => {
-                    recording::start(self, options, &control).map(EngineResponse::Recording)
-                }
-                EngineRequest::RecordingStatus { recording_id } => self
-                    .recordings
-                    .status(recording_id.as_deref(), &control)
-                    .map(EngineResponse::Recording),
-                EngineRequest::RecordingStop { recording_id } => self
-                    .recordings
-                    .stop(&recording_id, &control)
-                    .map(EngineResponse::Recording),
-                EngineRequest::SessionDisconnected => {
-                    self.recordings.disconnect(control.session_id());
-                    Ok(EngineResponse::SessionDisconnected)
-                }
-                EngineRequest::Press(options) => self
-                    .observed_action(
-                        &options.observation_id,
-                        &options.element_id,
-                        ObservedAction::Press,
-                        &control,
-                    )
-                    .map(EngineResponse::Press),
-                EngineRequest::PressKey(options) => self
-                    .press_key_request(options, &control)
-                    .map(EngineResponse::PressKey),
-                EngineRequest::MenuList(options) => self
-                    .menu_list_request(options, &control)
-                    .map(EngineResponse::MenuList),
-                EngineRequest::MenuInvoke(options) => self
-                    .menu_invoke_request(options, &control)
-                    .map(EngineResponse::MenuInvoke),
-                EngineRequest::Click(options) => self
-                    .observed_click(options, &control)
-                    .map(EngineResponse::Click),
-                EngineRequest::MovePointer(options) => self
-                    .observed_move_pointer(options, &control)
-                    .map(EngineResponse::MovePointer),
-                EngineRequest::Scroll(options) => self
-                    .observed_scroll(options, &control)
-                    .map(EngineResponse::Scroll),
-                EngineRequest::Drag(options) => self
-                    .observed_drag(options, &control)
-                    .map(EngineResponse::Drag),
-                EngineRequest::AxAction(options) => self
-                    .observed_action(
-                        &options.observation_id,
-                        &options.element_id,
-                        options.action,
-                        &control,
-                    )
-                    .map(EngineResponse::AxAction),
-                EngineRequest::SetValue(options) => self
-                    .observed_set_value(
-                        &options.observation_id,
-                        &options.element_id,
-                        &options.text,
-                        &control,
-                    )
-                    .map(EngineResponse::SetValue),
-                EngineRequest::SelectText(options) => self
-                    .observed_select_text(&options, &control)
-                    .map(EngineResponse::SelectText),
-                EngineRequest::InsertText(options) => self
-                    .observed_insert_text(&options, &control)
-                    .map(EngineResponse::InsertText),
-                EngineRequest::TypeText(options) => self
-                    .observed_type_text(&options, &control)
-                    .map(EngineResponse::TypeText),
-                EngineRequest::Wait(options) => self
-                    .wait_for_condition(options, &control)
-                    .map(EngineResponse::Wait),
-                EngineRequest::Batch(options) => self
-                    .run_sequence(options, &control)
-                    .map(EngineResponse::Batch),
-                EngineRequest::Workflow(options) => self
-                    .run_sequence(options, &control)
-                    .map(EngineResponse::Workflow),
-                EngineRequest::OperatorStatus {
-                    session_id,
-                    target_key,
-                } => {
-                    let mut status = self.operator.status(&session_id, target_key.as_deref());
-                    status.focus_guard = Some(self.focus_guard.status(&session_id));
-                    status.foreground_policy = Some(self.foreground_policy.status());
-                    Ok(EngineResponse::OperatorStatus(status))
-                }
-                EngineRequest::TurnEnded { session_id } => {
-                    self.focus_guard.release_session(&session_id);
-                    self.distractions.forget(&session_id);
-                    let mut status = self.operator.turn_ended(&session_id);
-                    status.focus_guard = Some(self.focus_guard.status(&session_id));
-                    status.foreground_policy = Some(self.foreground_policy.status());
-                    Ok(EngineResponse::TurnEnded(status))
-                }
-                EngineRequest::AuthorizeForeground {
-                    session_id,
-                    operation,
-                } => {
-                    self.operator.require_allowed(&session_id, None)?;
-                    self.foreground_policy
-                        .authorize(&operation)
-                        .map(EngineResponse::ForegroundAuthorization)
-                }
-            }
+            self.dispatch_request(request, &control)
         });
         match &result {
-            Ok(EngineResponse::BrowserClipboard{..})=>span.finish(Outcome::Success,None),
-            Ok(EngineResponse::Activity(_)|EngineResponse::BrowserActivity)=>span.finish(Outcome::Success,None),
+            Ok(
+                EngineResponse::ActionContract(_)
+                | EngineResponse::StartApp(_)
+                | EngineResponse::QuitApp(_),
+            ) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::BrowserClipboard { .. }) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Activity(_) | EngineResponse::BrowserActivity) => {
+                span.finish(Outcome::Success, None)
+            }
             Ok(EngineResponse::Snapshot(snapshot)) => {
                 span.count("applications", snapshot.applications.running.len() as u64);
                 span.finish(Outcome::Success, None);
@@ -175,8 +59,8 @@ impl EngineService for LocalEngine {
             }
             Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
             Ok(EngineResponse::BrowserPolicy(policy)) => {
-                span.count("siteRules",policy.blocked_sites.len() as u64);
-                span.finish(Outcome::Success,None);
+                span.count("siteRules", policy.blocked_sites.len() as u64);
+                span.finish(Outcome::Success, None);
             }
             Ok(EngineResponse::MenuList(listing)) => finish_menu_listing_span(span, listing),
             Ok(EngineResponse::SystemRead(snapshot)) => {
@@ -186,7 +70,14 @@ impl EngineService for LocalEngine {
             }
             Ok(EngineResponse::SystemAction(result)) => {
                 span.count("confirmed", u64::from(result.confirmed));
-                span.finish(if result.confirmed { Outcome::Success } else { Outcome::Unknown }, None);
+                span.finish(
+                    if result.confirmed {
+                        Outcome::Success
+                    } else {
+                        Outcome::Unknown
+                    },
+                    None,
+                );
             }
             Ok(
                 EngineResponse::OperatorStatus(_)
@@ -195,7 +86,9 @@ impl EngineService for LocalEngine {
             ) => {
                 span.finish(Outcome::Success, None);
             }
-            Ok(EngineResponse::Recording(_) | EngineResponse::SessionDisconnected) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Recording(_) | EngineResponse::SessionDisconnected) => {
+                span.finish(Outcome::Success, None)
+            }
             Ok(EngineResponse::Observe(observation)) => {
                 span.count("elements", observation.elements.len() as u64);
                 if let Some(scan) = observation.blocker_scan {
@@ -257,12 +150,16 @@ impl EngineService for LocalEngine {
             }
             Ok(EngineResponse::CaptureDisplay(capture)) => {
                 span.count("pngBytes", capture.png.len() as u64);
-                span.count("pixels", u64::from(capture.pixel_width) * u64::from(capture.pixel_height));
+                span.count(
+                    "pixels",
+                    u64::from(capture.pixel_width) * u64::from(capture.pixel_height),
+                );
                 span.count("windows", capture.windows.len() as u64);
                 span.finish(Outcome::Success, None);
             }
             Ok(
-                EngineResponse::Press(result)
+                EngineResponse::ObservationMenu(result)
+                | EngineResponse::Press(result)
                 | EngineResponse::PressKey(result)
                 | EngineResponse::MenuInvoke(result)
                 | EngineResponse::Click(result)
@@ -323,7 +220,8 @@ impl EngineService for LocalEngine {
                 | EngineError::SkyLightUnavailable
                 | EngineError::PointerPositionUnavailable
                 | EngineError::InterventionMonitorUnavailable
-                | EngineError::SubstitutionGuardFailed | EngineError::SubstitutionGuardTimeout
+                | EngineError::SubstitutionGuardFailed
+                | EngineError::SubstitutionGuardTimeout
                 | EngineError::SubstitutionJournalFailed
                 | EngineError::UserInteractionActive(_)
                 | EngineError::UserInterventionRequiresObservation
@@ -335,7 +233,11 @@ impl EngineService for LocalEngine {
                 Outcome::Refused,
                 Some(SafeLabel::from_static("native_action_refused")),
             ),
-            Err(EngineError::AccessibilityActionOutcomeUnknown(_) | EngineError::TypeTextOutcomeUnknown | EngineError::SubstitutionRestoreUnconfirmed) => span.finish(
+            Err(
+                EngineError::AccessibilityActionOutcomeUnknown(_)
+                | EngineError::TypeTextOutcomeUnknown
+                | EngineError::SubstitutionRestoreUnconfirmed,
+            ) => span.finish(
                 Outcome::Unknown,
                 Some(SafeLabel::from_static("native_action_outcome_unknown")),
             ),
@@ -376,7 +278,7 @@ impl EngineService for LocalEngine {
                 Some(SafeLabel::from_static("native_engine_failed")),
             ),
         }
-        self.presentation_finish(activity.as_deref(),&result);
+        self.presentation_finish(activity.as_deref(), &result);
         result
     }
 }

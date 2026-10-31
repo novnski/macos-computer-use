@@ -1,13 +1,33 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
-    Activity { limit:usize },
-    BrowserActivity {browser_pid:i32,operation:String,delivery:String},
-    BrowserClipboard{browser_pid:i32,text:Option<String>,authority:String},
+    ActionContract(ActionContractOptions),
+    StartApp(StartAppOptions),
+    QuitApp(QuitAppOptions),
+    ObservationMenu {
+        #[serde(rename = "observationId")]
+        observation_id: String,
+        path: Vec<String>,
+    },
+    Activity {
+        limit: usize,
+    },
+    BrowserActivity {
+        browser_pid: i32,
+        operation: String,
+        delivery: String,
+    },
+    BrowserClipboard {
+        browser_pid: i32,
+        text: Option<String>,
+        authority: String,
+    },
     Snapshot,
     Permissions,
     Applications,
-    BrowserPolicy { browser_pid: i32 },
+    BrowserPolicy {
+        browser_pid: i32,
+    },
     SystemRead(SystemReadOptions),
     SystemAction(SystemActionOptions),
     Observe(ObserveOptions),
@@ -54,9 +74,13 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    ActionContract(serde_json::Value),
+    StartApp(serde_json::Value),
+    QuitApp(serde_json::Value),
+    ObservationMenu(ActionResult),
     Activity(Vec<ActivityEntry>),
     BrowserActivity,
-    BrowserClipboard{ text:Option<String> },
+    BrowserClipboard { text: Option<String> },
     Snapshot(EngineSnapshot),
     Permissions(Permissions),
     Applications(ApplicationSnapshot),
