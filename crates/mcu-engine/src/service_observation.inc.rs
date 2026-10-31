@@ -136,8 +136,8 @@ impl LocalEngine {
             intervention,
             lease,
         } = read;
-        let mut next_options =
-            ObserveOptions::bounded(AppTarget::Pid { pid: app.pid }, limit, max_depth);
+        let settle_cap=action_contract::settle_cap(settle_cap);
+        let mut next_options=ObserveOptions::bounded(AppTarget::Pid {pid:app.pid},if action_contract::full_effect(){1_200}else{limit},if action_contract::full_effect(){30}else{max_depth});
         if before.is_some() {
             // An observation-backed action already requested renderer accessibility. Keep its
             // bounded successor read passive if it outlives the caller.
@@ -150,7 +150,7 @@ impl LocalEngine {
         let started = Instant::now();
         // This is the one deadline for the whole paired read, including immediate successors.
         // A zero settle cap changes polling only; it never restores the native 15 s budget.
-        let settle_deadline = started + Duration::from_millis(1_300);
+        let settle_deadline=started+settle_cap.max(Duration::from_millis(1_300));
         let deadline = control
             .deadline
             .map_or(settle_deadline, |request_deadline| {

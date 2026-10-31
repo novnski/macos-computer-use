@@ -30,6 +30,7 @@ impl EngineError {
             Self::ActionUnsupported(_) => "unsupported_action",
             Self::ActionPreparation(_) => "action_preparation_failed",
             Self::InvalidInput(_) => "invalid_input",
+            Self::InvalidExpectation(_) => "invalid_expectation",
             Self::AppUnresponsive(_) => "app_unresponsive",
             Self::InvalidDragPath(_) => "invalid_drag_path",
             Self::SecureField => "secure_field",
@@ -111,6 +112,7 @@ impl EngineError {
             | Self::ActionUnsupported(_)
             | Self::ActionPreparation(_)
             | Self::InvalidInput(_)
+            | Self::InvalidExpectation(_)
             | Self::AppUnresponsive(_)
             | Self::InvalidDragPath(_)
             | Self::SecureField

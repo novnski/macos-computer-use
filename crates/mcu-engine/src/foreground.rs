@@ -139,6 +139,34 @@ impl ForegroundLease {
         duration: Duration,
         operation: &'static str,
     ) -> Result<Self, EngineError> {
+        if let Some((options, control)) = crate::action_contract::current() {
+            let deadline = std::time::Instant::now()
+                + Duration::from_millis(options.lease_timeout_ms.unwrap_or(15_000));
+            let required = options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0;
+            loop {
+                control.check_before_dispatch()?;
+                let status = policy.status();
+                if matches!(status.mode, ForegroundMode::Never) {
+                    policy.authorize(operation)?;
+                }
+                if focus::frontmost_pid() == Some(target.pid)
+                    || (input_idle_seconds() >= required && policy.authorize(operation).is_ok())
+                {
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    policy.authorize(operation)?;
+                    return Err(EngineError::ForegroundBlocked(
+                        "user_not_idle: lease acquisition timeout elapsed".into(),
+                    ));
+                }
+                std::thread::sleep(
+                    deadline
+                        .saturating_duration_since(std::time::Instant::now())
+                        .min(Duration::from_millis(25)),
+                );
+            }
+        }
         policy.authorize(operation)?;
         let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
         let previous_window = previous_pid.and_then(focused_window);

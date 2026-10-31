@@ -1,5 +1,9 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::ActionContract(options)=>engine_operation(&options.request),
+        EngineRequest::StartApp(_)=>"engine.start_app",
+        EngineRequest::QuitApp(_)=>"engine.quit_app",
+        EngineRequest::ObservationMenu{..}=>"engine.menu_invoke",
         EngineRequest::DesktopRead(_)=>"engine.desktop_read",
         EngineRequest::DesktopAction(_)=>"engine.desktop_action",
         EngineRequest::AgentDesk(_)=>"engine.agent_desk",
@@ -60,10 +64,11 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 }
 
 fn is_native_mutation(request: &EngineRequest) -> bool {
+    if let EngineRequest::ActionContract(options)=request {return is_native_mutation(&options.request);}
     matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
         || matches!(
             request,
-            EngineRequest::DesktopAction(_)
+            EngineRequest::StartApp(_) | EngineRequest::QuitApp(_) | EngineRequest::ObservationMenu{..} | EngineRequest::DesktopAction(_)
                 | EngineRequest::AgentDesk(AgentDeskOptions{action:AgentDeskAction::Enable|AgentDeskAction::Move|AgentDeskAction::AdoptLaunched|AgentDeskAction::Release|AgentDeskAction::Disable,..})
                 | EngineRequest::Clipboard(ClipboardOptions {operation:ClipboardOperation::Write{..}|ClipboardOperation::WriteText{..},..})
                 | EngineRequest::CompatibilityAction(_)
