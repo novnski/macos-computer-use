@@ -1,5 +1,33 @@
 use super::*;
 impl LocalEngine {
+    pub(crate) fn wait_teach_panel_closed(
+        &self,
+        id: &str,
+        session: &str,
+        control: &RequestControl,
+    ) -> Result<(), EngineError> {
+        let started = Instant::now();
+        loop {
+            control.check_before_dispatch()?;
+            let closing = self
+                .teach
+                .panels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(id)
+                .is_some_and(|p| p.request.session_id == session && !p.ui_closed);
+            if !closing {
+                return Ok(());
+            }
+            if started.elapsed() > Duration::from_secs(3) {
+                return Err(fail(
+                    "teach_cleanup_pending",
+                    "The operator app has not acknowledged closing the instruction panel",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     pub fn acknowledge_teach_panel_closed(&self, id: &str, session: &str) -> bool {
         let mut panels = self
             .teach
@@ -71,6 +99,7 @@ impl LocalEngine {
                 let result = self.poll_teach_panel(id, control.session_id())?;
                 if result["state"] != "waiting" {
                     self.remove_teach_panel(id, control.session_id());
+                    self.wait_teach_panel_closed(id, control.session_id(), control)?;
                 }
                 Ok(result)
             }
@@ -78,6 +107,7 @@ impl LocalEngine {
                 let id = text(&args, "teachId");
                 let closed = self.answer_teach_panel(id, control.session_id(), "closed");
                 self.remove_teach_panel(id, control.session_id());
+                self.wait_teach_panel_closed(id, control.session_id(), control)?;
                 Ok(json!({"closed":closed}))
             }
             "show" => {

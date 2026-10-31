@@ -104,13 +104,14 @@ impl LocalEngine {
             .or_else(|| stored.elements.iter().find(|e| e.focused == Some(true)));
         let kind = match method {
             "press" | "click" => "click",
-            "ax_action" => "secondary_action",
+            "ax_action" | "secondary_action" => "secondary_action",
             "set_value" => "set_value",
             "type_text" | "insert_text" => "type_text",
             "paste" => "paste",
             "press_key" => "press_key",
             "select_text" => "select_text",
             "scroll" => "scroll",
+            "scroll_to" => "scroll_to",
             "drag" => "drag",
             "menu_invoke" => "menu",
             _ => return None,
@@ -143,6 +144,22 @@ impl LocalEngine {
         }
         if kind == "scroll" {
             step["scroll"] = json!({"direction":wire["direction"],"amount":wire["amount"]});
+        }
+        if kind == "scroll_to" {
+            let mut options = serde_json::Map::new();
+            for key in [
+                "mode",
+                "vertical",
+                "horizontal",
+                "pages",
+                "direction",
+                "strategy",
+            ] {
+                if let Some(value) = wire.get(key).filter(|v| !v.is_null()) {
+                    options.insert(key.into(), value.clone());
+                }
+            }
+            step["scroll"] = Value::Object(options);
         }
         if kind == "drag" {
             // Only persist semantic endpoints, never desktop coordinates.

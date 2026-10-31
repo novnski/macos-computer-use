@@ -140,6 +140,83 @@ try {
       (row) => object(row.resolution).cache === "hit",
     ),
   );
+  // An expectation failure follows one delivered click and prevents every later action.
+  const recordedSteps = saved.steps as Json[];
+  const firstPress: Json = {
+    ...object(recordedSteps[1]),
+    id: 1,
+    expect: {
+      conditions: [
+        {
+          kind: "element",
+          state: "appears",
+          match: {
+            role: "AXStaticText",
+            value: "This expectation can never match the fixture",
+            exact: true,
+          },
+        },
+      ],
+      timeoutMs: 200,
+    },
+  };
+  const divergent = {
+    ...saved,
+    name: "divergent",
+    steps: [firstPress, { ...object(recordedSteps[1]), id: 2, expect: null }],
+  };
+  await writeFile(
+    resolve(workflowDir, "divergent.workflow.js"),
+    `// reviewed divergence\nexport default ${JSON.stringify(divergent)};\n`,
+    { mode: 0o600 },
+  );
+  await h.reset();
+  const divergence = await success("run", {
+    name: "divergent",
+    params: { [param]: "unused" },
+    options: { stepTimeoutMs: 500 },
+  });
+  assert.equal(divergence.status, "diverged");
+  assert.equal(divergence.code, "expectation_failed");
+  assert.equal(
+    (await h.readState()).count,
+    1,
+    "failed dispatched action must never replay or run the next step",
+  );
+  assert.ok(object(divergence.observed).elements);
+  // A missing target stops before dispatch, with an explicit handoff and no later input.
+  const missing = {
+    ...divergent,
+    name: "missing",
+    steps: [
+      {
+        ...firstPress,
+        target: {
+          window: object(firstPress.target).window,
+          role: "AXButton",
+          identifier: "does.not.exist",
+          name: "Absent control",
+        },
+        expect: null,
+      },
+      { ...object(recordedSteps[1]), id: 2, expect: null },
+    ],
+  };
+  await writeFile(
+    resolve(workflowDir, "missing.workflow.js"),
+    `// reviewed missing target\nexport default ${JSON.stringify(missing)};\n`,
+    { mode: 0o600 },
+  );
+  await h.reset();
+  const missingReport = await success("run", {
+    name: "missing",
+    params: { [param]: "unused" },
+    options: { stepTimeoutMs: 100 },
+  });
+  assert.equal(missingReport.code, "target_not_found");
+  assert.equal(missingReport.completedSteps, 0);
+  assert.equal((await h.readState()).count, 0);
+  assert.match(String(missingReport.handoff), /Observe the app/);
 
   // Edited JSON is parsed, never evaluated; an executable export is rejected before input.
   await writeFile(
@@ -216,7 +293,7 @@ try {
   await writeFile(resolve(h.artifact, "compiled-recorded.workflow.js"), source);
   await writeFile(
     resolve(h.artifact, "replay.json"),
-    `${JSON.stringify({ replay, cached, secretReport }, null, 2)}\n`,
+    `${JSON.stringify({ replay, cached, divergence, missingReport, secretReport }, null, 2)}\n`,
   );
 } catch (error) {
   failure = error;

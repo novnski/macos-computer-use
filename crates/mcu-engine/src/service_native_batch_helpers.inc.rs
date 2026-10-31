@@ -13,7 +13,7 @@ impl LocalEngine {
             return Ok(());
         }
         if intent["kind"] == "initial_only" {
-            if authority != initial_authority {
+            if authority.as_str() != initial_authority {
                 return Err(saved_workflow::fail(
                     "visual_intent_unavailable",
                     "An unlabeled mark cannot authorize input after an earlier action changed the observation",
@@ -133,20 +133,45 @@ impl LocalEngine {
         step: &serde_json::Value,
         args: &serde_json::Value,
         authority: &str,
-        _stored: &StoredObservation,
+        stored: &StoredObservation,
     ) -> Result<serde_json::Value, EngineError> {
         // The native compatibility adapter owns the exact operation and target normalization.
         use serde_json::json;
         let kind = saved_workflow::text(step, "type");
         if kind == "set_value" {
+            let id = step["elementId"]
+                .as_str()
+                .or_else(|| {
+                    (step["target"] == "focused").then(|| {
+                        stored
+                            .elements
+                            .iter()
+                            .find(|r| r.focused == Some(true))
+                            .map(|r| r.id.as_str())
+                            .unwrap_or("")
+                    })
+                })
+                .ok_or_else(|| {
+                    saved_workflow::fail(
+                        "invalid_step",
+                        "set_value requires elementId or target:focused",
+                    )
+                })?;
             return Ok(
-                json!({"method":"set_value","observationId":authority,"elementId":step["elementId"],"text":step["text"]}),
+                json!({"method":"set_value","observationId":authority,"elementId":id,"text":step["text"]}),
             );
         }
         if kind == "drag" {
-            let points = step.get("points").cloned().unwrap_or_else(
+            let mut points = step.get("points").cloned().unwrap_or_else(
                 || json!([{"x":step["x"],"y":step["y"]},{"x":step["to_x"],"y":step["to_y"]}]),
             );
+            if let Some(points) = points.as_array_mut() {
+                for point in points {
+                    if point.is_array() {
+                        *point = json!({"x":point[0],"y":point[1]});
+                    }
+                }
+            }
             return Ok(
                 json!({"method":"drag","observationId":authority,"points":points,"delivery":"background","pointerRoute":step["pointerRoute"].as_str().unwrap_or("auto")}),
             );
@@ -155,10 +180,35 @@ impl LocalEngine {
             json!({"kind":"element","elementId":id})
         } else if let Some(id) = step["textId"].as_str() {
             json!({"kind":"visual","visualId":id})
+        } else if let Some(id) = step.get("markId") {
+            json!({"kind":"visual","visualId":id.as_str().map(str::to_owned).unwrap_or_else(||id.to_string())})
         } else if step.get("x").is_some() {
             json!({"kind":"point","x":step["x"],"y":step["y"],"windowId":step.get("windowId").or(args.get("windowId"))})
-        } else {
+        } else if step["target"] == "focused" || ["type_text", "press_key"].contains(&kind) {
             json!({"kind":"focused"})
+        } else if kind == "scroll" {
+            let windows = stored
+                .windows
+                .iter()
+                .filter(|w| {
+                    step.get("windowId")
+                        .or(args.get("windowId"))
+                        .and_then(serde_json::Value::as_u64)
+                        .is_none_or(|id| u64::from(w.window_id) == id)
+                })
+                .collect::<Vec<_>>();
+            let [window] = windows.as_slice() else {
+                return Err(saved_workflow::fail(
+                    "invalid_step",
+                    "Scroll needs a unique window or an explicit target",
+                ));
+            };
+            json!({"kind":"point","x":window.bounds.x+window.bounds.width/2.0,"y":window.bounds.y+window.bounds.height/2.0,"windowId":window.window_id})
+        } else {
+            return Err(saved_workflow::fail(
+                "invalid_step",
+                "A pointer action requires an observed target",
+            ));
         };
         let mut operation = step.clone();
         let _ = operation.as_object_mut().map(|o| {

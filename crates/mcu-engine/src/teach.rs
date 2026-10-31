@@ -356,6 +356,7 @@ impl LocalEngine {
                 std::thread::sleep(Duration::from_millis(30));
             };
             self.remove_teach_panel(&id, control.session_id());
+            self.wait_teach_panel_closed(&id, control.session_id(), control)?;
             let mut row = json!({"index":index+1,"pressed":answer["state"],"answeredAfterMs":answer["answeredAfterMs"],"shown":shown});
             row["shown"]["anchorSource"] = json!(source);
             if answer["state"] != "next" {

@@ -15,6 +15,8 @@ pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, 
                 .map_err(|_| fail("workflow_invalid", "Invalid action contract response"))
         }
         EngineResponse::CompatibilityAction(a)
+        | EngineResponse::SecondaryAction(a)
+        | EngineResponse::ScrollTo(a)
         | EngineResponse::Press(a)
         | EngineResponse::Click(a)
         | EngineResponse::PressKey(a)
@@ -274,12 +276,12 @@ impl LocalEngine {
             }
             "secondary_action" => {
                 wire["action"] = json!(match text(step, "action") {
-                    "AXPress" => "press",
-                    "AXIncrement" => "increment",
-                    "AXDecrement" => "decrement",
-                    s => s,
+                    "press" => "AXPress",
+                    "increment" => "AXIncrement",
+                    "decrement" => "AXDecrement",
+                    action => action,
                 });
-                "ax_action"
+                "secondary_action"
             }
             "select_text" => {
                 wire["text"] = step["value"].clone();
@@ -294,6 +296,23 @@ impl LocalEngine {
                 wire["direction"] = json!(scroll["direction"].as_str().unwrap_or("down"));
                 wire["amount"] = json!(number(scroll, "amount", 500));
                 "scroll"
+            }
+            "scroll_to" => {
+                wire = json!({"observationId":observation.observation_id,"elementId":id});
+                if let Some(options) = step["scroll"].as_object() {
+                    for (key, value) in options {
+                        if !value.is_null() {
+                            wire[key] = value.clone();
+                        }
+                    }
+                }
+                if wire.get("pages").is_none() {
+                    wire["pages"] = json!(1);
+                }
+                if wire.get("strategy").is_none() {
+                    wire["strategy"] = json!("auto");
+                }
+                "scroll_to"
             }
             "drag" => {
                 let [x, y] = super::resolve::target_point(&observation, &step["target"])?;

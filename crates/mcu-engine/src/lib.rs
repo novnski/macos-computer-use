@@ -23,6 +23,8 @@ mod action_contract;
 mod action_lock;
 mod saved_workflow;
 mod teach;
+mod workflow_budget;
+pub use workflow_budget::workflow_request_budget_ms;
 pub use saved_workflow::SavedWorkflowRequest;
 pub use teach::{TeachPanelRequest, TeachRequest};
 mod contract_expectation;
