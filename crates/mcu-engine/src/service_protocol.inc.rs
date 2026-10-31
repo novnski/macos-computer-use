@@ -53,6 +53,7 @@ pub enum EngineRequest {
     SavedWorkflow(SavedWorkflowRequest),
     NativeBatch(serde_json::Value),
     Teach(TeachRequest),
+    TeachControl(serde_json::Value),
     OperatorStatus {
         session_id: String,
         target_key: Option<String>,
@@ -103,6 +104,7 @@ pub enum EngineResponse {
     SavedWorkflow(serde_json::Value),
     NativeBatch(serde_json::Value),
     Teach(serde_json::Value),
+    TeachControl(serde_json::Value),
     OperatorStatus(OperatorStatus),
     TurnEnded(OperatorStatus),
     ForegroundAuthorization(ForegroundPolicyStatus),

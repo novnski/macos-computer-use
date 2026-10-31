@@ -5,6 +5,7 @@ struct StoredObservation {
     options: ObserveOptions,
     intervention: InterventionStatus,
     elements: Vec<ObservedElement>,
+    windows: Vec<ObservedWindow>,
     selector_tree_complete: bool,
 }
 struct ObservationStore {
@@ -52,6 +53,7 @@ impl ObservationStore {
                 options,
                 intervention: observation.intervention.clone(),
                 elements: observation.elements.clone(),
+                windows: observation.windows.clone(),
                 selector_tree_complete: !observation.truncated
                     && !observation.truncated_by_time
                     && observation.app_unresponsive.is_none(),

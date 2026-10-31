@@ -9,6 +9,11 @@ pub(super) struct StepOutcome {
 }
 pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, EngineError> {
     match response {
+        EngineResponse::ActionContract(mut value) => {
+            value["effect"] = Value::Null;
+            serde_json::from_value(value)
+                .map_err(|_| fail("workflow_invalid", "Invalid action contract response"))
+        }
         EngineResponse::CompatibilityAction(a)
         | EngineResponse::Press(a)
         | EngineResponse::Click(a)
@@ -29,6 +34,32 @@ pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, 
     }
 }
 impl LocalEngine {
+    fn workflow_dispatch(
+        &self,
+        request: EngineRequest,
+        step: &Value,
+        options: &Value,
+        control: &RequestControl,
+    ) -> Result<EngineResponse, EngineError> {
+        let line = step["label"]
+            .as_str()
+            .or(step["summary"].as_str())
+            .unwrap_or(text(step, "do"));
+        let summary = if text(options, "summary").is_empty() {
+            line.to_owned()
+        } else {
+            format!("{}: {}", text(options, "summary"), line)
+        };
+        let mut common = json!({"summary":summary});
+        if step["expect"].is_object() {
+            common["settleMs"] = json!(0);
+        }
+        let wrapper: EngineRequest = serde_json::from_value(
+            json!({"method":"action_contract","request":request,"options":common}),
+        )
+        .map_err(|_| fail("workflow_invalid", "Invalid action contract"))?;
+        self.handle_controlled(wrapper, TraceContext::root(), control.clone())
+    }
     pub(crate) fn workflow_native_action(
         &self,
         request: EngineRequest,
@@ -148,18 +179,18 @@ impl LocalEngine {
                 .collect::<Result<Vec<_>, _>>()?;
             self.observation_store().retire(&observation.observation_id);
             let expected = self.prepare_workflow_expectation(step, None, options, control)?;
-            let response = self.handle_controlled(
+            let response = self.workflow_dispatch(
                 EngineRequest::MenuInvoke(MenuInvokeOptions { target: app, path }),
-                TraceContext::root(),
-                control.clone(),
+                step,
+                options,
+                control,
             )?;
+            let effect = contract_effect(&response);
             let action = response_action(response)?;
             ensure_successor(&action)?;
             return Ok(StepOutcome {
                 resolved: None,
-                effect: action
-                    .effect
-                    .map(|e| format!("{:?}", e.kind).to_lowercase()),
+                effect,
                 verified: self.finish_workflow_expectation(expected, control)?,
             });
         }
@@ -280,7 +311,8 @@ impl LocalEngine {
             )
         })?;
         let expected = self.prepare_workflow_expectation(step, element, options, control)?;
-        let response = self.handle_controlled(request, TraceContext::root(), control.clone());
+        let response = self.workflow_dispatch(request, step, options, control);
+        let effect = response.as_ref().ok().and_then(contract_effect);
         let action = match response {
             Ok(response) => response_action(response)?,
             Err(error)
@@ -306,12 +338,15 @@ impl LocalEngine {
         }
         Ok(StepOutcome {
             resolved,
-            effect: action
-                .effect
-                .map(|e| format!("{:?}", e.kind).to_lowercase()),
+            effect,
             verified: self.finish_workflow_expectation(expected, control)?,
         })
     }
+}
+fn contract_effect(response: &EngineResponse) -> Option<String> {
+    serde_json::to_value(response).ok()?["data"]["effect"]["kind"]
+        .as_str()
+        .map(str::to_owned)
 }
 fn ensure_successor(action: &ActionResult) -> Result<(), EngineError> {
     if action.post_read_error.is_some() || action.truncated == Some(true) {

@@ -44,8 +44,12 @@ pub(super) fn target(rows: &[ObservedElement], row: &ObservedElement) -> Value {
             .as_ref()
             .and_then(|id| rows.iter().find(|r| &r.id == id));
     }
+    let index = path.first().and_then(|v| v["index"].as_u64()).unwrap_or(0);
+    if !path.is_empty() {
+        path.remove(0);
+    }
     path.reverse();
-    json!({"window":{"title":window},"role":row.role,"subrole":row.subrole,"identifier":row.identifier,"name":name,"nameSource":if row.title.as_deref()==Some(name){"title"}else{"description"},"text":row.text.as_deref().or(row.title.as_deref()),"path":path})
+    json!({"window":{"title":window},"role":row.role,"subrole":row.subrole,"identifier":row.identifier,"name":name,"nameSource":if row.title.as_deref()==Some(name){"title"}else{"description"},"text":row.text.as_deref().or(row.title.as_deref()),"path":path,"index":index})
 }
 fn point_target(rows: &[ObservedElement], point: &Value) -> Option<Value> {
     let x = point["x"].as_f64().or(point[0].as_f64())?;
@@ -76,7 +80,7 @@ fn point_target(rows: &[ObservedElement], point: &Value) -> Option<Value> {
         json!({"window":{"title":window.title},"point":{"x":x-frame.x,"y":y-frame.y},"fragile":true}),
     )
 }
-fn action(response: &EngineResponse) -> Option<&ActionResult> {
+fn action(response: &EngineResponse) -> Option<std::borrow::Cow<'_, ActionResult>> {
     match response {
         EngineResponse::CompatibilityAction(v)
         | EngineResponse::Press(v)
@@ -90,7 +94,14 @@ fn action(response: &EngineResponse) -> Option<&ActionResult> {
         | EngineResponse::SetValue(v)
         | EngineResponse::SelectText(v)
         | EngineResponse::InsertText(v)
-        | EngineResponse::TypeText(v) => Some(v),
+        | EngineResponse::TypeText(v) => Some(std::borrow::Cow::Borrowed(v)),
+        EngineResponse::ActionContract(value) => {
+            let mut value = value.clone();
+            value["effect"] = Value::Null;
+            serde_json::from_value(value)
+                .ok()
+                .map(std::borrow::Cow::Owned)
+        }
         _ => None,
     }
 }
@@ -211,175 +222,6 @@ impl LocalEngine {
         )?;
         Ok(compiled(&workflow, &saved))
     }
-    pub(crate) fn workflow_prepare(
-        &self,
-        request: &EngineRequest,
-        control: &RequestControl,
-    ) -> Option<Candidate> {
-        if !self
-            .workflows
-            .recordings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(control.session_id())
-        {
-            return None;
-        }
-        let mut wire = serde_json::to_value(request).ok()?;
-        if let EngineRequest::SystemAction(options) = request {
-            let authority = self
-                .system_authorities
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&options.observation_id)
-                .cloned()?;
-            let app = authority.snapshot.app.as_ref()?;
-            let mut step = json!({"app":app.bundle_id.as_deref().unwrap_or(&app.name)});
-            match &options.action {
-                SystemAction::Start => {
-                    step["do"] = json!("launch");
-                    step["launch"] = json!({"bundlePath":authority.launch.as_ref()?.path});
-                }
-                SystemAction::Activate => step["do"] = json!("activate"),
-                _ => {
-                    step["do"] = json!("window");
-                    let mut args = serde_json::to_value(&options.action).ok()?;
-                    let operation = args.as_object_mut()?.remove("action")?;
-                    step["window"] = json!({"operation":operation,"args":args});
-                }
-            }
-            return Some(Candidate {
-                step,
-                before: Vec::new(),
-            });
-        }
-        if let EngineRequest::MenuInvoke(options) = request {
-            let observation = self
-                .guarded_observe(
-                    ObserveOptions::bounded(options.target.clone(), 2000, 32),
-                    control,
-                )
-                .ok()?;
-            return Some(Candidate {
-                step: json!({"do":"menu","app":observation.app.bundle_id.as_deref().unwrap_or(&observation.app.name),"menuPath":options.path}),
-                before: observation.elements,
-            });
-        }
-        if wire["method"] == "compatibility_wait" {
-            let target: AppTarget = serde_json::from_value(wire["target"].clone()).ok()?;
-            let app = native::resolve_target(&target).ok()?;
-            return Some(Candidate {
-                step: json!({"do":"wait","app":app.bundle_id.as_deref().unwrap_or(&app.name),"conditions":wire["conditions"],"mode":wire["mode"],"timeoutMs":wire["timeoutMs"]}),
-                before: Vec::new(),
-            });
-        }
-        if wire["method"] == "compatibility_action" {
-            let operation = wire["operation"].clone();
-            let target = wire["target"].clone();
-            let kind = match text(&operation, "kind") {
-                "key" => "press_key",
-                "hover" => "move_pointer",
-                other => other,
-            }
-            .to_owned();
-            if let Some(values) = operation.as_object() {
-                for (key, value) in values {
-                    if key != "kind" {
-                        wire[key] = value.clone();
-                    }
-                }
-            }
-            if let Some(id) = target.get("elementId") {
-                wire["elementId"] = id.clone();
-            }
-            if target["kind"] == "point" {
-                wire["x"] = target["x"].clone();
-                wire["y"] = target["y"].clone();
-            }
-            wire["method"] = json!(kind);
-        }
-        let method = text(&wire, "method");
-        let id = wire["observationId"].as_str()?;
-        let stored = self.observation_store().get(id).ok()?;
-        let row = wire["elementId"]
-            .as_str()
-            .and_then(|id| stored.elements.iter().find(|e| e.id == id))
-            .or_else(|| stored.elements.iter().find(|e| e.focused == Some(true)));
-        let kind = match method {
-            "press" | "click" => "click",
-            "ax_action" => "secondary_action",
-            "set_value" => "set_value",
-            "type_text" | "insert_text" => "type_text",
-            "paste" => "paste",
-            "press_key" => "press_key",
-            "select_text" => "select_text",
-            "scroll" => "scroll",
-            "drag" => "drag",
-            "menu_invoke" => "menu",
-            _ => return None,
-        };
-        let mut step = json!({"do":kind,"app":stored.app.bundle_id.as_deref().unwrap_or(&stored.app.name),"options":{}});
-        if let Some(row) = row {
-            step["target"] = target(&stored.elements, row);
-            if row.secure {
-                step["secret"] = json!(true);
-            }
-        }
-        if wire.get("x").is_some() && wire.get("y").is_some() {
-            step["target"] = point_target(&stored.elements, &wire)?;
-        }
-        for key in ["key", "action", "button", "count", "menuPath"] {
-            if let Some(v) = wire.get(key) {
-                step[key] = v.clone();
-            }
-        }
-        if kind == "menu" {
-            step["menuPath"] = wire.get("path").cloned().unwrap_or(Value::Null);
-        }
-        if ["set_value", "type_text", "paste", "select_text"].contains(&kind)
-            && !flag(&step, "secret", false)
-        {
-            step["value"] = wire.get("text").cloned().unwrap_or(Value::Null);
-        }
-        if kind == "scroll" {
-            step["scroll"] = json!({"direction":wire["direction"],"amount":wire["amount"]});
-        }
-        if kind == "drag" {
-            // Only persist semantic endpoints, never desktop coordinates.
-            if let Some(points) = wire["points"].as_array() {
-                for (index, key) in [(0, "target"), (points.len().saturating_sub(1), "to")] {
-                    let point = &points[index];
-                    if let Some(r) = point["elementId"]
-                        .as_str()
-                        .and_then(|id| stored.elements.iter().find(|e| e.id == id))
-                    {
-                        step[key] = target(&stored.elements, r);
-                    } else if let Some(target) = point_target(&stored.elements, point) {
-                        step[key] = target;
-                    }
-                }
-            }
-            if step.get("to").is_none() {
-                return None;
-            }
-        }
-        for key in [
-            "mode",
-            "overwrite",
-            "disableSubstitutions",
-            "delivery",
-            "textRoute",
-            "format",
-        ] {
-            if let Some(v) = wire.get(key) {
-                step["options"][key] = v.clone();
-            }
-        }
-        Some(Candidate {
-            step,
-            before: stored.elements,
-        })
-    }
     pub(crate) fn workflow_finished(
         &self,
         candidate: Option<Candidate>,
@@ -467,3 +309,5 @@ impl LocalEngine {
         }
     }
 }
+
+mod prepare;
