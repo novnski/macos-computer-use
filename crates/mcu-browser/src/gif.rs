@@ -190,13 +190,21 @@ fn lzw(indices: &[u8]) -> Vec<u8> {
         prefix = u16::from(byte);
     }
     bits.code(prefix, width);
+    // The decoder adds its final prefix entry before reading the end code.
+    if next == (1 << width) && width < 12 {
+        width += 1;
+    }
     bits.code(257, width);
     if bits.count > 0 {
         bits.bytes.push(bits.pending as u8);
     }
     bits.bytes
 }
-pub(crate) fn encode(frames: Vec<Frame>, metadata: Value) -> Result<Value, BrowserError> {
+pub(crate) fn encode(
+    frames: Vec<Frame>,
+    metadata: Value,
+    cancellation: tokio_util::sync::CancellationToken,
+) -> Result<Value, BrowserError> {
     let duration = metadata["durationMs"]
         .as_f64()
         .ok_or_else(crate::artifact::error)?;
@@ -217,8 +225,14 @@ pub(crate) fn encode(frames: Vec<Frame>, metadata: Value) -> Result<Value, Brows
         previous = start;
     }
     let end = ((duration / 10.0).ceil() * 10.0).max(previous + 20.0);
-    let mut frame_paths = Vec::new();
+    let mut frame_files = Vec::new();
+    let mut frame_bytes = 0usize;
     for (i, frame) in frames.into_iter().enumerate() {
+        if cancellation.is_cancelled() {
+            return Err(BrowserError::Uncertain(
+                "recording encoding canceled before publication".into(),
+            ));
+        }
         let original_width = frame.image.width;
         let captured = frame.captured;
         let mut p = decode(frame.image, max_width)?;
@@ -273,13 +287,12 @@ pub(crate) fn encode(frames: Vec<Frame>, metadata: Value) -> Result<Value, Brows
         }
         times.push(json!({"capturedMs":captured,"startMs":starts[i],"delayMs":u32::from(delay)*10,"source":"capture"}));
         if metadata["keepFrames"] == true {
-            let image = crate::artifact::save(
-                "recording-frames",
-                &format!("frame-{i:05}.png"),
-                &encode_png(&p)?,
-                &json!({"capturedMs":captured}),
-            )?;
-            frame_paths.push(image["path"].clone());
+            let bytes = encode_png(&p)?;
+            frame_bytes += bytes.len();
+            if frame_bytes > 64 * 1024 * 1024 {
+                return Err(crate::artifact::error());
+            }
+            frame_files.push((format!("frame-{i:05}.png"), bytes));
         }
     }
     output.push(0x3b);
@@ -291,10 +304,14 @@ pub(crate) fn encode(frames: Vec<Frame>, metadata: Value) -> Result<Value, Brows
     meta.insert("gifDurationMs".into(), json!(end - starts[0]));
     meta.insert("width".into(), json!(width));
     meta.insert("height".into(), json!(height));
-    if !frame_paths.is_empty() {
-        meta.insert("framePaths".into(), json!(frame_paths));
-    }
-    crate::artifact::save("recordings", "recording.gif", &output, &Value::Object(meta))
+    crate::artifact::save_with_frames(
+        "recordings",
+        "recording.gif",
+        &output,
+        &Value::Object(meta),
+        frame_files,
+        Some(&cancellation),
+    )
 }
 fn encode_png(p: &Pixels) -> Result<Vec<u8>, BrowserError> {
     let mut out = Vec::new();

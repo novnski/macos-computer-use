@@ -60,9 +60,12 @@ impl BrowserSession {
                 frames.push(crate::gif::Frame { captured, image });
             }
             budget()?;
-            return tokio::task::spawn_blocking(move || crate::gif::encode(frames, data))
-                .await
-                .map_err(|_| crate::artifact::error())?;
+            let cancellation = control.cancellation.clone();
+            return tokio::task::spawn_blocking(move || {
+                crate::gif::encode(frames, data, cancellation)
+            })
+            .await
+            .map_err(|_| crate::artifact::error())?;
         }
         if let Some(id) = data["stream"].as_str().map(str::to_owned) {
             let max = if operation == "trace_stop" {
@@ -142,4 +145,60 @@ impl BrowserSession {
         }
         Err(crate::artifact::error())
     }
+}
+
+pub(crate) fn supported_operation(operation: &str) -> bool {
+    matches!(
+        operation,
+        "browser_surface"
+            | "locator"
+            | "evaluate"
+            | "input"
+            | "events"
+            | "route"
+            | "cdp"
+            | "frame_tree"
+            | "trace_start"
+            | "trace_stop"
+            | "trace_status"
+            | "network_start"
+            | "network_summary"
+            | "network_stop"
+            | "recording_start"
+            | "recording_stop"
+            | "recording_status"
+            | "recording_frame"
+            | "service_read"
+            | "download_media"
+            | "content_export"
+            | "clipboard_read_items"
+            | "clipboard_write_items"
+            | "list_tabs"
+            | "name_session"
+            | "new_tab"
+            | "info"
+            | "mark"
+            | "close"
+            | "goto"
+            | "reload"
+            | "back"
+            | "forward"
+            | "query"
+            | "keypress"
+            | "download"
+            | "clipboard_read"
+            | "clipboard_write"
+            | "history"
+            | "snapshot"
+            | "click"
+            | "fill"
+            | "type"
+            | "select"
+            | "check"
+            | "uncheck"
+            | "scroll"
+            | "dialog"
+            | "resolve_dialog"
+            | "logs"
+    )
 }

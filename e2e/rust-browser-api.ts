@@ -11,6 +11,7 @@ import { type BrowserContext, chromium } from "playwright-core";
 import { pngPixel } from "../src/png-pixel.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
+import { verifyRustBrowserServices } from "./rust-browser-services";
 import { resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -69,6 +70,20 @@ const server = Bun.serve({
   port: 0,
   fetch: (request) => {
     const path = new URL(request.url).pathname;
+    if (path === "/service-slow")
+      return new Promise<Response>((resolve) =>
+        setTimeout(() => resolve(new Response("slow service")), 130),
+      );
+    if (path === "/service-fail")
+      return new Response("fixture service failure", { status: 503 });
+    if (path === "/service-media.png")
+      return new Response(
+        Buffer.from(
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6QG0AAAAASUVORK5CYII=",
+          "base64",
+        ),
+        { headers: { "content-type": "image/png" } },
+      );
     if (path === "/download-large") {
       downloadRequests.large++;
       return new Response(new Uint8Array(16 * 1024 * 1024).fill(65), {
@@ -87,7 +102,7 @@ const server = Bun.serve({
           },
         })
       : new Response(
-          `<!doctype html><title>Rust browser fixture</title><style>body{font:20px system-ui;padding:28px}input,button{font:inherit;margin:10px}</style><h1>Rust browser fixture</h1><label>Name<input id="name" aria-label="Name"></label><label>Password<input type="password" value="private-password-canary" aria-label="Password"></label><button id="increment" onclick="window.count++;document.querySelector('#count').textContent=window.count">Increment</button><span id="count">0</span><a href="/download" download="fixture.txt">Download fixture</a><a href="/download-large" download="fixture-large.bin">Large fixture</a><a id="blocked" href="http://blocked.invalid/">Blocked destination</a><script>window.count=0;</script>`,
+          `<!doctype html><title>Rust browser fixture</title><style>body{font:20px system-ui;padding:28px}input,button{font:inherit;margin:10px}</style><h1>Rust browser fixture</h1><img id="service-media" src="/service-media.png" alt="Media fixture"><label>Name<input id="name" aria-label="Name"></label><label>Password<input type="password" value="private-password-canary" aria-label="Password"></label><button id="increment" onclick="window.count++;document.querySelector('#count').textContent=window.count">Increment</button><span id="count">0</span><a href="/download" download="fixture.txt">Download fixture</a><a href="/download-large" download="fixture-large.bin">Large fixture</a><a id="blocked" href="http://blocked.invalid/">Blocked destination</a><script>window.count=0;</script>`,
           { headers: { "content-type": "text/html" } },
         );
   },
@@ -107,6 +122,9 @@ const transport = new StdioClientTransport({
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
     MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR: registry,
     MACOS_COMPUTER_USE_DOWNLOAD_DIR: resolve(privateDir, "downloads"),
+    MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(privateDir, "artifacts"),
+    MACOS_COMPUTER_USE_ISOLATED_ROOT: resolve(privateDir, "isolated-profiles"),
+    MACOS_COMPUTER_USE_DIST_DIR: resolve(root, "dist"),
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
   },
   stderr: "pipe",
@@ -276,6 +294,32 @@ try {
     execFileSync("pbpaste", { encoding: "utf8" }),
     "rust-clipboard-canary",
   );
+  await verifyRustBrowserServices({
+    cell,
+    page,
+    context,
+    client,
+    url,
+    registry,
+    artifact,
+    isolatedRoot: resolve(privateDir, "isolated-profiles"),
+    root,
+    serverEnv: {
+      MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+      MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR: registry,
+      MACOS_COMPUTER_USE_ISOLATED_ROOT: resolve(
+        privateDir,
+        "isolated-profiles",
+      ),
+      MACOS_COMPUTER_USE_DIST_DIR: resolve(root, "dist"),
+      MACOS_COMPUTER_USE_SENSITIVE_SITES: blocked,
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
+  });
+  await cell(
+    `var browser=await cua.getBrowser(); var info=(await browser.tabs.list()).find(t=>t.url===${JSON.stringify(url)}); var tab=await browser.tabs.get(info.id); var state=await tab.snapshot({emit:false});`,
+  );
   await writeFile(blocked, "blocked.invalid\n");
   await cell(
     "state=await tab.snapshot({emit:false}); var blocked=state.elements.find(e=>e.name==='Blocked destination'); await tab.click(blocked.ref);",
@@ -295,9 +339,14 @@ try {
     old?.replaceWith(old.cloneNode(true));
   });
   await cell("await tab.click(old)", /stale_ref/);
+  await cell(
+    "await tab.dev.trace.start({maxDurationMs:10000,maxBytes:1048576}); await tab.recording.start({maxDurationMs:10000,fps:1,maxWidth:320});",
+  );
   await writeFile(operator, JSON.stringify({ action: "pause" }));
   await new Promise((resolveWait) => setTimeout(resolveWait, 700));
   await cell("await tab.snapshot({emit:false})", /browser_/);
+  await cell("await tab.dev.trace.stop()", /browser_/);
+  await cell("await tab.recording.stop()", /browser_/);
   await writeFile(operator, JSON.stringify({ action: "resume" }));
   await new Promise((resolveWait) => setTimeout(resolveWait, 700));
   await client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
