@@ -90,3 +90,7 @@ receipts retain their real source size. Diagnostics reserve space before ordinar
 `JsResult.guide_bytes` and `protected_output_indices` identify the actual exempt guide and
 protected diagnostics/notice blocks for the server's final suffix budgeting; they are trusted
 Rust output metadata, not labels inferred from user strings.
+
+Native `observe`/`perceive` replies allow up to 16 MiB for their engine-bounded snapshots,
+including retained 2,000-node Unicode reads. Their argument budget stays at 1 MiB, and their
+ordinary emitted text still shares the 24 KiB output cap. Other method budgets are unchanged.
