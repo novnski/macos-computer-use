@@ -1,4 +1,4 @@
-function browserBindings(call, encode, capture, emitImage, write, guardCallback=callback=>callback) {
+function browserBindings(call, encode, capture, emitImage, write, guardCallback=callback=>callback,stageUpload) {
   const parse=JSON.parse,stringify=JSON.stringify,freeze=Object.freeze,setPrototype=Object.setPrototypeOf;
   const keys=Object.keys,isArray=Array.isArray,integer=Number.isSafeInteger;
   const includes=Function.prototype.call.bind(Array.prototype.includes);
@@ -48,7 +48,7 @@ function browserBindings(call, encode, capture, emitImage, write, guardCallback=
     };
     snapshots=makeBrowserSnapshot(bound,info,{options,emit,write,observed:data=>{refs=[];focusedRef=undefined;for(const row of data.elements){refs.push(row.ref);refDetails.set(row.ref,row);if(row.focused)focusedRef=row.ref;}}});
     services=makeBrowserServices(bound,info,tab,{options,emit,write,emitImage,capture,freeze,setPrototype});
-    pw=makeBrowserPlaywright(bound,tab,{options,freeze,guardCallback,plans,screenshot,downloadMedia:services.downloadMedia,waitForDownload:services.waitForDownload,context:()=>group.context});tab.playwright=pw.page;
+    pw=makeBrowserPlaywright(bound,tab,{options,freeze,guardCallback,plans,screenshot,downloadMedia:services.downloadMedia,waitForDownload:services.waitForDownload,context:()=>group.context,stageUpload:(metadata,bytes)=>stageUpload(clean({browserHandle:info.handle,...metadata}),bytes)});tab.playwright=pw.page;
     tab.cua=api({click:config=>{const value=options(config,['x','y','button','keypress','clickCount','delay']);const {keypress,...coordinates}=value;return input('click',{...coordinates,keys:keypress});},double_click:config=>{const value=options(config,['x','y','button','keypress']);const {keypress,...coordinates}=value;return input('click',{...coordinates,keys:keypress,clickCount:2});},move:config=>input('move',options(config,['x','y','keys'])),drag:config=>input('drag',options(config,['path','keys'])),scroll:config=>{const value=options(config,['x','y','scrollX','scrollY','keypress']);return input('wheel',{x:value.x,y:value.y,reading:true,deltaX:value.scrollX,deltaY:value.scrollY,keys:value.keypress});},keypress:config=>{const value=options(config,['keys']);if(!isArray(value.keys)||!value.keys.length)throw new TypeError('Expected nonempty keys array');return input('keypress',{key:value.keys.join('+')});},type:config=>input('insertText',options(config,['text'])),downloadMedia:services.downloadMedia});
     const domTarget=value=>{const id=typeof value==='string'?value:value?.node_id,scope=nodes.get(id);if(!scope)throw new Error('stale_ref: call get_visible_dom');return {ref:id,frame:scope};};
     const domClick=(value,method)=>{const target=domTarget(value);nodes.delete(target.ref);return bound('locator',{...target,method});};

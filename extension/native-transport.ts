@@ -2,6 +2,8 @@
 // requests are assembled once, before any command is dispatched to the tab.
 export type NativePacket = {
   type: string;
+  cleanupId?: string;
+  resource?: Record<string, unknown>;
   clientId: string;
   message?: {
     id?: number;
