@@ -90,6 +90,20 @@ impl LocalEngine {
             false
         }
     }
+    /// Actual capture work for the one app-owned Power controller. Connected clients and
+    /// lifecycle leases are deliberately excluded; they do not prevent idle sleep.
+    pub fn operator_active_capture_work(&self) -> bool {
+        let work = self.recordings.has_active();
+        #[cfg(target_os = "macos")]
+        {
+            work || crate::native::pending_capture_jobs() > 0
+                || crate::perception_native::has_jobs()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            work
+        }
+    }
     pub fn operator_capture_lifecycle(&self) -> CaptureLifecycleStatus {
         let state = self
             .capture_admission
