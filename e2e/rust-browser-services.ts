@@ -1,0 +1,248 @@
+// Real extension → Rust native host → engine/MCP services. Called by the VM-only browser API suite.
+// Failure inventory: docs/research-map/evidence/browser-services-failure-modes.txt.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import type { Client } from "@modelcontextprotocol/client";
+import type { BrowserContext, Page } from "playwright-core";
+import { eventually } from "./rust-action-settle-helpers";
+import { verifyBrowserOwnerCrash } from "./rust-browser-profile-lifecycle";
+import { resultText } from "./rust-js-connection";
+
+type Result = Awaited<ReturnType<Client["callTool"]>>;
+type Harness = {
+  cell: (code: string, error?: RegExp) => Promise<Result>;
+  page: Page;
+  context: BrowserContext;
+  client: Client;
+  url: string;
+  registry: string;
+  artifact: string;
+  isolatedRoot: string;
+  root: string;
+  serverEnv: Record<string, string>;
+};
+const parsed = (value: Result) => JSON.parse(resultText(value));
+export async function verifyRustBrowserServices(h: Harness) {
+  const { cell, page, url, artifact } = h;
+  const evidence: Record<string, unknown> = {};
+  const network = parsed(
+    await cell(
+      `await tab.dev.network.start({maxRequests:20}); await tab.dev.trace.start({maxDurationMs:10000,maxBytes:4194304}); nodeRepl.write(await tab.dev.trace.status());`,
+    ),
+  );
+  assert.equal(network.state, "running");
+  await page.reload();
+  await page.evaluate(async () => {
+    await Promise.all([
+      fetch("/service-slow?secret=network-query-canary"),
+      fetch("/service-fail"),
+    ]);
+    const until = performance.now() + 150;
+    while (performance.now() < until) {}
+  });
+  const trace = parsed(
+    await cell(
+      "var traceResult=await tab.dev.trace.stop(); nodeRepl.write(traceResult);",
+    ),
+  );
+  assert(trace.path && trace.summaryPath);
+  const traceBytes = await readFile(trace.path);
+  assert(traceBytes.length > 0 && traceBytes.length <= 4194304);
+  assert.equal(
+    trace.sha256,
+    createHash("sha256").update(traceBytes).digest("hex"),
+  );
+  assert.equal(trace.bytes, traceBytes.length);
+  assert(trace.summary.longTasks.count >= 1, JSON.stringify(trace.summary));
+  assert.doesNotMatch(JSON.stringify(trace.network), /network-query-canary/);
+  assert(trace.network.requests >= 2);
+  evidence.trace = { ...trace, path: trace.path };
+  const summary = parsed(
+    await cell(
+      "nodeRepl.write(await tab.dev.network.stop({slowest:10,failed:10}));",
+    ),
+  );
+  assert(summary.requests >= 2);
+  assert(summary.failed.some((r: { status?: number }) => r.status === 503));
+  assert.doesNotMatch(JSON.stringify(summary), /network-query-canary/);
+  evidence.network = summary;
+  await cell("await tab.dev.network.summary()", /network_not_running/);
+  await cell(
+    "await tab.dev.trace.start({maxDurationMs:1000,maxBytes:1048576});",
+  );
+  await new Promise((r) => setTimeout(r, 1400));
+  const auto = parsed(
+    await cell("nodeRepl.write(await tab.dev.trace.stop());"),
+  );
+  assert.equal(auto.autoStopped, true);
+  assert(auto.bytes <= 1048576);
+  evidence.autoTrace = auto;
+  await cell(
+    "await tab.recording.start({fps:5,maxWidth:800,maxDurationMs:5000});",
+  );
+  await cell("await tab.recording.start()", /recording_already_running/);
+  await cell(
+    "await tab.playwright.getByRole('button',{name:'Increment',exact:true}).click();",
+  );
+  await new Promise((r) => setTimeout(r, 650));
+  const recording = parsed(
+    await cell("nodeRepl.write(await tab.recording.stop({keepFrames:true}));"),
+  );
+  const gif = await readFile(recording.path);
+  assert.equal(gif.subarray(0, 6).toString(), "GIF89a");
+  assert.equal(gif.at(-1), 0x3b);
+  assert.equal(
+    recording.sha256,
+    createHash("sha256").update(gif).digest("hex"),
+  );
+  assert(recording.frames >= 2);
+  assert(recording.actions.some((a: { kind: string }) => /click/.test(a.kind)));
+  assert(recording.framePaths.length === recording.frames);
+  const decoded = await page.evaluate(
+    async (bytes) => {
+      const decoder = new ImageDecoder({
+        type: "image/gif",
+        data: new Uint8Array(bytes),
+      });
+      await decoder.tracks.ready;
+      const track = decoder.tracks.selectedTrack;
+      if (!track) throw new Error("GIF track missing");
+      let duration = 0;
+      for (let i = 0; i < track.frameCount; i++) {
+        const { image } = await decoder.decode({ frameIndex: i });
+        duration += (image.duration ?? 0) / 1000;
+        image.close();
+      }
+      decoder.close();
+      return { frames: track.frameCount, duration };
+    },
+    [...gif],
+  );
+  assert.equal(decoded.frames, recording.frames);
+  assert(
+    Math.abs(decoded.duration - recording.gifDurationMs) <= 20,
+    JSON.stringify({ decoded, recording }),
+  );
+  assert(
+    Math.abs(
+      decoded.duration + recording.firstFrameMs - recording.durationMs,
+    ) <= 60,
+  );
+  evidence.recording = { ...recording, decoded };
+  const privacy = await page.evaluate(
+    async ({ bytes }) => {
+      const decoder = new ImageDecoder({
+        type: "image/gif",
+        data: new Uint8Array(bytes),
+      });
+      const { image } = await decoder.decode({ frameIndex: 0 });
+      const canvas = new OffscreenCanvas(
+        image.displayWidth,
+        image.displayHeight,
+      );
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no canvas");
+      ctx.drawImage(image, 0, 0);
+      const box = document
+        .querySelector("input[type=password]")
+        ?.getBoundingClientRect();
+      if (!box) throw new Error("password box missing");
+      const scale = image.displayWidth / innerWidth;
+      const pixel = ctx.getImageData(
+        Math.round((box.x + 5) * scale),
+        Math.round((box.y + 5) * scale),
+        1,
+        1,
+      ).data;
+      image.close();
+      decoder.close();
+      return [...pixel];
+    },
+    { bytes: [...gif] },
+  );
+  assert.deepEqual(
+    privacy,
+    [0, 0, 0, 255],
+    "recording pixels preserve secure-field redaction",
+  );
+  const clipboard = parsed(
+    await cell(
+      "await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:'rich-browser-clipboard'},{mimeType:'text/html',text:'<b>rich-browser-clipboard</b>'}]}]); nodeRepl.write(await tab.clipboard.read());",
+    ),
+  );
+  assert(
+    clipboard.some((item: { entries: { mimeType: string; text?: string }[] }) =>
+      item.entries.some(
+        (e) =>
+          e.mimeType === "text/html" &&
+          e.text?.includes("rich-browser-clipboard"),
+      ),
+    ),
+  );
+  evidence.clipboard = {
+    formats: clipboard.flatMap((item: { entries: { mimeType: string }[] }) =>
+      item.entries.map((e) => e.mimeType),
+    ),
+  };
+  const media = parsed(
+    await cell(
+      "nodeRepl.write(await tab.playwright.locator('#service-media').downloadMedia());",
+    ),
+  );
+  assert.equal((await readFile(media.path)).subarray(1, 4).toString(), "PNG");
+  assert.equal(
+    media.sha256,
+    createHash("sha256")
+      .update(await readFile(media.path))
+      .digest("hex"),
+  );
+  evidence.media = media;
+  await h.context.addCookies([
+    { name: "logged_in_canary", value: "user-profile-secret", url },
+  ]);
+  const isolated = parsed(
+    await cell(
+      `var privateBrowser=await cua.getBrowser({isolated:true}); var privateTab=await privateBrowser.tabs.new({url:${JSON.stringify(url)}}); await privateTab.playwright.waitForLoadState('domcontentloaded'); nodeRepl.write({id:privateBrowser.id,cookies:await privateTab.playwright.evaluate(()=>document.cookie),visible:(await cua.listBrowsers()).map(b=>b.id)});`,
+    ),
+  );
+  assert.equal(isolated.cookies, "");
+  assert(
+    !isolated.visible.includes(isolated.id),
+    "isolated endpoints stay out of ordinary inventory",
+  );
+  const entries = await readdir(h.registry);
+  let profile: string | undefined;
+  for (const name of entries) {
+    const value = JSON.parse(await readFile(resolve(h.registry, name), "utf8"));
+    if (value.id === isolated.id) profile = value.isolated?.profile;
+  }
+  assert(profile);
+  assert(profile.startsWith(h.isolatedRoot));
+  const marker = JSON.parse(
+    await readFile(
+      resolve(profile, "macos-computer-use-isolated.json"),
+      "utf8",
+    ),
+  );
+  assert(marker.chrome > 0);
+  evidence.isolated = { id: isolated.id, profile, owner: marker.owner };
+  await h.client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+  await eventually(
+    async () => !existsSync(profile),
+    Boolean,
+    "isolated profile removed on reset",
+  );
+  evidence.ownerCrash = await verifyBrowserOwnerCrash(
+    h.root,
+    h.serverEnv,
+    h.registry,
+    h.isolatedRoot,
+  );
+  await writeFile(
+    resolve(artifact, "services-evidence.json"),
+    JSON.stringify(evidence, null, 2),
+  );
+}

@@ -16,8 +16,11 @@ use std::{
 const MARKER: &str = "macos-computer-use-isolated.json";
 #[derive(Serialize, Deserialize)]
 struct Marker {
+    #[serde(alias = "taskId")]
     task_id: String,
+    #[serde(alias = "ownerPid")]
     owner: u32,
+    #[serde(default, alias = "chromePid")]
     chrome: u32,
 }
 pub(crate) struct Profile {
@@ -54,7 +57,11 @@ fn command(pid: u32) -> String {
 }
 fn cleanup(path: &Path, task: Option<&str>) -> bool {
     let base = root();
-    if !private(&base) || path.parent() != Some(base.as_path()) || !private(path) {
+    if !private(&base)
+        || fs::canonicalize(&base).ok().as_ref() != Some(&base)
+        || path.parent() != Some(base.as_path())
+        || !private(path)
+    {
         return false;
     }
     let marker = path.join(MARKER);
@@ -79,10 +86,7 @@ fn cleanup(path: &Path, task: Option<&str>) -> bool {
     }
     if alive(info.chrome) {
         let needle = format!("--user-data-dir={}", path.display());
-        if !command(info.chrome)
-            .split_whitespace()
-            .any(|part| part == needle)
-        {
+        if !command(info.chrome).contains(&format!("{needle} --")) {
             return false;
         }
         unsafe {
@@ -94,11 +98,7 @@ fn cleanup(path: &Path, task: Option<&str>) -> bool {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        if alive(info.chrome)
-            && command(info.chrome)
-                .split_whitespace()
-                .any(|part| part == needle)
-        {
+        if alive(info.chrome) && command(info.chrome).contains(&format!("{needle} --")) {
             unsafe {
                 libc::kill(info.chrome as i32, libc::SIGKILL);
             }
@@ -236,9 +236,17 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
         .create(true)
         .truncate(false)
         .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(base.join(".launch-lock"))
         .map_err(|_| fail())?;
+    let metadata = lock.metadata().map_err(|_| fail())?;
+    if !metadata.is_file()
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+        || metadata.nlink() != 1
+    {
+        return Err(fail());
+    }
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(BrowserError::Busy);
     }
@@ -330,14 +338,20 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
     };
     let bytes = serde_json::to_vec(&info).map_err(|_| fail())?;
     let marker_path = path.join(MARKER);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(marker_path)
-        .map_err(|_| fail())?;
-    file.write_all(&bytes).map_err(|_| fail())?;
-    file.sync_all().map_err(|_| fail())?;
+    let updated = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(marker_path)?;
+        file.write_all(&bytes)?;
+        file.sync_all()
+    })();
+    if updated.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(fail());
+    }
     std::thread::spawn(move || {
         let _ = child.wait();
     });

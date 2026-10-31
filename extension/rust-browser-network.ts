@@ -60,12 +60,12 @@ export class NetworkCapture {
         const request = p.request as { url?: string; method?: string };
         if (current && p.redirectResponse) {
           current.redirects++;
-          current.url = String(request?.url ?? current.url);
+          current.url = String(request?.url ?? current.url).slice(0, 16384);
           return;
         }
         this.requests.set(id, {
-          url: String(request?.url ?? ""),
-          method: String(request?.method ?? "GET"),
+          url: String(request?.url ?? "").slice(0, 16384),
+          method: String(request?.method ?? "GET").slice(0, 32),
           type: p.type ? String(p.type) : undefined,
           start: Number(p.timestamp ?? 0),
           redirects: 0,
@@ -105,7 +105,7 @@ export class NetworkCapture {
           ? `blocked:${String(p.blockedReason)}`
           : p.canceled
             ? "canceled"
-            : String(p.errorText ?? "failed");
+            : String(p.errorText ?? "failed").slice(0, 256);
         return;
     }
   }

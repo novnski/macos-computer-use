@@ -30,7 +30,15 @@ export const serviceFields: Record<string, string[]> = {
   recording_status: [],
   recording_frame: ["id"],
   service_read: ["id"],
-  download_media: ["ref", "x", "y", "node_id", "selector", "timeoutMs"],
+  download_media: [
+    "ref",
+    "x",
+    "y",
+    "node_id",
+    "selector",
+    "timeoutMs",
+    "frame",
+  ],
   content_export: ["kind", "type"],
   clipboard_read_items: [],
   clipboard_write_items: ["items"],
@@ -153,7 +161,7 @@ async function finishTrace(s: Session, t: Trace) {
     s.active();
     const summary = await summarizeTrace(browserLines(chunks));
     s.active();
-    const stream = stashBrowserBytes(s.tabId, s, chunks, bytes);
+    const stream = stashBrowserBytes(s.tabId, s, chunks, bytes, 600000);
     t.result = {
       id: t.id,
       stream,
@@ -203,6 +211,7 @@ export async function runBrowserService(
       send,
       check,
       capture,
+      markDispatched,
     );
   if (operation === "download_media" || operation === "content_export")
     return contentOperation(
