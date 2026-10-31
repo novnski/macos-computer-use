@@ -3,6 +3,8 @@
 // handles serialize as objects; disposed/navigated/cross-owner handles act; descendant queries
 // escape their root; screenshots bypass masks; chooser.element is fabricated; context creates
 // unowned pages or pretends to enumerate the user's entire browser profile.
+// Issued browser promises must finish before success/error replies; caught failures stay caught,
+// and an uncalled locator left in a plain timer must not inherit a later cell's authority.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -17,6 +19,31 @@ export async function verifyBrowserHandleScenarios(
   rootUrl: string,
   artifact: string,
 ) {
+  const issuedWaitStarted = Date.now();
+  await cell("cpw.waitForTimeout(220); nodeRepl.write('issued-browser-wait')");
+  const issuedWaitMs = Date.now() - issuedWaitStarted;
+  assert.ok(
+    issuedWaitMs >= 200,
+    "unawaited real browser wait drains before its cell returns",
+  );
+  await cell(
+    "await cpw.evaluate(()=>{const result=document.createElement('span');result.id='owned-result';document.body.append(result);const button=document.createElement('button');button.textContent='Owned delayed action';button.hidden=true;button.onclick=()=>result.textContent='owned action finished';document.body.append(button);setTimeout(()=>button.hidden=false,250);});cpw.getByRole('button',{name:'Owned delayed action',exact:true}).click();throw new Error('after-issued-browser-action')",
+    /after-issued-browser-action/,
+  );
+  const caughtOwned = await cell(
+    "if(await cpw.evaluate(()=>document.querySelector('#owned-result').textContent)!=='owned action finished')throw new Error('issued browser action did not drain');try{await cpw.locator('#owned-missing').click({timeout:100});}catch(error){nodeRepl.write('caught-owned-locator');}",
+  );
+  assert.match(resultText(caughtOwned as ToolResult), /caught-owned-locator/);
+  await cell(
+    "cpw.locator('#owned-missing').click({timeout:100});nodeRepl.write('issued-missing-locator')",
+    /locator_not_found|wait_timeout|timeout/i,
+  );
+  await cell(
+    "var beforeLateCount=await cpw.evaluate(()=>window.count);var lateOwnedLocator=cpw.getByRole('button',{name:'Add Alpha',exact:true});setTimeout(()=>lateOwnedLocator.click(),50);nodeRepl.write('plain timer returned')",
+  );
+  await cell(
+    "await cpw.waitForTimeout(100);if(await cpw.evaluate(()=>window.count)!==beforeLateCount)throw new Error('expired locator timer acted');",
+  );
   await cell(
     "var handleObject=await cpw.evaluateHandle(()=>({answer:42,empty:null,special:NaN}));var handleProperties=await handleObject.getProperties();if(!(handleProperties instanceof Map)||(await handleProperties.get('answer').jsonValue())!==42||(await handleProperties.get('empty').jsonValue())!==null||!Number.isNaN(await handleProperties.get('special').jsonValue()))throw new Error('handle properties');if(handleProperties.get('empty').asElement()!==null)throw new Error('primitive asElement');if(await cpw.evaluate(value=>value.answer,handleObject)!==42)throw new Error('direct handle argument');if(await cpw.evaluate(({nested})=>nested[0].answer,{nested:[handleObject]})!==42)throw new Error('nested handle argument');",
   );
@@ -77,9 +104,13 @@ export async function verifyBrowserHandleScenarios(
     JSON.stringify(
       {
         payload: { bytes: payloadSize, sha256: payloadDigest },
+        issuedWaitMs,
         maskedPixel: pixel,
         verified: [
           "primitive values",
+          "issued browser wait/action drain on success and error",
+          "caught and ignored browser failures",
+          "expired plain locator timer",
           "property maps",
           "direct and nested handle arguments",
           "scoped DOM queries",
