@@ -49,7 +49,7 @@ pub(super) fn target(rows: &[ObservedElement], row: &ObservedElement) -> Value {
         path.remove(0);
     }
     path.reverse();
-    json!({"window":{"title":window},"role":row.role,"subrole":row.subrole,"identifier":row.identifier,"name":name,"nameSource":if row.title.as_deref()==Some(name){"title"}else{"description"},"text":row.text.as_deref().or(row.title.as_deref()),"path":path,"index":index})
+    json!({"window":{"title":window},"role":row.role,"subrole":row.subrole,"identifier":row.identifier,"name":name,"nameSource":if row.title.as_deref()==Some(name){"title"}else if row.description.as_deref()==Some(name){"description"}else if row.role.as_deref()==Some("AXStaticText")&&!name.is_empty(){"value"}else{"none"},"text":row.text.as_deref().or(row.title.as_deref()),"path":path,"index":index})
 }
 fn point_target(rows: &[ObservedElement], point: &Value) -> Option<Value> {
     let x = point["x"].as_f64().or(point[0].as_f64())?;
@@ -83,6 +83,8 @@ fn point_target(rows: &[ObservedElement], point: &Value) -> Option<Value> {
 fn action(response: &EngineResponse) -> Option<std::borrow::Cow<'_, ActionResult>> {
     match response {
         EngineResponse::CompatibilityAction(v)
+        | EngineResponse::SecondaryAction(v)
+        | EngineResponse::ScrollTo(v)
         | EngineResponse::Press(v)
         | EngineResponse::PressKey(v)
         | EngineResponse::MenuInvoke(v)

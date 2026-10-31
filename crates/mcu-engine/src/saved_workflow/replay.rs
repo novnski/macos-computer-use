@@ -106,6 +106,8 @@ impl LocalEngine {
                     ));
                 }
                 let outcome = if text(step, "do") == "wait" {
+                    let expected =
+                        self.prepare_workflow_expectation(step, None, options, control)?;
                     self.workflow_wait(
                         step,
                         step.get("conditions").unwrap_or(&json!([])),
@@ -113,6 +115,7 @@ impl LocalEngine {
                         number(step, "timeoutMs", number(options, "stepTimeoutMs", 5000)),
                         control,
                     )?;
+                    self.finish_workflow_expectation(expected, control)?;
                     StepOutcome {
                         resolved: None,
                         effect: None,

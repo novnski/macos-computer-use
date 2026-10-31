@@ -22,8 +22,10 @@ use uuid::Uuid;
 mod action_lock;
 mod saved_workflow;
 mod teach;
+mod workflow_budget;
 pub use saved_workflow::SavedWorkflowRequest;
 pub use teach::{TeachPanelRequest, TeachRequest};
+pub use workflow_budget::workflow_request_budget_ms;
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 pub fn default_engine_socket() -> std::path::PathBuf {

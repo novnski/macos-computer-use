@@ -42,8 +42,36 @@ impl LocalEngine {
             if app.is_empty() {
                 return Err(fail("invalid_input", "demonstrate requires one app"));
             }
-            let (observation, anchor, window_id, _, _) =
-                self.teach_anchor(app, &Value::Null, control)?;
+            if ["title", "explanation"]
+                .iter()
+                .any(|key| text(args, key).chars().count() > 2000)
+            {
+                return Err(fail(
+                    "invalid_teach_step",
+                    "Demonstration title and explanation must be at most 2000 characters",
+                ));
+            }
+            let observation = self.guarded_observe(
+                ObserveOptions::bounded(AppTarget::Query { query: app.into() }, 2000, 32),
+                control,
+            )?;
+            let window = observation
+                .windows
+                .iter()
+                .find(|w| w.on_screen)
+                .ok_or_else(|| {
+                    fail(
+                        "window_not_found",
+                        "The app has no visible window to demonstrate in",
+                    )
+                })?;
+            let anchor = ElementFrame {
+                x: window.bounds.x,
+                y: window.bounds.y,
+                width: window.bounds.width,
+                height: window.bounds.height,
+            };
+            let window_id = Some(window.window_id);
             self.require_operator(control, &observation.app)?;
             let started = Instant::now();
             let monitor = native_demo::start(observation.app.pid)?; // Both sources before any panel.
@@ -56,8 +84,17 @@ impl LocalEngine {
                     anchor,
                     window_id,
                     highlight: false,
-                    title: format!("Show me in {}", observation.app.name),
-                    explanation: format!("Recording your steps in {}", observation.app.name),
+                    title: args["title"]
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Show me in {}", observation.app.name)),
+                    explanation: args["explanation"]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| {
+                            format!("Recording your steps in {}", observation.app.name)
+                        }),
                     next_preview: "Done compiles your steps for review. Cancel discards them."
                         .into(),
                     step: String::new(),
@@ -88,6 +125,7 @@ impl LocalEngine {
             let mut notes = Vec::new();
             let mut edits: HashMap<u64, Edit> = HashMap::new();
             let mut order = 0;
+            let mut seen_events = 0usize;
             let mut last_click: Option<(usize, Instant)> = None;
             let mut last_read = Instant::now();
             let status = loop {
@@ -112,6 +150,7 @@ impl LocalEngine {
                 }
                 let answer = self.poll_teach_panel(&id, control.session_id())?;
                 let events = monitor.receiver.try_iter().collect::<Vec<_>>();
+                seen_events += events.len();
                 if events.is_empty()
                     && last_read.elapsed() < Duration::from_millis(200)
                     && answer["state"] == "waiting"
@@ -326,7 +365,7 @@ impl LocalEngine {
             drop(cleanup);
             if status == "cancelled" {
                 return Ok(
-                    json!({"status":status,"discarded":true,"name":name,"steps":0,"shown":shown}),
+                    json!({"status":status,"state":status,"discarded":true,"name":name,"steps":0,"shown":shown,"events":0,"message":"The user cancelled; nothing was kept."}),
                 );
             }
             stamp_steps(&mut steps, started);
@@ -349,6 +388,12 @@ impl LocalEngine {
             };
             let mut output = recorder::compiled(&workflow, &saved);
             output["status"] = json!(status);
+            output["state"] = json!(if status == "completed" {
+                "done"
+            } else {
+                status
+            });
+            output["events"] = json!(seen_events);
             output["saved"] = json!(save);
             output["shown"] = shown;
             if let Some(events) = events {
