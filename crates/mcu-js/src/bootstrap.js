@@ -1,6 +1,9 @@
 // This file runs inside QuickJS. All IO enters the explicit, cancellable Rust bridge.
 (() => {
   const emit = globalThis.__mcuEmit;
+  const emitGuide = globalThis.__mcuEmitGuide;
+  const emitState = globalThis.__mcuEmitState;
+  const emitDiagnostic = globalThis.__mcuEmitDiagnostic;
   const bridge = globalThis.__mcuBridge;
   const binaryCapture = globalThis.__mcuCapture;
   const binaryImage = globalThis.__mcuEmitImage;
@@ -45,6 +48,9 @@
   const mapEntries = uncurry(Map.prototype.entries);
   const mapNext = uncurry(Object.getPrototypeOf(new Map().entries()).next);
   delete globalThis.__mcuEmit;
+  delete globalThis.__mcuEmitGuide;
+  delete globalThis.__mcuEmitState;
+  delete globalThis.__mcuEmitDiagnostic;
   delete globalThis.__mcuBridge;
   delete globalThis.__mcuCapture;
   delete globalThis.__mcuEmitImage;
@@ -61,6 +67,8 @@
   let pendingImages = 0;
   let nextTimer = 0;
   let active = false;
+  let documentationText,guideInCell=false,owedDocumentation=false,entryPoint=false;
+  let firstRuntimeCell=true;
   let epoch = 0;
   const guardCallback = callback => {
     if (typeof callback !== "function") throw new InputError("callback must be a function");
@@ -103,11 +111,13 @@
   };
   const write = (...values) => {
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    if(values.length===1&&typeof documentationText==='string'&&values[0]===documentationText){guideInCell=true;emitGuide(documentationText);return;}
     let text = "";
     for (let index = 0; index < values.length && text.length <= 24576; index++)
       text += (index ? " " : "") + format(values[index]);
     emit(stringSlice(text, 0, 24577));
   };
+  write.state=value=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");emitState(format(value));};
   const error = value => {
     try {
       return value && typeof value === "object" && "message" in value
@@ -115,7 +125,7 @@
         : stringSlice(`Uncaught ${format(value)}`, 0, 4096);
     } catch { return "Uncaught [unprintable exception]"; }
   };
-  const background = value => { backgroundErrors++; write(`[background error] ${error(value)}`); };
+  const background = value => {if(!active)throw new ErrorType("background_work_refused: cell has ended");backgroundErrors++;emitDiagnostic(`[background error] ${error(value)}`);};
   // Encode data descriptors directly: JSON hooks/getters must not hide invalid input or run
   // arbitrary serialization code. Bound traversal before recursion or bridge dispatch.
   const encode = (value, maxBytes = 1024 * 1024) => {
@@ -176,10 +186,12 @@
     } catch {
       throw new InputError("invalid_input: binding arguments must be finite, acyclic JSON data without getters, at most 64 levels and within the method byte limit");
     }
-    return parse(bridge(method, json));
+    const value=parse(bridge(method, json));
+    if(method==='cua.rewriteDocumentation'&&typeof value==='string')documentationText=value;
+    return value;
   };
   const readState = (method, args) => {
-    if (method === "cua.getState") native.documentation();
+    if (method === "cua.getState") {entryPoint=true;native.documentation();}
     const value = call(method, args);
     // The bridge validated JSON data descriptors before an options property is consulted.
     if (!args.length || descriptor(args[0], "emit")?.value !== false) write(stringify(value));
@@ -245,7 +257,7 @@
     ...native.services,
     computer: native.computer,
     call: async (method, args = {}) => call(method, args),
-    getApp: native.getApp,
+    getApp: async(...args)=>{entryPoint=true;return native.getApp(...args);},
     getActivity: native.getActivity,
     getBrowser: browsers.getBrowser,
     getTab: browsers.getTab,
@@ -291,7 +303,11 @@
   return {
     prepare, format, error, settle,
     resolveModule:modules.resolveModule,moduleSource:modules.moduleSource,requireModule:modules.require,
-    begin() { epoch++; active = true; backgroundErrors = 0; },
+    begin(afterReset) { epoch++; active = true; backgroundErrors = 0;guideInCell=false;entryPoint=false;if(firstRuntimeCell){firstRuntimeCell=false;if(afterReset)native.documentation();} },
+    finishCell(failed) {
+      if(failed){if(guideInCell)owedDocumentation=true;}
+      else if(owedDocumentation&&entryPoint){if(!guideInCell)write(documentationText);owedDocumentation=false;}
+    },
     outputsPending() {return pendingImages;},
     finishOutputs() {
       const iterator=mapEntries(imageTasks);
