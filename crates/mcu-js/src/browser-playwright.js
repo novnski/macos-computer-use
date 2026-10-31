@@ -3,7 +3,7 @@ function makeBrowserPlaywright(request,tab,helpers){
   const activeRequests=new Set();let lastNetworkChange=Date.now();
   const bindings=new Map(),listeners=new Map(),waiters=new Set(),routes=[],seenRoutes=new Set(),requests=new Map();
   let cursor,enabled=false,pumping=false,page,defaultTimeout=10000,defaultNavigationTimeout=10000;
-  const files=makeBrowserFiles(request,{options,freeze,page:()=>page,pump:()=>pump(),element:target=>handle(request('evaluate',{method:'backendHandle',...target}).handle,target.frame??[])});
+  const files=makeBrowserFiles(request,{options,freeze,stageUpload:helpers.stageUpload,page:()=>page,pump:()=>pump(),element:target=>handle(request('evaluate',{method:'backendHandle',...target}).handle,target.frame??[])});
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const pattern=value=>typeof value==='string'?{text:value}:value instanceof RegExp?{source:value.source,flags:value.flags.replace(/[gy]/g,'')}:undefined;
   const matches=(value,matcher)=>{
