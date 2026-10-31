@@ -234,6 +234,7 @@ const command = createCommandHandler({
   eligible,
   attach,
   releaseDebugger,
+  releaseHeldInput,
   detachClient,
   diagnostic: (message) => port?.postMessage({ type: "diagnostic", message }),
 });

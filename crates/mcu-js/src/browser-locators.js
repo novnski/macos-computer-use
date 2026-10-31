@@ -1,6 +1,6 @@
 // Locator plans contain data only; every read/action resolves again in the selected frame.
 function makeBrowserLocator(request,frame,helpers){
-  const {options,freeze,plans,evaluate,pump,downloadMedia,screenshot}=helpers;
+  const {options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame}=helpers;
   const text=value=>{
     if(typeof value==='string'){if(value.length>2000)throw new TypeError('selector is too long');return value;}
     if(value instanceof RegExp)return {source:value.source,flags:value.flags.replace(/[gy]/g,'')};
@@ -28,6 +28,7 @@ function makeBrowserLocator(request,frame,helpers){
       download:async input=>{const row=request('locator',{plan,frame,method:'resolve'});return request('download',{ref:row.ref,...options(input,['timeoutMs'])});},
       downloadMedia:async input=>{const row=request('locator',{plan,frame,method:'resolve'});return downloadMedia({ref:row.ref,frame,...options(input,['timeoutMs'])});},
       dragTo:async(target,input)=>{const other=metadata(target);const start=read('boundingBox'),end=request('locator',{plan:other,frame,method:'boundingBox'}).value;if(!start||!end)throw new Error('element_not_visible');return request('input',{kind:'drag',path:[{x:start.x+start.width/2,y:start.y+start.height/2},{x:end.x+end.width/2,y:end.y+end.height/2}],frame,...options(input,['force','timeout','timeoutMs'])});},
+      contentFrame:()=>createFrame([...frame,{owner:plan}]),
       first:()=>build({kind:'nth',base:plan,index:0}),last:()=>build({kind:'nth',base:plan,index:-1}),nth:index=>{if(!Number.isInteger(index)||index<0)throw new TypeError('nth expects a nonnegative integer');return build({kind:'nth',base:plan,index});},
       all:async()=>{const length=read('count');return Array.from({length},(_,index)=>build({kind:'nth',base:plan,index}));},
       filter:input=>{const value=optionsWithLocators(input);return build({kind:'filter',base:plan,...value});},

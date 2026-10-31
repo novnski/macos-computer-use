@@ -38,6 +38,7 @@ type CommandContext = {
   eligible: (tab: chrome.tabs.Tab) => boolean;
   attach: (tab: chrome.tabs.Tab, clientId: string) => Promise<string>;
   releaseDebugger: (tabId: number) => Promise<void>;
+  releaseHeldInput: (client: string) => Promise<void>;
   detachClient: (clientId: string) => Promise<void>;
   diagnostic: (message: string) => void;
 };
@@ -57,6 +58,7 @@ export function createCommandHandler(context: CommandContext) {
     eligible,
     attach,
     releaseDebugger,
+    releaseHeldInput,
     detachClient,
     diagnostic,
   } = context;
@@ -294,6 +296,11 @@ export function createCommandHandler(context: CommandContext) {
         );
       }
       case "MacOSComputerUse.endTask":
+        await Promise.all(
+          [...tasks]
+            .filter(([, owner]) => owner === (taskId ?? clientId))
+            .map(([id]) => releaseHeldInput(id)),
+        );
         await disposeRustBrowser({ task: taskId ?? clientId });
         if (taskId) await cancelTaskDownloads(taskId);
         await endTask(tasks.get(clientId) ?? clientId);

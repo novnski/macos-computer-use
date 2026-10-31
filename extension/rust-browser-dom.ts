@@ -1,25 +1,20 @@
+import type {
+  Frame,
+  RustDocumentRuntime,
+  FrameTree as Tree,
+  FrameWorld as World,
+} from "./rust-browser-frame-types";
 import { Refusal, type Rule } from "./rust-browser-policy";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 import { rustDocumentOperation } from "./rust-document";
 import { rustDocumentAction } from "./rust-document-actions";
-import { rustDocumentInspect } from "./rust-document-inspect";
+import {
+  rustDocumentInspect,
+  rustDocumentPointInfo,
+} from "./rust-document-inspect";
 import { type LocatorPlan, rustLocatorNodes } from "./rust-document-locators";
 import { rustDocumentTools } from "./rust-document-tools";
 
-type Frame = {
-  id: string;
-  loaderId: string;
-  url: string;
-  name?: string;
-  parentId?: string;
-};
-type Tree = { frame: Frame; childFrames?: Tree[] };
-type World = {
-  frame: string;
-  loader: string;
-  context: number;
-  session?: string;
-};
 const worlds = new Map<number, Map<string, World>>();
 export function forgetRustDocuments(tabId?: number) {
   if (tabId === undefined) worlds.clear();
@@ -32,7 +27,7 @@ export async function rustDocumentRuntime(
   send: Send,
   checkUrl: (url: string) => void,
   policy: Rule[],
-) {
+): Promise<RustDocumentRuntime> {
   const tree = (await send("Page.getFrameTree")).frameTree as Tree;
   for (const session of context.sessions?.(tabId) ?? []) {
     const child = await context
@@ -54,6 +49,17 @@ export async function rustDocumentRuntime(
   const scopedSend = (session?: string): Send =>
     session
       ? async (method, data = {}) => {
+          context.active();
+          await send("Page.getFrameTree");
+          const current = await context.send(
+            tabId,
+            "Page.getFrameTree",
+            {},
+            session,
+          );
+          const frame = (current.frameTree as Tree | undefined)?.frame;
+          if (!frame) throw new Refusal("frame_unavailable");
+          checkUrl(frame.url || "about:blank");
           context.active();
           return context.send(tabId, method, data, session);
         }
@@ -136,7 +142,7 @@ export async function rustDocumentRuntime(
         )
           continue;
       }
-      if (raw.selector !== undefined) {
+      if (raw.selector !== undefined || raw.owner !== undefined) {
         const owner = await target("DOM.getFrameOwner", {
           frameId: child.frame.id,
         });
@@ -153,8 +159,10 @@ export async function rustDocumentRuntime(
             arguments: [
               {
                 value: {
-                  kind: "selector",
-                  selector: { kind: "css", value: raw.selector },
+                  ...((raw.owner as LocatorPlan) ?? {
+                    kind: "selector",
+                    selector: { kind: "css", value: raw.selector },
+                  }),
                 },
               },
             ],
@@ -169,10 +177,11 @@ export async function rustDocumentRuntime(
     }
     const index = raw.index;
     if (index !== undefined) {
-      if (!Number.isInteger(index) || Number(index) < 0)
+      if (!Number.isInteger(index) || Number(index) < -1)
         throw new Refusal("invalid_frame_scope");
-      if (!matches[Number(index)]) throw new Refusal("frame_not_found");
-      selected = matches[Number(index)];
+      const at = Number(index) < 0 ? matches.length - 1 : Number(index);
+      if (!matches[at]) throw new Refusal("frame_not_found");
+      selected = matches[at];
     } else {
       if (matches.length !== 1)
         throw new Refusal(
@@ -195,7 +204,7 @@ export async function rustDocumentRuntime(
       rules: policy,
     };
     const reply = await target("Runtime.evaluate", {
-      expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()})`,
+      expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()},${rustDocumentPointInfo.toString()})`,
       contextId: world.context,
       returnByValue: true,
       awaitPromise: false,
@@ -207,7 +216,126 @@ export async function rustDocumentRuntime(
     }
     return (reply.result as { value: Reply }).value;
   };
-  return { run, send: target, world, frame: selected.frame, tree };
+  const offset = async () => {
+    const find = (node: Tree, path: Tree[]): Tree[] | undefined =>
+      node.frame.id === selected.frame.id
+        ? [...path, node]
+        : (node.childFrames ?? [])
+            .map((child) => find(child, [...path, node]))
+            .find(Boolean);
+    const chain = find(tree, []) ?? [];
+    let x = 0,
+      y = 0,
+      outer:
+        | { x: number; y: number; width: number; height: number }
+        | undefined;
+    const layers: {
+      x: number;
+      y: number;
+      child: { x: number; y: number; width: number; height: number };
+      geometry: Record<string, unknown>;
+    }[] = [];
+    for (let index = 1; index < chain.length; index++) {
+      const parent = await create(chain[index - 1].frame),
+        ownerSend = scopedSend(parent.session);
+      const owner = await ownerSend("DOM.getFrameOwner", {
+        frameId: chain[index].frame.id,
+      });
+      const resolved = await ownerSend("DOM.resolveNode", {
+        backendNodeId: owner.backendNodeId,
+        executionContextId: parent.context,
+      });
+      const objectId = (resolved.object as { objectId?: string })?.objectId;
+      if (!objectId) throw new Refusal("frame_unavailable");
+      try {
+        await ownerSend("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration:
+            "function(){this.scrollIntoView({block:'nearest',inline:'nearest'})}",
+        });
+      } finally {
+        await ownerSend("Runtime.releaseObject", { objectId }).catch(() => {});
+      }
+    }
+    for (let index = 1; index < chain.length; index++) {
+      const parent = await create(chain[index - 1].frame),
+        ownerSend = scopedSend(parent.session);
+      const owner = await ownerSend("DOM.getFrameOwner", {
+        frameId: chain[index].frame.id,
+      });
+      const resolved = await ownerSend("DOM.resolveNode", {
+        backendNodeId: owner.backendNodeId,
+        executionContextId: parent.context,
+      });
+      const objectId = (resolved.object as { objectId?: string })?.objectId;
+      if (!objectId) throw new Refusal("frame_unavailable");
+      try {
+        const model = await ownerSend("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: `function(){const r=this.getBoundingClientRect(),style=getComputedStyle(this);return {x:r.left+this.clientLeft,y:r.top+this.clientTop,outer:{x:r.x,y:r.y,width:r.width,height:r.height},valid:style.transform==='none'&&Math.abs(r.width-this.offsetWidth)<1&&Math.abs(r.height-this.offsetHeight)<1};}`,
+          returnByValue: true,
+        });
+        const value = (
+          model.result as {
+            value?: {
+              x: number;
+              y: number;
+              outer: { x: number; y: number; width: number; height: number };
+              valid: boolean;
+            };
+          }
+        )?.value;
+        if (!value?.valid) throw new Refusal("frame_transform_unavailable");
+        const input = {
+          operation: "geometry",
+          task: context.task,
+          rules: policy,
+        };
+        const result = await ownerSend("Runtime.evaluate", {
+          expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()},${rustDocumentPointInfo.toString()})`,
+          contextId: parent.context,
+          returnByValue: true,
+        });
+        const geometry = (result.result as { value?: Reply })?.value;
+        if (!geometry?.ok || !geometry.data || geometry.data.truncated)
+          throw new Refusal("capture_geometry_incomplete");
+        layers.push({ x, y, child: value.outer, geometry: geometry.data });
+        x += value.x;
+        y += value.y;
+        outer ??= value.outer;
+      } finally {
+        await ownerSend("Runtime.releaseObject", { objectId }).catch(() => {});
+      }
+    }
+    return { x, y, outer, layers };
+  };
+  return {
+    run,
+    send: target,
+    world,
+    frame: selected.frame,
+    tree,
+    offset,
+    children: selected.childFrames ?? [],
+    child: (id: string): Promise<RustDocumentRuntime> =>
+      rustDocumentRuntime(
+        { ...params, frame: [{ id, deep: true }] },
+        tabId,
+        context,
+        send,
+        checkUrl,
+        policy,
+      ),
+    main: (): Promise<RustDocumentRuntime> =>
+      rustDocumentRuntime(
+        { ...params, frame: [] },
+        tabId,
+        context,
+        send,
+        checkUrl,
+        policy,
+      ),
+  };
 }
 export async function rustLocatorOperation(
   params: Record<string, unknown>,
@@ -215,6 +343,17 @@ export async function rustLocatorOperation(
   dispatched: () => void,
   input: (data: Record<string, unknown>) => Promise<Reply>,
 ): Promise<Reply> {
+  if (params.method === "elementInfo")
+    return runtime.run("point_info", {
+      point: params.point,
+      args: params.args,
+    });
+  if (params.method === "probeOverlay")
+    return runtime.run("probe_overlay", {
+      point: params.point,
+      args: params.args,
+      method: params.action,
+    });
   const plan = params.plan as LocatorPlan | undefined;
   if (plan && JSON.stringify(plan).length > 24000)
     throw new Refusal("invalid_selector");

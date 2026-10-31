@@ -225,7 +225,40 @@ export function rustDocumentTools(input: Input, world: World) {
       truncated,
     };
   };
+  const privacy = () => {
+    const roots: (Document | ShadowRoot)[] = [document];
+    let seen = 0;
+    for (let index = 0; index < roots.length; index++) {
+      for (const node of roots[index].querySelectorAll("*")) {
+        if (++seen > 20000) return "evaluation_privacy_incomplete";
+        if (
+          node.tagName === "INPUT" &&
+          (node.getAttribute("type")?.toLowerCase() === "password" ||
+            /(?:current|new)-password/i.test(
+              node.getAttribute("autocomplete") ?? "",
+            ))
+        )
+          return "secure_field";
+        if (node.shadowRoot) roots.push(node.shadowRoot);
+        if (node.matches("iframe,frame,object,embed")) {
+          const destination =
+            node.getAttribute("src") || node.getAttribute("data");
+          if (destination) {
+            const blocked = allowed(destination);
+            if (blocked) return blocked;
+          }
+          try {
+            const child = (node as HTMLIFrameElement).contentDocument;
+            if (child) roots.push(child);
+          } catch {}
+        }
+        if (roots.length > 100) return "evaluation_privacy_incomplete";
+      }
+    }
+    return undefined;
+  };
   return {
+    privacy,
     clip,
     failure,
     allowed,

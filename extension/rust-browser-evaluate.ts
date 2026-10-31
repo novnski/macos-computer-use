@@ -115,13 +115,9 @@ export async function rustBrowserEvaluate(
   }
   // Page evaluation is intentionally treated as an action and cannot inspect password-bearing
   // documents through a parent node, closures or arbitrary user JavaScript.
-  const privacy = await runtime.send("Runtime.evaluate", {
-    expression: `!!document.querySelector('input[type=password],input[autocomplete=current-password],input[autocomplete=new-password]')`,
-    contextId: runtime.world.context,
-    returnByValue: true,
-  });
-  if ((privacy.result as { value?: boolean })?.value)
-    throw new Refusal("secure_field");
+  const privacy = await runtime.run("privacy");
+  if (!privacy.ok)
+    throw new Refusal(privacy.error?.code ?? "evaluation_privacy_incomplete");
   if (method === "getProperties") {
     if (!handle) throw new Refusal("stale_handle");
     const properties = await runtime.send("Runtime.getProperties", {

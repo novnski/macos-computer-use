@@ -60,6 +60,9 @@ export async function browserCompatScenarios(
     `await cpw.frameLocator('iframe[title=Child]').getByRole('button',{name:'Child action'}).click();await cpw.frameLocator('iframe[title=Child]').frameLocator('iframe[title=Nested]').getByRole('button',{name:'Nested action'}).click();if(await cpw.frameLocator('iframe[title=Child]').frameLocator('iframe[title=Nested]').getByRole('button').textContent()!=='Nested done')throw new Error('nested frame');`,
   );
   await cell(
+    `await cpw.exposeBinding('compatBinding',(_source,value)=>value===null?null:{value});if(await cpw.evaluate(()=>globalThis.compatBinding(null))!==null)throw new Error('binding null');await cpw.exposeFunction('compatFunction',value=>value+1);if(await cpw.evaluate(()=>globalThis.compatFunction(41))!==42)throw new Error('exposeFunction');`,
+  );
+  await cell(
     `var evaluated=await cpw.evaluateHandle(()=>({answer:42}));if((await evaluated.getProperty('answer').then(h=>h.jsonValue()))!==42)throw new Error('handle');await evaluated.dispose();`,
   );
   await cell(
