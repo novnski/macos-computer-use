@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 // Selection only: scenarios use the real public transports, never an emulated tool or worker.
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -34,7 +35,7 @@ export type RustBuildManifest = {
   runtime: "rust";
   buildId: string;
   universal: boolean;
-  products: { path: string; sha256: string }[];
+  products: { path: string; sha256?: string; sealedByBundle?: boolean }[];
 };
 export function rustBuildManifest(app: string): RustBuildManifest {
   const path = resolve(app, "Contents/Resources/rust-build-manifest.json");
@@ -63,6 +64,23 @@ export function productExecutable(
   const binary = resolve(app, relative);
   if (!product || !existsSync(binary))
     throw new Error(`Rust product ${name} is missing from ${app}`);
+  if (
+    relative === "Contents/MacOS/macos-computer-use-worker" &&
+    product.sealedByBundle === true &&
+    product.sha256 === undefined
+  ) {
+    execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", app], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30000,
+      maxBuffer: 16384,
+    });
+    return binary;
+  }
+  if (
+    typeof product.sha256 !== "string" ||
+    !/^[0-9a-f]{64}$/.test(product.sha256)
+  )
+    throw new Error(`Rust helper ${binary} has no exact SHA256 receipt`);
   const actual = createHash("sha256")
     .update(readFileSync(binary))
     .digest("hex");

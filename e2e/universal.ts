@@ -77,10 +77,25 @@ try {
         (entry) => entry.path === relative,
       );
       const bytes = await readFile(binary);
-      check(
-        `${relative}: matches its build receipt`,
-        product?.sha256 === createHash("sha256").update(bytes).digest("hex"),
-      );
+      const actualSha256 = createHash("sha256").update(bytes).digest("hex");
+      if (
+        relative === "Contents/MacOS/macos-computer-use-worker" &&
+        product?.sealedByBundle === true &&
+        product.sha256 === undefined
+      ) {
+        check(
+          `${relative}: sealed by the independently verified bundle`,
+          signature.exit === 0,
+          { actualSha256, sealedByBundle: true, manifestSha256: false },
+        );
+      } else {
+        check(
+          `${relative}: matches its exact build receipt`,
+          typeof product?.sha256 === "string" &&
+            product.sha256 === actualSha256,
+          { actualSha256 },
+        );
+      }
       const slices = run("xcrun", ["lipo", "-archs", binary]);
       check(
         `${relative}: exactly arm64 and x86_64`,

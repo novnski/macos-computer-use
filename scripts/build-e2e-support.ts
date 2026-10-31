@@ -131,11 +131,21 @@ for (const product of products.filter((product) =>
   product.source.startsWith("signed-bundle:"),
 )) {
   const name = product.source.slice("signed-bundle:".length);
+  const recorded = manifest.products.find(
+    (entry) => entry.path === `Contents/MacOS/${name}`,
+  );
+  const expected =
+    name === "macos-computer-use-worker" &&
+    recorded?.sealedByBundle === true &&
+    recorded.sha256 === undefined
+      ? createHash("sha256")
+          .update(await readFile(productExecutable(root, name, env)))
+          .digest("hex")
+      : recorded?.sha256;
   assert.equal(
     product.sha256,
-    manifest.products.find((entry) => entry.path === `Contents/MacOS/${name}`)
-      ?.sha256,
-    "Support alias differs from the signed candidate receipt",
+    expected,
+    "Support alias differs from the verified signed candidate",
   );
 }
 const receipt = {
