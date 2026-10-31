@@ -62,9 +62,9 @@
   delete globalThis.FinalizationRegistry;
   const prepare = hoistDeclarations;
   const timers = new Map();
-  const imageTasks = new Map();
-  let nextImageTask = 0;
-  let pendingImages = 0;
+  const ownedTasks = new Map();
+  let nextOwnedTask = 0;
+  let pendingOwnedTasks = 0;
   let nextTimer = 0;
   let active = false;
   let documentationText,guideInCell=false,owedDocumentation=false,entryPoint=false;
@@ -231,12 +231,13 @@
     }
     binaryImage(value, mime);
   };
-  const trackImage = value => {
+  const trackOwnedWork = (value,transform) => {
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
-    const promise=then(settlePrivate(value),item=>emitImage(item));
+    const settled=settlePrivate(value);
+    const promise=transform?then(settled,transform):settled;
     const task={observed:false,failed:false,error:undefined};
-    mapSet(imageTasks,++nextImageTask,task);pendingImages++;
-    then(promise,()=>{pendingImages--;},error=>{pendingImages--;task.failed=true;task.error=error;});
+    mapSet(ownedTasks,++nextOwnedTask,task);pendingOwnedTasks++;
+    then(promise,()=>{pendingOwnedTasks--;},error=>{pendingOwnedTasks--;task.failed=true;task.error=error;});
     return {
       then(fulfilled,rejected) {task.observed=true;return then(promise,fulfilled,rejected);},
       catch(rejected) {task.observed=true;return then(promise,undefined,rejected);},
@@ -247,12 +248,14 @@
       },
     };
   };
+  const trackImage=value=>trackOwnedWork(value,item=>emitImage(item));
+  const trackBrowserWork=value=>trackOwnedWork(value);
   const runtimeBytes = makeRuntimeBuffer(utility);
   const modules = makeRuntimeModules(utility,runtimeInfo,runtimeBytes,guardCallback,format);
   Object.assign(globalThis,runtimeBytes,{require:modules.require,process:modules.process,URL:modules.URL,URLSearchParams:modules.URLSearchParams});
   globalThis.performance = Object.freeze({now});
   const native = nativeBindings(call, encode, capture, emitImage, write);
-  const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback,stageUpload);
+  const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback,stageUpload,trackBrowserWork);
   globalThis.cua = Object.freeze({
     ...native.services,
     computer: native.computer,
@@ -308,13 +311,13 @@
       if(failed){if(guideInCell)owedDocumentation=true;}
       else if(owedDocumentation&&entryPoint){if(!guideInCell)write(documentationText);owedDocumentation=false;}
     },
-    outputsPending() {return pendingImages;},
+    outputsPending() {return pendingOwnedTasks;},
     finishOutputs() {
-      const iterator=mapEntries(imageTasks);
+      const iterator=mapEntries(ownedTasks);
       for(let entry=mapNext(iterator);!entry.done;entry=mapNext(iterator)) {
         const task=entry.value[1];if(task.failed&&!task.observed)background(task.error);
       }
-      mapClear(imageTasks);
+      mapClear(ownedTasks);
     },
     failures() { return backgroundErrors; },
     end() { active = false; mapClear(timers); },

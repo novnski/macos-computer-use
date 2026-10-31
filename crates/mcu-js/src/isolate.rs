@@ -148,9 +148,9 @@ impl Isolate {
                 }
             };
             let mut result = result.map_err(render_error);
-            // Issued output belongs to this cell even when the cell's own code throws.
-            // Retained emitImage inputs may resolve on a timer; await only tracked output,
-            // never arbitrary detached continuations, under the original cancellation control.
+            // Issued browser operations and images belong to this cell even after a throw.
+            // Drain only the private owned-task tracker, never arbitrary detached continuations,
+            // under the original deadline and cancellation control.
             loop {
                 while ctx.execute_pending_job() {
                     control.check()?;
