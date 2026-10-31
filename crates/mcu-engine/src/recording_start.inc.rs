@@ -129,7 +129,7 @@ pub(crate) fn start(
         owner: control.session_id().into(),
         status: Mutex::new(status),
         stop: Mutex::new(None),
-        control: RequestControl::for_session(control.session_id()),
+        control: control.detached_for_session(),
         settled: std::sync::atomic::AtomicBool::new(false),
     });
     let output;
@@ -141,6 +141,26 @@ pub(crate) fn start(
         }
         output = files::Output::new(&id, options.directory.as_deref(), options.label.as_deref())?;
         entries.insert(id.clone(), entry.clone());
+    }
+    if let Err(error) = control.check_before_dispatch() {
+        let reason = if matches!(error, EngineError::TimeoutBeforeDispatch) {
+            "start_timeout"
+        } else {
+            "start_cancelled"
+        };
+        *entry.stop.lock().unwrap() = Some(reason);
+        entry.control.cancel();
+        {
+            let mut status = entry.status.lock().unwrap();
+            status.state = "cancelled".into();
+            status.stop_reason = Some(reason.into());
+        }
+        drop(output);
+        entry
+            .settled
+            .store(true, std::sync::atomic::Ordering::Release);
+        entry.control.notify_cleanup_changed();
+        return Err(pending("recording_start_pending", "Start"));
     }
     let worker = entry.clone();
     let worker_engine = engine.clone();
@@ -172,6 +192,7 @@ pub(crate) fn start(
             worker
                 .settled
                 .store(true, std::sync::atomic::Ordering::Release);
+            worker.control.notify_cleanup_changed();
         })
         .is_err()
     {
@@ -179,6 +200,7 @@ pub(crate) fn start(
         entry
             .settled
             .store(true, std::sync::atomic::Ordering::Release);
+        entry.control.notify_cleanup_changed();
         return Err(failure(
             "recording_start_failed",
             "Recording thread could not start",

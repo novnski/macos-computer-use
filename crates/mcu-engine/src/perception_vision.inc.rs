@@ -37,6 +37,7 @@ pub(crate) fn recognize(
         let mut result = match result {
             Ok(value) => value,
             Err(ref failure) if options.level == "accurate" && failure.code() == "ocr_failed" => {
+                worker_control.check_before_dispatch()?;
                 let mut value = recognize_image(
                     &capture,
                     &image,
@@ -71,6 +72,7 @@ fn recognize_image(
     level: &str,
     control: &RequestControl,
 ) -> Result<OcrResult, EngineError> {
+    control.check_before_dispatch()?;
     let request = object(c"VNRecognizeTextRequest")?;
     // Keep cancel and request deallocation mutually exclusive, including the error path.
     struct RequestSlot<'a>(&'a CancelSlot);
@@ -123,7 +125,9 @@ fn recognize_image(
             let _: () = msg_send![&*request,setRecognitionLanguages:&*list];
         }
     }
+    control.check_before_dispatch()?;
     vision_perform(image, &request)?;
+    control.check_before_dispatch()?;
     if level == "accurate" {
         ACCURATE_READY.store(true, Ordering::Release);
     }
@@ -136,6 +140,7 @@ fn recognize_image(
         .flat_map(|values| values.iter())
         .take(6000)
     {
+        control.check_before_dispatch()?;
         let candidates: Retained<NSArray<AnyObject>> =
             unsafe { msg_send![&*observation,topCandidates:1usize] };
         let Some(candidate) = candidates.firstObject() else {
@@ -167,6 +172,7 @@ fn recognize_image(
             let mut utf16_offset = 0;
             let mut start = None;
             for character in text.chars().chain(std::iter::once(' ')) {
+                control.check_before_dispatch()?;
                 if character.is_whitespace() {
                     if let Some((offset, byte)) = start.take() {
                         if words.len() >= 100 || words_total >= 4000 {

@@ -105,21 +105,29 @@ impl RecordingRegistry {
         }
     }
     pub(crate) fn has_active(&self) -> bool {
-        self.entries
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .values()
-            .any(|entry| {
-                matches!(
-                    entry
-                        .status
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .state
-                        .as_str(),
-                    "starting" | "recording" | "finishing"
-                )
-            })
+        match self.entries.try_lock() {
+            Ok(entries) => entries.values().any(|entry| {
+                entry.status.try_lock().map_or(true, |status| {
+                    matches!(
+                        status.state.as_str(),
+                        "starting" | "recording" | "finishing"
+                    )
+                })
+            }),
+            Err(_) => true,
+        }
+    }
+    pub(crate) fn session_cleanup_ready(&self, session: &str) -> bool {
+        match self.entries.try_lock() {
+            Ok(entries) => entries
+                .values()
+                .filter(|entry| entry.owner == session)
+                .all(|entry| entry.settled.load(std::sync::atomic::Ordering::Acquire)),
+            Err(_) => false,
+        }
+    }
+    pub(crate) fn cancel_session(&self, session: &str) {
+        let _ = self.request_session_stop(session, "session_disconnected");
     }
     fn entry(&self, id: &str, control: &RequestControl) -> Result<Arc<Entry>, EngineError> {
         self.entries
@@ -248,7 +256,7 @@ impl RecordingRegistry {
     pub fn disconnect(&self, session: &str) {
         self.stop_session(session, "session_disconnected");
     }
-    fn stop_session(&self, session: &str, reason: &'static str) {
+    fn request_session_stop(&self, session: &str, reason: &'static str) -> Vec<Arc<Entry>> {
         let entries = self
             .entries
             .lock()
@@ -261,6 +269,10 @@ impl RecordingRegistry {
             *entry.stop.lock().unwrap() = Some(reason);
             entry.control.cancel();
         }
+        entries
+    }
+    fn stop_session(&self, session: &str, reason: &'static str) {
+        let entries = self.request_session_stop(session, reason);
         // Drain before embedded stdio exit, so normal disconnect does not orphan partial media.
         let deadline = Instant::now() + Duration::from_secs(12);
         while entries

@@ -1,6 +1,31 @@
 include!("service_visual_targets.inc.rs");
 include!("service_capture_path.inc.rs");
 impl LocalEngine {
+    pub(crate) fn perception_session_cleanup_ready(&self, session: &str) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            native::capture_jobs_for_session(session) == 0
+                && perception_native::jobs_for_session(session) == 0
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = session;
+            true
+        }
+    }
+    pub(crate) fn cancel_perception_session(&self, session: &str) {
+        self.perception
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear_session(session);
+        #[cfg(target_os = "macos")]
+        {
+            native::policy_release_session(session);
+            native::cancel_capture_jobs(session);
+            perception_native::cancel_session_jobs(session);
+        }
+    }
+
     fn perception_lifecycle(&self, request: &EngineRequest, control: &RequestControl) {
         let mut state = self
             .perception

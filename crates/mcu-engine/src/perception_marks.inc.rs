@@ -132,8 +132,9 @@ pub(crate) fn marks(
                 "Native marking exhausted its deadline",
             ));
         }
+        let worker_control = control.clone();
         let (shapes, failures) = vision_job(control, remaining, false, move |slot| {
-            detect_shapes(&capture, minimum, &slot)
+            detect_shapes(&capture, minimum, &slot, &worker_control)
         })?;
         found.extend(shapes);
         errors.extend(failures);
@@ -209,6 +210,7 @@ fn detect_shapes(
     capture: &ScreenCapture,
     minimum: f64,
     slot: &CancelSlot,
+    control: &RequestControl,
 ) -> Result<(Vec<VisualMark>, BTreeMap<String, String>), EngineError> {
     let image = image(&capture.png, capture.pixel_width, capture.pixel_height)?;
     let crop = ElementFrame {
@@ -220,8 +222,9 @@ fn detect_shapes(
     let mut found = Vec::new();
     let mut errors = BTreeMap::new();
     for source in ["rect", "contour", "region"] {
+        control.check_before_dispatch()?;
         let input = if source == "region" {
-            difference_image(&image, capture.frame)?
+            difference_image(&image, capture.frame, control)?
         } else {
             image.clone()
         };
@@ -247,7 +250,9 @@ fn detect_shapes(
                 let _: () = msg_send![&*request,setDetectsDarkOnLight:Bool::YES];
             }
         }
+        control.check_before_dispatch()?;
         let result = vision_perform(&input, &request);
+        control.check_before_dispatch()?;
         *slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -285,6 +290,7 @@ fn detect_shapes(
                 top.iter().map(|value| (value, 0usize)).collect();
             let mut visited = 0;
             while let Some((contour, depth)) = queue.pop_front() {
+                control.check_before_dispatch()?;
                 visited += 1;
                 if visited > 5000 {
                     errors.insert(
@@ -324,7 +330,11 @@ fn detect_shapes(
     }
     Ok((found, errors))
 }
-fn difference_image(image: &CGImage, frame: ElementFrame) -> Result<CGImage, EngineError> {
+fn difference_image(
+    image: &CGImage,
+    frame: ElementFrame,
+    control: &RequestControl,
+) -> Result<CGImage, EngineError> {
     let width = frame.width.round().clamp(1.0, 8192.0) as u32;
     let height = frame.height.round().clamp(1.0, 8192.0) as u32;
     if u64::from(width) * u64::from(height) > 32_000_000 {
@@ -352,7 +362,10 @@ fn difference_image(image: &CGImage, frame: ElementFrame) -> Result<CGImage, Eng
     context.draw_image(area, image);
     let mut rgba = context.data().to_vec();
     let mut bins = vec![0u32; 4096];
-    for pixel in rgba.chunks_exact(4).step_by(3) {
+    for (index, pixel) in rgba.chunks_exact(4).step_by(3).enumerate() {
+        if index % 4096 == 0 {
+            control.check_before_dispatch()?;
+        }
         bins[((pixel[0] >> 4) as usize) * 256
             + ((pixel[1] >> 4) as usize) * 16
             + (pixel[2] >> 4) as usize] += 1;
@@ -367,7 +380,10 @@ fn difference_image(image: &CGImage, frame: ElementFrame) -> Result<CGImage, Eng
         (((dominant >> 4) & 15) * 16 + 8) as i32,
         ((dominant & 15) * 16 + 8) as i32,
     ];
-    for pixel in rgba.chunks_exact_mut(4) {
+    for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+        if index % 4096 == 0 {
+            control.check_before_dispatch()?;
+        }
         let difference = pixel[..3]
             .iter()
             .enumerate()

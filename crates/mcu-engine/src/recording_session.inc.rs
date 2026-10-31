@@ -7,7 +7,13 @@ fn run(
     owner: Owner,
     first: crate::ScreenCapture,
 ) -> Result<(), EngineError> {
-    let _policy_pin=crate::native::policy_recording_pin(&entry.owner);
+    if owner.exited() || entry.stop.lock().unwrap().is_some() {
+        let mut status = entry.status.lock().unwrap();
+        status.state = "cancelled".into();
+        status.stop_reason = Some("owner_or_start_cancelled".into());
+        return Ok(());
+    }
+    let _policy_pin = crate::native::policy_recording_pin(&entry.owner);
     let mut writer = native::Writer::new(
         &output.partial,
         first.pixel_width,

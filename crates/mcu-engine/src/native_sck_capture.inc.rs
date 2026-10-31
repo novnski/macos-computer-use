@@ -35,7 +35,7 @@
         use objc2_screen_capture_kit::{
             SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
         };
-        let capture_job=CaptureJob::begin();
+        let capture_job=CaptureJob::begin(control)?;
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let callback_control = control.clone();
         let deadline = Instant::now() + Duration::from_secs(8);
