@@ -317,8 +317,11 @@ export async function verifyRustBrowserServices(h: Harness) {
   );
   assert.equal(isolated.cookies, "");
   assert(
-    !isolated.visible.includes(isolated.id),
-    "isolated endpoints stay out of ordinary inventory",
+    isolated.visible.includes(isolated.id),
+    "the owner can inventory its isolated endpoint",
+  );
+  await cell(
+    "var ownAgain=await cua.getBrowser({id:privateBrowser.id}); if(ownAgain.id!==privateBrowser.id)throw new Error('owned isolated exact-id lookup failed');",
   );
   const entries = await readdir(h.registry);
   let profile: string | undefined;
@@ -347,6 +350,19 @@ export async function verifyRustBrowserServices(h: Harness) {
     h.serverEnv,
     h.registry,
     h.isolatedRoot,
+    async (id) => {
+      const listed = parsed(
+        await cell("nodeRepl.write(await cua.listBrowsers());"),
+      );
+      assert(
+        !listed.some((browser: { id: string }) => browser.id === id),
+        "another JS session cannot inventory the isolated endpoint",
+      );
+      await cell(
+        `await cua.getBrowser({id:${JSON.stringify(id)}})`,
+        /browser_transport_unavailable|select one/,
+      );
+    },
   );
   await writeFile(
     resolve(artifact, "services-evidence.json"),
