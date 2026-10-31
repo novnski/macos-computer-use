@@ -12,7 +12,7 @@ impl ScreenStream {
         capture_checkpoint(control)?;
         let job = CaptureJob::begin();
         let output: Retained<AnyObject> = unsafe { msg_send![stream_output_class()?, new] };
-        let state = Arc::new(StreamState {
+        let state = std::sync::Arc::new(StreamState {
             frames: Mutex::new(StreamFrames::default()),
             width: first.pixel_width,
             height: first.pixel_height,
@@ -22,7 +22,7 @@ impl ScreenStream {
         stream_outputs()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(output_pointer, Arc::downgrade(&state));
+            .insert(output_pointer, std::sync::Arc::downgrade(&state));
         let queue = unsafe {
             dispatch_queue_create(c"dev.novnski.mcu.privacy-stream".as_ptr(), std::ptr::null())
         };

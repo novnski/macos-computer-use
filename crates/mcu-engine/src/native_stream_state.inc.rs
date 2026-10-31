@@ -6,7 +6,6 @@ use objc2::{
     rc::Retained,
     runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel},
 };
-use std::sync::{Arc, Weak};
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct StreamTime {
@@ -63,29 +62,31 @@ struct StreamState {
     height: u32,
     scale: f64,
 }
-static STREAM_OUTPUTS: OnceLock<Mutex<HashMap<usize, Weak<StreamState>>>> = OnceLock::new();
+static STREAM_OUTPUTS: OnceLock<Mutex<HashMap<usize, std::sync::Weak<StreamState>>>> =
+    OnceLock::new();
 static STREAM_CLASS_LOCK: Mutex<()> = Mutex::new(());
 static STREAM_OUTPUT_CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
-fn stream_outputs() -> &'static Mutex<HashMap<usize, Weak<StreamState>>> {
+fn stream_outputs() -> &'static Mutex<HashMap<usize, std::sync::Weak<StreamState>>> {
     STREAM_OUTPUTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
-fn stream_state(object: &AnyObject) -> Option<Arc<StreamState>> {
+fn stream_state(object: &AnyObject) -> Option<std::sync::Arc<StreamState>> {
     stream_outputs()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(&((object as *const AnyObject) as usize))
-        .and_then(Weak::upgrade)
+        .and_then(std::sync::Weak::upgrade)
 }
 unsafe extern "C-unwind" fn stream_sample(
-    object: &AnyObject,
+    object: *mut AnyObject,
     _selector: Sel,
     _stream: *mut AnyObject,
     sample: *const c_void,
     kind: isize,
 ) {
-    if kind != 0 || sample.is_null() {
+    if object.is_null() || kind != 0 || sample.is_null() {
         return;
     }
+    let object = unsafe { &*object };
     let Some(state) = stream_state(object) else {
         return;
     };
@@ -152,11 +153,15 @@ unsafe extern "C-unwind" fn stream_sample(
     }
 }
 unsafe extern "C-unwind" fn stream_stopped(
-    object: &AnyObject,
+    object: *mut AnyObject,
     _selector: Sel,
     _stream: *mut AnyObject,
     error: *mut AnyObject,
 ) {
+    if object.is_null() {
+        return;
+    }
+    let object = unsafe { &*object };
     let native_error = if error.is_null() {
         EngineError::Capture("ScreenCaptureKit stream stopped".into())
     } else {
@@ -208,7 +213,7 @@ fn stream_output_class() -> Result<&'static AnyClass, EngineError> {
             objc2::sel!(stream:didOutputSampleBuffer:ofType:),
             stream_sample
                 as unsafe extern "C-unwind" fn(
-                    &AnyObject,
+                    *mut AnyObject,
                     Sel,
                     *mut AnyObject,
                     *const c_void,
@@ -218,7 +223,7 @@ fn stream_output_class() -> Result<&'static AnyClass, EngineError> {
         builder.add_method(
             objc2::sel!(stream:didStopWithError:),
             stream_stopped
-                as unsafe extern "C-unwind" fn(&AnyObject, Sel, *mut AnyObject, *mut AnyObject),
+                as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, *mut AnyObject),
         );
     }
     let class = builder.register();
@@ -249,10 +254,10 @@ impl Drop for StreamQueueKeep {
     }
 }
 pub(super) struct ScreenStream {
-    job: Arc<CaptureJob>,
+    job: std::sync::Arc<CaptureJob>,
     stream: Retained<AnyObject>,
     output: Retained<AnyObject>,
     queue: *mut c_void,
-    state: Arc<StreamState>,
+    state: std::sync::Arc<StreamState>,
     template: ScreenCapture,
 }
