@@ -81,6 +81,11 @@ impl NativeUi {
             "Request Screen Recording…",
             Action::ScreenRequest,
         );
+        f.button(
+            "setup.screenRecording.verify",
+            "Verify Screen Recording…",
+            Action::ScreenVerify,
+        );
         let consent = self.permissions.screen_capture;
         let prompt = match consent.prompt {
             mcu_engine::CapturePromptState::Visible => {
@@ -168,37 +173,37 @@ impl NativeUi {
         );
         self.setting(f, "menuBarAlways", "Always show menu-bar icon");
         f.note("Stop: ⌃⌥⌘. globally, or ⌘. while this app is active.");
-        self.setting(f, "notices", "Notifications · off by default");
-        for position in ["top-center", "top-right", "bottom-center", "bottom-right"] {
-            f.control(
-                &format!("notice.{position}"),
-                &format!(
-                    "{} {position}",
-                    if self.settings["noticePosition"] == position {
-                        "✓"
-                    } else {
-                        "○"
-                    }
-                ),
-                Action::Setting("noticePosition".into(), json!(position)),
-                None,
-            );
-        }
-        self.setting(f, "soundsEnabled", "Action sounds");
-        for sound in ["Tink", "Pop", "Glass", "Purr", "Submarine", "Funk"] {
-            f.button(
-                &format!("sound.{sound}"),
-                &format!(
-                    "{} {sound}",
-                    if self.settings["soundName"] == sound {
-                        "✓"
-                    } else {
-                        "○"
-                    }
-                ),
-                Action::Setting("soundName".into(), json!(sound)),
-            );
-        }
+        f.toggle_choice(
+            "notices",
+            "Notifications",
+            self.settings["notices"] == true,
+            "noticePosition",
+            &[
+                ("top-center", "Top centre"),
+                ("top-right", "Top right"),
+                ("bottom-center", "Bottom centre"),
+                ("bottom-right", "Bottom right"),
+            ],
+            self.settings["noticePosition"]
+                .as_str()
+                .unwrap_or("top-center"),
+        );
+        f.toggle_choice(
+            "soundsEnabled",
+            "Sounds",
+            self.settings["soundsEnabled"] == true,
+            "soundName",
+            &[
+                ("Tink", "Tink"),
+                ("Pop", "Pop"),
+                ("Glass", "Glass"),
+                ("Purr", "Purr"),
+                ("Submarine", "Submarine"),
+                ("Funk", "Funk"),
+            ],
+            self.settings["soundName"].as_str().unwrap_or("Tink"),
+        );
+        let mut events = Vec::new();
         for event in ["started", "finished", "failed", "blocked", "stopped"] {
             let mut rows = self.settings["soundEvents"]
                 .as_array()
@@ -209,37 +214,51 @@ impl NativeUi {
             if !on {
                 rows.push(json!(event));
             }
-            f.control(
-                &format!("sound.event.{event}"),
-                &format!("Sound when {event}"),
+            events.push((
+                event,
+                event,
                 Action::Setting("soundEvents".into(), json!(rows)),
-                Some(on),
-            );
+                on,
+            ));
         }
-        f.section("Bring apps to the front");
-        f.note(&format!(
-            "Current policy: {}",
-            self.engine
-                .operator_overview()
-                .foreground_policy
-                .map(|p| format!("{:?}", p.mode))
-                .unwrap_or_else(|| "Unavailable".into())
-        ));
-        for (name, mode) in [
-            ("Never", mcu_engine::ForegroundMode::Never),
-            ("When idle", mcu_engine::ForegroundMode::WhenIdle),
-            ("Always", mcu_engine::ForegroundMode::Always),
-        ] {
-            f.button(
-                &format!("foreground.{name}"),
-                name,
-                Action::Foreground(mode),
+        f.checkbox_row(&events);
+        f.section("Bringing apps to the front");
+        if let Some(policy) = self.engine.operator_overview().foreground_policy {
+            let mode = match policy.mode {
+                mcu_engine::ForegroundMode::Never => "never",
+                mcu_engine::ForegroundMode::WhenIdle => "when_idle",
+                mcu_engine::ForegroundMode::Always => "always",
+            };
+            f.popup(
+                "foreground.policy",
+                "Bring apps forward",
+                &[
+                    ("never", "Never"),
+                    ("when_idle", "When idle"),
+                    ("always", "Always"),
+                ],
+                mode,
+                "_foreground",
             );
+            if !policy.persistent {
+                f.note("This policy is active for this process; it could not be saved.");
+            }
+        } else {
+            f.note("Foreground policy is unavailable.");
         }
         f.section("Permissions");
         f.note(&format!(
             "Accessibility: {} · Screen Recording: {}",
-            self.permissions.accessibility, self.permissions.screen_recording
+            if self.permissions.accessibility {
+                "Allowed"
+            } else {
+                "Needs access"
+            },
+            if self.permissions.screen_recording {
+                "Grant on"
+            } else {
+                "Needs access"
+            }
         ));
         f.page(Page::Status, "Open Setup…");
     }
@@ -322,6 +341,7 @@ impl NativeUi {
             .cloned()
             .unwrap_or_default();
         f.section("Apps");
+        f.button("blocked.choose", "Choose an app…", Action::ChooseApp(false));
         for row in &blocked {
             let key = row["key"].as_str().unwrap_or("");
             let name = row["name"].as_str().unwrap_or(key);
@@ -371,6 +391,11 @@ impl NativeUi {
         f.note("Secure fields are filled before screenshots, OCR, recordings and thumbnails.");
         f.note("Password managers and Keychain Access are never captured by default.");
         f.note("Per-app choices affect pixels independently of blocked-app and host approvals.");
+        f.button(
+            "capturePrivacy.choose",
+            "Add an app to Never Capture…",
+            Action::ChooseApp(true),
+        );
         match self.engine.operator_capture_privacy() {
             Ok(choices) => {
                 let apps = self
@@ -427,7 +452,7 @@ fn app_key(app: &mcu_engine::RunningApplication) -> String {
             objc2_app_kit::NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
                 .and_then(|a| a.executableURL())
                 .and_then(|u| u.path())
-                .map(|p| p.to_string())
+                .map(|p| format!("path:{}", p))
         })
         .unwrap_or_default()
 }

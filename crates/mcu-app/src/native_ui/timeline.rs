@@ -1,8 +1,6 @@
 use super::*;
 use objc2::{DefinedClass, define_class, msg_send, runtime::AnyObject};
-use objc2_app_kit::{
-    NSAccessibility, NSSavePanel, NSTableColumn, NSTableView, NSTableViewDataSource,
-};
+use objc2_app_kit::{NSAccessibility, NSTableColumn, NSTableView, NSTableViewDataSource};
 use objc2_foundation::{NSInteger, NSObject, NSObjectProtocol, NSString};
 
 pub struct Rows {
@@ -54,7 +52,7 @@ impl NativeUi {
             .filter(|r| r.state == "failed" || r.state == "refused")
             .count();
         f.label(
-            "activity.count",
+            "activity.overview",
             &format!(
                 "This week: {} actions · {sessions} sessions · {refusals} refusals",
                 week.len()
@@ -98,6 +96,14 @@ impl NativeUi {
             .iter()
             .rev()
             .filter(|r| {
+                self.activity_session
+                    .as_ref()
+                    .is_none_or(|s| *s == r.session)
+                    && self.activity_app.as_ref().is_none_or(|a| {
+                        r.app_name.as_ref() == Some(a) || r.target_key.as_ref() == Some(a)
+                    })
+            })
+            .filter(|r| {
                 !self.failed_only
                     || r.state == "failed"
                     || r.state == "refused"
@@ -111,7 +117,13 @@ impl NativeUi {
                     format!("{} ms · {}", r.duration_ms, r.delivery),
                 ]
             })
-            .collect();
+            .collect::<Vec<_>>();
+        f.label(
+            "activity.count",
+            &format!("{} actions", data.len()),
+            13.,
+            false,
+        );
         let mtm = MainThreadMarker::new().expect("native UI main thread");
         let source: Retained<TableSource> = {
             let this = TableSource::alloc(mtm).set_ivars(Rows { rows: data });
@@ -138,6 +150,7 @@ impl NativeUi {
         table.setAccessibilityIdentifier(Some(&NSString::from_str("activity.table")));
         table.setRowHeight(28.);
         table.reloadData();
+        self.table_view = Some(table.clone());
         let scroll = NSScrollView::initWithFrame(
             NSScrollView::alloc(mtm),
             rect(24., f.y - 360., 548., 360.),
@@ -149,44 +162,58 @@ impl NativeUi {
         self.table = Some(source);
     }
     pub(super) fn export(&mut self, cx: &mut App) {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        let panel = NSSavePanel::savePanel(mtm);
-        panel.setNameFieldStringValue(&NSString::from_str("computer-use-activity.json"));
-        if panel.runModal() != 1 {
-            return;
+        if self.test_mode {
+            match self.engine.operator_modal_guard() {
+                Ok(permit) => self.export_to(
+                    crate::activity_settings::directory().join("export.json"),
+                    Arc::new(permit),
+                    cx,
+                ),
+                Err(error) => self.error = Some(error.to_string()),
+            }
+        } else if let Some(window) = &self.window {
+            self.error = crate::dialogs::save(&self.engine, window, self.sender.clone()).err();
         }
-        let Some(path) = panel
-            .URL()
-            .and_then(|u| u.path())
-            .map(|s| std::path::PathBuf::from(s.to_string()))
-        else {
-            return;
-        };
+    }
+    pub(super) fn export_to(
+        &mut self,
+        path: std::path::PathBuf,
+        permit: crate::dialogs::ModalPermit,
+        cx: &mut App,
+    ) {
+        let rows = self.filtered_rows();
         let journal = self.journal.clone();
         let sender = self.sender.clone();
         cx.background_executor()
             .spawn(async move {
+                let _permit = permit;
                 let result = journal
-                    .export_to(&path)
+                    .export_rows(&path, &rows)
                     .map(|()| format!("Export saved to {}", path.display()));
                 let _ = sender.unbounded_send(Action::Notice(result));
             })
             .detach();
     }
-    pub(super) fn clear(&mut self, cx: &mut App) {
-        if !crate::dialogs::confirm(
-            "Clear activity history?",
-            "This deletes retained metadata and every thumbnail. Your settings are kept.",
-        ) {
-            return;
+    pub(super) fn clear(&mut self, _cx: &mut App) {
+        if let Some(window) = &self.window {
+            self.error = crate::dialogs::confirm(
+                &self.engine,
+                window,
+                self.sender.clone(),
+                crate::dialogs::Confirmation::Clear,
+                "Clear activity history?",
+                "This deletes retained metadata and every thumbnail. Your settings are kept.",
+            )
+            .err();
         }
+    }
+    pub(super) fn clear_confirmed(&mut self, permit: crate::dialogs::ModalPermit, cx: &mut App) {
         self.engine.clear_activity();
         let journal = self.journal.clone();
         let sender = self.sender.clone();
         cx.background_executor()
             .spawn(async move {
+                let _permit = permit;
                 journal.clear();
                 let result = journal
                     .error()
@@ -194,5 +221,24 @@ impl NativeUi {
                 let _ = sender.unbounded_send(Action::Notice(result));
             })
             .detach();
+    }
+    pub(super) fn filtered_rows(&self) -> Vec<mcu_engine::ActivityEntry> {
+        self.journal
+            .rows()
+            .into_iter()
+            .filter(|row| {
+                (!self.failed_only
+                    || row.state == "failed"
+                    || row.state == "refused"
+                    || row.delivery == "unknown")
+                    && self
+                        .activity_session
+                        .as_ref()
+                        .is_none_or(|s| *s == row.session)
+                    && self.activity_app.as_ref().is_none_or(|a| {
+                        row.app_name.as_ref() == Some(a) || row.target_key.as_ref() == Some(a)
+                    })
+            })
+            .collect()
     }
 }

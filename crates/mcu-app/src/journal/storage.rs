@@ -25,6 +25,11 @@ impl Lock {
             return Err("Activity directory cannot be a symlink".into());
         }
         fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        if let Ok(metadata) = root.join("thumbnails").symlink_metadata() {
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err("Activity thumbnails must be a real private directory".into());
+            }
+        }
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -148,7 +153,19 @@ fn legacy(root: &Path) -> Result<Vec<ActivityEntry>, String> {
             window_bounds: None,
             delivery: "legacy_recorded".into(),
             error_code: clean("error", 80),
-            thumbnail: None,
+            thumbnail: if v["thumbnail"] == true {
+                let name = format!("thumbnails/{id}.jpg");
+                (safe_thumbnail(&name)
+                    && root
+                        .join(&name)
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file() && !m.file_type().is_symlink()))
+                .then_some(name)
+            } else {
+                None
+            },
+            effect: clean("effect", 40),
+            window_id: None,
         });
     }
     if rows.len() > 5000 {
@@ -160,6 +177,7 @@ fn sanitize(rows: &mut [ActivityEntry]) {
     for row in rows {
         row.target = None;
         row.window_bounds = None;
+        row.window_id = None;
         if row.thumbnail.as_ref().is_some_and(|s| !safe_thumbnail(s)) {
             row.thumbnail = None;
         }
@@ -170,12 +188,31 @@ fn sanitize(rows: &mut [ActivityEntry]) {
     }
 }
 pub fn safe_thumbnail(name: &str) -> bool {
-    name.starts_with("thumb-")
-        && name.ends_with(".jpg")
+    let file = if let Some(file) = name.strip_prefix("thumbnails/") {
+        file
+    } else if name.starts_with("thumb-") {
+        name
+    } else {
+        return false;
+    };
+    file.ends_with(".jpg")
         && name.len() <= 96
-        && name
+        && file
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+}
+pub fn thumbnail_directory(root: &Path) -> Result<(), String> {
+    let path = root.join("thumbnails");
+    match fs::create_dir(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let meta = path.symlink_metadata().map_err(|e| e.to_string())?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return Err("Thumbnail directory cannot be a symlink".into());
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())
 }
 pub fn merge(
     existing: Vec<ActivityEntry>,
@@ -221,6 +258,8 @@ pub fn atomic(path: &Path, data: &[u8]) -> Result<(), String> {
             .custom_flags(libc::O_NOFOLLOW)
             .open(&temporary)
             .map_err(|e| e.to_string())?;
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
         file.write_all(data)
             .and_then(|()| file.sync_all())
             .map_err(|e| e.to_string())?;
@@ -237,6 +276,16 @@ pub fn save(root: &Path, rows: &[ActivityEntry]) -> Result<(), String> {
         return Err("Activity journal exceeds its bound".into());
     }
     atomic(&root.join("history.json"), &data)?;
+    let mut legacy = Vec::new();
+    for row in rows {
+        let mut value = mcu_engine::activity_entry_json(row);
+        if row.thumbnail.is_some() {
+            value["thumbnail"] = json!(true);
+        }
+        serde_json::to_writer(&mut legacy, &value).map_err(|e| e.to_string())?;
+        legacy.push(b'\n');
+    }
+    atomic(&root.join("timeline.jsonl"), &legacy)?;
     prune(root, rows);
     Ok(())
 }
@@ -250,6 +299,19 @@ pub fn prune(root: &Path, rows: &[ActivityEntry]) {
             let name = file.file_name();
             let name = name.to_string_lossy();
             if safe_thumbnail(&name) && !keep.contains(name.as_ref()) {
+                let _ = fs::remove_file(file.path());
+            }
+        }
+    }
+    let directory = root.join("thumbnails");
+    if directory
+        .symlink_metadata()
+        .is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
+        && let Ok(files) = fs::read_dir(directory)
+    {
+        for file in files.flatten() {
+            let name = format!("thumbnails/{}", file.file_name().to_string_lossy());
+            if safe_thumbnail(&name) && !keep.contains(name.as_str()) {
                 let _ = fs::remove_file(file.path());
             }
         }

@@ -93,18 +93,22 @@ impl SystemUi {
         settings: &Value,
         operator: &OperatorStatus,
         tasks: &[ActivityTask],
+        capture_work: bool,
     ) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         self.menu_delegate.refresh_open();
-        let visible = operator.paused || settings["menuBarAlways"] == true || !tasks.is_empty();
+        let visible = operator.paused
+            || settings["menuBarAlways"] == true
+            || !tasks.is_empty()
+            || capture_work;
         if self.item.isVisible() != visible {
             self.item.setVisible(visible);
         }
         let shown = if operator.paused {
             2
-        } else if !tasks.is_empty() {
+        } else if !tasks.is_empty() || capture_work {
             1
         } else {
             0

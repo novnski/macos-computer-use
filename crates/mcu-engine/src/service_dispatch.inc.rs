@@ -12,6 +12,7 @@ impl LocalEngine {
             request @ (EngineRequest::Feedback
             | EngineRequest::RequestPermissions
             | EngineRequest::Consent { .. }
+            | EngineRequest::ActivityControl { .. }
             | EngineRequest::Activity { .. }
             | EngineRequest::KeepAwake { .. }
             | EngineRequest::BrowserActivity { .. }) => self.presentation_request(request, control),

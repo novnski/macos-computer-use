@@ -43,6 +43,7 @@ impl Power {
         tasks: &[ActivityTask],
         allowed: bool,
         paused: bool,
+        background_work: bool,
     ) -> KeepAwakeStatus {
         let limit = if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") {
             std::env::var("MACOS_COMPUTER_USE_E2E_KEEP_AWAKE_IDLE_S")
@@ -54,9 +55,10 @@ impl Power {
             900
         };
         let now = mcu_engine::now_ms();
-        let active = tasks
-            .iter()
-            .any(|t| t.in_flight > 0 || now.saturating_sub(t.last_request_ms) < limit * 1000);
+        let active = background_work
+            || tasks
+                .iter()
+                .any(|t| t.in_flight > 0 || now.saturating_sub(t.last_request_ms) < limit * 1000);
         let enabled =
             !paused && std::env::var("MACOS_COMPUTER_USE_ACTIVITY").as_deref() != Ok("off");
         let wanted = active && enabled;

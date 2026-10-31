@@ -3,6 +3,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Health => "engine.health",
         EngineRequest::Diagnostic(_) => "engine.diagnostic",
         EngineRequest::Feedback => "engine.feedback",
+        EngineRequest::ActivityControl{..}=>"engine.activity_control",
         EngineRequest::RequestPermissions => "engine.request_permissions",
         EngineRequest::Consent { .. } => "engine.consent",
         EngineRequest::KeepAwake { .. } => "engine.keep_awake",

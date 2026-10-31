@@ -14,6 +14,7 @@ mod cursors;
 mod dialogs;
 mod journal;
 mod login;
+mod main_queue;
 mod menu_art;
 mod native_panels;
 mod native_ui;
@@ -27,6 +28,7 @@ mod startup;
 mod status;
 mod system_ui;
 mod teach_panels;
+mod window_shadow;
 gpui::actions!(
     computer_use,
     [
@@ -207,8 +209,20 @@ fn main() -> ExitCode {
     let app_host = host.clone();
     let app_telemetry = telemetry.clone();
     let show = arguments.iter().any(|a| a == "--show-setup")
-        || std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() == Ok("1");
-    Application::new().run(move |cx: &mut App| {
+        || (private.is_some()
+            && std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() == Ok("1"));
+    let application = Application::new();
+    application.on_reopen(|cx| {
+        if let Some(mtm) = objc2::MainThreadMarker::new()
+            && objc2_app_kit::NSApplication::sharedApplication(mtm).isActive()
+            && let Some(ui) = cx.try_global::<native_ui::NativeUi>()
+        {
+            let _ = ui
+                .sender()
+                .unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
+        }
+    });
+    application.run(move |cx: &mut App| {
         if let Some(mtm) = objc2::MainThreadMarker::new() {
             let _ = objc2_app_kit::NSApplication::sharedApplication(mtm)
                 .setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
@@ -243,7 +257,12 @@ fn main() -> ExitCode {
         })
         .detach();
         presentation::install(cx, engine.clone());
-        let sender = native_ui::install(cx, engine.clone(), snapshot.clone());
+        let sender = native_ui::install(cx, engine.clone(), snapshot.clone(), private.is_some());
+        if let Err(error) = main_queue::install(cx, engine.clone()) {
+            eprintln!("Main queue initialization failed: {}", error.code());
+            cx.quit();
+            return;
+        }
         for (pause, resume) in [(true, false), (false, true)] {
             let engine = engine.clone();
             let sender = sender.clone();
@@ -325,14 +344,18 @@ fn main() -> ExitCode {
         if show {
             let _ = sender.unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
         }
-        cx.spawn(async move |cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(200))
-                .await;
-            write_ready("ready");
-        })
-        .detach();
-        if let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from) {
+        if private.is_some() && std::env::var_os("MACOS_COMPUTER_USE_READY_FILE").is_some() {
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                write_ready("ready");
+            })
+            .detach();
+        }
+        if private.is_some()
+            && let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from)
+        {
             cx.spawn(async move |cx| {
                 loop {
                     cx.background_executor()
@@ -346,10 +369,11 @@ fn main() -> ExitCode {
             })
             .detach();
         }
-        if let Some(ms) = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
-            .ok()
-            .and_then(|s| s.parse::<u64>().ok())
-            .filter(|n| *n > 0)
+        if private.is_some()
+            && let Some(ms) = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .filter(|n| *n > 0)
         {
             cx.spawn(async move |cx| {
                 cx.background_executor()

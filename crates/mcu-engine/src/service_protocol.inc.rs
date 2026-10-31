@@ -5,6 +5,7 @@ pub enum EngineRequest {
     Diagnostic(Diagnostic),
     Feedback,
     RequestPermissions,
+    ActivityControl { input: serde_json::Value },
     Consent {
         classify: Vec<String>,
     },
@@ -122,6 +123,7 @@ pub enum EngineResponse {
     Diagnostic(DiagnosticReply),
     Feedback(serde_json::Value),
     RequestPermissions(serde_json::Value),
+    ActivityControl(serde_json::Value),
     Consent(serde_json::Value),
     KeepAwake(KeepAwakeStatus),
     Lifecycle(LifecycleStatus),

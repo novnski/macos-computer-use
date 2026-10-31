@@ -14,6 +14,19 @@ pub struct Colors {
     wallpaper: Option<Option<Retained<NSColor>>>,
 }
 impl Colors {
+    pub fn source(&self, session: &str, settings: &Value) -> &'static str {
+        if settings["cursorColor"] == "accent" {
+            "accent"
+        } else if settings["cursorColor"] == "wallpaper" && self.slots.get(session) == Some(&0) {
+            if self.wallpaper.as_ref().is_some_and(Option::is_some) {
+                "wallpaper"
+            } else {
+                "accent"
+            }
+        } else {
+            "palette"
+        }
+    }
     pub fn retain(&mut self, sessions: &HashSet<&str>) {
         self.slots.retain(|s, _| sessions.contains(s.as_str()));
     }
