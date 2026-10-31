@@ -16,7 +16,13 @@ export function stashBrowserBytes(
   owner: Owner,
   chunks: string[],
   bytes: number,
+  retentionMs = 30000,
 ) {
+  if (
+    [...stored.values()].reduce((sum, s) => sum + s.bytes, 0) + bytes >
+    256 * 1024 * 1024
+  )
+    throw new Refusal("browser_service_busy");
   if (stored.size >= 8) throw new Refusal("browser_service_busy");
   const id = crypto.randomUUID();
   const entry: Stored = {
@@ -25,7 +31,7 @@ export function stashBrowserBytes(
     tabId,
     chunks,
     bytes,
-    timer: setTimeout(() => stored.delete(id), 30000),
+    timer: setTimeout(() => stored.delete(id), retentionMs),
   };
   stored.set(id, entry);
   return id;

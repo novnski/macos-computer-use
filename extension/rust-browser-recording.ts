@@ -155,6 +155,7 @@ export async function recordingOperation(
   send: Send,
   check: () => Promise<unknown>,
   take: () => Promise<Reply>,
+  markDispatched: () => void,
 ): Promise<Reply> {
   const key = `${context.client}:${tabId}`;
   let r = recordings.get(key);
@@ -207,6 +208,7 @@ export async function recordingOperation(
     };
     recordings.set(key, r);
     try {
+      markDispatched();
       const script = await send("Page.addScriptToEvaluateOnNewDocument", {
         source: cursor,
       });

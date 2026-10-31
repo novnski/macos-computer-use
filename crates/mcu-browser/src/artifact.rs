@@ -4,7 +4,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 pub(crate) fn root(kind: &str) -> Result<PathBuf, BrowserError> {
     let base = std::env::var_os("MACOS_COMPUTER_USE_ARTIFACT_DIR")
@@ -23,7 +23,11 @@ pub(crate) fn root(kind: &str) -> Result<PathBuf, BrowserError> {
         .create(&path)
         .map_err(|_| error())?;
     let m = path.symlink_metadata().map_err(|_| error())?;
-    if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o077 != 0 {
+    if !m.is_dir()
+        || m.uid() != unsafe { libc::geteuid() }
+        || m.mode() & 0o077 != 0
+        || fs::canonicalize(&path).ok().as_ref() != Some(&path)
+    {
         return Err(error());
     }
     Ok(path)
@@ -33,64 +37,109 @@ pub(crate) fn error() -> BrowserError {
         "browser artifact could not be finalized; no action was replayed".into(),
     )
 }
+fn write_verified(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    let mut buffer = [0u8; 65536];
+    let mut at = 0;
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        if bytes.get(at..at + count) != Some(&buffer[..count]) {
+            return Err(std::io::Error::other("artifact readback mismatch"));
+        }
+        at += count;
+    }
+    if at != bytes.len() {
+        return Err(std::io::Error::other("artifact readback length mismatch"));
+    }
+    Ok(())
+}
 pub(crate) fn save(
     kind: &str,
     name: &str,
     bytes: &[u8],
     metadata: &Value,
 ) -> Result<Value, BrowserError> {
-    let directory = root(kind)?.join(uuid::Uuid::new_v4().to_string());
+    save_with_frames(kind, name, bytes, metadata, Vec::new(), None)
+}
+pub(crate) fn save_with_frames(
+    kind: &str,
+    name: &str,
+    bytes: &[u8],
+    metadata: &Value,
+    frames: Vec<(String, Vec<u8>)>,
+    cancellation: Option<&tokio_util::sync::CancellationToken>,
+) -> Result<Value, BrowserError> {
+    let base = root(kind)?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let directory = base.join(&id);
+    let temporary = base.join(format!(".{id}.partial"));
     fs::DirBuilder::new()
         .mode(0o700)
-        .create(&directory)
+        .create(&temporary)
         .map_err(|_| error())?;
-    let path = directory.join(name);
-    let temporary = directory.join("artifact.partial");
     let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        let mut verify = Vec::new();
+        let check = || {
+            if cancellation.is_some_and(|c| c.is_cancelled()) {
+                Err(std::io::Error::other(
+                    "artifact cancelled before publication",
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        check()?;
+        write_verified(&temporary.join(name), bytes)?;
+        let mut value = metadata.as_object().cloned().unwrap_or_default();
+        value.insert("path".into(), json!(directory.join(name)));
+        value.insert("bytes".into(), json!(bytes.len()));
+        value.insert("sha256".into(), json!(crate::hash::sha256(bytes)));
+        if !frames.is_empty() {
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .create(temporary.join("frames"))?;
+            let mut paths = Vec::new();
+            for (name, bytes) in frames {
+                check()?;
+                write_verified(&temporary.join("frames").join(&name), &bytes)?;
+                paths.push(directory.join("frames").join(name));
+            }
+            value.insert("framePaths".into(), json!(paths));
+        }
+        let summary = if kind == "recordings" {
+            "recording.json"
+        } else {
+            "summary.json"
+        };
+        value.insert("summaryPath".into(), json!(directory.join(summary)));
+        let encoded = serde_json::to_vec_pretty(&value)
+            .map_err(|_| std::io::Error::other("metadata encoding failed"))?;
+        write_verified(&temporary.join(summary), &encoded)?;
         OpenOptions::new()
             .read(true)
-            .custom_flags(libc::O_NOFOLLOW)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
             .open(&temporary)?
-            .take(bytes.len() as u64 + 1)
-            .read_to_end(&mut verify)?;
-        if verify != bytes {
-            return Err(std::io::Error::other("artifact readback mismatch"));
-        }
-        fs::rename(&temporary, &path)
+            .sync_all()?;
+        check()?;
+        fs::rename(&temporary, &directory)?;
+        Ok::<_, std::io::Error>(Value::Object(value))
     })();
     if result.is_err() {
-        let _ = fs::remove_dir_all(&directory);
-        return Err(error());
+        let _ = fs::remove_dir_all(&temporary);
     }
-    let mut value = metadata.as_object().cloned().unwrap_or_default();
-    value.insert("path".into(), json!(path));
-    value.insert("bytes".into(), json!(bytes.len()));
-    value.insert("sha256".into(), json!(crate::hash::sha256(bytes)));
-    let summary = directory.join(if kind == "recordings" {
-        "recording.json"
-    } else {
-        "summary.json"
-    });
-    let encoded = serde_json::to_vec_pretty(&value).map_err(|_| error())?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&summary)
-        .map_err(|_| error())?;
-    file.write_all(&encoded).map_err(|_| error())?;
-    file.sync_all().map_err(|_| error())?;
-    value.insert("summaryPath".into(), json!(summary));
-    Ok(Value::Object(value))
+    result.map_err(|_| error())
 }

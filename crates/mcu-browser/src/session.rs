@@ -310,6 +310,11 @@ impl BrowserSession {
                                 .into(),
                         ));
                     }
+                    let _launch_guard = LaunchGuard {
+                        session: self,
+                        generation,
+                        task: task.clone(),
+                    };
                     let launched = crate::isolated::launch(task.clone(), &control).await;
                     {
                         let mut state = self.state.lock().expect("browser session");
@@ -388,62 +393,11 @@ impl BrowserSession {
                 let args: Request = serde_json::from_value(args).map_err(|_| {
                     BrowserError::Scope("request expects {handle,operation,params?}".into())
                 })?;
-                if ![
-                    "locator",
-                    "evaluate",
-                    "input",
-                    "events",
-                    "route",
-                    "cdp",
-                    "frame_tree",
-                    "trace_start",
-                    "trace_stop",
-                    "trace_status",
-                    "network_start",
-                    "network_summary",
-                    "network_stop",
-                    "recording_start",
-                    "recording_stop",
-                    "recording_status",
-                    "recording_frame",
-                    "service_read",
-                    "download_media",
-                    "content_export",
-                    "clipboard_read_items",
-                    "clipboard_write_items",
-                    "list_tabs",
-                    "name_session",
-                    "new_tab",
-                    "info",
-                    "mark",
-                    "close",
-                    "goto",
-                    "reload",
-                    "back",
-                    "forward",
-                    "query",
-                    "keypress",
-                    "download",
-                    "clipboard_read",
-                    "clipboard_write",
-                    "history",
-                    "snapshot",
-                    "click",
-                    "fill",
-                    "type",
-                    "select",
-                    "check",
-                    "uncheck",
-                    "scroll",
-                    "dialog",
-                    "resolve_dialog",
-                    "logs",
-                ]
-                .contains(&args.operation.as_str())
-                {
+                if !crate::services::supported_operation(&args.operation) {
                     return Err(BrowserError::Unsupported);
                 }
                 let binding = self.binding(&args.handle, generation)?;
+                let operation_started = std::time::Instant::now();
                 let data = self
                     .rpc(&binding, &args.operation, args.params, control.clone())
                     .await?;
@@ -455,6 +409,8 @@ impl BrowserSession {
                         | "content_export"
                         | "download"
                 ) {
+                    let mut control = control;
+                    control.deadline = control.deadline.saturating_sub(operation_started.elapsed());
                     return self
                         .finish_service(&binding, &args.operation, data, control)
                         .await;
@@ -482,17 +438,35 @@ impl BrowserSession {
             .get("handle")
             .and_then(Value::as_str)
             .ok_or_else(|| BrowserError::Scope("tab handle required".into()))?;
-        if args.as_object().is_none_or(|args| args.len() != 1) {
+        if args.as_object().is_none_or(|args| {
+            args.keys().any(|key| {
+                !["handle", "fullPage", "clip", "locator", "frame"].contains(&key.as_str())
+            })
+        }) {
             return Err(BrowserError::Unsupported);
         }
         let binding = self.binding(handle, generation)?;
         if binding.tab.is_none() {
             return Err(BrowserError::Scope("tab handle required".into()));
         }
-        let reply = self
-            .rpc(&binding, "screenshot", serde_json::Map::new(), control)
-            .await?;
+        let mut params = args.as_object().expect("checked object").clone();
+        params.remove("handle");
+        let reply = self.rpc(&binding, "screenshot", params, control).await?;
         crate::image::redact(reply)
+    }
+}
+
+struct LaunchGuard<'a> {
+    session: &'a BrowserSession,
+    generation: u64,
+    task: String,
+}
+impl Drop for LaunchGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.session.state.lock().expect("browser session");
+        if state.generation == self.generation && state.task == self.task {
+            state.launching = false;
+        }
     }
 }
 
