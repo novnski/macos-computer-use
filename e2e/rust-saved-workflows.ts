@@ -41,9 +41,11 @@ await mkdir(workflowDir, { mode: 0o700 });
 await chmod(workflowDir, 0o700);
 const a = await h.connect("saved-a", {
   MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
+  MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
 });
 const b = await h.connect("saved-b", {
   MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
+  MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
 });
 async function workflow(action: string, args: Json = {}) {
   const response = await h.call(a, "macos_workflow", { action, ...args });
@@ -277,6 +279,135 @@ try {
     scenario: "value-only-static-caption",
     target: caption,
     report: captionReplay,
+  });
+  // Production launch/window requests stay recordable and use semantic window identity.
+  await h.reset();
+  const appIdentity = object(object(await h.observe(a)).app).bundleId;
+  assert.ok(typeof appIdentity === "string");
+  await success("record", { name: "launch-flow" });
+  const launched = await h.call(a, "macos_start_app", {
+    app: appIdentity,
+    placement: "none",
+    summary: "Keep the fixture running",
+  });
+  assert.notEqual(launched.isError, true, resultText(launched));
+  assert.equal((await success("stop")).steps, 1);
+  const launchedWorkflow = object(
+    (await success("get", { name: "launch-flow" })).workflow,
+  );
+  assert.equal(object((launchedWorkflow.steps as Json[])[0]).do, "launch");
+  const launchReplay = await success("run", { name: "launch-flow" });
+  assert.equal(launchReplay.status, "completed", JSON.stringify(launchReplay));
+  const windowSnapshot = decode(
+    await h.call(a, "macos_window", { app: appIdentity, operation: "get" }),
+  );
+  const window = object((windowSnapshot.windows as Json[])[0]);
+  const originalFrame = object(window.frame ?? window.bounds);
+  const originalX = Number(originalFrame.x ?? originalFrame.X);
+  const originalY = Number(originalFrame.y ?? originalFrame.Y);
+  assert.ok(Number.isFinite(originalX) && Number.isFinite(originalY));
+  await success("record", { name: "window-flow", keepValues: false });
+  await setName("Private recorded document");
+  await h.command("workflow_title_from_name", "title_from_name");
+  const moved = await h.call(a, "macos_window", {
+    app: appIdentity,
+    operation: "set_frame",
+    windowId: window.windowId,
+    x: originalX + 5,
+    y: originalY + 5,
+  });
+  assert.notEqual(moved.isError, true, resultText(moved));
+  const windowSource = String((await success("stop")).source);
+  assert.doesNotMatch(
+    windowSource,
+    /Private recorded document/,
+    "window titles and generated summaries must be parameterized before rendering",
+  );
+  const windowWorkflow = object(
+    (await success("get", { name: "window-flow" })).workflow,
+  );
+  const windowSteps = windowWorkflow.steps as Json[];
+  const recordedWindow = object(
+    windowSteps.find((step) => step.do === "window"),
+  );
+  assert.equal(
+    object(recordedWindow.window).title,
+    `{{${Object.keys(object(windowWorkflow.params))[0]}}}`,
+  );
+  assert.equal(
+    object(object(recordedWindow.window).args).windowId,
+    undefined,
+    "session-local window authorities cannot be saved",
+  );
+  const beforeWindowReplay = await h.call(a, "macos_window", {
+    app: appIdentity,
+    operation: "set_frame",
+    x: originalX,
+    y: originalY,
+  });
+  assert.notEqual(
+    beforeWindowReplay.isError,
+    true,
+    resultText(beforeWindowReplay),
+  );
+  await h.reset();
+  await h.command("workflow_title_from_name", "title_from_name");
+  const windowParameter = Object.keys(object(windowWorkflow.params))[0];
+  assert.ok(windowParameter);
+  const windowReplay = await success("run", {
+    name: "window-flow",
+    params: { [windowParameter]: "New replayed document" },
+  });
+  assert.equal(windowReplay.status, "completed", JSON.stringify(windowReplay));
+  await eventually(
+    h.readState,
+    (state) => object(state).windowTitle === "New replayed document",
+    "the fresh window title follows the replayed parameter",
+  );
+  await eventually(
+    h.readState,
+    (state) => Math.abs(Number(object(state).windowX) - (originalX + 5)) <= 1,
+    "the fixture independently confirms the saved window move",
+  );
+  const restored = await h.call(a, "macos_window", {
+    app: appIdentity,
+    operation: "set_frame",
+    x: originalX,
+    y: originalY,
+  });
+  assert.notEqual(restored.isError, true, resultText(restored));
+  await h.reset();
+  h.scenarios.push({
+    scenario: "production-launch-and-semantic-window",
+    launch: launchReplay,
+    window: windowReplay,
+  });
+  await success("record", { name: "menu-flow" });
+  const menuObservation = await h.observe(a);
+  const menuResult = await h.call(a, "macos_menu", {
+    action: "invoke",
+    observationId: menuObservation.observationId,
+    path: ["Workflow", "Increment via menu"],
+  });
+  assert.notEqual(menuResult.isError, true, resultText(menuResult));
+  await eventually(
+    h.readState,
+    (state) => state.count === 1,
+    "the production observed menu action reached the fixture",
+  );
+  await h.observe(a);
+  assert.equal((await success("stop")).steps, 1);
+  const menuWorkflow = object(
+    (await success("get", { name: "menu-flow" })).workflow,
+  );
+  assert.equal(object((menuWorkflow.steps as Json[])[0]).do, "menu");
+  await h.reset();
+  const menuReplay = await success("run", { name: "menu-flow" });
+  assert.equal(menuReplay.status, "completed", JSON.stringify(menuReplay));
+  assert.equal((await h.readState()).count, 1);
+  h.scenarios.push({
+    scenario: "production-observation-menu",
+    report: menuReplay,
   });
 
   // Edited JSON is parsed, never evaluated; an executable export is rejected before input.

@@ -36,7 +36,20 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
     var events: [[String: Any]] = []
     var processed = Set<String>()
     var previous: Data?
+    var titleFollowsName = false
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let menu = NSMenu()
+        let appMenu = NSMenuItem(title: "Application", action: nil, keyEquivalent: "")
+        appMenu.submenu = NSMenu(title: "Application")
+        appMenu.submenu?.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        menu.addItem(appMenu)
+        let workflowMenu = NSMenuItem(title: "Workflow", action: nil, keyEquivalent: "")
+        workflowMenu.submenu = NSMenu(title: "Workflow")
+        let menuIncrement = NSMenuItem(title: "Increment via menu", action: #selector(press), keyEquivalent: "")
+        menuIncrement.target = self
+        workflowMenu.submenu?.addItem(menuIncrement)
+        menu.addItem(workflowMenu)
+        NSApp.mainMenu = menu
         let screen = NSScreen.screens.first { !NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.screens.first
         let area = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         window = NSWindow(contentRect: NSRect(x: area.minX + 50, y: area.maxY - 300, width: 400, height: 250), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -69,7 +82,7 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
     }
     func persist() {
         guard !statePath.isEmpty,
-            let data = try? JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier, "count": clicks, "name": name.stringValue, "panelOpen": false, "events": events], options: [.sortedKeys]), data != previous else { return }
+            let data = try? JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier, "count": clicks, "name": name.stringValue, "windowTitle": window.title, "windowX": Double(window.frame.minX), "panelOpen": false, "events": events], options: [.sortedKeys]), data != previous else { return }
         previous = data
         try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
     }
@@ -79,9 +92,11 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
         let prefix = path.lastPathComponent + ".cmd."
         for file in ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).filter({ $0.hasPrefix(prefix) }).sorted() where processed.insert(file).inserted {
             let command = ((try? String(contentsOfFile: directory + "/" + file, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if command == "workflow_reset" { clicks = 0; name.stringValue = ""; record("reset") }
+            if command == "workflow_reset" { clicks = 0; name.stringValue = ""; titleFollowsName = false; window.title = "Workflow Caption Fixture"; record("reset") }
+            else if command == "workflow_title_from_name" { titleFollowsName = true; window.title = name.stringValue.isEmpty ? "Workflow Caption Fixture" : name.stringValue; record("title_from_name") }
             else { record("unknown_command") }
         }
+        if titleFollowsName { window.title = name.stringValue.isEmpty ? "Workflow Caption Fixture" : name.stringValue }
         persist()
     }
 }

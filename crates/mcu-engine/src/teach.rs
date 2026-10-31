@@ -59,6 +59,13 @@ impl Drop for PanelCleanup<'_> {
     }
 }
 impl TeachState {
+    pub(crate) fn has_ownership_for_session(&self, session: &str) -> bool {
+        self.panels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|p| p.request.session_id == session && (p.answer.is_none() || !p.ui_closed))
+    }
     pub(crate) fn has_ownership(&self) -> bool {
         self.panels
             .lock()
@@ -271,6 +278,7 @@ impl LocalEngine {
         }
         drop(panels);
         self.refresh_presentation();
+        self.session_cleanup_changed(session);
     }
     pub(crate) fn run_teach(
         &self,

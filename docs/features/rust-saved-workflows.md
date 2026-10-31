@@ -14,6 +14,10 @@ observation authority. Storage uses a private directory, no-follow file opens, a
 exclusive publication or replacement, an advisory store lock and SHA-256 content tokens.
 Cache writes compare the loaded content token under that lock.
 
+The recorder accepts production `StartApp`, observation-scoped menu and window action-contract
+requests. Saved window steps keep a semantic title and resolve a new system authority at replay;
+session-local window IDs are excluded. Generated summaries are built after parameter replacement.
+
 Replay resolves a fresh target for each step: validated cache, identifier, role/name,
 ancestor path, then unique OCR text for clicks. Fragile targets remain explicit window-relative
 points. Expectations use the shared prearmed native wait seed, including transient AX events.
@@ -25,7 +29,8 @@ completed steps, verification, resolution, effect and an explicit observation ha
 delay and paired capture steps. Later element targets are revalidated against each fresh
 successor. Visual text is resolved through a new capture; an unlabeled shape mark cannot
 be reused after the observation changes. The shared action-contract wrapper owns effects
-and expectations. Only final capture exports fresh action authority.
+and expectations. A capture after the last mutation can export fresh action authority;
+older capture IDs are removed from the result.
 
 `TeachRequest` runs one to twenty anchored steps. `TeachControl` exposes raw show/poll/close.
 The local operator UI returns actual panel/button geometry before show can succeed, reports
@@ -37,6 +42,8 @@ its AX observer and process-scoped mouse-button tap have stopped. No keyboard ev
 subscribed to. Field values come from redacted AX observations and are coalesced before
 click steps. Cancel discards the data; termination, timeout and operator Stop return an
 unsaved review. Disconnect cancels the collector without releasing its ownership early.
+Per-session ownership readback and cleanup notifications let the host retain a closing owner
+lease until the collector and the actual native panel have acknowledged teardown.
 
 Long-running callers and the socket host must both use
 `workflow_request_budget_ms(&EngineRequest)` together with the caller's actual deadline.

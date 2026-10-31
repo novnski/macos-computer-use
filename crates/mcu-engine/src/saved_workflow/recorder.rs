@@ -10,6 +10,13 @@ pub(super) struct Recording {
     notes: Vec<String>,
     last_before: Vec<ObservedElement>,
 }
+impl Recording {
+    fn note(&mut self, text: String) {
+        if self.notes.len() < 50 && !self.notes.contains(&text) {
+            self.notes.push(text);
+        }
+    }
+}
 pub(crate) struct Candidate {
     pub(crate) step: Value,
     before: Vec<ObservedElement>,
@@ -83,6 +90,7 @@ fn point_target(rows: &[ObservedElement], point: &Value) -> Option<Value> {
 fn action(response: &EngineResponse) -> Option<std::borrow::Cow<'_, ActionResult>> {
     match response {
         EngineResponse::CompatibilityAction(v)
+        | EngineResponse::ObservationMenu(v)
         | EngineResponse::SecondaryAction(v)
         | EngineResponse::ScrollTo(v)
         | EngineResponse::Press(v)
@@ -200,6 +208,7 @@ impl LocalEngine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(control.session_id())
             .ok_or_else(|| fail("workflow_not_recording", "Nothing is being recorded"))?;
+        self.session_cleanup_changed(control.session_id());
         if !flag(args, "save", true) {
             return Ok(
                 json!({"discarded":true,"name":recording.name,"steps":recording.drafts.len()}),
@@ -243,6 +252,8 @@ impl LocalEngine {
             match result {
                 Ok(response)
                     if action(response).is_some_and(|a| a.dispatched)
+                        || matches!(response,EngineResponse::StartApp(value) if value["status"]=="dispatched")
+                        || matches!(response,EngineResponse::ActionContract(value) if value["confirmed"]==true)
                         || matches!(
                             response,
                             EngineResponse::SystemAction(SystemActionResult {
@@ -261,15 +272,13 @@ impl LocalEngine {
                             .iter()
                             .any(|n| n == "Recording stopped at the 500 step limit")
                         {
-                            recording
-                                .notes
-                                .push("Recording stopped at the 500 step limit".into());
+                            recording.note("Recording stopped at the 500 step limit".into());
                         }
                         return;
                     }
                     if let Some(action) = action(response) {
                         if action.post_read_error.is_some() {
-                            recording.notes.push(
+                            recording.note(
                             "Dispatched action had an uncertain successor; inspect before replay"
                                 .into(),
                         );
@@ -281,19 +290,48 @@ impl LocalEngine {
                             }
                         }
                     }
+                    if let EngineResponse::StartApp(value) = response {
+                        if let Some(app) =
+                            value["app"]["bundleId"].as_str().filter(|s| !s.is_empty())
+                        {
+                            candidate.step["app"] = json!(app);
+                        }
+                        if value["agentDesk"].get("error").is_some() {
+                            recording.note("The launch was dispatched but Agent Desk placement was not confirmed".into());
+                        }
+                    }
                     recording.last_before = candidate.before;
                     recording.drafts.push(candidate.step);
                 }
                 Err(error) if error.outcome() == mcu_protocol::Outcome::Unknown => {
-                    recording.notes.push(format!(
+                    recording.note(format!(
                         "{}: uncertain input was not compiled; inspect before replay",
                         error.code()
                     ))
                 }
+                Ok(EngineResponse::SystemAction(result)) if !result.confirmed => {
+                    recording.note("Unconfirmed lifecycle input was not compiled; observe before deciding what to do".into());
+                }
+                Ok(EngineResponse::ActionContract(value))
+                    if value.get("confirmed").is_some() && value["confirmed"] != true =>
+                {
+                    recording.note("Unconfirmed lifecycle input was not compiled; observe before deciding what to do".into());
+                }
                 _ => {}
             }
-        } else if let Ok(EngineResponse::Observe(observation)) = result {
-            if let Some(last) = recording.drafts.last_mut() {
+        } else if let Ok(response) = result
+            && let Some(observation) = observed(response)
+        {
+            if !recording.last_before.is_empty()
+                && let Some(last) = recording.drafts.last_mut().filter(|step| {
+                    text(step, "app")
+                        == observation
+                            .app
+                            .bundle_id
+                            .as_deref()
+                            .unwrap_or(&observation.app.name)
+                })
+            {
                 let expectation = conditions(&recording.last_before, &observation.elements, last);
                 if !expectation.is_null() {
                     last["expect"] = expectation;
@@ -306,7 +344,7 @@ impl LocalEngine {
             )
             && recording.notes.len() < 50
         {
-            recording.notes.push(format!(
+            recording.note(format!(
                 "{} was not recorded",
                 crate::engine_operation(request)
             ));
@@ -317,11 +355,17 @@ impl LocalEngine {
                 .iter()
                 .any(|note| note == "Browser actions were not recorded")
         {
-            recording
-                .notes
-                .push("Browser actions were not recorded".into());
+            recording.note("Browser actions were not recorded".into());
         }
     }
 }
 
+fn observed(response: &EngineResponse) -> Option<&Observation> {
+    match response {
+        EngineResponse::Observe(value) => Some(value),
+        EngineResponse::Perception(value) => Some(&value.observation),
+        EngineResponse::CompatibilityWait(value) => value.observation.as_ref(),
+        _ => None,
+    }
+}
 mod prepare;

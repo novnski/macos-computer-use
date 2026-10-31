@@ -60,7 +60,6 @@ pub(super) fn finalize(
             step["param"] = json!(key);
             params.insert(key, param);
         }
-        step["summary"] = json!(format!("{} {}", kind, text(&step["target"], "name")));
     }
     replacements.sort_by_key(|(raw, _)| std::cmp::Reverse(raw.len()));
     fn replace(value: &mut Value, pairs: &[(String, String)]) {
@@ -84,11 +83,34 @@ pub(super) fn finalize(
         }
     }
     for step in &mut steps {
-        for key in ["expect", "conditions", "target", "to"] {
+        for key in ["expect", "conditions", "target", "to", "window"] {
             if let Some(v) = step.get_mut(key) {
                 replace(v, &replacements);
             }
         }
+        step["summary"] = json!(match text(step, "do") {
+            "launch" => format!("Launch {}", text(step, "app")),
+            "activate" => format!("Activate {}", text(step, "app")),
+            "window" => format!(
+                "Window {} in {}",
+                text(&step["window"], "operation"),
+                step["window"]["title"]
+                    .as_str()
+                    .unwrap_or(text(step, "app"))
+            ),
+            "menu" => format!(
+                "Menu {}",
+                step["menuPath"]
+                    .as_array()
+                    .map(|p| p
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(" > "))
+                    .unwrap_or_default()
+            ),
+            kind => format!("{} {}", kind, text(&step["target"], "name")),
+        });
     }
     let mut apps = steps.iter().map(|s| s["app"].clone()).collect::<Vec<_>>();
     apps.sort_by_key(|a| a.as_str().unwrap_or("").to_owned());

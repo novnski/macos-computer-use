@@ -14,6 +14,14 @@ pub(super) struct DemoRun {
     last_poll: Instant,
 }
 impl LocalEngine {
+    pub(super) fn demo_has_ownership_for_session(&self, session: &str) -> bool {
+        self.workflows
+            .demonstrations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .any(|r| r.session == session && r.result.is_none() && r.error.is_none())
+    }
     pub(super) fn demo_driver_alive(&self, id: &str, session: &str) -> bool {
         self.workflows
             .demonstrations
@@ -92,12 +100,7 @@ impl LocalEngine {
                     return Err(fail("invalid_input", "Demonstration requires one app"));
                 }
                 let id = Uuid::new_v4().to_string();
-                let demo_control = RequestControl::with_timeout_for_session(
-                    Duration::from_millis(
-                        number(&args, "timeoutMs", 600000).clamp(1000, 3600000) + 15000,
-                    ),
-                    control.session_id(),
-                );
+                let demo_control = control.detached_for_session();
                 {
                     let mut runs = self
                         .workflows
@@ -164,6 +167,7 @@ impl LocalEngine {
                         }
                         drop(runs);
                         engine.refresh_presentation();
+                        engine.session_cleanup_changed(demo_control.session_id());
                     });
                 if thread.is_err() {
                     self.workflows

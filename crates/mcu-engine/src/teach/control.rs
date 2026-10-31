@@ -46,6 +46,7 @@ impl LocalEngine {
         }
         drop(panels);
         self.refresh_presentation();
+        self.session_cleanup_changed(session);
         true
     }
     /// Actual native UI readback, supplied only by the operator app after the panel is visible.
