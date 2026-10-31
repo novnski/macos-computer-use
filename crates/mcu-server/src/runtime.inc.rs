@@ -4,10 +4,19 @@ async fn main() -> ExitCode {
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--pasteboard-lease-child") {return ExitCode::from(u8::try_from(mcu_engine::clipboard_lease_child()).unwrap_or(70));}
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--clipboard-child") {return ExitCode::from(u8::try_from(mcu_engine::clipboard_child()).unwrap_or(70));}
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--substitution-guard") {return ExitCode::from(u8::try_from(mcu_engine::substitutions::run_guard_stdio()).unwrap_or(70));}
+    if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--catalog")){
+        let client=arguments.iter().position(|arg|arg==std::ffi::OsStr::new("--client")).and_then(|index|arguments.get(index+1)).and_then(|name|name.to_str()).unwrap_or("tool-budget");
+        return match production_catalog::Catalog::from_env().and_then(|catalog|production_shape::ResultShape::from_env().map(|shape|catalog.list(shape.single_form(client)))){
+            Ok(tools)=>{println!("{}",serde_json::json!({"tools":tools}));ExitCode::SUCCESS},
+            Err(error)=>{eprintln!("mcu-server catalog configuration: {error}");ExitCode::from(78)},
+        };
+    }
     let daemon=arguments.iter().position(|arg|arg==std::ffi::OsStr::new("--daemon")).and_then(|index|arguments.get(index+1)).map(PathBuf::from);
     if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--daemon"))&&daemon.is_none(){eprintln!("--daemon requires a private absolute socket path");return ExitCode::from(78);}
     let worker_stdio=arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--worker-stdio")||arg==std::ffi::OsStr::new("--stdio"));
     let worker=worker_stdio||daemon.is_some();
+    if worker{if let Err(error)=worker_daemon::validate_flags(&arguments){eprintln!("{error}");return ExitCode::from(78);}}
+    else if !arguments.is_empty(){eprintln!("unknown mcu-server argument");return ExitCode::from(78);}
     if worker_stdio&&daemon.is_some(){eprintln!("worker stdio and daemon modes are mutually exclusive");return ExitCode::from(78);}
     let migration_probe=std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref()==Ok("1");
     let connected=std::env::var("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER").as_deref()==Ok("1")||worker;

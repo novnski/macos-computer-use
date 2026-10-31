@@ -6,7 +6,7 @@ import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { legacyPublicCatalog } from "./public-catalog-source.js";
-import { processEnv } from "./rust-action-settle-helpers.js";
+import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import { resultText } from "./rust-js-connection.js";
 
 export async function verifyProductionCatalog(
@@ -162,7 +162,7 @@ export async function verifyProductionCatalog(
     );
     const countBefore = await readCount();
     await call(direct, "js", {
-      code: `var productionApp=await cua.getApp(${JSON.stringify(String(appPid))}); var productionTree=await productionApp.getAXState({emit:false}); var incrementIndex=Number(productionTree.split('\\n').find(line=>line.includes('AXButton')&&line.includes('"Increment"')).match(/\\[(\\d+)\\]/)[1]); await productionApp.press(incrementIndex); await productionApp.press(incrementIndex);`,
+      code: `var productionApp=await cua.getApp(${JSON.stringify(String(appPid))}); var productionTree=await productionApp.getAXState({emit:false,disableDiffing:true}); var incrementIndex=Number(productionTree.split('\\n').find(line=>line.includes('AXButton')&&line.includes('"Increment"')).match(/\\[(\\d+)\\]/)[1]); await productionApp.press(incrementIndex); await productionApp.press(incrementIndex);`,
     });
     const countAfter = await readCount();
     assert.equal(
@@ -183,7 +183,11 @@ export async function verifyProductionCatalog(
       "undefined",
     );
     await executor.close();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await eventually(
+      async () => !existsSync(imagePath ?? ""),
+      Boolean,
+      "production image files released on disconnect",
+    );
     assert.equal(
       existsSync(imagePath),
       false,

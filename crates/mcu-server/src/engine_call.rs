@@ -30,7 +30,8 @@ impl EngineCaller {
     ) -> Result<EngineResponse, EngineError> {
         // Establish inline workflow budgets at admission, before Tokio can queue a blocking
         // task. Engine-local bounds only begin after that queue has already been drained.
-        let timeout_ms = match &request {
+        let wire=serde_json::to_value(&request).unwrap_or_default();
+        let timeout_ms = mcu_engine::workflow_request_budget_ms(&request).or_else(||match &request {
             EngineRequest::Wait(options) if (1..=30_000).contains(&options.timeout_ms) => {
                 Some(options.timeout_ms)
             }
@@ -39,16 +40,23 @@ impl EngineCaller {
             {
                 Some(options.timeout_ms)
             }
-            _ => None,
-        };
+            _=>match wire["method"].as_str(){
+                Some("compatibility_wait")=>Some(wire["timeoutMs"].as_u64().unwrap_or(10_000).min(120_000).saturating_add(5_000)),
+                Some("structured") if ["script_run","shortcut_run"].contains(&wire["action"].as_str().unwrap_or(""))=>Some(wire["args"]["timeoutMs"].as_u64().unwrap_or(if wire["action"]=="shortcut_run"{30_000}else{10_000}).min(if wire["action"]=="shortcut_run"{300_000}else{120_000}).saturating_add(5_000)),
+                Some("action_contract")=>{
+                    let inner=&wire["request"];let operation=inner.get("operation").unwrap_or(inner);
+                    let duration=operation["durationMs"].as_u64().unwrap_or(0).min(120_000);
+                    Some(65_000_u64.saturating_add(duration).saturating_add(wire["options"]["leaseTimeoutMs"].as_u64().unwrap_or(0)))
+                },
+                _=>None,
+            },
+        });
         let remaining = deadline.map(|at| at.saturating_duration_since(std::time::Instant::now()));
         let budget = match (timeout_ms.map(Duration::from_millis), remaining) {
             (Some(requested), Some(remaining)) => Some(requested.min(remaining)),
             (requested, remaining) => requested.or(remaining),
         };
-        let summary=serde_json::to_value(&request).ok().and_then(|value|{
-            value.get("summary").or_else(||value.get("options").and_then(|value|value.get("summary"))).or_else(||value.get("args").and_then(|value|value.get("summary"))).and_then(serde_json::Value::as_str).map(str::to_owned)
-        });
+        let summary=wire.get("summary").or_else(||wire.get("options").and_then(|value|value.get("summary"))).or_else(||wire.get("args").and_then(|value|value.get("summary"))).and_then(serde_json::Value::as_str).map(str::to_owned);
         let control = budget
             .map_or_else(
                 || RequestControl::for_session(self.session_id.clone()),
@@ -61,7 +69,7 @@ impl EngineCaller {
         let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();
-            let call_remote = remote.clone();
+            let call_remote = budget.map_or_else(||remote.clone(),|budget|remote.with_request_timeout(budget.saturating_add(Duration::from_secs(2))));
             let call_control = control.clone();
             let mut task = tokio::task::spawn_blocking(move || {
                 call_remote.handle_with_id(id, request, trace, call_control)

@@ -1,5 +1,5 @@
 //! The legacy worker wire format is a production transport over the Rust adapters.
-use super::{MigrationServer,production::{PublicError,PublicResult,success,text}};
+use super::{MigrationServer,production::{PublicError,PublicResult,success,target,text}};
 use rmcp::model::CallToolResult;
 use serde_json::{Value,json};
 use tokio_util::sync::CancellationToken;
@@ -16,10 +16,14 @@ impl MigrationServer {
             let permissions=self.public_data("worker_permissions",json!({"recheckScreenCapture":false}),cancellation).await?;
             return permissions.get("capabilities").cloned().ok_or_else(||PublicError::unsupported("native capability report"));
         }
+        if method=="record"{let(method,request,multiple)=super::production_recording::request(&args)?;return Ok(super::production_recording::result(self.public_data(method,request,cancellation).await?,multiple));}
+        if method=="activity"&&args["operation"].as_str().is_some_and(|operation|operation!="list"){return self.public_data("activity_control",json!({"input":args}),cancellation).await;}
+        if method=="quit_app"{super::production::protect_quit_args(&mut args)?;let data=self.public_data("quit_app",args,cancellation).await?;if ["quit_blocked","quit_timeout"].contains(&data["status"].as_str().unwrap_or("")){return Err(PublicError{code:data["status"].as_str().unwrap().into(),message:"app did not quit; inspect blockers and never replay automatically".into(),details:data});}return Ok(data);}
         let direct=match method{
             "clipboard"=>Some(("clipboard",clipboard_args(&args)?)),
             "request_permissions"=>Some(("request_permissions",json!({}))),
             "keep_awake"=>Some(("keep_awake",json!({"display":args["display"]}))),
+            "focus_guard"=>{let mut request=args.clone();if request["action"].is_null(){request["action"]=json!("status");}if let Some(app)=request.as_object_mut().unwrap().remove("app"){request["target"]=target(app.as_str().unwrap_or(""));}Some(("focus_guard",request))},
             "browser_activity"=>Some(("browser_activity",json!({"browser_pid":args["pid"],"operation":args["operation"],"delivery":args["delivery"]}))),
             "workflow_describe"|"workflow_resolve"=>{let mut request=args.clone();request["action"]=json!(if method=="workflow_describe"{"describe"}else{"resolve"});Some(("saved_workflow",request))},
             "teach_show"|"teach_poll"|"teach_close"=>{let mut request=args.clone();request["action"]=json!(method.trim_start_matches("teach_"));Some(("teach_control",request))},
@@ -40,7 +44,6 @@ impl MigrationServer {
             "consent"=>"macos_consent","activity"=>"macos_activity","workflow"=>"macos_workflow",
             "teach"=>"macos_teach",
             "act"=>return self.worker_action(args,cancellation).await,
-            "focus_guard"=>return Err(PublicError::unsupported("focus_guard changes through the worker protocol")),
             _=>return Err(PublicError::unsupported(method)),
         };
         if method=="observe_with_screenshot"{args["includeScreenshot"]=json!(true);}

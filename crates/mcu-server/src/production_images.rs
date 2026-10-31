@@ -4,6 +4,7 @@ use mcu_js::{JsError, JsImage};
 use serde_json::{Value, json};
 
 pub fn extract(data: &mut Value) -> Result<Vec<JsImage>, JsError> {
+    if let Some(object)=data.as_object_mut(){if let Some(scroll)=object.remove("axScroll").filter(|value|!value.is_null()){object.insert("scroll".into(),scroll);}}
     let mut images=Vec::new();
     visit(data,&mut images,0)?;
     Ok(images)
@@ -14,11 +15,12 @@ fn visit(data: &mut Value, images: &mut Vec<JsImage>, depth: usize) -> Result<()
     if let Some(image)=data.get_mut("screenshot").and_then(Value::as_object_mut) {
         let encoded=image.remove("data");
         let raw=image.remove("png");
-        let bytes=if let Some(Value::String(encoded))=encoded {
-            STANDARD.decode(encoded).map_err(|_|JsError::new("invalid_image","invalid encoded action screenshot"))?
-        } else if let Some(Value::Array(bytes))=raw {
-            bytes.into_iter().map(|value|value.as_u64().and_then(|value|u8::try_from(value).ok()).ok_or_else(||JsError::new("invalid_image","invalid action screenshot bytes"))).collect::<Result<Vec<_>,_>>()?
-        } else {Vec::new()};
+        let bytes=match encoded.or(raw){
+            Some(Value::String(encoded))=>STANDARD.decode(encoded).map_err(|_|JsError::new("invalid_image","invalid encoded action screenshot"))?,
+            Some(Value::Array(bytes))=>bytes.into_iter().map(|value|value.as_u64().and_then(|value|u8::try_from(value).ok()).ok_or_else(||JsError::new("invalid_image","invalid action screenshot bytes"))).collect::<Result<Vec<_>,_>>()?,
+            Some(Value::Null)|None=>Vec::new(),
+            _=>return Err(JsError::new("invalid_image","invalid action screenshot payload")),
+        };
         if !bytes.is_empty() {
             let (width,height,mime)=mcu_js::image_dimensions(&bytes)?;
             if images.len()>=4 || images.iter().map(|image|image.bytes.len()).sum::<usize>()+bytes.len()>16*1024*1024 {

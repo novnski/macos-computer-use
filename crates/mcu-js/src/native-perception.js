@@ -2,16 +2,24 @@
 function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
   const stringify=JSON.stringify,keys=Object.keys,clone=context.clone,options=context.options;
   const show=context.emitOption;
-  let lastImageOptions={};
+  let lastImageOptions={},previous;
   const imageKeys=["scale","maxLongEdge","maxPixels","format","quality"];
   const imageOptions=config=>{const image={};for(const key of imageKeys)if(config[key]!==undefined)image[key]=config[key];return image;};
-  const observe=config=>({target:context.appTarget(),limit:config.limit??500,maxDepth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false,requestWebAccessibility:true});
+  const observe=config=>({target:context.appTarget(),limit:config.limit??500,maxDepth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false,includeMenuBar:config.includeMenuBar??false,requestWebAccessibility:true});
   const request=(config,extra={})=>({observe:observe(config),image:imageOptions(config),includeScreenshot:true,captureAuthority:false,...extra,...(config.windowId===undefined?{}:{windowId:config.windowId})});
-  const format=state=>{
+  const format=(state,config={})=>{
     let text=`${state.app.name} (${state.app.bundleId||state.app.pid}) · snapshot ${state.observationId}\n`;
     for(let index=0;index<state.elements.length;index++){const row=state.elements[index];text+=`${"  ".repeat(row.depth)}[${index}] @${state.observationId}:${row.id} ${row.role||"unknown"}`;
       for(const key of ["title","description","value"])if(row[key]!==null&&row[key]!==undefined&&row[key]!=="")text+=` ${key}=${stringify(row[key])}`;
       if(row.actions.length)text+=` actions=${row.actions.join(",")}`;if(row.focused)text+=" focused";if(row.enabled===false)text+=" disabled";text+="\n";
+    }
+    if(context.production()){
+      const lines=text.trimEnd().split("\n").slice(1),stable=lines.map(line=>line.replace(/@[^ ]+ /,""));
+      if(previous&&!config.disableDiffing){
+        const removed=previous.lines.filter((_,index)=>!stable.includes(previous.stable[index])).map(line=>`- ${line}`),added=lines.filter((_,index)=>!previous.stable.includes(stable[index])).map(line=>`+ ${line}`);
+        text=removed.length||added.length?`Accessibility changes for ${state.app.name} (snapshot ${state.observationId}):\n${removed.concat(added).join("\n")}\n`:`No accessibility changes for ${state.app.name}. Snapshot ${state.observationId}.\n`;
+      }
+      previous={lines,stable};
     }
     if(state.truncated)text+="[Tree truncated; narrow the observation.]\n";
     if(state.intervention?.requiresRequery)text+="[User intervention: wait for quiet and observe again.]\n";
@@ -24,10 +32,10 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
   };
   const app={
     async getAXState(input){
-      const config=options(input,["emit","disableDiffing","limit","maxDepth","depth","includeBlockers","includeMenuBar"]);
-      if(config.includeMenuBar)throw new TypeError("unsupported_api: includeMenuBar is unavailable in this Rust candidate");
-      const args={app:context.identity,limit:config.limit??500,max_depth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false};
-      context.clear();const state=call("native.observe",args);context.remember(state);const text=format(state);if(show(config))write(text);return text;
+      const config=options(input,["emit","disableDiffing","limit","maxDepth","depth","includeBlockers","includeMenuBar","windowId"]);
+      const args={app:context.identity,limit:config.limit??500,max_depth:config.maxDepth??config.depth??14,includeBlockers:config.includeBlockers??false,includeMenuBar:config.includeMenuBar??false};
+      if(config.windowId!==undefined)args.windowId=config.windowId;
+      context.clear();const state=call("native.observe",args);context.remember(state);const text=format(state,config);if(show(config))write(text);return text;
     },
     async getScreenshot(input){
       const config=options(input,["emit","windowId",...imageKeys]);context.clear();lastImageOptions=imageOptions(config);
@@ -36,7 +44,7 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
     },
     async getAXStateAndScreenshot(input){
       const config=options(input,["emit","disableDiffing","windowId",...imageKeys]);context.clear();lastImageOptions=imageOptions(config);
-      try{const result=acceptImage(capture({nativePerceive:request(config)}),false),state=format(result.metadata.observation);if(show(config)){write(state);emitImage(result.bytes,result.mimeType);}return {state,screenshot:result.bytes};}
+      try{const result=acceptImage(capture({nativePerceive:request(config)}),false),state=format(result.metadata.observation,config);if(show(config)){write(state);emitImage(result.bytes,result.mimeType);}return {state,screenshot:result.bytes};}
       catch(error){if(!String(error).includes("screen_recording_permission_required"))throw error;return {state:await app.getAXState({emit:show(config)})};}
     },
     async getPixel(x,y){

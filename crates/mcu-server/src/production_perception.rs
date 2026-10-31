@@ -1,4 +1,4 @@
-use super::{MigrationServer, production::{PublicError, PublicResult, refuse_options, success, text}};
+use super::{MigrationServer, production::{PublicError, PublicResult, success, text}};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{EngineResponse, PerceptionImage};
 use rmcp::model::{CallToolResult, ContentBlock};
@@ -17,6 +17,7 @@ fn image_result(image: PerceptionImage) -> CallToolResult {
     let bytes = STANDARD.encode(&image.data);
     let mime = image.mime_type.clone();
     let mut metadata = serde_json::to_value(&image).expect("perception image serializes");
+    if image.display_id.is_some(){metadata["windowId"]=Value::Null;}
     metadata.as_object_mut().unwrap().remove("data");
     let mut result = success(metadata);
     result.content.push(ContentBlock::image(bytes,mime));
@@ -36,7 +37,6 @@ impl MigrationServer {
             let response = self.public_request("perceive_display",json!({"capture":{"displayId":args["displayId"],"apps":args["apps"]},"image":image_options(&args)}),cancellation).await?;
             return match response { EngineResponse::Image(image) => Ok(image_result(image)), _ => Err(PublicError::invalid("mismatched display image response")) };
         }
-        refuse_options(&args,&["includeMenuBar"])?;
         if args.get("apps").is_some() { return Err(PublicError::invalid("apps requires displayId")); }
         let app = text(&args,"app")?;
         let find = name == "macos_find";
@@ -44,6 +44,8 @@ impl MigrationServer {
             if find {2000} else {args["limit"].as_u64().unwrap_or(500) as usize},
             if find {30} else {args["depth"].as_u64().unwrap_or(14) as usize});
         observe.include_blockers = args["includeBlockers"] == true;
+        observe.include_menu_bar=args["includeMenuBar"]==true;
+        observe.window_id=args["windowId"].as_u64().and_then(|value|u32::try_from(value).ok());
         let ocr = if name == "macos_read_text" {
             let mut options = args.clone();
             for key in ["app","windowId"] { options.as_object_mut().unwrap().remove(key); }
@@ -63,8 +65,13 @@ impl MigrationServer {
             let matching = elements.iter().filter(|element| match_element(element,&args)).cloned().collect::<Vec<_>>();
             observation.as_object_mut().unwrap().remove("elements");
             observation["searched"] = json!(elements.len()); observation["total"] = json!(matching.len());
-            observation["matches"] = json!(matching.into_iter().take(args["limit"].as_u64().unwrap_or(20) as usize).collect::<Vec<_>>());
-            success(observation)
+            observation["matches"] = json!(matching.iter().take(args["limit"].as_u64().unwrap_or(20) as usize).cloned().collect::<Vec<_>>());
+            let mut result=success(observation.clone());
+            if args["format"]!="json"{
+                let rows=observation["matches"].as_array().unwrap().iter().filter_map(super::production_observations::presented).map(|row|super::element_line(&row,0)).collect::<Vec<_>>().join("\n");
+                result.content=vec![ContentBlock::text(format!("{} ({}, pid {}) observationId={}: one action within {} s\n{} of {} matches in {} elements:\n{}",observation["app"]["name"].as_str().unwrap_or("App"),observation["app"]["bundleId"].as_str().unwrap_or(""),observation["app"]["pid"],observation["observationId"].as_str().unwrap_or(""),observation["expiresInSeconds"],observation["matches"].as_array().unwrap().len(),matching.len(),elements.len(),rows))];
+            }
+            result
         } else {
             super::present_observation(perception.observation, if args["format"] == "json" {super::RustObserveFormat::Json} else {super::RustObserveFormat::Text}, if args["filter"] == "interactive" {super::RustObserveFilter::Interactive} else {super::RustObserveFilter::All}, args["includeBlockers"] == true)
         };
@@ -85,7 +92,7 @@ impl MigrationServer {
 }
 
 fn match_element(element: &Value, query: &Value) -> bool {
-    if query["interactive"] == true && element["actions"].as_array().is_none_or(Vec::is_empty) && element["settable"] != true { return false; }
+    if query["interactive"]==true&&!super::production_observations::presented(element).is_some_and(|row|super::interactive_element(&row)){return false;}
     for key in ["role","title","value","text"] {
         let Some(expected) = query[key].as_str() else { continue; };
         let expected = expected.to_lowercase();
