@@ -40,7 +40,15 @@ impl MainQueueJob {
                 }
                 // Deliberate private fault: this really blocks the app's main queue. Both the
                 // actual input permit and request ownership remain alive for the whole sleep.
+                job._request
+                    .record
+                    .main_queue_running
+                    .store(true, Ordering::Release);
                 std::thread::sleep(job.duration);
+                job._request
+                    .record
+                    .main_queue_running
+                    .store(false, Ordering::Release);
                 let _ = job.completed.send(());
             }
         }

@@ -65,6 +65,7 @@ pub struct ActiveRequestStatus {
     pub remaining_ms: u64,
     pub overdue_ms: u64,
     pub holds_action_lock: bool,
+    pub main_queue_stall_running: bool,
 }
 struct RequestRecord {
     id: Uuid,
@@ -73,6 +74,7 @@ struct RequestRecord {
     started: Instant,
     deadline: Instant,
     held: AtomicUsize,
+    main_queue_running: AtomicBool,
 }
 struct Inner {
     requests: HashMap<Uuid, Arc<RequestRecord>>,
@@ -157,6 +159,7 @@ impl HealthState {
             started: control.received_at.unwrap_or(now),
             deadline: control.deadline.unwrap_or(now + Duration::from_secs(60)),
             held: AtomicUsize::new(0),
+            main_queue_running: AtomicBool::new(false),
         });
         self.inner
             .lock()
@@ -186,6 +189,7 @@ impl HealthState {
                 remaining_ms: millis(record.deadline.saturating_duration_since(now)),
                 overdue_ms: millis(now.saturating_duration_since(record.deadline)),
                 holds_action_lock: record.held.load(Ordering::Acquire) > 0,
+                main_queue_stall_running: record.main_queue_running.load(Ordering::Acquire),
             })
             .collect();
         WorkerHealth {
