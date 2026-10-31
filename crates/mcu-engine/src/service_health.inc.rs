@@ -42,6 +42,13 @@ fn health_method(request: &EngineRequest) -> &'static str {
         EngineRequest::Diagnostic(Diagnostic::MainQueueStall { .. }) => "e2e_stall",
         _ => engine_operation(request)
             .strip_prefix("engine.")
+            .map(|method| {
+                if method == "native_batch" {
+                    "batch"
+                } else {
+                    method
+                }
+            })
             .unwrap_or("request"),
     }
 }

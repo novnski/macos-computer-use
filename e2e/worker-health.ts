@@ -18,6 +18,7 @@ import {
   startFixture,
 } from "./native-fixture.js";
 import { socketPath } from "./socket-dir.js";
+import {verifyAppHealth} from "./worker-health-diagnostics.js";
 import { stageTestWorker } from "./test-worker.js";
 import { scenario1 } from "./worker-health-case-01-an-observe-of-an-app-that-stopped-answering-returns-app-unrespon.js";
 import { scenario2 } from "./worker-health-case-02-a-paired-observe-of-a-stopped-app-ends-within-its-budget-and-let.js";
@@ -40,7 +41,7 @@ export const dir = resolve(root, `artifacts/worker-health-${Date.now()}`);
 await mkdir(dir, { recursive: true });
 export const socket = socketPath();
 // The shared action lock every worker of this user takes (native/Worker.swift withActionLock).
-export const lockFile = resolve(
+export let lockFile = resolve(
   homedir(),
   "Library/Caches/macos-computer-use/action.lock",
 );
@@ -198,6 +199,7 @@ try {
   const responsive = String(other.pid);
   let pid = await workerPid(one);
   workers.push(pid);
+  lockFile=await verifyAppHealth(socket,dir,pid,sleep);
   const baseline = await call(one, "macos_observe", { app: target });
   assert.equal(baseline.ok, true, JSON.stringify(baseline.error));
 

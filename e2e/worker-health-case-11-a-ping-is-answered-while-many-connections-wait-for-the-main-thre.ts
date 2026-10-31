@@ -1,3 +1,4 @@
+import {assertStalledAppHealth} from "./worker-health-diagnostics.js";
 import assert from "node:assert/strict";
 import { queryWorker } from "../src/native.js";
 export async function scenario11(suiteContext: {
@@ -25,7 +26,8 @@ export async function scenario11(suiteContext: {
     const ms = Date.now() - started;
     assert.equal(Number(pong.pid), suiteContext.pid);
     assert.ok(ms < 2000, `ping took ${ms} ms`);
-    return { pingMs: ms };
+    assertStalledAppHealth(pong,pid);
+    return { pingMs: ms,health:pong };
   } finally {
     await sleep(6000);
     stall.destroy();
