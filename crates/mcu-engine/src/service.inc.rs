@@ -42,6 +42,7 @@ impl EngineService for LocalEngine {
         match &result {
             Ok(
                 EngineResponse::ActionContract(_)
+                | EngineResponse::PlacementStatus(_)
                 | EngineResponse::StartApp(_)
                 | EngineResponse::QuitApp(_),
             ) => span.finish(Outcome::Success, None),

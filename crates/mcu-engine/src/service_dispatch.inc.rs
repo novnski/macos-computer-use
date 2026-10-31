@@ -5,6 +5,9 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::PlacementStatus => Ok(EngineResponse::PlacementStatus(
+                self.start_placement_status(control.session_id()),
+            )),
             EngineRequest::StartApp(options) => self
                 .start_app(options, control)
                 .map(EngineResponse::StartApp),
@@ -85,6 +88,7 @@ impl LocalEngine {
                 .stop(&recording_id, control)
                 .map(EngineResponse::Recording),
             EngineRequest::SessionDisconnected => {
+                self.stop_start_placements(control.session_id());
                 self.recordings.disconnect(control.session_id());
                 Ok(EngineResponse::SessionDisconnected)
             }
@@ -161,6 +165,7 @@ impl LocalEngine {
                 Ok(EngineResponse::OperatorStatus(status))
             }
             EngineRequest::TurnEnded { session_id } => {
+                self.stop_start_placements(&session_id);
                 self.focus_guard.release_session(&session_id);
                 self.distractions.forget(&session_id);
                 let mut status = self.operator.turn_ended(&session_id);

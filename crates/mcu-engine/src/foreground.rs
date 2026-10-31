@@ -123,6 +123,7 @@ impl ForegroundPolicy {
 pub(crate) struct ForegroundLease {
     target_pid: i32,
     previous_pid: Option<i32>,
+    activated: bool,
     activation_method: String,
     previous_window: Option<AXUIElement>,
     operation: &'static str,
@@ -140,34 +141,20 @@ impl ForegroundLease {
         operation: &'static str,
     ) -> Result<Self, EngineError> {
         if let Some((options, control)) = crate::action_contract::current() {
-            let deadline = std::time::Instant::now()
-                + Duration::from_millis(options.lease_timeout_ms.unwrap_or(15_000));
-            let required = options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0;
-            loop {
-                control.check_before_dispatch()?;
-                let status = policy.status();
-                if matches!(status.mode, ForegroundMode::Never) {
-                    policy.authorize(operation)?;
-                }
-                if focus::frontmost_pid() == Some(target.pid)
-                    || (input_idle_seconds() >= required && policy.authorize(operation).is_ok())
-                {
-                    break;
-                }
-                if std::time::Instant::now() >= deadline {
-                    policy.authorize(operation)?;
-                    return Err(EngineError::ForegroundBlocked(
-                        "user_not_idle: lease acquisition timeout elapsed".into(),
-                    ));
-                }
-                std::thread::sleep(
-                    deadline
-                        .saturating_duration_since(std::time::Instant::now())
-                        .min(Duration::from_millis(25)),
-                );
+            control.check_before_dispatch()?;
+            if focus::frontmost_pid() != Some(target.pid)
+                && input_idle_seconds() < options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0
+            {
+                return Err(EngineError::Remote {
+                    code: "user_not_idle".into(),
+                    message: "The user became active after lease acquisition; nothing was sent."
+                        .into(),
+                    outcome: mcu_protocol::Outcome::Refused,
+                });
             }
         }
         policy.authorize(operation)?;
+        let was_front = focus::frontmost_pid() == Some(target.pid);
         let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
         let previous_window = previous_pid.and_then(focused_window);
         focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
@@ -185,6 +172,7 @@ impl ForegroundLease {
         Ok(Self {
             target_pid: target.pid,
             previous_pid,
+            activated: !was_front,
             activation_method,
             previous_window,
             operation,
@@ -208,7 +196,7 @@ impl ForegroundLease {
         ForegroundLeaseResult {
             target_pid: self.target_pid,
             previous_pid: self.previous_pid,
-            activated: true,
+            activated: self.activated,
             activation_method: self.activation_method.clone(),
             restored,
             restore_method,

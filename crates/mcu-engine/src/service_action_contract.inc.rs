@@ -16,7 +16,8 @@ impl LocalEngine {
         let wire = serde_json::to_value(&options.request)
             .map_err(|error| EngineError::InvalidInput(error.to_string()))?;
         if (options.options.lease_idle_ms.is_some() || options.options.lease_timeout_ms.is_some())
-            && !wire.to_string().contains("foreground_lease")
+            && wire["delivery"] != "foreground_lease"
+            && wire["operation"]["delivery"] != "foreground_lease"
         {
             return Err(EngineError::InvalidInput(
                 "lease overrides require foreground lease delivery".into(),
@@ -24,7 +25,16 @@ impl LocalEngine {
         }
         if matches!(
             wire["method"].as_str(),
-            Some("start_app" | "quit_app" | "batch" | "workflow" | "browser_clipboard")
+            Some(
+                "start_app"
+                    | "quit_app"
+                    | "batch"
+                    | "workflow"
+                    | "native_batch"
+                    | "saved_workflow"
+                    | "teach"
+                    | "browser_clipboard"
+            )
         ) {
             return Err(EngineError::InvalidInput(
                 "action_contract requires one ordinary input action".into(),
@@ -47,6 +57,19 @@ impl LocalEngine {
                 contract_expectation::Expectation::parse(raw, stored)
             })
             .transpose()?;
+        let lease_delivery = wire["delivery"] == "foreground_lease"
+            || wire["operation"]["delivery"] == "foreground_lease";
+        let lease_wait_ms = if lease_delivery {
+            self.await_contract_lease(
+                stored.as_ref().ok_or_else(|| {
+                    EngineError::InvalidInput("foreground delivery requires an observation".into())
+                })?,
+                &options.options,
+                control,
+            )?
+        } else {
+            0
+        };
         let surfaces = if expectation
             .as_ref()
             .is_some_and(|expectation| expectation.window.is_some())
@@ -97,12 +120,17 @@ impl LocalEngine {
             serde_json::from_value(data["app"].clone()).map_err(|_| {
                 EngineError::InvalidInput("action_contract requires an input action result".into())
             })?;
+        let intervention = data
+            .get("intervention")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<InterventionStatus>(value).ok());
         if let Some(expectation) = expectation {
             data["expectation"] = self.finish_contract_expectation(
                 &expectation,
                 &app,
                 surfaces.as_deref().unwrap_or_default(),
                 prepared_wait,
+                intervention.as_ref(),
                 control,
             );
         }
@@ -126,6 +154,9 @@ impl LocalEngine {
             });
         } else {
             data["effect"] = serde_json::json!({"kind":"unknown","summary":"The action was dispatched; a complete effect read was unavailable."});
+        }
+        if let Some(lease) = data.get("foregroundLease").cloned() {
+            data["lease"] = serde_json::json!({"mode":"lease","activated":lease["activated"],"idleThresholdMs":options.options.lease_idle_ms.unwrap_or(2_000),"idleTimeoutMs":options.options.lease_timeout_ms.unwrap_or(15_000),"idleWaitMs":lease_wait_ms,"restored":{"app":if lease["restored"]==true {"restored"} else {"unconfirmed"},"keyWindow":if lease["keyWindowRestored"]==true {"restored"} else {"unconfirmed"}},"detail":lease});
         }
         if options.options.include_screenshot {
             let shot = self.guarded_capture(
@@ -172,6 +203,11 @@ impl LocalEngine {
                         }
                         Ok(observation) => {
                             self.observation_store().retire(&observation.observation_id);
+                            data["requiresObservation"] = serde_json::json!(true);
+                            if let Some(object) = data.as_object_mut() {
+                                object.remove("observationId");
+                                object.remove("expiresInMs");
+                            }
                             data["screenshotError"] = serde_json::json!({"code":"capture_changed","message":"Window geometry changed while pairing capture and observation."});
                         }
                         Err(error) => {
@@ -206,14 +242,20 @@ fn contract_full_effect(
     }) else {
         return serde_json::json!({"kind":"unknown","summary":"A complete window diff was unavailable.","scope":"full"});
     };
+    // Internal fingerprints are omitted from serialized ActionResult elements. Normalize the
+    // baseline to the same public representation before comparing state.
+    let mut before_elements = before.elements.clone();
+    for element in &mut before_elements {
+        element.identity_hash = 0;
+        element.value_fingerprint = None;
+    }
     let effect = classify_effect(
-        &before.elements,
+        &before_elements,
         after,
         data["effect"]["settleMs"].as_u64().unwrap_or(0),
         data["effect"]["settled"].as_bool().unwrap_or(false),
     );
-    let prior = before
-        .elements
+    let prior = before_elements
         .iter()
         .map(|element| (&element.id, element))
         .collect::<HashMap<_, _>>();
