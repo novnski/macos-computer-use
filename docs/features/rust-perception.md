@@ -80,7 +80,7 @@ be Apple's Swift-only `RecognizeDocumentsRequest` or report statistically calibr
 The native document fixture covers irregular row sizes, a merged heading, a real empty cell,
 wrapped paragraphs, numbered items and an incomplete grid. Native execution remains required.
 
-The [topology gate](rust-capture-vm-topology.md), fresh monthly OS confirmation, all supported macOS
-versions and physical/high-load stream behavior require their own native evidence. The stock
-single-output VM is sufficient for the functional capture/recognition/privacy paths, not the
-complete mixed-density and native-rotation matrix.
+The [topology report](rust-capture-vm-topology.md) records the user-approved release decision:
+physical rotated/mixed-density hardware acceptance is excluded, not tested or passed. Feasible
+VM geometry/scaling/multiwindow/Agent Desk coverage remains required. Fresh monthly OS confirmation,
+all supported macOS versions and high-load stream behavior retain their own evidence scope.

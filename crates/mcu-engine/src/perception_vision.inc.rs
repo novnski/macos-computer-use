@@ -136,12 +136,23 @@ fn recognize_image(capture:&ScreenCapture,image:&CGImage,crop:ElementFrame,optio
         }
         lines.push(OcrLine{id,text:text.chars().take(2000).collect(),confidence:f64::from(confidence),bounds,words});
     }
-    lines.sort_by(|a,b|{let delta=(a.bounds.y+a.bounds.height/2.0)-(b.bounds.y+b.bounds.height/2.0);if delta.abs()<a.bounds.height.min(b.bounds.height)/2.0{a.bounds.x.total_cmp(&b.bounds.x)}else{a.bounds.y.total_cmp(&b.bounds.y)}});
+    lines.sort_by(|a,b|(a.bounds.y+a.bounds.height/2.0).total_cmp(&(b.bounds.y+b.bounds.height/2.0)));
+    let mut rows:Vec<Vec<OcrLine>>=Vec::new();
+    for line in lines {
+        if rows.last().and_then(|row|row.first()).is_some_and(|anchor|((anchor.bounds.y+anchor.bounds.height/2.0)-(line.bounds.y+line.bounds.height/2.0)).abs()<anchor.bounds.height.min(line.bounds.height)/2.0){rows.last_mut().expect("existing row").push(line);}else{rows.push(vec![line]);}
+    }
+    let lines=rows.into_iter().flat_map(|mut row|{row.sort_by(|a,b|a.bounds.x.total_cmp(&b.bounds.x));row}).collect::<Vec<_>>();
     let mut chars=0;let mut truncated=false;let mut retained=Vec::new();
     for line in lines{if retained.len()>=options.max_lines||chars+line.text.chars().count()>options.max_chars{truncated=true;break;}chars+=line.text.chars().count();retained.push(line);}
     let mut structure=if options.structure{Some(document_layout(image,capture,crop,&retained,control)?)}else{None};
     if truncated{if let Some(structure)=&mut structure{structure["truncated"]=serde_json::json!(true);}}
     if !options.include_words{for line in &mut retained{line.words.clear();}}
-    let bytes=image.data();let data=bytes.bytes();let blank=data.chunks_exact(4).all(|pixel|pixel==&data[..4]);
+    let blank=perception_uniform(image);
     Ok(OcrResult{capture:crate::perception::OcrCaptureGeometry{window_id:capture.window_id,bounds:capture.frame,pixel_width:capture.pixel_width,pixel_height:capture.pixel_height,source_pixel_width:capture.pixel_width,source_pixel_height:capture.pixel_height,pixels_per_point:f64::from(capture.pixel_width)/capture.frame.width,pixels_per_point_y:f64::from(capture.pixel_height)/capture.frame.height},engine:"VNRecognizeTextRequest".into(),level:level.into(),lines:retained,truncated,blank_capture:blank,fallback:None,structure,elapsed_ms:0.0})
+}
+
+fn perception_uniform(image:&CGImage)->bool{
+    let mut context=CGContext::create_bitmap_context(None,16,16,8,64,&CGColorSpace::create_device_rgb(),core_graphics::base::kCGImageAlphaPremultipliedLast|core_graphics::base::kCGBitmapByteOrder32Big);
+    let area=CGRect::new(&CGPoint::new(0.0,0.0),&CGSize::new(16.0,16.0));context.set_rgb_fill_color(1.0,1.0,1.0,1.0);context.fill_rect(area);context.draw_image(area,image);
+    let pixels=context.data();(0..3).all(|channel|{let mut low=255u8;let mut high=0u8;for pixel in pixels.chunks_exact(4){low=low.min(pixel[channel]);high=high.max(pixel[channel]);}high.saturating_sub(low)<=6})
 }
