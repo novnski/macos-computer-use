@@ -141,7 +141,7 @@ fn core_graphics_window_any_space(
     core_graphics_window_with_options(pid, expected, kCGWindowListExcludeDesktopElements)
 }
 
-fn observed_windows(pid: i32, elements: &[ObservedElement],roots:&[AXUIElement]) -> Vec<ObservedWindow> {
+fn observed_windows(pid: i32, elements: &[ObservedElement],window_ids:&HashMap<u64,u32>) -> Vec<ObservedWindow> {
     let mut accessibility_windows = elements
         .iter()
         .filter(|element| element.role.as_deref() == Some("AXWindow"))
@@ -150,7 +150,7 @@ fn observed_windows(pid: i32, elements: &[ObservedElement],roots:&[AXUIElement])
                 (
                     frame,
                     element.title.as_deref().unwrap_or_default().to_string(),
-                    roots.iter().find(|root|unsafe{CFHash(root.as_CFTypeRef())} as u64==element.identity_hash).and_then(topology_window_id),
+                    window_ids.get(&element.identity_hash).copied(),
                 )
             })
         })

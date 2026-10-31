@@ -346,7 +346,8 @@
             .request_web_accessibility
             .then(|| enable_chromium_accessibility(&app, &root, &mut budget))
             .flatten();
-        let roots = perception_observation_roots(&root,options,&mut budget)?;
+        let mut window_ids=HashMap::new();
+        let roots = perception_observation_roots(&root,options,&mut budget,control,&mut window_ids)?;
         let mut seen = HashSet::new();
         let prior_child_counts = prior_elements.map(|elements| {
             elements
@@ -387,7 +388,7 @@
         if elements.is_empty() && timed_out_reads > 0 {
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
-        let windows = observed_windows(app.pid, &elements,&roots);
+        let windows = observed_windows(app.pid, &elements,&window_ids);
         let (native_blockers, blocker_scan) = if options.include_blockers {
             external_blockers(Some(&app))
         } else {
