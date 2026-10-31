@@ -30,11 +30,13 @@ const binary =
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
 const menuDriver = resolve(artifact, "control-menu");
+const operatorDriver = resolve(artifact, "operator-ax");
 await run(
   "xcrun",
   ["swiftc", "e2e/RustControlMenu.swift", "-O", "-o", menuDriver],
   { cwd: root, timeout: 60000 },
 );
+await run("xcrun", ["swiftc", "e2e/RustOperatorAX.swift", "-O", "-o", operatorDriver], { cwd: root, timeout: 60000 });
 const baseEnv = {
   ...process.env,
   MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
@@ -203,8 +205,8 @@ const recognized = JSON.parse(
   (await run(imageText, [screenshot], { timeout: 30_000 })).stdout,
 ) as string[];
 assert.ok(
-  recognized.some((line) => /Rust preview/i.test(line)),
-  `GPUI title is visible in real pixels: ${JSON.stringify(recognized)}`,
+  recognized.some((line) => /Permissions and control|Computer Use/i.test(line)),
+  `operator title is visible in real pixels: ${JSON.stringify(recognized)}`,
 );
 assert.ok(
   recognized.some((line) => /Accessibility/i.test(line)),
@@ -238,7 +240,32 @@ for (const [menu, expected, name] of [
     `${menu}; page readback=${actualPage}; actual pixels: ${JSON.stringify(text)}`,
   );
   settingsViews.push({ menu, path, text });
+  const controls = JSON.parse((await run(operatorDriver, [String(app.pid), "dump"], { timeout: 10000 })).stdout) as {id: string; role: string; value?: unknown}[];
+  await writeFile(resolve(artifact, `${name}-ax.json`), JSON.stringify(controls, null, 2));
+  if (name === "settings") {
+    assert(controls.some(c => c.id === "menuBarAlways" && c.role === "AXCheckBox"), "menu preference is a real accessible checkbox");
+    const before = controls.find(c => c.id === "menuBarAlways")?.value;
+    await run(operatorDriver, [String(app.pid), "press", "menuBarAlways"], { timeout: 10000 });
+    const until = Date.now() + 3000;
+    let actual: unknown;
+    do {
+      actual = JSON.parse((await run(operatorDriver, [String(app.pid), "value", "menuBarAlways"], { timeout: 10000 })).stdout).value;
+      if (actual !== before) break;
+      await new Promise(done => setTimeout(done, 50));
+    } while (Date.now() < until);
+    assert.notEqual(actual, before, "native checkbox action has actual preference readback");
+    settingsViews.push({ preference: "menuBarAlways", before, actual });
+    await run(operatorDriver, [String(app.pid), "press", "menuBarAlways"], { timeout: 10000 });
+  } else {
+    assert(controls.some(c => c.id === "activity.table" && c.role === "AXTable"), "timeline is a native accessible table");
+    assert(controls.some(c => c.id === "thumbnails" && c.role === "AXCheckBox"));
+    assert(controls.some(c => c.id === "displayAwakeAllowed" && c.role === "AXCheckBox"));
+  }
 }
+await run(menuDriver, [String(app.pid), "Capture Privacy…"], { timeout: 5000 });
+const privacyControls = JSON.parse((await run(operatorDriver, [String(app.pid), "dump"], { timeout: 10000 })).stdout);
+await writeFile(resolve(artifact, "capture-privacy-ax.json"), JSON.stringify(privacyControls, null, 2));
+assert(privacyControls.some((c: { id: string }) => c.id.startsWith("capturePrivacy.")), "capture exclusion controls are real app-derived checkboxes");
 await writeFile(
   resolve(artifact, "settings-activity-views.json"),
   JSON.stringify(settingsViews, null, 2),

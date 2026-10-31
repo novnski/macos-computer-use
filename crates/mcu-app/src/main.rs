@@ -1,27 +1,27 @@
+use gpui::{App, AppContext, Application};
+use mcu_engine::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketHost, LocalEngine, OperatorCommand};
+use mcu_protocol::TraceContext;
+use mcu_telemetry::{Level, Telemetry, TelemetryConfig};
 use std::{
     path::PathBuf,
     process::ExitCode,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-
-use gpui::{App, AppContext, Application, Bounds, WindowBounds, WindowOptions, px, size};
-use mcu_engine::{
-    DEFAULT_ENGINE_FRAME_BYTES, EngineSnapshot, EngineSocketHost, LocalEngine, OperatorCommand,
-};
-use mcu_protocol::TraceContext;
-use mcu_telemetry::{Level, Telemetry, TelemetryConfig};
-
+mod activity_settings;
 mod cursors;
 mod dialogs;
 mod journal;
 mod login;
+mod native_ui;
+mod operator_menu;
+mod power;
 mod preferences;
+mod presence;
 mod presentation;
 mod status;
 mod system_ui;
-mod ui;
-
+mod teach_panels;
 gpui::actions!(
     computer_use,
     [
@@ -32,99 +32,82 @@ gpui::actions!(
         ShowControl,
         ShowSettings,
         ShowActivity,
+        ShowCapturePrivacy,
         AccessibilitySettings,
         ScreenRecordingSettings,
         Quit
     ]
 );
-
-fn open_control(
-    cx: &mut App,
-    engine: LocalEngine,
-    snapshot: EngineSnapshot,
-    ready_file: Option<PathBuf>,
-) -> gpui::WindowHandle<ui::ControlView> {
-    let bounds = Bounds::centered(None, size(px(840.0), px(660.0)), cx);
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            ..Default::default()
-        },
-        |window, cx| {
-            if let Some(path) = ready_file {
-                window.on_next_frame(move |window, _| {
-                    window.on_next_frame(move |_, _| {
-                        let _ = std::fs::write(path, b"ready\n");
-                    });
-                    window.refresh();
-                });
-            }
-            cx.new(|cx| ui::ControlView::new(engine, snapshot, window, cx))
-        },
-    )
-    .expect("control window should open")
-}
-
 fn main() -> ExitCode {
+    if std::env::args().any(|a| a == "--pasteboard-lease-child") {
+        std::process::exit(mcu_engine::clipboard_lease_child());
+    }
+    let arguments: Vec<_> = std::env::args().collect();
+    if let Some(index) = arguments
+        .iter()
+        .position(|a| a == "--wait-for-engine-owner")
+    {
+        let Some(pid) = arguments
+            .get(index + 1)
+            .and_then(|s| s.parse::<i32>().ok())
+            .filter(|p| *p > 1)
+        else {
+            return ExitCode::from(64);
+        };
+        let started = Instant::now();
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            if started.elapsed() > Duration::from_secs(15) {
+                eprintln!("Previous engine owner is still running; restart was not forced");
+                return ExitCode::from(75);
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     let telemetry = match TelemetryConfig::new("mcu-app").and_then(Telemetry::start) {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!("mcu-app telemetry setup failed: {error}");
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("mcu-app telemetry setup failed: {e}");
             return ExitCode::from(70);
         }
     };
     let mut process = telemetry.process_guard();
     let engine = LocalEngine::new(telemetry.clone());
-    if std::env::args().any(|argument| argument == "--engine-host") {
+    if arguments.iter().any(|a| a == "--engine-host") {
         if std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() != Ok("1") {
-            eprintln!(
-                "mcu-app engine host is migration-only; set the Rust preview guard in VM E2E"
-            );
+            eprintln!("Engine-only mode is reserved for VM migration E2E");
             return ExitCode::from(78);
         }
-        let Some(socket_path) =
-            std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").map(PathBuf::from)
+        let Some(socket) = std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").map(PathBuf::from)
         else {
-            eprintln!("mcu-app engine host requires MACOS_COMPUTER_USE_ENGINE_SOCKET");
             return ExitCode::from(64);
         };
-        let host = match EngineSocketHost::start(&socket_path, engine.clone(), engine_frame_limit())
-        {
-            Ok(value) => value,
-            Err(error) => {
-                eprintln!("mcu-app engine host failed: {error}");
+        let host = match EngineSocketHost::start(socket, engine.clone(), engine_frame_limit()) {
+            Ok(h) => h,
+            Err(e) => {
+                eprintln!("Engine host failed: {e}");
                 return ExitCode::from(70);
             }
         };
         telemetry
             .event(Level::Info, "engine_host_start", None)
             .emit();
-        let ready_file = std::env::var_os("MACOS_COMPUTER_USE_READY_FILE").map(PathBuf::from);
-        if let Some(path) = ready_file {
-            let _ = std::fs::write(path, format!("{}\n", host.path().display()));
-        }
-        let stop_file = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from);
-        let operator_file =
+        write_ready(&host.path().display().to_string());
+        let stop = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from);
+        let operator =
             std::env::var_os("MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE").map(PathBuf::from);
-        let exit_after = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
+        let exit = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
             .ok()
-            .and_then(|value| value.parse::<u64>().ok())
-            .map(Duration::from_millis);
-        let started = Instant::now();
-        loop {
-            if stop_file.as_ref().is_some_and(|path| path.exists())
-                || exit_after.is_some_and(|duration| started.elapsed() >= duration)
-            {
-                break;
-            }
-            if let Some(path) = operator_file.as_ref()
+            .and_then(|s| s.parse::<u64>().ok());
+        let start = Instant::now();
+        while !stop.as_ref().is_some_and(|p| p.exists())
+            && !exit.is_some_and(|ms| start.elapsed() >= Duration::from_millis(ms))
+        {
+            if let Some(path) = &operator
                 && let Ok(source) = std::fs::read_to_string(path)
                 && let Ok(command) = serde_json::from_str::<OperatorCommand>(&source)
+                && std::fs::remove_file(path).is_ok()
             {
-                // Remove before applying: a crash may lose a command but can never replay it.
-                if std::fs::remove_file(path).is_ok() {
-                    engine.apply_operator_command(command);
-                }
+                engine.apply_operator_command(command);
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -137,17 +120,17 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let snapshot = match engine.snapshot(TraceContext::root().with_benchmark_env()) {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!("mcu-app native snapshot failed: {error}");
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Native status failed: {e}");
             return ExitCode::from(70);
         }
     };
-    if std::env::args().any(|argument| argument == "--probe-json") {
+    if arguments.iter().any(|a| a == "--probe-json") {
         match serde_json::to_string(&snapshot) {
-            Ok(value) => println!("{value}"),
-            Err(error) => {
-                eprintln!("mcu-app probe serialization failed: {error}");
+            Ok(s) => println!("{s}"),
+            Err(e) => {
+                eprintln!("Probe failed: {e}");
                 return ExitCode::from(70);
             }
         }
@@ -155,149 +138,104 @@ fn main() -> ExitCode {
         process.mark_clean();
         return ExitCode::SUCCESS;
     }
-    if std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() != Ok("1") {
-        eprintln!(
-            "mcu-app is a migration preview, not the production worker; use --probe-json or the VM Rust app E2E"
-        );
-        return ExitCode::from(78);
-    }
     let socket = std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(mcu_engine::default_engine_socket);
-    let engine_host = match EngineSocketHost::start(socket, engine.clone(), engine_frame_limit()) {
-        Ok(host) => {
-            telemetry
-                .event(Level::Info, "engine_host_start", None)
-                .emit();
-            Some(host)
-        }
-        Err(error) => {
-            eprintln!("mcu-app headed engine host failed: {error}");
+    let host = match EngineSocketHost::start(socket, engine.clone(), engine_frame_limit()) {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("Engine host failed: {e}");
             return ExitCode::from(70);
         }
     };
-
-    let engine_host = Arc::new(Mutex::new(engine_host));
+    let host = Arc::new(Mutex::new(Some(host)));
+    telemetry
+        .event(Level::Info, "engine_host_start", None)
+        .emit();
     telemetry.event(Level::Info, "gpui_start", None).emit();
-    let _ = telemetry.flush(Duration::from_secs(1));
-    let ready_file = std::env::var_os("MACOS_COMPUTER_USE_READY_FILE").map(PathBuf::from);
-    let exit_after = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .filter(|value| *value > 0);
+    let app_host = host.clone();
     let app_telemetry = telemetry.clone();
-    let app_engine_host = engine_host.clone();
+    let show = arguments.iter().any(|a| a == "--show-setup")
+        || std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() == Ok("1")
+        || !snapshot.permissions.accessibility
+        || !snapshot.permissions.screen_recording;
     Application::new().run(move |cx: &mut App| {
+        let quit_host = app_host.clone();
         let quit_telemetry = app_telemetry.clone();
-        let quit_engine_host = app_engine_host.clone();
         cx.on_app_quit(move |cx| {
             let journal = cx
                 .try_global::<presentation::SharedUi>()
-                .map(|state| state.journal.clone());
+                .map(|s| s.journal.clone());
             let executor = cx.background_executor().clone();
-            let stopped_host = quit_engine_host
+            if let Some(host) = quit_host
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-            if let Some(host) = stopped_host {
+                .take()
+            {
                 drop(host);
                 quit_telemetry
                     .event(Level::Info, "engine_host_stop", None)
                     .emit();
             }
-            let quit_telemetry = quit_telemetry.clone();
+            let telemetry = quit_telemetry.clone();
             async move {
                 if let Some(journal) = journal {
                     let flush = executor.spawn(async move { journal.flush() });
                     let _ = futures::future::select(flush, executor.timer(Duration::from_secs(2)))
                         .await;
                 }
-                quit_telemetry.event(Level::Info, "gpui_stop", None).emit();
-                let _ = quit_telemetry.flush(Duration::from_secs(1));
+                telemetry.event(Level::Info, "app_stop", None).emit();
+                telemetry.event(Level::Info, "gpui_stop", None).emit();
             }
         })
         .detach();
         presentation::install(cx, engine.clone());
-        let handle = open_control(cx, engine.clone(), snapshot.clone(), ready_file.clone());
-        let window = std::rc::Rc::new(std::cell::RefCell::new(handle));
+        let sender = native_ui::install(cx, engine.clone(), snapshot.clone());
         for (pause, resume) in [(true, false), (false, true)] {
             let engine = engine.clone();
-            let window = window.clone();
+            let sender = sender.clone();
             if pause {
-                cx.on_action(move |_: &Pause, cx| {
+                cx.on_action(move |_: &Pause, _| {
                     engine.apply_operator_command(OperatorCommand::Pause);
-                    let _ = window
-                        .borrow()
-                        .update(cx, |view, _, cx| view.sync_operator(cx));
+                    let _ = sender.unbounded_send(native_ui::Action::Refresh);
                 });
             } else if resume {
-                cx.on_action(move |_: &Resume, cx| {
+                cx.on_action(move |_: &Resume, _| {
                     engine.apply_operator_command(OperatorCommand::Resume);
-                    let _ = window
-                        .borrow()
-                        .update(cx, |view, _, cx| view.sync_operator(cx));
+                    let _ = sender.unbounded_send(native_ui::Action::Refresh);
                 });
             }
         }
         let stop_engine = engine.clone();
-        let stop_window = window.clone();
-        cx.on_action(move |_: &StopAll, cx| {
+        let stop_sender = sender.clone();
+        cx.on_action(move |_: &StopAll, _| {
             stop_engine.apply_operator_command(OperatorCommand::StopAll);
-            let _ = stop_window
-                .borrow()
-                .update(cx, |view, _, cx| view.sync_operator(cx));
+            let _ = stop_sender.unbounded_send(native_ui::Action::Refresh);
         });
-        let refresh_window = window.clone();
-        cx.on_action(move |_: &RefreshStatus, cx| {
-            let _ = refresh_window
-                .borrow()
-                .update(cx, |view, _, cx| view.refresh(cx));
+        let s = sender.clone();
+        cx.on_action(move |_: &RefreshStatus, _| {
+            let _ = s.unbounded_send(native_ui::Action::Refresh);
         });
-        for (activity, page) in [(false, ui::Page::General), (true, ui::Page::Activity)] {
-            let window = window.clone();
-            let engine = engine.clone();
-            let snapshot = snapshot.clone();
-            if activity {
-                cx.on_action(move |_: &ShowActivity, cx| {
-                    if window.borrow().update(cx, |_, _, _| ()).is_err() {
-                        *window.borrow_mut() =
-                            open_control(cx, engine.clone(), snapshot.clone(), None);
-                    }
-                    let _ = window.borrow().update(cx, |view, window, cx| {
-                        window.activate_window();
-                        view.show_page(page, cx);
-                    });
-                    cx.activate(true);
-                });
-            } else {
-                cx.on_action(move |_: &ShowSettings, cx| {
-                    if window.borrow().update(cx, |_, _, _| ()).is_err() {
-                        *window.borrow_mut() =
-                            open_control(cx, engine.clone(), snapshot.clone(), None);
-                    }
-                    let _ = window.borrow().update(cx, |view, window, cx| {
-                        window.activate_window();
-                        view.show_page(page, cx);
-                    });
-                    cx.activate(true);
-                });
-            }
-        }
-        cx.on_action(move |_: &ShowControl, cx| {
-            let missing = {
-                let handle = *window.borrow();
-                handle.update(cx, |_, _, _| ()).is_err()
-            };
-            if missing {
-                *window.borrow_mut() = open_control(cx, engine.clone(), snapshot.clone(), None);
-            }
-            let _ = window.borrow().update(cx, |view, window, cx| {
-                window.activate_window();
-                view.show_page(ui::Page::Status, cx);
-            });
-            cx.activate(true);
+        let s = sender.clone();
+        cx.on_action(move |_: &ShowControl, _| {
+            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
         });
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        let s = sender.clone();
+        cx.on_action(move |_: &ShowSettings, _| {
+            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::General));
+        });
+        let s = sender.clone();
+        cx.on_action(move |_: &ShowActivity, _| {
+            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::Activity));
+        });
+        let s = sender.clone();
+        cx.on_action(move |_: &ShowCapturePrivacy, _| {
+            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::CapturePrivacy));
+        });
+        let s = sender.clone();
+        cx.on_action(move |_: &Quit, _| {
+            let _ = s.unbounded_send(native_ui::Action::Quit);
+        });
         cx.on_action(|_: &AccessibilitySettings, cx| {
             cx.open_url(
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
@@ -321,9 +259,8 @@ fn main() -> ExitCode {
                 gpui::MenuItem::action("Permissions and control…", ShowControl),
                 gpui::MenuItem::action("Settings…", ShowSettings),
                 gpui::MenuItem::action("Activity Timeline…", ShowActivity),
+                gpui::MenuItem::action("Capture Privacy…", ShowCapturePrivacy),
                 gpui::MenuItem::action("Refresh status", RefreshStatus),
-                gpui::MenuItem::action("Open Accessibility Settings", AccessibilitySettings),
-                gpui::MenuItem::action("Open Screen Recording Settings", ScreenRecordingSettings),
                 gpui::MenuItem::separator(),
                 gpui::MenuItem::action("Pause computer use", Pause),
                 gpui::MenuItem::action("Resume computer use", Resume),
@@ -332,9 +269,16 @@ fn main() -> ExitCode {
                 gpui::MenuItem::action("Quit Computer Use", Quit),
             ],
         }]);
-        cx.activate(true);
-        // The preview harness owns this optional lifetime file in both headed and
-        // engine-only modes. No polling task exists in a normal launch without it.
+        if show {
+            let _ = sender.unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
+        }
+        cx.spawn(async move |cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(200))
+                .await;
+            write_ready("ready");
+        })
+        .detach();
         if let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_STOP_FILE").map(PathBuf::from) {
             cx.spawn(async move |cx| {
                 loop {
@@ -349,36 +293,40 @@ fn main() -> ExitCode {
             })
             .detach();
         }
-        if let Some(milliseconds) = exit_after {
-            let timer = cx
-                .background_executor()
-                .timer(Duration::from_millis(milliseconds));
+        if let Some(ms) = std::env::var("MACOS_COMPUTER_USE_EXIT_AFTER_MS")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|n| *n > 0)
+        {
             cx.spawn(async move |cx| {
-                timer.await;
+                cx.background_executor()
+                    .timer(Duration::from_millis(ms))
+                    .await;
                 let _ = cx.update(|cx| cx.quit());
             })
             .detach();
         }
     });
-    if let Some(host) = engine_host
+    if let Some(host) = host
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .take()
     {
         drop(host);
-        telemetry
-            .event(Level::Info, "engine_host_stop", None)
-            .emit();
     }
     let _ = telemetry.shutdown(Duration::from_secs(1));
     process.mark_clean();
     ExitCode::SUCCESS
 }
-
+fn write_ready(value: &str) {
+    if let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_READY_FILE") {
+        let _ = std::fs::write(path, format!("{value}\n"));
+    }
+}
 fn engine_frame_limit() -> usize {
     std::env::var("MACOS_COMPUTER_USE_ENGINE_MAX_FRAME_BYTES")
         .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .map(|value| value.clamp(256, DEFAULT_ENGINE_FRAME_BYTES))
+        .and_then(|s| s.parse::<usize>().ok())
+        .map(|n| n.clamp(256, DEFAULT_ENGINE_FRAME_BYTES))
         .unwrap_or(DEFAULT_ENGINE_FRAME_BYTES)
 }

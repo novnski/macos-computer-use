@@ -62,7 +62,9 @@ pub fn refresh_interface_settings() -> Result<(), EngineError> {
     native::browser_blocked_sites().map(|_| ())
 }
 mod presentation;
-pub use presentation::{ActivityEntry, now_ms};
+mod activity_power;
+pub use activity_power::KeepAwakeStatus;
+pub use presentation::{ActivityEntry, ActivityTask, now_ms};
 mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 mod focus;

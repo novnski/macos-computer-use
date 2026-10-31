@@ -1,5 +1,6 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::KeepAwake{..}=>"engine.keep_awake",
         EngineRequest::Activity{..} => "engine.activity",
         EngineRequest::BrowserActivity{..} => "engine.browser_activity",
         EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
@@ -42,6 +43,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(
         request,
+        EngineRequest::KeepAwake{display:Some(_)} |
         EngineRequest::BrowserClipboard{text:Some(_),..}
             | EngineRequest::Press(_)
             | EngineRequest::PressKey(_)

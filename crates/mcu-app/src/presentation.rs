@@ -1,9 +1,8 @@
 use crate::{cursors::Cursors, journal::Journal};
 use futures::{FutureExt, StreamExt};
-use gpui::{App, BorrowAppContext, Global};
+use gpui::{App, AppContext, BorrowAppContext, Global};
 use mcu_engine::LocalEngine;
-use std::sync::Arc;
-
+use std::{collections::HashSet, sync::Arc, time::Duration};
 pub struct SharedUi {
     pub journal: Arc<Journal>,
     pub revision: u64,
@@ -19,17 +18,25 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
             |_| serde_json::json!({"rustCursorEnabled":false,"rustHistoryEnabled":false}),
         ),
     });
+    cx.set_global(crate::teach_panels::TeachPanels::default());
     let mut events = engine.subscribe_activity();
     cx.spawn(async move |cx| {
-        let mut system = crate::system_ui::SystemUi::new(engine.clone());
+        let sender = match cx.update(|cx| cx.global::<crate::native_ui::NativeUi>().sender()) {
+            Ok(sender) => sender,
+            Err(_) => return,
+        };
+        let mut system = crate::system_ui::SystemUi::new(engine.clone(), sender.clone());
         let mut cursors = Cursors::default();
+        let mut power = crate::power::Power::default();
+        let mut presence = crate::presence::Presence::default();
+        let mut attempted = HashSet::new();
         let mut active = false;
         loop {
             let changed = if active {
                 let event = events.next().fuse();
                 let timer = cx
                     .background_executor()
-                    .timer(std::time::Duration::from_millis(250))
+                    .timer(Duration::from_millis(250))
                     .fuse();
                 futures::pin_mut!(event, timer);
                 futures::select! {value=event=>{if value.is_none(){break;}true},_=timer=>false}
@@ -40,22 +47,64 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                 true
             };
             let entries = engine.activity_snapshot();
+            let tasks = engine.operator_activity_tasks();
+            let operator = engine.operator_overview();
             let result = cx.update(|cx| {
                 let settings = cx.global::<SharedUi>().settings.clone();
+                let allowed = settings["displayAwakeAllowed"] == true;
+                engine.operator_set_display_awake_allowed(allowed);
                 journal.configure(
-                    settings["rustHistoryEnabled"].as_bool().unwrap_or(true),
-                    settings["rustHistoryDays"].as_u64().unwrap_or(30),
+                    settings["enabled"].as_bool().unwrap_or(true),
+                    settings["maxAgeDays"].as_u64().unwrap_or(30),
                 );
-                active = cursors.update(&entries, &settings, engine.operator_overview().paused);
+                active = cursors.update(&entries, &settings, operator.paused);
+                let status = power.update(&tasks, allowed, operator.paused);
+                active |= status.active;
+                engine.operator_update_keep_awake(status);
+                active |= presence.update(&tasks, &entries, &settings, &operator);
+                active |= cx.update_global::<crate::teach_panels::TeachPanels, _>(|panels, _| {
+                    panels.update(&engine, &sender)
+                });
                 if let Some(system) = &mut system {
-                    system.update(&entries, &settings, engine.operator_overview().paused);
+                    system.update(&entries, &settings, operator.paused, tasks.len());
                 }
                 if changed {
                     journal.update(&entries);
+                    if settings["thumbnails"] == true && settings["enabled"] != false {
+                        for row in entries.iter().filter(|r| {
+                            r.state == "finished"
+                                && r.app_pid.is_some()
+                                && r.window_bounds.is_some()
+                        }) {
+                            if !attempted.insert(row.id.clone()) {
+                                continue;
+                            }
+                            let row = row.clone();
+                            let engine = engine.clone();
+                            let journal = journal.clone();
+                            cx.background_executor()
+                                .spawn(async move {
+                                    if let (Some(pid), Some(bounds)) =
+                                        (row.app_pid, row.window_bounds)
+                                        && let Ok(bytes) =
+                                            engine.operator_activity_thumbnail(pid, bounds)
+                                    {
+                                        let _ = journal.save_thumbnail(&row.id, &bytes);
+                                    }
+                                })
+                                .detach();
+                        }
+                    }
+                    let keep = entries
+                        .iter()
+                        .map(|r| r.id.as_str())
+                        .collect::<HashSet<_>>();
+                    attempted.retain(|id| keep.contains(id.as_str()));
+                    cx.update_global::<crate::native_ui::NativeUi, _>(|ui, _| {
+                        ui.refresh_presentation()
+                    });
+                    cx.update_global::<SharedUi, _>(|s, _| s.revision = s.revision.wrapping_add(1));
                 }
-                cx.update_global::<SharedUi, _>(|state, _| {
-                    state.revision = state.revision.wrapping_add(1)
-                });
             });
             if result.is_err() {
                 break;

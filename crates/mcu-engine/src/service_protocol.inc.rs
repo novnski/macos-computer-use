@@ -1,6 +1,7 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    KeepAwake {display:Option<bool>},
     Activity { limit:usize },
     BrowserActivity {browser_pid:i32,operation:String,delivery:String},
     BrowserClipboard{browser_pid:i32,text:Option<String>,authority:String},
@@ -54,6 +55,7 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    KeepAwake(KeepAwakeStatus),
     Activity(Vec<ActivityEntry>),
     BrowserActivity,
     BrowserClipboard{ text:Option<String> },
