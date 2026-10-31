@@ -1,4 +1,5 @@
 match &result {
+    Ok(EngineResponse::SecondaryAction(result)|EngineResponse::ScrollTo(result)|EngineResponse::ContextMenu(result))=>finish_action_span(span,&self.telemetry,&trace,result),
     Ok(EngineResponse::Structured(_)) => span.finish(Outcome::Success, None),
     Ok(EngineResponse::BrowserClipboard { .. }) => span.finish(Outcome::Success, None),
     Ok(EngineResponse::Activity(_) | EngineResponse::BrowserActivity) => {

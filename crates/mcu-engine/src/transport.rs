@@ -181,6 +181,9 @@ impl EngineSocketClient {
                 | EngineRequest::MenuInvoke(_)
                 | EngineRequest::SystemAction(_)
                 | EngineRequest::Structured(_)
+                | EngineRequest::SecondaryAction(_)
+                | EngineRequest::ScrollTo(_)
+                | EngineRequest::ContextMenu(_)
         ) {
             Some(ClientCancellationWatch::start(&stream, &control)?)
         } else {
@@ -191,6 +194,9 @@ impl EngineSocketClient {
             EngineRequest::Batch(_) | EngineRequest::Workflow(_) => Some("workflow"),
             EngineRequest::MenuInvoke(_) => Some("menu command"),
             EngineRequest::SystemAction(_) => Some("system action"),
+            EngineRequest::SecondaryAction(_)
+            | EngineRequest::ScrollTo(_)
+            | EngineRequest::ContextMenu(_) => Some("native AX action"),
             EngineRequest::Structured(options)
                 if matches!(options.action.as_str(), "script_run" | "shortcut_run") =>
             {

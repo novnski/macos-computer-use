@@ -349,6 +349,8 @@
             key_route: None,
             pointer_route: None,
             scroll: None,
+            ax_scroll:None,
+            context_menu:None,
             drag: None,
             typing: None,
             substitutions: None,

@@ -1,6 +1,9 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    SecondaryAction(SecondaryActionOptions),
+    ScrollTo(ScrollToOptions),
+    ContextMenu(ContextMenuOptions),
     Structured(StructuredOptions),
     Activity {
         limit: usize,
@@ -67,6 +70,9 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    SecondaryAction(ActionResult),
+    ScrollTo(ActionResult),
+    ContextMenu(ActionResult),
     Structured(serde_json::Value),
     Activity(Vec<ActivityEntry>),
     BrowserActivity,

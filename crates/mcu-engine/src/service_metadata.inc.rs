@@ -1,5 +1,8 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::SecondaryAction(_) => "engine.secondary_action",
+        EngineRequest::ScrollTo(_) => "engine.scroll_to",
+        EngineRequest::ContextMenu(_) => "engine.context_menu",
         EngineRequest::Structured(options) => match options.action.as_str() {
             "script_run" => "engine.script_run",
             "shortcut_run" => "engine.shortcut_run",
@@ -52,6 +55,9 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
             request,
             EngineRequest::BrowserClipboard { text: Some(_), .. }
                 | EngineRequest::Press(_)
+                | EngineRequest::SecondaryAction(_)
+                | EngineRequest::ScrollTo(_)
+                | EngineRequest::ContextMenu(_)
                 | EngineRequest::PressKey(_)
                 | EngineRequest::MenuInvoke(_)
                 | EngineRequest::SystemAction(_)

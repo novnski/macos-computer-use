@@ -34,6 +34,9 @@ impl EngineService for LocalEngine {
             };
             self.presentation_acting(activity.as_deref());
             match request {
+                EngineRequest::SecondaryAction(options)=>self.secondary_action_request(options,&control).map(EngineResponse::SecondaryAction),
+                EngineRequest::ScrollTo(options)=>self.scroll_to_request(options,&control).map(EngineResponse::ScrollTo),
+                EngineRequest::ContextMenu(options)=>self.context_menu_request(options,&control).map(EngineResponse::ContextMenu),
                 EngineRequest::Structured(options) => {
                     structured::handle(self, options, &control).map(EngineResponse::Structured)
                 }

@@ -287,6 +287,18 @@ impl LocalEngine {
             return None;
         }
         let target = match request {
+            EngineRequest::SecondaryAction(options) => Some((
+                options.observation_id.as_str(),
+                Some(options.element_id.as_str()),
+            )),
+            EngineRequest::ScrollTo(options) => Some((
+                options.observation_id.as_str(),
+                Some(options.element_id.as_str()),
+            )),
+            EngineRequest::ContextMenu(options) => Some((
+                options.observation_id.as_str(),
+                Some(options.element_id.as_str()),
+            )),
             EngineRequest::Press(x) => {
                 Some((x.observation_id.as_str(), Some(x.element_id.as_str())))
             }
