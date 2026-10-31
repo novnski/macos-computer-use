@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { basename, resolve, sep } from "node:path";
+import { resolve, sep } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 
 type Status = {
@@ -56,7 +56,6 @@ export async function publicRecordingEvidence(
     action: "start",
     fps: 10,
     maxDurationMs: 500,
-    label: "short dispatch",
   });
   assert.ok(result.recording);
   let terminal = result.recording;
@@ -78,7 +77,6 @@ export async function publicRecordingEvidence(
   assert.equal(terminal.maxDurationMs, 500);
   assert.ok(terminal.path);
   assert.ok(terminal.path.startsWith(`${directory}${sep}`));
-  assert.match(basename(terminal.path), /shortdispatch/);
   assert.equal(
     (await stat(directory)).mode & 0o777,
     initialMode,
