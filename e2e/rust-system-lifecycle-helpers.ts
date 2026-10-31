@@ -18,6 +18,7 @@ export type Window = {
   resizable: boolean;
   raisable: boolean;
   actionable: boolean;
+  match?: string;
 };
 export type Snapshot = {
   observationId: string | null;
@@ -46,6 +47,7 @@ export type Fixture = {
   command: string;
   windows: {
     title: string;
+    windowId?: number;
     x: number;
     y: number;
     width: number;

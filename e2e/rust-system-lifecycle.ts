@@ -27,6 +27,7 @@ import { verifySystemMenuIntegration } from "./rust-system-menu-integration.js";
 import { recordSystemIdentity } from "./rust-system-native-lookup.js";
 import { verifySystemPassiveReads } from "./rust-system-passive.js";
 import { verifySystemPredispatchCancellation } from "./rust-system-predispatch.js";
+import { verifySystemWindowIdentities } from "./rust-system-window-identities.js";
 
 type ActionResult = {
   confirmed: boolean;
@@ -230,30 +231,18 @@ try {
     "fresh observation in another session preserves each session's authority",
   );
 
-  const snapshot = await authority(pid);
+  let snapshot = await authority(pid);
   assert.equal(snapshot.windows.length, 4);
-  for (const title of ["Twin A", "Twin B"])
-    assert.equal(
-      snapshot.windows.find((row) => row.title === title)?.actionable,
-      false,
-    );
-  refused(
-    await act(snapshot.observationId, "raise", {
-      windowId: snapshot.windows.find((row) => row.title === "Twin A")?.id,
-    }),
-    "element_not_observed",
+  geometryEvidence.windowIdentities = await verifySystemWindowIdentities(
+    lab,
+    snapshot,
+    act,
   );
-  refused(
-    await act(
-      snapshot.observationId,
-      "raise",
-      { windowId: main(snapshot).id },
-      "system-b",
-    ),
-    "stale_observation",
+  pass(
+    "exact native IDs disambiguate twins while cross-session authorities refuse",
   );
-  pass("ambiguous twins and cross-session authorities are refused");
 
+  snapshot = await authority(pid);
   const beforeMove = (await lab.readFixture()).windows[0];
   geometryEvidence.moveBefore = beforeMove;
   const moved = data<ActionResult>(

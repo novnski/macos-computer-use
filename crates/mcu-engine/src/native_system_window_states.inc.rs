@@ -47,7 +47,8 @@ fn system_window_id(action: &SystemAction) -> Option<&str> {
         | SystemAction::Close { window_id }
         | SystemAction::Fullscreen { window_id, .. }
         | SystemAction::SetFrame { window_id, .. }
-        | SystemAction::MoveToDisplay { window_id, .. } => Some(window_id),
+        | SystemAction::MoveToDisplay { window_id, .. }
+        | SystemAction::MoveToAgentDisplay { window_id } => Some(window_id),
         _ => None,
     }
 }
@@ -57,6 +58,11 @@ fn system_window_request(
     action: &SystemAction,
     displays: &[SystemDisplay],
 ) -> Result<WindowBounds, EngineError> {
+    if matches!(action, SystemAction::MoveToAgentDisplay { .. }) {
+        return Err(EngineError::InvalidInput(
+            "agent display selection must be resolved before dispatch".into(),
+        ));
+    }
     let mut requested = row.bounds;
     let geometry = matches!(
         action,
@@ -65,7 +71,7 @@ fn system_window_request(
             | SystemAction::SetFrame { .. }
             | SystemAction::MoveToDisplay { .. }
     );
-    if row.minimized
+    if row.minimized == Some(true)
         && !matches!(
             action,
             SystemAction::Minimize { .. }
@@ -132,32 +138,9 @@ fn system_window_request(
             requested.height = height.unwrap_or(requested.height);
         }
         SystemAction::MoveToDisplay { display_id, .. } => {
-            let destination = displays
-                .iter()
-                .find(|display| display.display_id == *display_id)
-                .ok_or_else(|| EngineError::InvalidInput("display_not_found".into()))?;
-            let rect = desktop_visible_frame(*display_id).unwrap_or(destination.bounds);
-            let source = displays.iter().max_by(|a, b| {
-                system_overlap(row.bounds, a.bounds)
-                    .total_cmp(&system_overlap(row.bounds, b.bounds))
-            });
-            if let Some(source) = source {
-                requested.x = rect.x + row.bounds.x - source.bounds.x;
-                requested.y = rect.y + row.bounds.y - source.bounds.y;
-            }
-            if row.resizable {
-                requested.width = requested.width.min(rect.width);
-                requested.height = requested.height.min((rect.height - 24.0).max(1.0));
-            }
-            requested.x = requested
-                .x
-                .max(rect.x)
-                .min((rect.x + rect.width - requested.width).max(rect.x));
-            requested.y = requested
-                .y
-                .max(rect.y + 24.0)
-                .min((rect.y + rect.height - requested.height).max(rect.y + 24.0));
+            requested = system_display_placement(row, *display_id, displays)?.frame;
         }
+
         _ => {}
     }
     if geometry {
@@ -215,8 +198,8 @@ fn system_dispatch_window(
     action: &SystemAction,
     checkpoint: &impl Fn() -> Result<(), EngineError>,
 ) -> Result<(), EngineError> {
-    if matches!(action, SystemAction::Minimize { .. }) && before.minimized
-        || matches!(action, SystemAction::Unminimize { .. }) && !before.minimized
+    if matches!(action, SystemAction::Minimize { .. }) && before.minimized == Some(true)
+        || matches!(action, SystemAction::Unminimize { .. }) && before.minimized == Some(false)
         || matches!(action,SystemAction::Fullscreen{enabled,..} if before.full_screen==Some(*enabled))
     {
         return Ok(());
@@ -267,6 +250,25 @@ fn system_dispatch_window(
                     (&raw const point).cast(),
                 )
                 .map_err(unknown)?;
+                let size_changed = (requested.width - before.bounds.width).abs() > 0.5
+                    || (requested.height - before.bounds.height).abs() > 0.5;
+                if size_changed
+                    && frame(element).is_some_and(|actual| {
+                        (actual.width - requested.width).abs() > 1.0
+                            || (actual.height - requested.height).abs() > 1.0
+                    })
+                {
+                    checkpoint()
+                        .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+                    let size = CGSize::new(requested.width, requested.height);
+                    system_set_geometry(
+                        element,
+                        kAXSizeAttribute,
+                        kAXValueTypeCGSize,
+                        (&raw const size).cast(),
+                    )
+                    .map_err(unknown)?;
+                }
             }
             Ok(())
         }
@@ -296,8 +298,8 @@ fn system_confirm_window(
             && row.actionable
             && match action {
                 SystemAction::Raise { .. } => system_window_is_raised(pid, &row.id, control),
-                SystemAction::Minimize { .. } => row.minimized,
-                SystemAction::Unminimize { .. } => !row.minimized,
+                SystemAction::Minimize { .. } => row.minimized == Some(true),
+                SystemAction::Unminimize { .. } => row.minimized == Some(false),
                 SystemAction::Fullscreen { enabled, .. } => row.full_screen == Some(*enabled),
                 _ => system_bounds_equal(row.bounds, requested),
             }

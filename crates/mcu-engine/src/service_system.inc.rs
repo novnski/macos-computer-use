@@ -86,10 +86,57 @@ impl LocalEngine {
             .as_ref()
             .ok_or(EngineError::StaleObservation)?;
         self.require_operator(control, app)?;
-        let activating = matches!(options.action, SystemAction::Activate | SystemAction::Fullscreen { allow_space_switch: true, .. });
-        let space_switch=matches!(options.action,SystemAction::Fullscreen{allow_space_switch:true,..});
+        let placement = if matches!(options.action, SystemAction::MoveToAgentDisplay { .. }) {
+            let data = self.desktop.read(
+                crate::DesktopReadOptions::Placement {
+                    agent_pids: vec![app.pid],
+                    limit: 2000,
+                },
+                control,
+            )?;
+            let display = data["agentDisplay"]
+                .as_u64()
+                .and_then(|id| u32::try_from(id).ok())
+                .ok_or_else(|| EngineError::Remote {
+                    code: "no_agent_display".into(),
+                    message: format!(
+                        "No other agent display is available ({})",
+                        data["placement"]["reason"]
+                            .as_str()
+                            .unwrap_or("placement_unavailable")
+                    ),
+                    outcome: Outcome::Refused,
+                })?;
+            Some((display, data["placement"].clone()))
+        } else {
+            None
+        };
+        let resolved_action = match (&options.action, &placement) {
+            (SystemAction::MoveToAgentDisplay { window_id }, Some((display_id, _))) => {
+                SystemAction::MoveToDisplay {
+                    window_id: window_id.clone(),
+                    display_id: *display_id,
+                }
+            }
+            _ => options.action.clone(),
+        };
+        let activating = matches!(
+            options.action,
+            SystemAction::Activate
+                | SystemAction::Fullscreen {
+                    allow_space_switch: true,
+                    ..
+                }
+        );
+        let space_switch = matches!(
+            options.action,
+            SystemAction::Fullscreen {
+                allow_space_switch: true,
+                ..
+            }
+        );
         let starting = matches!(options.action, SystemAction::Start);
-        let previous_space=starting.then(native::desktop_focus_baseline).flatten();
+        let previous_space = starting.then(native::desktop_focus_baseline).flatten();
         let previous_pid = starting
             .then(|| {
                 native::applications()
@@ -107,11 +154,23 @@ impl LocalEngine {
         let background_focus = Mutex::new(None);
         let result = native::system_action(
             &authority,
-            &options.action,
+            &resolved_action,
             control,
-            || {
+            |dispatched| {
                 control.check_before_dispatch()?;
                 self.require_operator(control, app)?;
+                if let Some((expected, _)) = &placement {
+                    let current = self.desktop.read(
+                        crate::DesktopReadOptions::Placement {
+                            agent_pids: vec![app.pid],
+                            limit: 2000,
+                        },
+                        control,
+                    )?;
+                    if current["agentDisplay"].as_u64() != Some(u64::from(*expected)) {
+                        return Err(EngineError::ElementChanged);
+                    }
+                }
                 self.interventions.validate(&authority.intervention)?;
                 if starting
                     && native::applications()?
@@ -135,6 +194,9 @@ impl LocalEngine {
                 }
                 store.remove(&options.observation_id);
                 drop(store);
+                if dispatched && app.pid > 0 {
+                    self.observation_store().retire_app(app.pid);
+                }
                 if app.pid > 0 {
                     *action_focus
                         .lock()
@@ -142,7 +204,10 @@ impl LocalEngine {
                         Some(self.focus_guard.begin(control.session_id(), app));
                 }
                 if activating {
-                    self.focus_guard.allow(app.pid, Duration::from_secs(if space_switch{20}else{8}));
+                    self.focus_guard.allow(
+                        app.pid,
+                        Duration::from_secs(if space_switch { 20 } else { 8 }),
+                    );
                     activation_allowed = true;
                 }
                 Ok(())
@@ -175,9 +240,14 @@ impl LocalEngine {
         {
             self.focus_guard.confirm_explicit_activation(app.pid);
         }
-        if activation_allowed && (!space_switch || result.as_ref().is_ok_and(|value|value.confirmed)) {
+        if activation_allowed
+            && (!space_switch || result.as_ref().is_ok_and(|value| value.confirmed))
+        {
             self.focus_guard.disallow(app.pid);
         }
-        result
+        result.map(|mut result| {
+            result.placement = placement.map(|(_, data)| data);
+            result
+        })
     }
 }

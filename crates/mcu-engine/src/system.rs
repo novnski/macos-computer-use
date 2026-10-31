@@ -90,6 +90,10 @@ enum SystemActionWire {
         window_id: String,
         display_id: u32,
     },
+    MoveToAgentDisplay {
+        observation_id: String,
+        window_id: String,
+    },
 }
 
 impl From<SystemActionWire> for SystemActionOptions {
@@ -152,6 +156,13 @@ impl From<SystemActionWire> for SystemActionOptions {
                     window_id,
                     display_id,
                 },
+            ),
+            SystemActionWire::MoveToAgentDisplay {
+                observation_id,
+                window_id,
+            } => (
+                observation_id,
+                SystemAction::MoveToAgentDisplay { window_id },
             ),
             SystemActionWire::Raise {
                 observation_id,
@@ -239,6 +250,10 @@ pub enum SystemAction {
         #[serde(rename = "displayId")]
         display_id: u32,
     },
+    MoveToAgentDisplay {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -247,16 +262,30 @@ pub struct SystemWindow {
     pub id: String,
     pub window_id: Option<u32>,
     pub title: String,
+    #[serde(skip)]
+    pub(crate) title_fingerprint: u64,
+    #[serde(rename = "match")]
+    pub match_strategy: String,
+    pub subrole: Option<String>,
+    pub modal: Option<bool>,
+    pub protected: bool,
+    pub protection_reason: Option<String>,
+    pub main: Option<bool>,
+    pub focused: Option<bool>,
+    pub on_screen: Option<bool>,
+    pub display_id: Option<u32>,
+    pub space_ids: Option<Vec<i64>>,
+    pub quartz_bounds: Option<WindowBounds>,
     pub bounds: WindowBounds,
     pub movable: bool,
     pub resizable: bool,
     pub raisable: bool,
-    pub minimized: bool,
+    pub minimized: Option<bool>,
     pub minimizable: bool,
     pub full_screen: Option<bool>,
     pub full_screen_supported: bool,
     pub closable: bool,
-    /// False for ambiguous CG/AX identity, modal windows and incomplete reads.
+    /// False for ambiguous/protected windows and incomplete reads. Every operation checks its own capability.
     pub actionable: bool,
 }
 
@@ -292,6 +321,8 @@ pub struct SystemActionResult {
     pub focus_guard_events: Vec<serde_json::Value>,
     pub status: String,
     pub confirmed: bool,
+    pub dispatched: bool,
+    pub unchanged: Option<bool>,
     pub app: Option<RunningApplication>,
     pub window: Option<SystemWindow>,
     /// A successful dispatch never grants another action authority.
@@ -299,6 +330,32 @@ pub struct SystemActionResult {
     pub elapsed_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame_restored: Option<bool>,
+    pub before: Option<SystemWindow>,
+    pub after: Option<SystemWindow>,
+    pub frontmost: SystemFrontmost,
+    pub matched: Option<bool>,
+    pub settled: Option<bool>,
+    pub closed: Option<bool>,
+    pub sheet_presented: Option<bool>,
+    pub became_main: Option<bool>,
+    pub front_within_app: Option<bool>,
+    pub app_window_order: Option<Vec<u32>>,
+    pub gtk_focused: Option<bool>,
+    pub requested: Option<WindowBounds>,
+    pub source_display_id: Option<u32>,
+    pub target_display_id: Option<u32>,
+    pub on_target_display: Option<bool>,
+    pub clamped: Option<bool>,
+    pub placement: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemFrontmost {
+    pub before_pid: Option<i32>,
+    pub after_pid: Option<i32>,
+    pub changed: bool,
+    pub target_activated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

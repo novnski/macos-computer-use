@@ -121,11 +121,18 @@ fn kind(mime: &str) -> Result<String, EngineError> {
     }
 }
 
-pub(crate) fn refuse_denied(clipboard: &NSPasteboard) -> Result<(), EngineError> {
+fn public_access_behavior(clipboard: &NSPasteboard) -> Option<NSPasteboardAccessBehavior> {
+    let version = objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+    if version.majorVersion < 15 || version.majorVersion == 15 && version.minorVersion < 4 {
+        return None;
+    }
     let available: bool =
         unsafe { objc2::msg_send![clipboard, respondsToSelector: objc2::sel!(accessBehavior)] };
-    if available
-        && clipboard.accessBehavior() == NSPasteboardAccessBehavior::AlwaysDeny
+    available.then(|| clipboard.accessBehavior())
+}
+
+pub(crate) fn refuse_denied(clipboard: &NSPasteboard) -> Result<(), EngineError> {
+    if public_access_behavior(clipboard) == Some(NSPasteboardAccessBehavior::AlwaysDeny)
         && clipboard.types().is_some_and(|types| !types.is_empty())
     {
         return Err(EngineError::Remote {
@@ -135,6 +142,29 @@ pub(crate) fn refuse_denied(clipboard: &NSPasteboard) -> Result<(), EngineError>
         });
     }
     Ok(())
+}
+
+/// Reads only the process's public pasteboard access setting. Never asks for types or content.
+pub(crate) fn privacy_status() -> serde_json::Value {
+    let board = NSPasteboard::generalPasteboard();
+    let Some(setting) = public_access_behavior(&board) else {
+        return serde_json::json!({"available":false,"behavior":"not_applicable","raw":null,"programmaticReads":"allowed"});
+    };
+    let raw = setting.0;
+    let (behavior, reads) = match raw {
+        0 => ("default", "system_default"),
+        1 => ("ask", "prompt"),
+        2 => ("always_allow", "allowed"),
+        3 => ("always_deny", "denied"),
+        _ => ("unknown", "unknown"),
+    };
+    let mut status = serde_json::json!({"available":true,"behavior":behavior,"raw":raw,"programmaticReads":reads,"settingsPane":"Privacy_Pasteboard","settingsURL":"x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard"});
+    if raw == 0 {
+        status["note"] = serde_json::json!(
+            "macOS Computer Use Worker has not triggered a paste alert, so System Settings does not list it yet."
+        );
+    }
+    status
 }
 
 pub(crate) fn read(

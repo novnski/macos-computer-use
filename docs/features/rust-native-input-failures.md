@@ -67,13 +67,30 @@ switches require consent and foreground policy. Ordinary background work records
 window/Space through the shared desktop helper, reverts only within the causal window without user
 input or an explicit allowance, and reports unconfirmed restoration without replaying it.
 
-The VM-only `rust-native-compatibility` suite now declares 21 scenarios, including clipboard parent
+The VM-only `rust-native-compatibility` suite now declares 24 scenarios, including clipboard parent
 death/new-owner preservation, actual held modifier events, rich HTML/Markdown font readback, exact
 coordinate effects/replay refusal, transient prearmed window expectations, file stability, window
 minimize/unminimize/close, actual guard state, and cancellation after a keydown under a requested
 120-second hold. The artifact is `artifacts/rust-native-compatibility-*/summary.json`, with private
 native receipts in the same run directory. These scenarios require the parent's integrated build
 and canonical VM execution; static checks alone do not mark them passed.
+
+Window readback now includes actual subrole/modal/protection, main/focused state, visibility,
+display/Space IDs, exact match strategy, and separate AX/Quartz frames. An unavailable property is
+null. Public title output is capped at 1000 characters while authority retains a private full-title
+fingerprint, so a changed suffix cannot reuse a stale prefix. Exact owned app panels are managed
+only through independently supported native capabilities; protected system dialogs still refuse.
+
+Window results retain before/after, actual foreground PIDs, native order/main/focus observations,
+matched/settled/closed/sheet state, requested display placement and saved full-screen frame
+restoration. A native close that persists is unconfirmed; its save sheet is never answered. The
+one-use system authority is always consumed, while genuine noops preserve ordinary AX/capture
+authority. Planned writes retire ordinary app observations at the consume boundary, including
+uncertain outcomes. The native panel scenarios verify both sides of this fence with actual input.
+
+`MoveToAgentDisplay` uses the desktop actor's live placement decision with the target PID excluded
+from user focus, revalidates that decision before consumption, and can select a physical second
+display even when Agent Desk is disabled. It is not an Agent Desk adoption request.
 
 ## Retained app routing failures
 

@@ -19,6 +19,10 @@ final class LifecycleWindow: NSWindow {
     }
 }
 
+final class CompatibilityProtectedPanel: NSPanel {
+    override func accessibilitySubrole() -> String? { "AXSystemDialog" }
+}
+
 // Native, VM-only evidence owner. It exposes no automation bridge to the product.
 final class Delegate: NSObject, NSApplicationDelegate {
     let statePath: String
@@ -156,6 +160,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if command == "rename" { windows[0].title = "changed-private-title-620174" }
             if command == "pulse-on-increment" { compatibilityPulse = true }
             if command == "no-pulse" { compatibilityPulse = false }
+            if command == "compat-panels" {
+                let normal = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 280, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                normal.title = "Compatibility App Panel"; normal.isFloatingPanel = true; normal.level = .normal
+                let unsupported = NSPanel(contentRect: NSRect(x: 410, y: 100, width: 280, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+                unsupported.title = "Compatibility Unsupported Dialog"; unsupported.level = .normal
+                let protected = CompatibilityProtectedPanel(contentRect: NSRect(x: 100, y: 330, width: 280, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                protected.title = "Compatibility Protected Dialog"; protected.level = .normal
+                for panel in [normal, unsupported, protected] { panel.isReleasedWhenClosed = false; panel.orderFront(nil); windows.append(panel) }
+            }
             if command == "deny-quit" { denyQuit = true }
             if command == "allow-quit" { denyQuit = false }
             if command == "defer-quit" { deferQuit = true }

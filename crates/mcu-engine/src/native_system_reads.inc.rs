@@ -4,8 +4,8 @@ use super::system::{
     AppIdentity, LaunchFileIdentity, LaunchIdentity, SYSTEM_UNSUPPORTED, SystemAuthority,
 };
 use super::{
-    SystemAction, SystemActionResult, SystemDisplay, SystemReadOptions, SystemSnapshot,
-    SystemWindow,
+    SystemAction, SystemActionResult, SystemDisplay, SystemFrontmost, SystemReadOptions,
+    SystemSnapshot, SystemWindow,
 };
 
 pub(super) fn system_resolve_target(target: &AppTarget) -> Result<RunningApplication, EngineError> {
@@ -134,6 +134,7 @@ fn system_displays() -> Result<Vec<SystemDisplay>, EngineError> {
     }
     Ok(ids
         .into_iter()
+        .filter(|id| CGDisplay::new(*id).mirrors_display() == 0)
         .map(|id| {
             let display = CGDisplay::new(id);
             let rect = display.bounds();
@@ -246,7 +247,7 @@ fn system_windows_inner(
             .read_structural(&element, true, || element.title())
             .map(|value| value.to_string())
             .unwrap_or_default();
-        let title_bounded = title.chars().count() <= 240;
+        let title_fingerprint = type_value_fingerprint(&title);
         let point = ax_point_budgeted(&element, kAXPositionAttribute, &mut budget);
         let size = ax_size_budgeted(&element, kAXSizeAttribute, &mut budget);
         let (Some(point), Some(size)) = (point, size) else {
@@ -263,8 +264,8 @@ fn system_windows_inner(
             truncated = true;
             continue;
         }
-        let modal = system_bool(&element, "AXModal", &mut budget).unwrap_or(true);
-        let minimized = system_bool(&element, "AXMinimized", &mut budget).unwrap_or(true);
+        let modal = system_optional_bool(&element, "AXModal", &mut budget);
+        let minimized = system_optional_bool(&element, "AXMinimized", &mut budget);
         let full_screen = budget
             .read(&element, || {
                 element.attribute(&AXAttribute::<CFType>::new(&CFString::from_static_string(
@@ -297,12 +298,27 @@ fn system_windows_inner(
             .unwrap_or(false);
         windows.push(SystemWindow {
             id: stable_element_id(pid, &element),
-            window_id: if minimized {
-                topology_window_id(&element)
-            } else {
-                None
-            },
-            title: title.chars().take(240).collect(),
+            window_id: topology_window_id(&element),
+            title: title.chars().take(1000).collect(),
+            title_fingerprint,
+            match_strategy: "unmatched".into(),
+            subrole: subrole.clone(),
+            modal,
+            protected: matches!(
+                subrole.as_deref(),
+                Some("AXSystemDialog" | "AXSecureTextField")
+            ),
+            protection_reason: matches!(
+                subrole.as_deref(),
+                Some("AXSystemDialog" | "AXSecureTextField")
+            )
+            .then(|| "protected_system_dialog".into()),
+            main: system_optional_bool(&element, "AXMain", &mut budget),
+            focused: system_optional_bool(&element, "AXFocused", &mut budget),
+            on_screen: None,
+            display_id: None,
+            space_ids: None,
+            quartz_bounds: None,
             bounds,
             movable,
             resizable,
@@ -313,7 +329,10 @@ fn system_windows_inner(
             closable,
             raisable: actions
                 .is_some_and(|values| values.iter().any(|value| value.to_string() == "AXRaise")),
-            actionable: title_bounded && !modal && subrole.as_deref() == Some("AXStandardWindow"),
+            actionable: !matches!(
+                subrole.as_deref(),
+                Some("AXSystemDialog" | "AXSecureTextField")
+            ),
         });
         retained.push(element);
     }
@@ -335,87 +354,11 @@ fn system_finite(bounds: WindowBounds) -> bool {
         && bounds.height > 0.0
 }
 
-fn system_bool(
-    element: &AXUIElement,
-    name: &'static str,
-    budget: &mut NativeAxReadBudget,
-) -> Option<bool> {
-    let attribute = AXAttribute::<CFType>::new(&CFString::from_static_string(name));
-    budget
-        .read_structural(element, false, || element.attribute(&attribute))?
-        .downcast::<CFBoolean>()
-        .map(|value| value.into())
-}
-
 fn system_bounds_equal(a: WindowBounds, b: WindowBounds) -> bool {
     (a.x - b.x).abs() < 1.0
         && (a.y - b.y).abs() < 1.0
         && (a.width - b.width).abs() < 1.0
         && (a.height - b.height).abs() < 1.0
-}
-
-fn system_match_cg_windows(pid: i32, windows: &mut [SystemWindow]) -> Result<(), EngineError> {
-    let list = create_window_list(kCGWindowListExcludeDesktopElements, kCGNullWindowID)
-        .ok_or(EngineError::WindowNotFound)?;
-    let rows = create_description_from_array(list).ok_or(EngineError::WindowNotFound)?;
-    if rows.len() > 4096 {
-        return Err(EngineError::AccessibilityRead(
-            "window_server_limit_exceeded".to_string(),
-        ));
-    }
-    let owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
-    let layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
-    let number = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
-    let frame = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
-    let mut owned_ids = HashSet::new();
-    for row in rows.iter() {
-        if dictionary_number(&row, &owner) != Some(i64::from(pid))
-            || dictionary_number(&row, &layer) != Some(0)
-        {
-            continue;
-        }
-        let current_id = dictionary_number(&row, &number).and_then(|id| u32::try_from(id).ok());
-        if let Some(id) = current_id {
-            owned_ids.insert(id);
-        }
-        if windows.iter().any(|window| {
-            window.minimized && window.window_id == current_id && current_id.is_some()
-        }) {
-            continue;
-        }
-        let Some(rect) = row
-            .find(&frame)
-            .and_then(|value| value.downcast::<CFDictionary>())
-            .and_then(|value| CGRect::from_dict_representation(&value))
-        else {
-            continue;
-        };
-        let bounds = WindowBounds {
-            x: rect.origin.x,
-            y: rect.origin.y,
-            width: rect.size.width,
-            height: rect.size.height,
-        };
-        let matching = windows
-            .iter()
-            .enumerate()
-            .filter(|(_, window)| system_bounds_equal(window.bounds, bounds))
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if matching.len() != 1 {
-            continue;
-        }
-        let window = &mut windows[matching[0]];
-        if window.window_id.is_some() {
-            window.actionable = false;
-            continue;
-        }
-        window.window_id = dictionary_number(&row, &number).and_then(|id| u32::try_from(id).ok());
-    }
-    for row in windows {
-        row.actionable &= row.window_id.is_some_and(|id| owned_ids.contains(&id));
-    }
-    Ok(())
 }
 
 pub(super) fn system_read(
@@ -429,7 +372,7 @@ pub(super) fn system_read(
         SystemReadOptions::App { target } => {
             let app = system_resolve_target(target)?;
             let identity = system_identity(&app)?;
-            warm_input_policy(&app,control)?;
+            warm_input_policy(&app, control)?;
             let (windows, _, truncated) = system_windows(app.pid, control)?;
             system_same_process(&identity)?;
             (Some(app), Some(identity), None, windows, truncated)
@@ -457,7 +400,7 @@ pub(super) fn system_read(
     }
     Ok((
         SystemSnapshot {
-            focus_guard_events:Vec::new(),
+            focus_guard_events: Vec::new(),
             observation_id: None,
             observed_at: chrono::Utc::now().to_rfc3339(),
             expires_in_ms: 60_000,

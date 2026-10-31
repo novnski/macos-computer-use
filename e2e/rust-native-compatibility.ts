@@ -7,6 +7,7 @@ import {
   verifyClipboardNewOwner,
   verifyNativeRichPaste,
 } from "./rust-native-rich-paste.js";
+import { verifyNativeWindowPanels } from "./rust-native-window-panels.js";
 import {
   data,
   eventually,
@@ -37,7 +38,7 @@ type Fixture = {
   compatibilityClicks: number;
   compatibilityText: string;
 };
-const expected = 21;
+const expected = 24;
 const lab = await setup({ suite: "rust-native-compatibility", expected });
 const passed: string[] = [];
 const evidence: Record<string, unknown>[] = [];
@@ -453,6 +454,7 @@ try {
     "close presses the native close button once and confirms disappearance",
     closed,
   );
+  await verifyNativeWindowPanels(lab, pid, pass);
   const trace = await readFile(lab.trace, "utf8");
   assert(!trace.includes(secret) && !trace.includes("temporary-owner"));
 } catch (error) {
