@@ -94,6 +94,8 @@ pub use perception::{ImageOptions, ImageSize, TextReadOptions, MarkOptions, Perc
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
 mod capture_consent;
+mod capture_operator;
+pub use capture_operator::CapturePrivacySetting;
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
@@ -573,6 +575,7 @@ mod native {
     include!("native_capture_privacy.inc.rs");
     include!("native_perception_policy.inc.rs");
     include!("native_capture_consent.inc.rs");
+    include!("native_capture_operator.inc.rs");
     include!("native_recording_policy.inc.rs");
     include!("native_capture_confirmation_probe.inc.rs");
     include!("native_policy.inc.rs");

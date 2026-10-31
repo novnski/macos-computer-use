@@ -1,0 +1,209 @@
+//! Operator-only permission/privacy controls. These mutations have no agent wire request.
+use crate::{EngineError, LocalEngine, Permissions};
+use serde::{Deserialize, Serialize};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CapturePrivacySetting {
+    pub key: String,
+    pub never_capture: bool,
+}
+#[derive(Default)]
+struct Admission {
+    active: usize,
+    restarting: bool,
+}
+#[derive(Default)]
+pub(crate) struct CaptureAdmission(Mutex<Admission>);
+pub(crate) struct CaptureRequestGuard(Arc<CaptureAdmission>);
+impl Drop for CaptureRequestGuard {
+    fn drop(&mut self) {
+        self.0
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .active -= 1;
+    }
+}
+impl CaptureAdmission {
+    pub fn enter(self: &Arc<Self>) -> Result<CaptureRequestGuard, EngineError> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.restarting {
+            return Err(crate::perception::error(
+                "screen_access_restart_pending",
+                "The operator admitted an idle restart; no new work was started",
+            ));
+        }
+        state.active += 1;
+        Ok(CaptureRequestGuard(self.clone()))
+    }
+    fn prepare_restart(&self, idle: impl FnOnce() -> bool) -> Result<(), EngineError> {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.active != 0 || !idle() {
+            return Err(crate::perception::error(
+                "screen_access_restart_busy",
+                "An engine request is still in flight; restart was not admitted",
+            ));
+        }
+        state.restarting = true;
+        Ok(())
+    }
+}
+impl LocalEngine {
+    pub fn operator_permissions(&self) -> Permissions {
+        crate::native::permissions_with_confirmation()
+    }
+    pub fn operator_request_screen_access(&self) -> Result<Permissions, EngineError> {
+        let _request = self.capture_admission.enter()?;
+        #[cfg(target_os = "macos")]
+        {
+            let _ = core_graphics::access::ScreenCaptureAccess.request();
+            Ok(self.operator_permissions())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(EngineError::UnsupportedPlatform)
+        }
+    }
+    pub fn operator_capture_privacy(&self) -> Result<Vec<CapturePrivacySetting>, EngineError> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::native::operator_capture_privacy()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(EngineError::UnsupportedPlatform)
+        }
+    }
+    pub fn operator_set_capture_excluded(
+        &self,
+        key: &str,
+        excluded: bool,
+    ) -> Result<(), EngineError> {
+        let _request = self.capture_admission.enter()?;
+        #[cfg(target_os = "macos")]
+        {
+            crate::native::operator_set_capture_excluded(key, excluded)?;
+            // Privacy changes discard every retained frame immediately, even for disconnected
+            // sessions. Native capture rechecks the synchronized preference at publication.
+            let mut state = self
+                .perception
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.generation = state.generation.wrapping_add(1);
+            state.retained.clear();
+            state.visual.clear();
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (key, excluded);
+            Err(EngineError::UnsupportedPlatform)
+        }
+    }
+    pub fn operator_prepare_capture_restart(&self) -> Result<(), EngineError> {
+        self.capture_admission.prepare_restart(|| {
+            if self.recordings.has_active() {
+                return false;
+            }
+            #[cfg(target_os = "macos")]
+            if crate::perception_native::has_jobs() {
+                return false;
+            }
+            true
+        })
+    }
+    #[cfg(target_os = "macos")]
+    fn operator_capture_target_allowed(
+        &self,
+        app: &crate::RunningApplication,
+    ) -> Result<(), EngineError> {
+        let status = self.operator.overview();
+        if status.paused || status.stopped_all {
+            return Err(EngineError::OperatorPaused);
+        }
+        let key = crate::native::target_key(app);
+        if status
+            .stopped_targets
+            .iter()
+            .any(|target| Some(target.key.as_str()) == key.as_deref())
+        {
+            return Err(EngineError::AppStoppedByUser);
+        }
+        Ok(())
+    }
+    /// Only an unlaunched/failed restart may clear intent. Call before accepting new work again.
+    pub fn operator_cancel_capture_restart(&self) {
+        self.capture_admission
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .restarting = false;
+    }
+    pub fn operator_activity_thumbnail(
+        &self,
+        pid: i32,
+        bounds: crate::ElementFrame,
+    ) -> Result<Vec<u8>, EngineError> {
+        let _request = self.capture_admission.enter()?;
+        #[cfg(target_os = "macos")]
+        {
+            crate::perception::valid_region(bounds)?;
+            let control = crate::RequestControl::with_timeout_for_session(
+                std::time::Duration::from_secs(8),
+                "operator-activity-thumbnail",
+            );
+            let app = crate::native::resolve_target(&crate::AppTarget::Pid { pid })?;
+            let window = crate::native::perception_window_for_bounds(pid, bounds)?;
+            self.operator_capture_target_allowed(&app)?;
+            let capture = crate::native::capture(
+                &crate::CaptureOptions {
+                    target: crate::AppTarget::Pid { pid },
+                    window_id: Some(window),
+                },
+                &control,
+            )?;
+            if capture.app.bundle_id != app.bundle_id {
+                return Err(EngineError::ApplicationNotFound);
+            }
+            let image = crate::ImageOptions {
+                max_long_edge: 320,
+                max_pixels: 102_400,
+                format: "jpeg".into(),
+                quality: 65,
+                ..Default::default()
+            };
+            let crop = crate::ElementFrame {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(capture.pixel_width),
+                height: f64::from(capture.pixel_height),
+            };
+            let encoded = crate::perception_native::encode(
+                &capture.png,
+                capture.pixel_width,
+                capture.pixel_height,
+                crop,
+                &image,
+                None,
+                capture.frame,
+                &control,
+            )?;
+            self.operator_capture_target_allowed(&capture.app)?;
+            crate::native::perception_validate_capture(&capture, &control)?;
+            Ok(encoded.data)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (pid, bounds);
+            Err(EngineError::UnsupportedPlatform)
+        }
+    }
+}
