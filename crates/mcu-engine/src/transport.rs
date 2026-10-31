@@ -24,10 +24,23 @@ use crate::{
 pub const DEFAULT_ENGINE_FRAME_BYTES: usize = mcu_protocol::DEFAULT_MAX_FRAME_BYTES;
 // Independent readers retain genuine health/cancellation admission under seventy waiting peers.
 const MAX_CLIENTS: usize = 128;
-static ACTIVE_WORK:AtomicUsize=AtomicUsize::new(0);
+static ACTIVE_WORK: AtomicUsize = AtomicUsize::new(0);
 struct WorkPermit;
-impl WorkPermit {fn acquire()->Option<Self>{ACTIVE_WORK.fetch_update(Ordering::AcqRel,Ordering::Acquire,|count|(count<8).then_some(count+1)).ok().map(|_|Self)}}
-impl Drop for WorkPermit {fn drop(&mut self){ACTIVE_WORK.fetch_sub(1,Ordering::AcqRel);}}
+impl WorkPermit {
+    fn acquire() -> Option<Self> {
+        ACTIVE_WORK
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < 8).then_some(count + 1)
+            })
+            .ok()
+            .map(|_| Self)
+    }
+}
+impl Drop for WorkPermit {
+    fn drop(&mut self) {
+        ACTIVE_WORK.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 // CLOCK_MONOTONIC has the same epoch in every local process. Carry the deadline across the
 // socket instead of restarting its remaining duration after a queued frame is accepted.
@@ -49,6 +62,7 @@ fn monotonic_nanos() -> Option<u64> {
 }
 
 include!("transport_types.inc.rs");
+include!("transport_health.inc.rs");
 
 #[derive(Clone)]
 pub struct EngineSocketClient {
@@ -92,6 +106,7 @@ impl EngineSocketHost {
             .set_nonblocking(true)
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         let identity = file_identity(&path)?;
+        engine.health.bind_endpoint(&path)?;
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
         let active = Arc::new(AtomicUsize::new(0));

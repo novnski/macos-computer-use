@@ -30,7 +30,8 @@ impl LockHealth {
             |request| request.lock_labels(),
         );
         let now = uptime_ms();
-        let row = serde_json::json!({"pid":std::process::id(),"start":health::process_start(std::process::id() as i32).unwrap_or(0),"since":now,"deadline":now.saturating_add(control.remaining().unwrap_or(Duration::from_secs(60)).as_millis().min(u128::from(u64::MAX)) as u64),"method":method,"client":client});
+        let owner = request.as_ref().and_then(|request| request.owner_receipt());
+        let row = serde_json::json!({"pid":std::process::id(),"start":health::process_start(std::process::id() as i32).unwrap_or(0),"since":now,"lockId":uuid::Uuid::new_v4().to_string(),"owner":owner,"deadline":now.saturating_add(control.remaining().unwrap_or(Duration::from_secs(60)).as_millis().min(u128::from(u64::MAX)) as u64),"method":method,"client":client});
         if let Ok(bytes) = serde_json::to_vec(&row) {
             unsafe {
                 libc::ftruncate(file.as_raw_fd(), 0);
@@ -69,7 +70,7 @@ fn uptime_ms() -> u64 {
         .saturating_add(u64::try_from(value.tv_nsec).unwrap_or(0) / 1_000_000)
 }
 fn holder(file: &File) -> Option<serde_json::Value> {
-    let mut buffer = [0_u8; 2048];
+    let mut buffer = [0_u8; 4096];
     let count = unsafe {
         libc::pread(
             file.as_raw_fd(),
@@ -121,44 +122,6 @@ pub(crate) fn busy(file: &File) -> EngineError {
         None => EngineError::ActionBusy,
     }
 }
-#[cfg(target_os = "macos")]
-fn verified_worker(pid: i32, start: u64) -> bool {
-    if pid <= 0 || pid == std::process::id() as i32 || health::process_start(pid) != Some(start) {
-        return false;
-    }
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    if unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            info.as_mut_ptr().cast(),
-            std::mem::size_of::<libc::proc_bsdinfo>() as i32,
-        )
-    } != std::mem::size_of::<libc::proc_bsdinfo>() as i32
-    {
-        return false;
-    }
-    if unsafe { info.assume_init() }.pbi_uid != unsafe { libc::getuid() } {
-        return false;
-    }
-    let mut buffer = [0_i8; 4096];
-    if unsafe { libc::proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) } <= 0 {
-        return false;
-    }
-    let executable = unsafe { std::ffi::CStr::from_ptr(buffer.as_ptr()) }.to_string_lossy();
-    let Some(name) = std::path::Path::new(executable.as_ref())
-        .file_name()
-        .and_then(|name| name.to_str())
-    else {
-        return false;
-    };
-    matches!(name, "mcu-app" | "macos-computer-use-worker")
-}
-#[cfg(not(target_os = "macos"))]
-fn verified_worker(_pid: i32, _start: u64) -> bool {
-    false
-}
 /// A single pre-dispatch lock recovery, never an input retry. Revalidate identity before signals.
 pub(crate) fn recover_abandoned(
     file: &File,
@@ -179,13 +142,45 @@ pub(crate) fn recover_abandoned(
     let Some(start) = row["start"].as_u64() else {
         return Ok(false);
     };
-    if !verified_worker(pid, start) {
+    let Ok(owner) =
+        serde_json::from_value::<crate::action_lock_identity::OwnerReceipt>(row["owner"].clone())
+    else {
+        return Ok(false);
+    };
+    if owner.pid != pid
+        || owner.start() != start
+        || !owner.verified()
+        || row["lockId"].as_str().is_none()
+    {
         return Ok(false);
     }
+    let same_holder = || {
+        holder(file).is_some_and(|current| {
+            current["lockId"] == row["lockId"]
+                && current["owner"] == row["owner"]
+                && current["deadline"] == row["deadline"]
+        })
+    };
     for signal in [libc::SIGTERM, libc::SIGKILL] {
         control.check_before_dispatch()?;
-        if !verified_worker(pid, start) {
-            break;
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(true);
+        }
+        if !same_holder() || !owner.verified() {
+            return Ok(false);
+        }
+        let probe = crate::transport::probe_owner_health(&owner, control);
+        // A healthy timed-out worker, an invalid/partial reply, or any uncertain provenance
+        // is never signalled. An overdue row alone is not evidence of an unresponsive app.
+        if probe != crate::action_lock_identity::HealthProbe::Silent {
+            return Ok(false);
+        }
+        control.check_before_dispatch()?;
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+            return Ok(true);
+        }
+        if !same_holder() || !owner.verified() {
+            return Ok(false);
         }
         unsafe {
             libc::kill(pid, signal);
