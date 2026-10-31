@@ -16,6 +16,12 @@ impl LocalEngine {
             .as_str()
             .ok_or_else(|| saved_workflow::fail("invalid_step", "observationId is required"))?;
         let initial = self.observation_store().get(public)?;
+        if !initial.selector_tree_complete {
+            return Err(saved_workflow::fail(
+                "invalid_step",
+                "Batch requires a complete initial observation",
+            ));
+        }
         self.require_operator(control, &initial.app)?;
         self.interventions.validate(&initial.intervention)?;
         if let Some(app) = args["app"].as_str() {
@@ -115,6 +121,7 @@ impl LocalEngine {
             }
             let step_started = Instant::now();
             let kind = saved_workflow::text(&step, "type").to_owned();
+            let mut step_dispatched = false;
             let result = (|| -> Result<Value, EngineError> {
                 bounded.check_before_dispatch()?;
                 let stored = self.observation_store().get(&authority)?;
@@ -175,16 +182,33 @@ impl LocalEngine {
                     saved_workflow::fail("invalid_step", "Invalid batch action options")
                 })?;
                 let prepared = self.workflow_prepare(&request, &bounded);
+                let mut common = serde_json::Map::new();
+                for key in ["expect", "settleMs", "effect", "summary"] {
+                    if let Some(value) = step.get(key).or(args.get(key)) {
+                        common.insert(key.into(), value.clone());
+                    }
+                }
+                let contract: ActionContractOptions = serde_json::from_value(
+                    json!({"request":request,"options":common}),
+                )
+                .map_err(|_| saved_workflow::fail("invalid_step", "Invalid action contract"))?;
                 let record_result = self
-                    .workflow_native_action(request.clone(), &bounded)
-                    .map(EngineResponse::Click);
+                    .action_contract(contract, &bounded)
+                    .map(EngineResponse::ActionContract);
                 self.workflow_finished(prepared, &request, &record_result, &bounded);
-                let EngineResponse::Click(action) = record_result? else {
+                let EngineResponse::ActionContract(mut value) = record_result? else {
                     return Err(saved_workflow::fail(
                         "invalid_step",
                         "Invalid action response",
                     ));
                 };
+                let effect = value["effect"].clone();
+                let expectation = value["expectation"].clone();
+                value["effect"] = Value::Null;
+                let action: ActionResult = serde_json::from_value(value).map_err(|_| {
+                    saved_workflow::fail("invalid_step", "Invalid native action result")
+                })?;
+                step_dispatched = action.dispatched;
                 let previous = std::mem::take(&mut authority);
                 self.observation_store().retire(&previous);
                 if action.requires_observation
@@ -205,8 +229,14 @@ impl LocalEngine {
                     });
                 }
                 authority = action.observation_id.clone().unwrap_or_default();
+                if expectation.get("result").is_some_and(|v| v != "met") {
+                    return Err(saved_workflow::fail(
+                        "expectation_failed",
+                        "The dispatched batch action's expectation did not match",
+                    ));
+                }
                 Ok(
-                    json!({"action":action.action,"dispatched":action.dispatched,"effect":action.effect,"observationId":authority}),
+                    json!({"action":action.action,"dispatched":action.dispatched,"effect":effect,"expectation":expectation,"observationId":authority}),
                 )
             })();
             match result {
@@ -224,9 +254,9 @@ impl LocalEngine {
                     let uncertain = error.outcome() == Outcome::Unknown;
                     let code = error.code().to_owned();
                     failed = Some(
-                        json!({"code":code,"message":error.to_string(),"outcome":if uncertain{"unknown"}else{"not_delivered"}}),
+                        json!({"code":code,"message":error.to_string(),"outcome":if uncertain{"unknown"}else if step_dispatched{"delivered_unverified"}else{"not_delivered"}}),
                     );
-                    rows.push(json!({"index":index,"type":kind,"status":"failed","dispatched":if uncertain{Value::Null}else{json!(false)},"error":failed}));
+                    rows.push(json!({"index":index,"type":kind,"status":"failed","dispatched":if uncertain{Value::Null}else{json!(step_dispatched)},"error":failed}));
                     self.observation_store().retire(&authority);
                 }
             }
@@ -346,7 +376,12 @@ impl LocalEngine {
             "press_key" => "key",
             other => other,
         });
-        for key in ["delivery", "settleMs", "effect"] {
+        let _ = operation.as_object_mut().map(|o| {
+            for key in ["expect", "settleMs", "effect", "summary"] {
+                o.remove(key);
+            }
+        });
+        for key in ["delivery"] {
             if operation.get(key).is_none() {
                 if let Some(value) = args.get(key) {
                     operation[key] = value.clone();

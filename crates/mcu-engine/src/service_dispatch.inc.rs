@@ -211,6 +211,7 @@ impl LocalEngine {
             EngineRequest::SavedWorkflow(options)=>self.saved_workflow(options,control).map(EngineResponse::SavedWorkflow),
             EngineRequest::NativeBatch(options)=>self.native_batch(options,control).map(EngineResponse::NativeBatch),
             EngineRequest::Teach(options)=>self.run_teach(options,control).map(EngineResponse::Teach),
+            EngineRequest::TeachControl(options)=>self.teach_control(options,control).map(EngineResponse::TeachControl),
             EngineRequest::OperatorStatus {
                 session_id,
                 target_key,

@@ -43,22 +43,26 @@ impl LocalEngine {
             self.require_operator(control, &observation.app)?;
             let monitor = native_demo::start(observation.app.pid)?; // Both sources before any panel.
             let id = Uuid::new_v4().to_string();
-            let shown = self.show_teach_panel(TeachPanelRequest {
-                id: id.clone(),
-                session_id: control.session_id().into(),
-                app_pid: observation.app.pid,
-                anchor,
-                window_id,
-                highlight: false,
-                title: format!("Show me in {}", observation.app.name),
-                explanation: format!("Recording your steps in {}", observation.app.name),
-                next_preview: "Done compiles your steps for review. Cancel discards them.".into(),
-                step: String::new(),
-                next_label: "Done".into(),
-                exit_label: "Cancel".into(),
-                timeout_ms: number(args, "timeoutMs", 600000).clamp(1000, 3600000),
-                kind: "demonstration".into(),
-            })?;
+            let shown = self.show_teach_panel(
+                TeachPanelRequest {
+                    id: id.clone(),
+                    session_id: control.session_id().into(),
+                    app_pid: observation.app.pid,
+                    anchor,
+                    window_id,
+                    highlight: false,
+                    title: format!("Show me in {}", observation.app.name),
+                    explanation: format!("Recording your steps in {}", observation.app.name),
+                    next_preview: "Done compiles your steps for review. Cancel discards them."
+                        .into(),
+                    step: String::new(),
+                    next_label: "Done".into(),
+                    exit_label: "Cancel".into(),
+                    timeout_ms: number(args, "timeoutMs", 600000).clamp(1000, 3600000),
+                    kind: "demonstration".into(),
+                },
+                control,
+            )?;
             let cleanup = crate::teach::PanelCleanup {
                 engine: self,
                 id: &id,

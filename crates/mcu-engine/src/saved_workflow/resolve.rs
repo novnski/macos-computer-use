@@ -154,18 +154,27 @@ pub(crate) fn select(
         .iter()
         .filter(|w| wanted.is_empty() || w.title == wanted)
         .collect::<Vec<_>>();
-    let (window_title, fallback) = match matching.as_slice() {
-        [w] => (&w.title, false),
-        [] if observation.windows.len() == 1 => (&observation.windows[0].title, true),
+    let (window_titles, fallback) = match matching.as_slice() {
+        [] if observation.windows.len() == 1 => (vec![observation.windows[0].title.as_str()], true),
         [] => return Err(fail("window_not_found", "Recorded window was not found")),
-        _ => return Err(fail("target_ambiguous", "Several windows match the target")),
+        _ => (
+            matching
+                .iter()
+                .map(|w| w.title.as_str())
+                .collect::<Vec<_>>(),
+            false,
+        ),
     };
     let rows = &observation.elements;
     let eligible = rows
         .iter()
         .filter(|r| {
             same_role(r, target)
-                && window(rows, r).is_some_and(|w| w.title.as_ref() == Some(window_title))
+                && window(rows, r).is_some_and(|w| {
+                    w.title
+                        .as_deref()
+                        .is_some_and(|title| window_titles.contains(&title))
+                })
         })
         .collect::<Vec<_>>();
     let mut ambiguous = false;
@@ -230,14 +239,19 @@ pub(crate) fn select(
             _ => ambiguous = true,
         }
     }
-    if let Some(path) = target["path"].as_array().filter(|p| !p.is_empty()) {
+    if let Some(path) = target["path"].as_array() {
         let mut parents = rows
             .iter()
             .filter(|r| {
-                r.role.as_deref() == Some("AXWindow") && r.title.as_ref() == Some(window_title)
+                r.role.as_deref() == Some("AXWindow")
+                    && r.title
+                        .as_deref()
+                        .is_some_and(|title| window_titles.contains(&title))
             })
             .collect::<Vec<_>>();
-        for level in path {
+        let mut levels = path.clone();
+        levels.push(target.clone());
+        for level in &levels {
             let mut next = Vec::new();
             for parent in &parents {
                 let children = rows
@@ -272,7 +286,7 @@ pub(crate) fn select(
             .filter(|r| same_role(r, target))
             .collect::<Vec<_>>();
         match candidates.as_slice() {
-            [row] => return Ok(result(row, "path", cache_state)),
+            [row] => return Ok(result(row, "ancestor_path", cache_state)),
             [] => {}
             _ => ambiguous = true,
         }

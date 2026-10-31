@@ -3,6 +3,7 @@ use crate::saved_workflow::{fail, number, text};
 use crate::*;
 use serde_json::{Value, json};
 mod anchor;
+mod control;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TeachRequest {
@@ -38,6 +39,9 @@ struct Panel {
     answered_after_ms: Option<u64>,
     panel_key: bool,
     worker_active: bool,
+    presentation: Option<Value>,
+    consumed: bool,
+    ui_closed: bool,
 }
 #[derive(Default)]
 pub(crate) struct TeachState {
@@ -55,11 +59,11 @@ impl Drop for PanelCleanup<'_> {
 }
 impl TeachState {
     pub(crate) fn has_ownership(&self) -> bool {
-        !self
-            .panels
+        self.panels
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .is_empty()
+            .values()
+            .any(|p| p.answer.is_none() || !p.ui_closed)
     }
     pub(crate) fn close_session(&self, session: &str, reason: &str) {
         let mut panels = self
@@ -74,7 +78,9 @@ impl TeachState {
                 panel.answer = Some(reason.into());
                 panel.answered_after_ms = Some(panel.started.elapsed().as_millis() as u64);
             }
+            panel.consumed = true;
         }
+        panels.retain(|_, p| !(p.consumed && p.ui_closed));
     }
     pub(crate) fn close_all(&self, reason: &str) {
         let mut panels = self
@@ -100,7 +106,7 @@ impl LocalEngine {
             .collect()
     }
     pub fn answer_teach_panel(&self, id: &str, session: &str, choice: &str) -> bool {
-        if !["next", "exit", "cancelled"].contains(&choice) {
+        if !["next", "exit", "cancelled", "closed", "timeout"].contains(&choice) {
             return false;
         }
         let mut panels = self
@@ -143,6 +149,7 @@ impl LocalEngine {
     pub(crate) fn show_teach_panel(
         &self,
         request: TeachPanelRequest,
+        control: &RequestControl,
     ) -> Result<Value, EngineError> {
         let mut panels = self
             .teach
@@ -164,7 +171,9 @@ impl LocalEngine {
                 "Too many instruction panels are retained",
             ));
         }
-        let shown = json!({"teachId":request.id,"kind":request.kind,"anchor":request.anchor,"windowId":request.window_id,"highlight":request.highlight,"frontmostPid":native::applications()?.frontmost.map(|a|a.pid)});
+        let id = request.id.clone();
+        let session = request.session_id.clone();
+        let mut shown = json!({"teachId":request.id,"kind":request.kind,"anchor":request.anchor,"windowId":request.window_id,"highlightAnchor":request.highlight,"timeoutMs":request.timeout_ms,"frontmostPid":native::applications()?.frontmost.map(|a|a.pid)});
         panels.insert(
             request.id.clone(),
             Panel {
@@ -174,11 +183,43 @@ impl LocalEngine {
                 answered_after_ms: None,
                 panel_key: false,
                 worker_active: false,
+                presentation: None,
+                consumed: false,
+                ui_closed: false,
             },
         );
         drop(panels);
         self.refresh_presentation();
-        Ok(shown)
+        let started = Instant::now();
+        loop {
+            if let Err(error) = control.check_before_dispatch() {
+                self.remove_teach_panel(&id, &session);
+                return Err(error);
+            }
+            let presentation = self
+                .teach
+                .panels
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&id)
+                .and_then(|p| p.presentation.clone());
+            if let Some(presentation) = presentation {
+                if let Some(fields) = presentation.as_object() {
+                    for (key, value) in fields {
+                        shown[key] = value.clone();
+                    }
+                }
+                return Ok(shown);
+            }
+            if started.elapsed() >= Duration::from_secs(10) {
+                self.remove_teach_panel(&id, &session);
+                return Err(fail(
+                    "teach_unavailable",
+                    "The operator app did not acknowledge a visible anchored panel",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
     }
     pub(crate) fn poll_teach_panel(&self, id: &str, session: &str) -> Result<Value, EngineError> {
         let mut panels = self
@@ -210,7 +251,14 @@ impl LocalEngine {
             .get(id)
             .is_some_and(|p| p.request.session_id == session)
         {
-            panels.remove(id);
+            let panel = panels.get_mut(id).expect("checked");
+            panel.consumed = true;
+            if panel.answer.is_none() {
+                panel.answer = Some("closed".into());
+            }
+            if panel.ui_closed || panel.presentation.is_none() {
+                panels.remove(id);
+            }
         }
         drop(panels);
         self.refresh_presentation();
@@ -249,31 +297,34 @@ impl LocalEngine {
             )?;
             self.require_operator(control, &observation.app)?;
             let id = Uuid::new_v4().to_string();
-            let shown = self.show_teach_panel(TeachPanelRequest {
-                id: id.clone(),
-                session_id: control.session_id().into(),
-                app_pid: observation.app.pid,
-                anchor,
-                window_id,
-                highlight,
-                title: text(step, "title").into(),
-                explanation: text(step, "explanation").into(),
-                next_preview: text(step, "nextPreview").into(),
-                step: if request.steps.len() > 1 {
-                    format!("Step {} of {}", index + 1, request.steps.len())
-                } else {
-                    String::new()
+            let shown = self.show_teach_panel(
+                TeachPanelRequest {
+                    id: id.clone(),
+                    session_id: control.session_id().into(),
+                    app_pid: observation.app.pid,
+                    anchor,
+                    window_id,
+                    highlight,
+                    title: text(step, "title").into(),
+                    explanation: text(step, "explanation").into(),
+                    next_preview: text(step, "nextPreview").into(),
+                    step: if request.steps.len() > 1 {
+                        format!("Step {} of {}", index + 1, request.steps.len())
+                    } else {
+                        String::new()
+                    },
+                    next_label: if index + 1 == request.steps.len() {
+                        "Done"
+                    } else {
+                        "Next"
+                    }
+                    .into(),
+                    exit_label: "Exit".into(),
+                    timeout_ms: number(step, "timeoutMs", 600000).clamp(1000, 3600000),
+                    kind: "teach".into(),
                 },
-                next_label: if index + 1 == request.steps.len() {
-                    "Done"
-                } else {
-                    "Next"
-                }
-                .into(),
-                exit_label: "Exit".into(),
-                timeout_ms: number(step, "timeoutMs", 600000).clamp(1000, 3600000),
-                kind: "teach".into(),
-            })?;
+                control,
+            )?;
             self.observation_store().retire(&observation.observation_id);
             let _cleanup = PanelCleanup {
                 engine: self,

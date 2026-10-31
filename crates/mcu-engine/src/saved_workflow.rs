@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Mutex};
 
 mod actions;
+mod compatibility;
 mod compiler;
 mod demonstrate;
 mod digest;
@@ -59,6 +60,8 @@ impl LocalEngine {
         let args = Value::Object(request.args);
         let name = text(&args, "name");
         match request.action.as_str() {
+            "describe" => self.workflow_describe(&args, control),
+            "resolve" => self.workflow_resolve(&args, control),
             "record" => self.workflow_record(name, &args, control),
             "stop" => self.workflow_stop(&args, control),
             "cancel" => {
@@ -205,7 +208,10 @@ fn template(value: &mut Value, values: &HashMap<String, String>) -> Result<(), E
             }
         }
         Value::Object(items) => {
-            for item in items.values_mut() {
+            for (_, item) in items
+                .iter_mut()
+                .filter(|(key, _)| !matches!(key.as_str(), "summary" | "label"))
+            {
                 template(item, values)?;
             }
         }
