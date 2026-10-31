@@ -227,7 +227,8 @@
     write(value,id) {
       if (!active) throw new ErrorType("background_work_refused: cell has ended");
       if (id !== undefined && (typeof id !== "string" || !id)) throw new InputError("Output item ID must be a nonempty string");
-      emit(format(value),id);
+      if (id === undefined) emit(format(value));
+      else emit(format(value),id);
     },
     emitImage: value => then(settlePrivate(value),value=>emitImage(value)),
   });
