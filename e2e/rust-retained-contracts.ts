@@ -75,6 +75,15 @@ try {
     "fixture launch",
   );
   pass("absolute app bundle path launches in background");
+  refused(
+    await lab.call({
+      method: "quit_app",
+      app: lab.bundleId,
+      protectedPids: [pid],
+    }),
+    "cannot_quit_self",
+  );
+  pass("calling agent PID protection refuses quit before dispatch");
   const beforeReopen = (await lab.readFixture()).reopenRequests;
   const reopened = data<Result>(
     await lab.call({
@@ -108,6 +117,16 @@ try {
   );
   assert(target, "fixture window has a retained native AX identity");
   const beforeInvalid = (await lab.readFixture()).menuInvocations;
+  refused(
+    await lab.call({
+      method: "action_contract",
+      request: menu(observation),
+      options: { requireFrontmost: true },
+    }),
+    "app_not_frontmost",
+  );
+  assert.equal((await lab.readFixture()).menuInvocations, beforeInvalid);
+  pass("foreground batch precondition never leases a background app");
   refused(
     await lab.call({
       method: "action_contract",
@@ -227,5 +246,5 @@ try {
   );
   await lab.close();
 }
-assert.equal(passed.length, 11);
+assert.equal(passed.length, 13);
 console.log(`retained native contracts passed: ${lab.artifact}`);

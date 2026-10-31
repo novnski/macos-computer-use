@@ -107,13 +107,32 @@ impl LocalEngine {
         options: MenuInvokeOptions,
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
-        self.menu_invoke_with_observation(options,None,control)
+        self.menu_invoke_with_observation(options, None, control)
     }
-    fn observation_menu(&self,observation_id:String,path:Vec<String>,control:&RequestControl)->Result<ActionResult,EngineError> {
-        let stored=self.observation_store().get(&observation_id)?;
-        self.menu_invoke_with_observation(MenuInvokeOptions {target:AppTarget::Pid {pid:stored.app.pid},path},Some((observation_id,stored)),control)
+    fn observation_menu(
+        &self,
+        observation_id: String,
+        path: Vec<String>,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
+        let stored = self.observation_store().get(&observation_id)?;
+        self.menu_invoke_with_observation(
+            MenuInvokeOptions {
+                target: AppTarget::Pid {
+                    pid: stored.app.pid,
+                },
+                path,
+            },
+            Some((observation_id, stored)),
+            control,
+        )
     }
-    fn menu_invoke_with_observation(&self,options:MenuInvokeOptions,observed:Option<(String,StoredObservation)>,control:&RequestControl)->Result<ActionResult,EngineError> {
+    fn menu_invoke_with_observation(
+        &self,
+        options: MenuInvokeOptions,
+        observed: Option<(String, StoredObservation)>,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
         if options.path.is_empty()
             || options.path.len() > 8
             || options
@@ -153,7 +172,9 @@ impl LocalEngine {
         let _focus = self.focus_guard.begin(control.session_id(), &app);
         let mut result = native::press_prepared_menu_command(prepared, || {
             self.menu_checkpoint(&app, control, &intervention)?;
-            if let Some((id,stored))=&observed {self.consume_observation(stored,id,control)?;}
+            if let Some((id, stored)) = &observed {
+                self.consume_observation(stored, id, control)?;
+            }
             self.structured
                 .require_fresh_observation(control.session_id(), app.pid)?;
             if Instant::now() >= deadline {
@@ -163,7 +184,9 @@ impl LocalEngine {
         })?;
         control.check_after_dispatch()?;
         result.intervention = Some(intervention.clone());
-        if let Some((_,stored))=observed {return self.action_successor(&stored,result,control,None);}
+        if let Some((_, stored)) = observed {
+            return self.action_successor(&stored, result, control, None);
+        }
         self.action_successor_for(
             &app,
             80,

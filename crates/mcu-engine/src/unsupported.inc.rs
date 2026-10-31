@@ -47,8 +47,11 @@ mod native {
         Err(super::EngineError::UnsupportedPlatform)
     }
 
-
-    pub(super) fn structured_pending_prompt(_target:&super::RunningApplication)->Option<serde_json::Value>{None}
+    pub(super) fn structured_pending_prompt(
+        _target: &super::RunningApplication,
+    ) -> Option<serde_json::Value> {
+        None
+    }
     pub(super) fn structured_bundle_info(
         _path: &std::path::Path,
     ) -> Result<serde_json::Value, super::EngineError> {
@@ -76,13 +79,28 @@ mod native {
     pub(super) fn settings_domain() -> String {
         "dev.novnski.macos-computer-use.worker".into()
     }
-    pub(super) fn input_runtime_status()->Result<serde_json::Value,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
+    pub(super) fn input_runtime_status() -> Result<serde_json::Value, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
     pub(super) struct NativeWaitObserver;
     impl NativeWaitObserver {
-        pub(super) fn drain(&self)->Result<Vec<super::compatibility_wait::NativeWaitEvent>,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
-        pub(super) fn stop(&self)->bool{true}
+        pub(super) fn drain(
+            &self,
+        ) -> Result<Vec<super::compatibility_wait::NativeWaitEvent>, super::EngineError> {
+            Err(super::EngineError::UnsupportedPlatform)
+        }
+        pub(super) fn stop(&self) -> bool {
+            true
+        }
     }
-    pub(super) fn wait_observer(_app:Option<&super::RunningApplication>,_baseline:&[super::ObservedElement],_conditions:&[super::CompatibilityWaitCondition],_control:&super::RequestControl)->Result<NativeWaitObserver,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
+    pub(super) fn wait_observer(
+        _app: Option<&super::RunningApplication>,
+        _baseline: &[super::ObservedElement],
+        _conditions: &[super::CompatibilityWaitCondition],
+        _control: &super::RequestControl,
+    ) -> Result<NativeWaitObserver, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
     pub(super) fn browser_blocked_sites() -> Result<Vec<String>, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }

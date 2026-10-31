@@ -372,8 +372,8 @@ pub struct ForegroundLeaseResult {
     pub restore_method: String,
     pub previous_window_captured: bool,
     pub key_window_restored: Option<bool>,
-    #[serde(default,skip_serializing_if="Option::is_none")]
-    pub space_restored:Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_restored: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -391,4 +391,3 @@ pub enum ActionEffectKind {
     Changed,
     Unchanged,
 }
-

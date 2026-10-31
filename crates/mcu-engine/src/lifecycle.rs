@@ -29,6 +29,8 @@ pub struct QuitAppOptions {
     pub app: String,
     #[serde(default)]
     pub force: bool,
+    #[serde(default)]
+    pub protected_pids: Vec<i32>,
     #[serde(default = "quit_timeout")]
     pub timeout_ms: u64,
     pub summary: Option<String>,

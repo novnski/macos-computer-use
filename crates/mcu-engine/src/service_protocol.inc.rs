@@ -5,7 +5,11 @@ pub enum EngineRequest {
     StartApp(StartAppOptions),
     PlacementStatus,
     QuitApp(QuitAppOptions),
-    ObservationMenu {#[serde(rename="observationId")] observation_id:String,path:Vec<String>},
+    ObservationMenu {
+        #[serde(rename = "observationId")]
+        observation_id: String,
+        path: Vec<String>,
+    },
     Clipboard(ClipboardOptions),
     CompatibilityAction(CompatibilityActionOptions),
     CompatibilityWait(CompatibilityWaitOptions),
@@ -26,7 +30,10 @@ pub enum EngineRequest {
     Snapshot,
     Permissions,
     CaptureProbe,
-    WorkerPermissions {#[serde(default,rename="recheckScreenCapture")] recheck_screen_capture:bool},
+    WorkerPermissions {
+        #[serde(default, rename = "recheckScreenCapture")]
+        recheck_screen_capture: bool,
+    },
     Applications,
     BrowserPolicy {
         browser_pid: i32,
@@ -41,7 +48,10 @@ pub enum EngineRequest {
     Capture(CaptureOptions),
     Perceive(PerceptionOptions),
     Zoom(ZoomOptions),
-    PerceiveDisplay {capture:DisplayCaptureOptions,image:ImageOptions},
+    PerceiveDisplay {
+        capture: DisplayCaptureOptions,
+        image: ImageOptions,
+    },
     CaptureDisplay(DisplayCaptureOptions),
     RecordingStart(RecordingOptions),
     RecordingList,

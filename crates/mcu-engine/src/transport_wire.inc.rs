@@ -81,6 +81,8 @@ fn handle_connection(
     let ceiling = if matches!(&request,EngineRequest::Structured(options) if options.action=="shortcut_run")
     {
         305_000
+    } else if matches!(&request, EngineRequest::ActionContract(_)) {
+        215_000
     } else {
         120_000
     };

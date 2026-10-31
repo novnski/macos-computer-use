@@ -4,7 +4,9 @@ impl LocalEngine {
         options: QuitAppOptions,
         control: &RequestControl,
     ) -> Result<serde_json::Value, EngineError> {
-        if !(500..=30_000).contains(&options.timeout_ms)
+        if options.protected_pids.len() > 256
+            || options.protected_pids.iter().any(|pid| *pid <= 0)
+            || !(500..=30_000).contains(&options.timeout_ms)
             || options
                 .summary
                 .as_ref()
@@ -21,6 +23,13 @@ impl LocalEngine {
         let app = native::system_resolve_target(&AppTarget::Query {
             query: options.app.clone(),
         })?;
+        if options.protected_pids.contains(&app.pid) {
+            return Err(EngineError::Remote {
+                code: "cannot_quit_self".into(),
+                message: "The target runs the calling agent; nothing was sent.".into(),
+                outcome: Outcome::Refused,
+            });
+        }
         self.require_operator(control, &app)?;
         let intervention = self
             .interventions
