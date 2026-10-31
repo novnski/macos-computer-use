@@ -207,6 +207,8 @@ include!("service_waits.inc.rs");
 include!("service_workflows.inc.rs");
 include!("service_native_batch.inc.rs");
 include!("service_native_batch_helpers.inc.rs");
+include!("native_batch_validation.inc.rs");
+include!("native_batch_completion.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

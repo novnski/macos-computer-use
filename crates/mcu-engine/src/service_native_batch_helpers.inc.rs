@@ -243,7 +243,11 @@ impl LocalEngine {
             }
         }
         if operation["delivery"] == "foreground" {
-            operation["delivery"] = json!("foreground_lease");
+            operation["delivery"] = json!(if ["click", "move", "scroll"].contains(&kind) {
+                "background"
+            } else {
+                "foreground_lease"
+            });
         }
         if kind == "click" {
             if operation.get("button").is_none() {
@@ -257,7 +261,7 @@ impl LocalEngine {
             }
         }
         if ["move", "press_key"].contains(&kind) && operation.get("durationMs").is_none() {
-            operation["durationMs"] = json!(0);
+            operation["durationMs"] = json!(if kind == "move" { 1000 } else { 0 });
         }
         Ok(
             json!({"method":"compatibility_action","observationId":authority,"target":target,"operation":operation}),

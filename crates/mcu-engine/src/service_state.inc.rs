@@ -60,7 +60,7 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
-        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) {self.teach.close_all("stopped");}
+        match &command {OperatorCommand::Pause=>self.teach.close_all("operator_paused"),OperatorCommand::StopAll=>self.teach.close_all("app_stopped_by_user"),_=>{}}
         if matches!(
             &command,
             OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }

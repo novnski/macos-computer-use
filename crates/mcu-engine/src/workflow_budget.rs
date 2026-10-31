@@ -21,7 +21,7 @@ pub fn workflow_request_budget_ms(request: &EngineRequest) -> Option<u64> {
         EngineRequest::SavedWorkflow(request) if request.action == "run" => {
             Some(500 * STEP_ALLOWANCE + 30_000)
         }
-        EngineRequest::Teach(request) => Some(request.steps.iter().fold(60_000u64, |sum, step| {
+        EngineRequest::Teach(request) => Some(request.steps.iter().fold(30_000u64, |sum, step| {
             sum.saturating_add(number(step, "timeoutMs", 600_000).clamp(1000, 3_600_000))
                 .saturating_add(
                     step["actions"]

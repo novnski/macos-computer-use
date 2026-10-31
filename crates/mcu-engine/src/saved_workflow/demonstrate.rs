@@ -129,6 +129,11 @@ impl LocalEngine {
             let mut last_click: Option<(usize, Instant)> = None;
             let mut last_read = Instant::now();
             let status = loop {
+                if !demonstration_id.is_empty()
+                    && !self.demo_driver_alive(demonstration_id, control.session_id())
+                {
+                    break "abandoned";
+                }
                 if let Err(error) = control
                     .check_before_dispatch()
                     .and_then(|()| self.require_operator(control, &previous.app))

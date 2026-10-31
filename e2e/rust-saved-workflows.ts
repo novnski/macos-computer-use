@@ -11,7 +11,11 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
-import { resultText, type ToolResponse } from "./rust-action-settle-helpers.js";
+import {
+  eventually,
+  resultText,
+  type ToolResponse,
+} from "./rust-action-settle-helpers.js";
 import { harness } from "./rust-workflows-harness.js";
 
 type Json = Record<string, unknown>;
@@ -28,7 +32,10 @@ function decode(
     ? object(output.data)
     : output;
 }
-const h = await harness();
+const h = await harness({
+  suite: "rust-saved-workflows",
+  fixtureSource: "e2e/WorkflowCaptionFixture.swift",
+});
 const workflowDir = resolve(h.privateDir, "saved");
 await mkdir(workflowDir, { mode: 0o700 });
 await chmod(workflowDir, 0o700);
@@ -217,6 +224,60 @@ try {
   assert.equal(missingReport.completedSteps, 0);
   assert.equal((await h.readState()).count, 0);
   assert.match(String(missingReport.handoff), /Observe the app/);
+  await h.reset();
+  await success("record", { name: "static-caption" });
+  const captionObservation = await h.observe(a);
+  const caption = captionObservation.elements.find(
+    (row) => row.role === "AXStaticText" && row.text === "Static Caption",
+  );
+  assert.ok(caption, "the value-only caption is observed");
+  assert.ok(
+    !caption.identifier && !caption.title && !caption.description,
+    "caption identity must come from actual nonsecure static text",
+  );
+  assert.ok(
+    !caption.actions?.includes("AXPress"),
+    "a pointer click is required",
+  );
+  const captionClick = await h.call(a, "mcu_rust_click", {
+    observation_id: captionObservation.observationId,
+    element_id: caption.id,
+  });
+  assert.notEqual(captionClick.isError, true, resultText(captionClick));
+  await eventually(
+    h.readState,
+    (state) => state.count === 1,
+    "the actual static-caption click reached the fixture",
+  );
+  await h.observe(a);
+  assert.equal((await success("stop")).steps, 1);
+  const captionSaved = object(
+    (await success("get", { name: "static-caption" })).workflow,
+  );
+  assert.equal(
+    object(object((captionSaved.steps as Json[])[0]).target).nameSource,
+    "value",
+  );
+  await h.reset();
+  const captionReplay = await success("run", {
+    name: "static-caption",
+    options: { stepTimeoutMs: 1000 },
+  });
+  assert.equal(
+    captionReplay.status,
+    "completed",
+    JSON.stringify(captionReplay),
+  );
+  await eventually(
+    h.readState,
+    (state) => state.count === 1,
+    "the saved semantic caption click replayed once",
+  );
+  h.scenarios.push({
+    scenario: "value-only-static-caption",
+    target: caption,
+    report: captionReplay,
+  });
 
   // Edited JSON is parsed, never evaluated; an executable export is rejected before input.
   await writeFile(
@@ -278,9 +339,69 @@ try {
   });
   assert.notEqual(batch.isError, true, resultText(batch));
   assert.equal(decode(batch).status, "completed", resultText(batch));
+  assert.deepEqual(
+    (decode(batch).steps as Json[]).map((step) => step.status),
+    ["dispatched", "waited", "dispatched", "dispatched"],
+  );
   assert.equal((await h.readState()).name, "Full batch");
   assert.equal((await h.readState()).count, 2);
   h.scenarios.push({ scenario: "full-native-batch", result: decode(batch) });
+  await h.reset();
+  const rejectedObservation = await h.observe(a);
+  const rejectedButton = rejectedObservation.elements.find(
+    (row) => row.identifier === "batch.increment",
+  );
+  assert.ok(rejectedButton);
+  const declaration = await h.call(a, "macos_batch", {
+    app: String(h.fixture.pid),
+    observationId: rejectedObservation.observationId,
+    steps: [
+      { type: "click", elementId: rejectedButton.id },
+      { type: "click", elementId: rejectedButton.id, target: "focused" },
+    ],
+  });
+  assert.equal(declaration.isError, true);
+  assert.match(resultText(declaration), /invalid_step/);
+  assert.equal(
+    (await h.readState()).count,
+    0,
+    "all declarations are checked before the first dispatch",
+  );
+  const stoppedObservation = await h.observe(a);
+  const stoppedButton = stoppedObservation.elements.find(
+    (row) => row.identifier === "batch.increment",
+  );
+  const countLabel = stoppedObservation.elements.find(
+    (row) => row.identifier === "batch.count",
+  );
+  assert.ok(stoppedButton && countLabel);
+  const stoppedBatch = await h.call(a, "macos_batch", {
+    app: String(h.fixture.pid),
+    observationId: stoppedObservation.observationId,
+    steps: [
+      {
+        type: "click",
+        elementId: stoppedButton.id,
+        expect: { elementId: countLabel.id, value: "Count: 9999", exact: true },
+      },
+      { type: "click", elementId: stoppedButton.id },
+    ],
+  });
+  assert.equal(stoppedBatch.isError, true);
+  const stoppedData = decode(stoppedBatch);
+  assert.equal(stoppedData.status, "stopped");
+  assert.equal(stoppedData.stoppedAt, 0);
+  assert.deepEqual(stoppedData.notExecuted, [1]);
+  assert.equal(object(stoppedData.error).code, "expectation_unmet");
+  assert.deepEqual(
+    (stoppedData.steps as Json[]).map((step) => step.status),
+    ["dispatched", "not_executed"],
+  );
+  assert.equal((await h.readState()).count, 1);
+  h.scenarios.push({
+    scenario: "batch-expectation-no-replay",
+    result: stoppedData,
+  });
   await success("record", { name: "cancelled" });
   await setName("discard me");
   assert.equal((await success("cancel")).cancelled, true);
