@@ -19,7 +19,7 @@ pub(crate) struct Binding {
 }
 pub(crate) struct State {
     pub(crate) generation: u64,
-    task: String,
+    pub(crate) task: String,
     pub(crate) bindings: HashMap<String, Binding>,
     pub(crate) profiles: HashMap<String, crate::isolated::Profile>,
     launching: bool,
@@ -27,7 +27,7 @@ pub(crate) struct State {
 }
 
 pub struct BrowserSession {
-    owner: String,
+    pub(crate) owner: String,
     authority: Option<String>,
     pub(crate) state: Mutex<State>,
     pub(crate) uploads: Arc<crate::uploads::UploadStore>,
@@ -218,13 +218,6 @@ impl BrowserSession {
             uncertain: result["error"]["delivery"] != "not_delivered",
         })
     }
-    pub async fn list(&self) -> Value {
-        let browsers=discover(&self.owner).await.into_iter().filter(|endpoint|endpoint.isolated.is_none()).map(|endpoint|json!({
-            "id":endpoint.id,"name":endpoint.name,"type":"extension","protocolVersion":endpoint.protocol_version,
-            "protocolSupportsContent":endpoint.protocol_version>=4,"policyReady":endpoint.policy_ready,
-        })).collect::<Vec<_>>();
-        json!(browsers)
-    }
     pub async fn call(
         &self,
         method: &str,
@@ -328,10 +321,14 @@ impl BrowserSession {
                         "visible is only an isolated-browser option".into(),
                     ));
                 }
-                let endpoints = discover(&self.owner)
+                let endpoints = self
+                    .endpoints()
                     .await
                     .into_iter()
-                    .filter(|endpoint| endpoint.isolated.is_none())
+                    .filter(|endpoint| {
+                        endpoint.isolated.is_none()
+                            || args.id.as_ref().is_some_and(|id| *id == endpoint.id)
+                    })
                     .filter(|endpoint| {
                         args.id.as_ref().is_none_or(|id| {
                             endpoint.id == *id || endpoint.name.eq_ignore_ascii_case(id)
@@ -343,7 +340,9 @@ impl BrowserSession {
                 }
                 let endpoint = endpoints.into_iter().next().expect("one endpoint");
                 let handle = self.connect(endpoint.clone(), None, generation).await?;
-                Ok(json!({"handle":handle,"id":endpoint.id,"name":endpoint.name}))
+                Ok(
+                    json!({"handle":handle,"id":endpoint.id,"name":endpoint.name,"isolated":endpoint.isolated.is_some()}),
+                )
             }
             "browser.tab" => {
                 let args: GetTab = serde_json::from_value(args)
