@@ -4,6 +4,7 @@
         height: u32,
         pixels_per_point: f64,
         rgba: Vec<u8>,
+        source_time:(Instant,String),
     }
 
     fn capture_bounds_compatible(
@@ -213,6 +214,7 @@
         expected_width: usize,
         expected_height: usize,
     ) -> Result<RawCapture, EngineError> {
+        let source_time=(Instant::now(),chrono::Utc::now().to_rfc3339());
         let width = image.width();
         let height = image.height();
         if width == 0 || height == 0 || width > 16_384 || height > 16_384
@@ -248,5 +250,6 @@
             height: height as u32,
             pixels_per_point: scale,
             rgba,
+            source_time,
         })
     }
