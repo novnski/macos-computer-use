@@ -82,6 +82,48 @@ impl Drop for PendingFile {
     }
 }
 impl UploadStore {
+    pub(crate) fn discard_ids(
+        &self,
+        handle: &str,
+        params: &serde_json::Map<String, Value>,
+    ) -> Result<Value, BrowserError> {
+        if params.keys().any(|key| key != "ids") {
+            return Err(BrowserError::Scope(
+                "upload discard expects ids only".into(),
+            ));
+        }
+        let ids = params
+            .get("ids")
+            .and_then(Value::as_array)
+            .filter(|ids| ids.len() <= 64)
+            .ok_or_else(|| BrowserError::Scope("upload discard requires up to64 ids".into()))?;
+        let ids = ids
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .filter(|id| uuid::Uuid::parse_str(id).is_ok())
+                    .map(str::to_owned)
+                    .ok_or_else(|| BrowserError::Scope("invalid upload identity".into()))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        {
+            let records = self.records.lock().expect("upload records");
+            if ids.iter().any(|id| {
+                records
+                    .get(id)
+                    .is_some_and(|record| record.handle != handle)
+            }) {
+                return Err(BrowserError::Scope(
+                    "upload belongs to another browser handle".into(),
+                ));
+            }
+        }
+        for id in &ids {
+            self.discard(id, Some(handle));
+        }
+        self.retry_cleanup()?;
+        Ok(json!({"discarded":ids.len()}))
+    }
     fn reserve(
         self: &Arc<Self>,
         id: String,

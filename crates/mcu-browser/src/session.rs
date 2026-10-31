@@ -406,6 +406,9 @@ impl BrowserSession {
                 if !crate::services::supported_operation(&args.operation) {
                     return Err(BrowserError::Unsupported);
                 }
+                if args.operation == "upload_discard" {
+                    return self.uploads.discard_ids(&args.handle, &args.params);
+                }
                 if args.operation == "download_artifact" {
                     return self
                         .download_artifact(&args.handle, args.params, control)
