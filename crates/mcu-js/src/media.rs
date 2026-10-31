@@ -144,6 +144,63 @@ pub(crate) fn install<'js>(
     active: Arc<Mutex<Option<JsCallContext>>>,
     output: Arc<Mutex<Output>>,
 ) -> rquickjs::Result<()> {
+    let upload_active = active.clone();
+    let upload_bridge = bridge.clone();
+    ctx.globals().set(
+        "__mcuStageUpload",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, args: String, value: Value<'js>| -> rquickjs::Result<Value<'js>> {
+                let control = active_cell(&upload_active)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                if args.len() > 16 * 1024 {
+                    return Err(throw_bridge_error(
+                        &ctx,
+                        &JsError::new("invalid_input", "upload metadata exceeds 16 KiB"),
+                    ));
+                }
+                let args = serde_json::from_str(&args).map_err(|_| {
+                    throw_bridge_error(
+                        &ctx,
+                        &JsError::new("invalid_input", "invalid upload metadata"),
+                    )
+                })?;
+                let array = TypedArray::<u8>::from_value(value).map_err(|_| {
+                    throw_bridge_error(
+                        &ctx,
+                        &JsError::new("invalid_input", "upload requires a byte view"),
+                    )
+                })?;
+                let raw = array.as_raw().ok_or_else(|| {
+                    throw_bridge_error(
+                        &ctx,
+                        &JsError::new("invalid_input", "upload byte view is detached"),
+                    )
+                })?;
+                let source = unsafe { raw.as_ref() };
+                if source.len() > 60 * 1024 * 1024 {
+                    return Err(throw_bridge_error(
+                        &ctx,
+                        &JsError::new("output_limit", "upload payload exceeds 60 MiB"),
+                    ));
+                }
+                let value = upload_bridge
+                    .stage_upload(args, source.to_vec(), &control)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                control
+                    .check()
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                let json = serde_json::to_string(&value).map_err(|_| rquickjs::Error::Unknown)?;
+                if json.len() > 16 * 1024 {
+                    return Err(throw_bridge_error(
+                        &ctx,
+                        &JsError::new("output_limit", "upload staging metadata exceeds 16 KiB"),
+                    ));
+                }
+                ctx.json_parse(json)
+            },
+        )?,
+    )?;
     let capture_active = active.clone();
     ctx.globals().set(
         "__mcuCapture",
