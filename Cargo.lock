@@ -2855,6 +2855,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mcu-cli"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "libc",
+ "mcu-engine",
+ "mcu-protocol",
+ "serde_json",
+ "sha2 0.10.9",
+ "toml_edit 0.22.27",
+ "uuid",
+]
+
+[[package]]
 name = "mcu-engine"
 version = "0.1.0"
 dependencies = [
@@ -2921,6 +2935,17 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "uuid",
+]
+
+[[package]]
+name = "mcu-scripts"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "libc",
+ "objc2",
+ "objc2-foundation",
+ "serde_json",
 ]
 
 [[package]]
