@@ -20,6 +20,10 @@ import {
   resultText as text,
 } from "./rust-js-connection.js";
 import { verifyJsCorrelation } from "./rust-js-correlation.js";
+import {
+  verifyJsUtilities,
+  verifyJsUtilityCancellation,
+} from "./rust-js-utilities.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -251,10 +255,8 @@ try {
     "await cua.getState({emit:false}); nodeRepl.write('native-state-without-auto-output')",
     /^native-state-without-auto-output$/,
   );
-  await ok(
-    "[typeof process, typeof require, typeof Bun, typeof Buffer].join(',')",
-    /^undefined,undefined,undefined,undefined$/,
-  );
+  await verifyJsUtilities(artifact, run, ok);
+  await verifyJsUtilityCancellation(client, artifact);
   await ok("typeof FinalizationRegistry", /^undefined$/);
   const blocking = await run(
     "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)",

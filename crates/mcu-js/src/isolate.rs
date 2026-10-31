@@ -1,6 +1,7 @@
 use crate::{JsBridge, JsCallContext, JsError, JsResult, output::Output};
 use rquickjs::{
     Context, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
+    function::Opt,
     promise::{PromiseHookType, PromiseState},
 };
 use std::{
@@ -26,6 +27,7 @@ pub(super) struct Isolate {
     _runtime: Runtime,
     active: Arc<Mutex<Option<JsCallContext>>>,
     output: Arc<Mutex<Output>>,
+    module_hooks: crate::module_loader::Hooks,
 }
 impl Isolate {
     pub(super) fn new(bridge: Arc<dyn JsBridge>) -> Result<Self, JsError> {
@@ -42,6 +44,11 @@ impl Isolate {
                 .is_some_and(|control| control.check().is_err())
         })));
         let context = Context::full(&runtime).map_err(runtime_error)?;
+        let module_hooks = Rc::new(RefCell::new(None));
+        runtime.set_loader(
+            crate::module_loader::ModuleResolver(module_hooks.clone(), active.clone()),
+            crate::module_loader::ModuleLoader(module_hooks.clone(), active.clone()),
+        );
         let output = Arc::new(Mutex::new(Output::default()));
         let clock = Instant::now();
         let helpers = context
@@ -49,8 +56,8 @@ impl Isolate {
                 let sink = output.clone();
                 ctx.globals().set(
                     "__mcuEmit",
-                    Function::new(ctx.clone(), move |text: String| {
-                        sink.lock().expect("cell output").write(text);
+                    Function::new(ctx.clone(), move |text: String, id: Opt<String>| {
+                        sink.lock().expect("cell output").write_named(text, id.0);
                     })?,
                 )?;
                 ctx.globals().set(
@@ -58,6 +65,8 @@ impl Isolate {
                     Function::new(ctx.clone(), move || clock.elapsed().as_secs_f64() * 1000.0)?,
                 )?;
                 crate::media::install(&ctx, bridge.clone(), active.clone(), output.clone())?;
+                crate::utilities::install(&ctx, active.clone())?;
+                crate::module_loader::install(&ctx,module_hooks.clone())?;
                 let call_control = active.clone();
                 ctx.globals().set(
                     "__mcuBridge",
@@ -128,13 +137,17 @@ impl Isolate {
                 let source = format!(
                     // Parenthesize on the return line before bootstrap's leading comment. A
                     // newline after a bare `return // ...` triggers ASI and yields undefined.
-                    "(() => {{ {}\n{}\n{}\nreturn (\n{}\n); }})()",
+                    "(() => {{ {}\n{}\n{}\n{}\n{}\nreturn (\n{}\n); }})()",
                     include_str!("hoist.js"),
-                    include_str!("native.js"),
-                    include_str!("browser.js"),
+                    include_str!("buffer.js"),
+                    include_str!("runtime-modules.js"),
+                    include_str!("runtime-standard.js"),
+                    // Owners provide their split factory modules in the integration lane.
+                    concat!(include_str!("native-perception.js"),"\n",include_str!("native-actions.js"),"\n",include_str!("native-services.js"),"\n",include_str!("native.js"),"\n",include_str!("browser-locators.js"),"\n",include_str!("browser-playwright.js"),"\n",include_str!("browser-services.js"),"\n",include_str!("browser.js")),
                     include_str!("bootstrap.js")
                 );
                 let object = ctx.eval::<Object, _>(source)?;
+                *module_hooks.borrow_mut()=Some(Persistent::save(&ctx,object.clone()));
                 Ok::<_, rquickjs::Error>(Persistent::save(&ctx, object))
             })
             .map_err(runtime_error)?;
@@ -178,6 +191,7 @@ impl Isolate {
             _runtime: runtime,
             active,
             output,
+            module_hooks,
         })
     }
 
@@ -289,6 +303,13 @@ impl Isolate {
             generation: control.generation,
             effects: control.effects.snapshot(),
         }
+    }
+}
+
+impl Drop for Isolate {
+    fn drop(&mut self) {
+        // Runtime-owned loader callbacks must release their persistent values first.
+        self.module_hooks.borrow_mut().take();
     }
 }
 

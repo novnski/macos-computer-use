@@ -1,0 +1,50 @@
+# Retained JavaScript utilities: failure inventory and acceptance
+
+Written before implementation, 2026-10-31. The retained contract is the real Node REPL
+in `src/repl-worker.ts`, its callers in `e2e/runtime.ts` and `e2e/cancellation.ts`,
+and the persistent-cell contract in `docs/RUST-MIGRATION.md`.
+
+Failure cases to prevent:
+
+1. `Buffer.from`, byte views, encoding conversions or filesystem reads alter image bytes.
+2. Missing `require('fs')` or `node:fs` prevents reading/writing retained user artifacts.
+3. Promise filesystem calls, callback filesystem calls or module loading perform work after
+   a cell fails, times out, resets, is cancelled or disconnects. No operation is replayed.
+4. Relative CommonJS dependencies resolve against the wrong directory; JSON, package main,
+   index files, module caching, cycles or `require.resolve` change observable results.
+5. Runtime path metadata is absent, mutable, fabricated as Node, or discloses extra environment
+   variables in `nodeRepl.env`. Request metadata retains the legacy null value.
+6. Named writes append old values instead of replacing them; malformed item IDs are accepted.
+7. Promised image emission is lost on success or an ordinary error; image MIME follows a supplied
+   label instead of decoded bytes; file/data URLs or complete GIF/JPEG/WebP images are rejected.
+8. Malformed or oversized images allocate an unbounded frame or leak private bytes into errors.
+9. Registered browser callbacks inherit a later cell's authority, or module-created timers escape
+   cell cleanup. Ordinary saved objects and already loaded modules remain reusable.
+10. A compatibility implementation quietly executes Node/Bun, or unsupported builtin/native addon
+    behavior is represented as successful Node compatibility.
+
+Acceptance uses the real Rust MCP process in the VM-only `rust-js` and `rust-js-images` suites.
+Utility E2Es retain round-trip binary files, JSON/CommonJS fixtures, cancellation markers and
+structured receipts beneath the suite artifact directory. The central integration lane runs
+Cargo checks, full build, lint and VM suites; this worktree does not launch host fixtures or VMs.
+
+Implemented utility surface: `Buffer` byte views, codecs and numeric reads/writes;
+`TextEncoder`/`TextDecoder`; `URL`/`URLSearchParams`; CommonJS `require`, `require.resolve`,
+cache/cycles, relative/absolute files, JSON, package `main` and directory indexes; QuickJS ESM
+imports of builtin namespaces and `.mjs`/package `type:module` files. Builtins include `fs`,
+`fs/promises`, `path`, `path/posix`, `os`, `url`, `util`, `util/types`, `buffer`, `process`,
+`module`, `events`, `assert`, `assert/strict`, `timers`, `timers/promises`, `querystring` and
+`string_decoder`. Filesystem operations include sync/promise/callback file reads/writes/appends,
+metadata, directory listing/creation/removal, rename/copy, symbolic links, mode and truncation.
+Reads, writes and copies are bounded to regular files and 16 MiB with checks per 64 KiB chunk.
+`nodeRepl` metadata retains its frozen four-variable environment view and null request metadata.
+The `process` facade identifies the real Rust process and QuickJS version; it never reports a
+fabricated Node version. Its mutable environment object is scoped to the isolate.
+
+This does **not** implement the Node ABI or all Node builtins: native addons, child-process,
+network/HTTP, stream, crypto/zlib, filesystem descriptors/watchers and package `exports` conditions
+remain outside this utility implementation. A dependency using one of those APIs cannot be
+claimed compatible merely because its CommonJS entrypoint resolves. No retained positive test
+has been changed into an unsupported assertion. The ordinary legacy runtime suite still contains
+Node-process-topology assumptions and requires the integration lane's production-entrypoint
+adaptation; the added Rust suites cover real bytes and effects rather than claiming Node itself.
