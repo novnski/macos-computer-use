@@ -9,6 +9,12 @@ import type { Client } from "@modelcontextprotocol/client";
 import type { BrowserContext, Page } from "playwright-core";
 import { eventually } from "./rust-action-settle-helpers";
 import { verifyBrowserOwnerCrash } from "./rust-browser-profile-lifecycle";
+import {
+  verifyCopiedRecording,
+  verifyHelperRestart,
+  verifyRecordingTimeline,
+  verifyTraceCaps,
+} from "./rust-browser-service-retained";
 import { resultText } from "./rust-js-connection";
 
 type Result = Awaited<ReturnType<Client["callTool"]>>;
@@ -95,6 +101,15 @@ export async function verifyRustBrowserServices(h: Harness) {
   assert.equal(auto.autoStopped, true);
   assert(auto.bytes <= 1048576);
   evidence.autoTrace = auto;
+  const retainedHarness = {
+    cell,
+    page,
+    url,
+    registry: h.registry,
+    artifact,
+    artifactRoot: resolve(artifact, "private/artifacts"),
+  };
+  evidence.forcedTraceCap = await verifyTraceCaps(retainedHarness);
   await cell(
     "await tab.recording.start({fps:5,maxWidth:800,maxDurationMs:5000});",
   );
@@ -147,6 +162,10 @@ export async function verifyRustBrowserServices(h: Harness) {
     ) <= 60,
   );
   evidence.recording = { ...recording, decoded };
+  evidence.recordingClock = await verifyRecordingTimeline(
+    retainedHarness,
+    recording,
+  );
   const privacy = await page.evaluate(
     async ({ bytes }) => {
       const decoder = new ImageDecoder({
@@ -231,6 +250,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   assert(overlay.labelBackground.slice(0, 3).every((c) => c < 80));
   assert(overlay.progress[0] > 200 && overlay.progress[2] > 80);
   evidence.recordingOverlay = overlay;
+  evidence.copiedRecording = await verifyCopiedRecording(retainedHarness);
   const clipboard = parsed(
     await cell(
       "await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:'rich-browser-clipboard'},{mimeType:'text/html',text:'<b>rich-browser-clipboard</b>'}]}]); nodeRepl.write(await tab.clipboard.read());",
@@ -307,6 +327,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   assert(!existsSync(awaitedDownload.path));
   await cell("await completedDownload.path()", /download_deleted/);
   evidence.awaitedDownload = awaitedDownload;
+  evidence.helperRestart = await verifyHelperRestart(retainedHarness);
   await h.context.addCookies([
     { name: "logged_in_canary", value: "user-profile-secret", url },
   ]);

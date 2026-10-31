@@ -149,6 +149,9 @@ pub(crate) fn save_with_frames(
             "summary.json"
         };
         value.insert("summaryPath".into(), json!(directory.join(summary)));
+        if kind == "recordings" {
+            value.insert("manifest".into(), json!(directory.join(summary)));
+        }
         let encoded = serde_json::to_vec_pretty(&value)
             .map_err(|_| std::io::Error::other("metadata encoding failed"))?;
         write_verified(&temporary.join(summary), &encoded)?;

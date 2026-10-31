@@ -17,6 +17,8 @@ type Recording = {
   stopped?: number;
   reason?: string;
   fps: number;
+  maxDurationMs: number;
+  halting?: Promise<void>;
   maxWidth: number;
   frames: Frame[];
   bytes: number;
@@ -30,6 +32,7 @@ type Recording = {
   active: () => void;
   script?: string;
   cursorHidden: boolean;
+  cursorWasHidden: boolean;
 };
 const recordings = new Map<string, Recording>();
 const integer = (v: unknown, f: number, min: number, max: number) => {
@@ -74,6 +77,10 @@ async function capture(r: Recording) {
     r.active();
     if (!reply.ok || !reply.data || typeof reply.data.data !== "string")
       throw new Error("recording_capture_failed");
+    if (Date.now() - r.started > r.maxDurationMs) {
+      r.reason = "duration_limit";
+      return;
+    }
     const bytes = Math.ceil((reply.data.data.length * 3) / 4);
     if (r.bytes + bytes > 64 * 1024 * 1024 || r.frames.length >= 3000) {
       r.reason = "byte_limit";
@@ -102,12 +109,20 @@ async function capture(r: Recording) {
   await r.pending;
 }
 async function halt(r: Recording, fromCapture = false) {
+  if (r.halting) {
+    if (!fromCapture) await r.halting;
+    return;
+  }
   clearInterval(r.timer);
   clearTimeout(r.limit);
-  if (!fromCapture) await r.pending;
-  r.stopped = Date.now();
   if (r.state === "running") r.state = "captured";
-  await restore(r);
+  r.halting = (async () => {
+    if (!fromCapture) await r.pending;
+    r.stopped =
+      r.reason === "duration_limit" ? r.started + r.maxDurationMs : Date.now();
+    await restore(r);
+  })();
+  await r.halting;
 }
 export function recordBrowserAction(
   tabId: number,
@@ -170,6 +185,9 @@ export async function recordingOperation(
             elapsedMs: (r.stopped ?? Date.now()) - r.started,
             frames: r.frames.length,
             frameBytes: r.bytes,
+            capturing: !!r.pending,
+            fps: r.fps,
+            lastFrameMs: r.frames.at(-1)?.capturedMs ?? null,
             ...(r.reason ? { reason: r.reason } : {}),
           }
         : { state: "idle" },
@@ -197,6 +215,7 @@ export async function recordingOperation(
       state: "running",
       started: Date.now(),
       fps,
+      maxDurationMs,
       maxWidth,
       frames: [],
       bytes: 0,
@@ -206,8 +225,17 @@ export async function recordingOperation(
       check,
       active: context.active,
       cursorHidden: false,
+      cursorWasHidden: false,
     };
     recordings.set(key, r);
+    const current = r;
+    r.limit = setTimeout(
+      () => {
+        current.reason = "duration_limit";
+        void halt(current);
+      },
+      Math.max(0, maxDurationMs - (Date.now() - r.started)),
+    );
     try {
       markDispatched();
       const script = await send("Page.addScriptToEvaluateOnNewDocument", {
@@ -216,20 +244,19 @@ export async function recordingOperation(
       r.script = String(script.identifier);
       await send("Runtime.evaluate", { expression: cursor });
       r.cursorHidden = true;
+      r.cursorWasHidden = true;
       await capture(r);
       if (r.state === "interrupted")
         throw new Error("recording_capture_failed");
+      if (r.state !== "running" && !r.frames.length)
+        throw new Refusal("recording_empty");
     } catch (error) {
       recordings.delete(key);
       await halt(r);
       throw error;
     }
-    const current = r;
-    r.timer = setInterval(() => void capture(current), 1000 / fps);
-    r.limit = setTimeout(() => {
-      current.reason = "duration_limit";
-      void halt(current);
-    }, maxDurationMs);
+    if (r.state === "running")
+      r.timer = setInterval(() => void capture(current), 1000 / fps);
     return {
       ok: true,
       data: {
@@ -254,6 +281,7 @@ export async function recordingOperation(
       await halt(r);
     }
     await r.pending;
+    await r.halting;
     context.active();
     if (r.state === "interrupted") throw new Refusal("recording_interrupted");
     if (!r.frames.length) throw new Refusal("recording_empty");
@@ -268,6 +296,7 @@ export async function recordingOperation(
         autoStopped: !!r.reason,
         reason: r.reason,
         keepFrames: params.keepFrames === true,
+        cursorHidden: r.cursorWasHidden,
       },
     };
   }

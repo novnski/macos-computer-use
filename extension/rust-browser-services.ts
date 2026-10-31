@@ -79,6 +79,7 @@ type Trace = {
   network: NetworkCapture;
   timer?: ReturnType<typeof setTimeout>;
   complete?: (params: Record<string, unknown>) => void;
+  completed?: Record<string, unknown>;
   reject?: (error: Error) => void;
   finishing?: Promise<Record<string, unknown>>;
   result?: Record<string, unknown>;
@@ -117,7 +118,10 @@ export function browserServiceEvent(
       Number(params.percentFull ?? 0) >= 0.99
     )
       trace.bufferFull = true;
-    if (method === "Tracing.tracingComplete") trace.complete?.(params);
+    if (method === "Tracing.tracingComplete") {
+      trace.completed = params;
+      trace.complete?.(params);
+    }
   }
 }
 export async function disposeBrowserServices(
@@ -157,11 +161,17 @@ async function finishTrace(s: Session, t: Trace) {
   try {
     const complete = new Promise<Record<string, unknown>>((resolve, reject) => {
       t.complete = resolve;
+      if (t.completed) resolve(t.completed);
       t.reject = reject;
       timer = setTimeout(() => reject(new Error("trace_timeout")), 30000);
     });
     void complete.catch(() => {});
-    await s.send("Tracing.end");
+    if (!t.completed)
+      try {
+        await s.send("Tracing.end");
+      } catch (error) {
+        if (!t.completed) throw error;
+      }
     const params = await complete;
     if (typeof params.stream !== "string")
       throw new Error("trace_stream_missing");
@@ -387,12 +397,15 @@ export async function runBrowserService(
       traceOwner = undefined;
       throw e;
     }
-    t.timer = setTimeout(() => {
-      if (t.state !== "running") return;
-      t.autoStopped = true;
-      t.finishing = finishTrace(s, t);
-      void t.finishing.catch(() => {});
-    }, maxDurationMs);
+    t.timer = setTimeout(
+      () => {
+        if (t.state !== "running") return;
+        t.autoStopped = true;
+        t.finishing = finishTrace(s, t);
+        void t.finishing.catch(() => {});
+      },
+      Math.max(0, maxDurationMs - (Date.now() - t.started)),
+    );
     return {
       ok: true,
       data: {
