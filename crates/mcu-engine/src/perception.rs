@@ -245,6 +245,13 @@ pub struct OcrLine {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrCaptureGeometry {
+    pub scale: f64,
+    pub scale_y: f64,
+    pub captured_at: String,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub returned_pixel_width: u32,
+    pub returned_pixel_height: u32,
     pub window_id: u32,
     pub bounds: ElementFrame,
     pub pixel_width: u32,
@@ -257,6 +264,26 @@ pub struct OcrCaptureGeometry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OcrResult {
+    pub revision: u32,
+    pub languages: Vec<String>,
+    pub supported_languages: Vec<String>,
+    pub coordinate_space: String,
+    pub line_count: usize,
+    pub recognized_lines: usize,
+    pub below_min_confidence: usize,
+    pub chars: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub word_count: Option<usize>,
+    pub masked_secure_fields: usize,
+    pub redactions: usize,
+    pub model_state: String,
+    pub timings: std::collections::BTreeMap<String, f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level_fallback: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region: Option<ElementFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_region: Option<ElementFrame>,
     pub capture: OcrCaptureGeometry,
     pub engine: String,
     pub level: String,

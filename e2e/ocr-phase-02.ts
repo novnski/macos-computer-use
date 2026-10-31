@@ -7,6 +7,7 @@ export async function phase2(suiteContext: {
   structure:
     | {
         available: boolean;
+        engine?: string;
         paragraphs?: { text: string; lineIds: string[] }[];
         lists?: { items: { text: string; lineIds: string[] }[] }[];
         tables?: {
@@ -70,15 +71,18 @@ export async function phase2(suiteContext: {
     title: structure?.title?.text,
     error: structure?.error,
   };
-  if (major >= 26 && fellBack)
+  const nativeLayout = structure?.engine === "rust_vision_layout";
+  if (major >= 26 && fellBack && !nativeLayout)
     check(
       "document structure degrades to flat lines where Vision cannot run it",
       structure?.available === false && typeof structure?.error === "string",
       summary.structure,
     );
-  else if (major >= 26) {
+  else if (major >= 26 || nativeLayout) {
     check(
-      "document structure is available on macOS 26+",
+      nativeLayout
+        ? "native Rust document layout remains available after fast fallback and on supported macOS"
+        : "document structure is available on macOS 26+",
       structure?.available === true,
       structure?.error,
     );

@@ -7,7 +7,12 @@ pub(crate) fn recognize(
     control: &RequestControl,
 ) -> Result<OcrResult, EngineError> {
     let started = Instant::now();
-    let cold = options.level == "accurate" && !ACCURATE_READY.load(Ordering::Acquire);
+    let first_use = if options.level == "accurate" {
+        !ACCURATE_READY.load(Ordering::Acquire)
+    } else {
+        !FAST_READY.load(Ordering::Acquire)
+    };
+    let cold = options.level == "accurate" && first_use;
     let crop = crate::perception_state::pixel_crop(
         capture.frame,
         capture.pixel_width,
@@ -54,11 +59,24 @@ pub(crate) fn recognize(
             }
             Err(error) => return Err(error),
         };
-        result.capture.pixel_width = returned_width;
-        result.capture.pixel_height = returned_height;
+        result.level_fallback = result.fallback.clone();
+        result.model_state = if first_use { "first-use" } else { "loaded" }.into();
+        result.capture.image_width = returned_width;
+        result.capture.image_height = returned_height;
+        result.capture.returned_pixel_width = returned_width;
+        result.capture.returned_pixel_height = returned_height;
+        if options.region.is_some() || options.image_region.is_some() {
+            result.image_region = Some(ElementFrame {
+                x: crop.x * f64::from(returned_width) / f64::from(capture.pixel_width),
+                y: crop.y * f64::from(returned_height) / f64::from(capture.pixel_height),
+                width: crop.width * f64::from(returned_width) / f64::from(capture.pixel_width),
+                height: crop.height * f64::from(returned_height) / f64::from(capture.pixel_height),
+            });
+        }
         result.capture.pixels_per_point = f64::from(returned_width) / capture.frame.width;
         result.capture.pixels_per_point_y = f64::from(returned_height) / capture.frame.height;
         result.elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        result.timings.insert("totalMs".into(), result.elapsed_ms);
         Ok(result)
     })?;
     Ok(result)
@@ -89,7 +107,7 @@ fn recognize_image(
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some((&*request as *const AnyObject) as usize);
     let _slot_guard = RequestSlot(slot);
-    unsafe {
+    let (supported_languages, languages_used) = unsafe {
         let _: () = msg_send![&*request,setRevision:3usize];
         let _: () = msg_send![&*request,setRecognitionLevel:if level=="fast"{1isize}else{0isize}];
         let _: () =
@@ -124,16 +142,27 @@ fn recognize_image(
             let list = NSArray::from_retained_slice(&languages);
             let _: () = msg_send![&*request,setRecognitionLanguages:&*list];
         }
-    }
+        (
+            supported,
+            languages
+                .iter()
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>(),
+        )
+    };
     control.check_before_dispatch()?;
     vision_perform(image, &request)?;
     control.check_before_dispatch()?;
     if level == "accurate" {
         ACCURATE_READY.store(true, Ordering::Release);
+    } else {
+        FAST_READY.store(true, Ordering::Release);
     }
     let observations: Option<Retained<NSArray<AnyObject>>> =
         unsafe { msg_send![&*request, results] };
     let mut lines = Vec::new();
+    let mut below_min_confidence = 0;
+    let mut line_text_truncated = false;
     let mut words_total = 0usize;
     for observation in observations
         .iter()
@@ -149,7 +178,11 @@ fn recognize_image(
         let text: Retained<NSString> = unsafe { msg_send![&*candidate, string] };
         let text = text.to_string();
         let confidence: f32 = unsafe { msg_send![&*candidate, confidence] };
-        if text.trim().is_empty() || f64::from(confidence) < options.min_confidence {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if f64::from(confidence) < options.min_confidence {
+            below_min_confidence += 1;
             continue;
         }
         let bounds = normalized_screen(capture, crop, vision_bounds(&observation));
@@ -226,6 +259,7 @@ fn recognize_image(
                 utf16_offset += character.len_utf16();
             }
         }
+        line_text_truncated |= text.chars().count() > 2000;
         lines.push(OcrLine {
             id,
             text: text.chars().take(2000).collect(),
@@ -261,8 +295,9 @@ fn recognize_image(
             row
         })
         .collect::<Vec<_>>();
+    let recognized_lines = lines.len();
     let mut chars = 0;
-    let mut truncated = false;
+    let mut truncated = words_total >= 4000 || line_text_truncated;
     let mut retained = Vec::new();
     for line in lines {
         if retained.len() >= options.max_lines
@@ -283,6 +318,9 @@ fn recognize_image(
         && let Some(structure) = &mut structure {
             structure["truncated"] = serde_json::json!(true);
         }
+    let word_count = options
+        .include_words
+        .then(|| retained.iter().map(|line| line.words.len()).sum());
     if !options.include_words {
         for line in &mut retained {
             line.words.clear();
@@ -290,7 +328,41 @@ fn recognize_image(
     }
     let blank = perception_uniform(image);
     Ok(OcrResult {
+        revision: 3,
+        languages: languages_used,
+        supported_languages,
+        coordinate_space: "screen-points".into(),
+        line_count: retained.len(),
+        recognized_lines,
+        below_min_confidence,
+        chars,
+        word_count,
+        masked_secure_fields: capture.redactions,
+        redactions: capture.redactions,
+        model_state: String::new(),
+        timings: std::collections::BTreeMap::new(),
+        level_fallback: None,
+        region: (options.region.is_some() || options.image_region.is_some()).then(|| {
+            crate::perception_state::screen_rect(
+                capture.frame,
+                capture.pixel_width,
+                capture.pixel_height,
+                crop,
+            )
+        }),
+        image_region: None,
         capture: crate::perception::OcrCaptureGeometry {
+            scale: f64::from(capture.pixel_width) / capture.frame.width,
+            scale_y: f64::from(capture.pixel_height) / capture.frame.height,
+            captured_at: capture
+                .source_time
+                .as_ref()
+                .map(|(_, at)| at.clone())
+                .unwrap_or_default(),
+            image_width: capture.pixel_width,
+            image_height: capture.pixel_height,
+            returned_pixel_width: capture.pixel_width,
+            returned_pixel_height: capture.pixel_height,
             window_id: capture.window_id,
             bounds: capture.frame,
             pixel_width: capture.pixel_width,

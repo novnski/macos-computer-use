@@ -181,7 +181,10 @@ export async function phase1(suiteContext: {
   if (fellBack)
     records.push({
       accurateUnavailable: ocr.levelFallback,
-      skipped: "accurate recognition quality and document structure checks",
+      skipped:
+        ocr.structure?.engine === "rust_vision_layout"
+          ? "accurate-only recognition quality checks; native layout remains positively checked"
+          : "accurate recognition quality and document structure checks",
     });
   for (const row of accurateRows) {
     if (fellBack) {
@@ -234,6 +237,7 @@ export async function phase1(suiteContext: {
   const structure = ocr.structure as
     | {
         available: boolean;
+        engine?: string;
         paragraphs?: { text: string; lineIds: string[] }[];
         lists?: { items: { text: string; lineIds: string[] }[] }[];
         tables?: {

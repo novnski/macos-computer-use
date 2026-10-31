@@ -14,6 +14,7 @@ use std::sync::{
 unsafe extern "C" {}
 static VISION_JOBS: AtomicUsize = AtomicUsize::new(0);
 static ACCURATE_READY: AtomicBool = AtomicBool::new(false);
+static FAST_READY: AtomicBool = AtomicBool::new(false);
 type CancelSlot = Arc<Mutex<Option<usize>>>;
 type VisionOwners =
     std::collections::HashMap<String, std::collections::HashMap<u64, (RequestControl, CancelSlot)>>;
