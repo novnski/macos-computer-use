@@ -86,7 +86,7 @@ fn verify(app: &Path, rust_required: bool) -> Result<(String, String)> {
     }
     Ok((worker, helper))
 }
-fn lifecycle(action: &str) -> Result<Option<Value>> {
+fn lifecycle(action: &str, expected: Option<uuid::Uuid>) -> Result<Option<Value>> {
     if std::os::unix::net::UnixStream::connect(runtime::socket_path()).is_err() {
         return Ok(None);
     }
@@ -107,6 +107,13 @@ fn lifecycle(action: &str) -> Result<Option<Value>> {
                     1,
                 )
             })?;
+        if expected.is_some_and(|expected| uuid::Uuid::parse_str(instance).ok() != Some(expected)) {
+            return Err(Failure::new(
+                "lifecycle_instance_mismatch",
+                "Worker instance changed; no shutdown was sent",
+                1,
+            ));
+        }
         wire["expectedInstanceId"] = json!(instance);
     }
     let state = crate::readiness::control(&runtime::socket_path(), wire, Duration::from_secs(2))?;
@@ -124,8 +131,14 @@ fn lifecycle(action: &str) -> Result<Option<Value>> {
     }
     Ok(Some(state))
 }
-fn stop() -> Result<bool> {
-    let state = lifecycle("shutdown_if_idle")?;
+fn stop(expected: Option<&str>) -> Result<bool> {
+    let expected = expected
+        .map(|value| {
+            uuid::Uuid::parse_str(value)
+                .map_err(|_| Failure::usage("--expected-instance must be a UUID"))
+        })
+        .transpose()?;
+    let state = lifecycle("shutdown_if_idle", expected)?;
     if let Some(state) = state {
         let pid = state["pid"]
             .as_i64()
@@ -320,7 +333,7 @@ fn recover(parent: &Path, destination: &Path, rollback: &Path) -> Result<()> {
 }
 pub fn run(args: &Arguments) -> Result<Value> {
     if args.command == "stop" {
-        return Ok(json!({"stopped":stop()?}));
+        return Ok(json!({"stopped":stop(args.text("expected-instance"))?}));
     }
     let destination = args
         .text("destination")
@@ -339,7 +352,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     let rollback = parent.join(".macos-computer-use-rollback.app");
     recover(parent, &destination, &rollback)?;
     if args.command == "restart" {
-        let running = stop()?;
+        let running = stop(None)?;
         drop(_lock);
         runtime::launch(&runtime::app_path())?;
         return Ok(json!({"restarted":true,"previouslyRunning":running}));
@@ -349,7 +362,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
         if rollback.exists() {
             verify(&rollback, false)?;
         }
-        stop()?;
+        stop(None)?;
         let path = runtime::home().join(".local/bin/mcu");
         if fs::read_link(&path).is_ok_and(|target| target == destination.join("Contents/MacOS/mcu"))
         {
@@ -406,7 +419,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }
-    let was_running = match stop() {
+    let was_running = match stop(None) {
         Ok(value) => value,
         Err(error) => {
             let _ = fs::remove_dir_all(&stage);

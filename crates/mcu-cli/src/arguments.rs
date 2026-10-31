@@ -52,7 +52,8 @@ impl Arguments {
             "rollback" => (0, 0, "restart", "destination"),
             "uninstall" => (0, 0, "", "destination"),
             "gateway" => (0, 0, "status stop", ""),
-            "mcp" | "worker-stdio" | "browsers" | "version" | "restart" | "stop" | "setup" => {
+            "stop" => (0, 0, "", "expected-instance"),
+            "mcp" | "worker-stdio" | "browsers" | "version" | "restart" | "setup" | "status" => {
                 (0, 0, "", "")
             }
             "worker-daemon" => (1, 1, "", ""),

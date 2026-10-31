@@ -76,6 +76,10 @@ type Data = {
   restarted: boolean;
   status: string;
   pid: number;
+  ready: boolean;
+  presentationReady: boolean;
+  readinessMode: string;
+  instanceId: string;
   checks: { id: string; status: string }[];
   elements: {
     title?: string;
@@ -216,6 +220,16 @@ try {
   );
   const activeDoctor = await mcu(["doctor"]);
   assert.equal(activeDoctor.status, "ok");
+  const owner = await mcu(["status", "--no-launch"]);
+  assert.equal(owner.buildId, old.buildId);
+  assert.equal(owner.ready, true);
+  assert.equal(owner.presentationReady, true);
+  assert.equal(owner.readinessMode, "operator_presentation");
+  await mcu(["stop", "--expected-instance", randomUUID(), "--no-launch"], 1);
+  assert.equal(
+    (await mcu(["status", "--no-launch"])).instanceId,
+    owner.instanceId,
+  );
   const before = await engine({ method: "lifecycle", action: "status" });
   assert.equal(typeof before.pid, "number");
   checks.push(
@@ -484,6 +498,7 @@ try {
   assert.equal(existsSync(destination), false);
   assert.equal(await readFile(preserved, "utf8"), "preserve-me");
   await mcu(["doctor", "--no-launch"], 2, sourceCli);
+  await mcu(["status", "--no-launch"], 2, sourceCli);
   checks.push(
     "repair/uninstall preserve user data and leave worker unreachable",
   );
