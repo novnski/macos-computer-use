@@ -19,7 +19,10 @@ export async function captureBuildProvenance(
 ) {
   if (sourceIdentity(root).digest !== source.digest)
     throw new Error("Source changed during verification/build");
-  const path = resolve(root, "dist/rust-build-manifest.json"),
+  const path = resolve(
+      root,
+      "build/macOS Computer Use Worker.app/Contents/Resources/rust-build-manifest.json",
+    ),
     raw = await readFile(path);
   await writeFile(resolve(directory, "rust-build-manifest.json"), raw, {
     flag: "wx",
@@ -52,13 +55,43 @@ export async function captureBuildProvenance(
     }
   }
   await walk(resolve(root, "build/macOS Computer Use Worker.app"));
-  await walk(resolve(root, "dist"));
+  const supportRaw = await readFile(
+    resolve(root, "build/e2e-support-manifest.json"),
+  );
+  const support = JSON.parse(supportRaw.toString()) as {
+    runtime: string;
+    products: { path: string; sha256: string }[];
+  };
+  if (support.runtime !== "rust" || !Array.isArray(support.products))
+    throw new Error("Missing Rust E2E support identity");
+  await writeFile(resolve(directory, "e2e-support-manifest.json"), supportRaw, {
+    flag: "wx",
+  });
+  for (const product of support.products) {
+    if (!/^(dist\/[a-z0-9-]+|build\/rust-telemetry-probe)$/.test(product.path))
+      throw new Error("Unexpected support artifact path");
+    const artifact = resolve(root, product.path),
+      metadata = await lstat(artifact);
+    if (!metadata.isFile() || metadata.isSymbolicLink())
+      throw new Error(
+        `Support artifact is not a regular file: ${product.path}`,
+      );
+    const actual = createHash("sha256")
+      .update(await readFile(artifact))
+      .digest("hex");
+    if (actual !== product.sha256)
+      throw new Error(`Support artifact drift: ${product.path}`);
+    files.push({ path: product.path, sha256: actual, mode: metadata.mode });
+  }
   const sdk = execFileSync("xcrun", ["--show-sdk-path"], {
     encoding: "utf8",
   }).trim();
   const value = {
     version: 1,
     sourceDigest: source.digest,
+    supportManifestSha256: createHash("sha256")
+      .update(supportRaw)
+      .digest("hex"),
     rustManifestSha256: createHash("sha256").update(raw).digest("hex"),
     sdk,
     swift: execFileSync("xcrun", ["swiftc", "--version"], {
