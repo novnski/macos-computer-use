@@ -1,5 +1,30 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn secondary_action(
+        _state: &super::StoredObservation,
+        _options: &super::SecondaryActionOptions,
+        _consume: impl FnOnce() -> Result<(), super::EngineError>,
+    ) -> Result<super::ActionResult, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn precise_scroll(
+        _state: &super::StoredObservation,
+        _options: &super::ScrollToOptions,
+        _consume: impl FnOnce() -> Result<(), super::EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), super::EngineError>,
+    ) -> Result<super::ActionResult, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn context_menu(
+        _state: &super::StoredObservation,
+        _options: &super::ContextMenuOptions,
+        _previous: Option<HardwarePointerPosition>,
+        _expect: impl Fn(HardwarePointerPosition),
+        _consume: impl FnOnce() -> Result<(), super::EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), super::EngineError>,
+    ) -> Result<super::ActionResult, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
     pub(super) fn contract_surfaces(
         _pid: i32,
         _control: &super::RequestControl,

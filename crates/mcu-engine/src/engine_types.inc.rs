@@ -219,6 +219,7 @@ pub struct InsertTextOptions {
 
 include!("text_types.inc.rs");
 include!("menu_types.inc.rs");
+include!("ax_primitive_types.inc.rs");
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -346,6 +347,10 @@ pub struct ActionResult {
     pub pointer_route: Option<PointerRouteResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll: Option<ScrollResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ax_scroll: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_menu: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drag: Option<DragResult>,
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -5,6 +5,7 @@ fn finish_engine_span(
     result: &Result<EngineResponse, EngineError>,
 ) {
     match result {
+        Ok(EngineResponse::SecondaryAction(result)|EngineResponse::ScrollTo(result)|EngineResponse::ContextMenu(result))=>finish_action_span(span,telemetry,trace,result),
         Ok(
             EngineResponse::ActionContract(_)
             | EngineResponse::PlacementStatus(_)

@@ -5,6 +5,9 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+                EngineRequest::SecondaryAction(options)=>self.secondary_action_request(options,control).map(EngineResponse::SecondaryAction),
+                EngineRequest::ScrollTo(options)=>self.scroll_to_request(options,control).map(EngineResponse::ScrollTo),
+                EngineRequest::ContextMenu(options)=>self.context_menu_request(options,control).map(EngineResponse::ContextMenu),
             EngineRequest::PlacementStatus => Ok(EngineResponse::PlacementStatus(
                 self.start_placement_status(control.session_id()),
             )),

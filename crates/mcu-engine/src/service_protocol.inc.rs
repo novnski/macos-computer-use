@@ -1,6 +1,10 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    SecondaryAction(SecondaryActionOptions),
+    ScrollTo(ScrollToOptions),
+    ContextMenu(ContextMenuOptions),
+
     ActionContract(ActionContractOptions),
     StartApp(StartAppOptions),
     PlacementStatus,
@@ -95,6 +99,10 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    SecondaryAction(ActionResult),
+    ScrollTo(ActionResult),
+    ContextMenu(ActionResult),
+
     ActionContract(serde_json::Value),
     StartApp(serde_json::Value),
     PlacementStatus(serde_json::Value),

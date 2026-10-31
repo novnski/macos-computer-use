@@ -192,6 +192,7 @@ include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
 include!("service_keys.inc.rs");
 include!("service_menus.inc.rs");
+include!("service_ax_primitives.inc.rs");
 include!("service_pointer.inc.rs");
 include!("service_compatibility_input.inc.rs");
 include!("service_rich_paste.inc.rs");
@@ -247,6 +248,13 @@ mod native {
     include!("native_drag.inc.rs");
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
+    include!("native_ax_precision_common.inc.rs");
+    include!("native_ax_precision_geometry.inc.rs");
+    include!("native_ax_precision_scroll.inc.rs");
+    include!("native_ax_precision_reveal.inc.rs");
+    include!("native_context_menu.inc.rs");
+    include!("native_context_menu_reads.inc.rs");
+
     include!("native_type_text.inc.rs");
     include!("native_rich_paste.inc.rs");
     include!("native_type_text_routes.inc.rs");

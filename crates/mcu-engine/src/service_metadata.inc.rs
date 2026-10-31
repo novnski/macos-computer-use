@@ -1,5 +1,8 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::SecondaryAction(_) => "engine.secondary_action",
+        EngineRequest::ScrollTo(_) => "engine.scroll_to",
+        EngineRequest::ContextMenu(_) => "engine.context_menu",
         EngineRequest::ActionContract(options) => engine_operation(&options.request),
         EngineRequest::StartApp(_) => "engine.start_app",
         EngineRequest::PlacementStatus => "engine.placement_status",
@@ -90,6 +93,9 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
                 })
                 | EngineRequest::CompatibilityAction(_)
                 | EngineRequest::BrowserClipboard { text: Some(_), .. }
+                | EngineRequest::SecondaryAction(_)
+                | EngineRequest::ScrollTo(_)
+                | EngineRequest::ContextMenu(_)
                 | EngineRequest::Press(_)
                 | EngineRequest::PressKey(_)
                 | EngineRequest::MenuInvoke(_)
