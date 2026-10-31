@@ -3,6 +3,7 @@
 pub enum EngineRequest {
     ActionContract(ActionContractOptions),
     StartApp(StartAppOptions),
+    PlacementStatus,
     QuitApp(QuitAppOptions),
     ObservationMenu {#[serde(rename="observationId")] observation_id:String,path:Vec<String>},
     Clipboard(ClipboardOptions),
@@ -86,6 +87,7 @@ pub enum EngineRequest {
 pub enum EngineResponse {
     ActionContract(serde_json::Value),
     StartApp(serde_json::Value),
+    PlacementStatus(serde_json::Value),
     QuitApp(serde_json::Value),
     ObservationMenu(ActionResult),
     Clipboard(ClipboardResult),

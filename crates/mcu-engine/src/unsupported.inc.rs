@@ -33,7 +33,9 @@ mod native {
         _display_id: u32,
         _seen: &mut std::collections::HashSet<u32>,
         _control: &super::RequestControl,
-    ) -> Result<(), super::EngineError> {
+        _checkpoint: &impl Fn() -> Result<(), super::EngineError>,
+        _intervention: &super::InterventionStatus,
+    ) -> Result<Vec<u32>, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     pub(super) fn quit_application(

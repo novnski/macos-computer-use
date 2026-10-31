@@ -119,17 +119,21 @@ pub(super) fn place_start_windows(
     display_id: u32,
     seen: &mut HashSet<u32>,
     control: &RequestControl,
-) -> Result<(), EngineError> {
+    checkpoint: &impl Fn() -> Result<(), EngineError>,
+    intervention: &InterventionStatus,
+) -> Result<Vec<u32>, EngineError> {
+    let mut moved = Vec::new();
     let identity = system_identity(app)?;
-    let display = system_displays()?
-        .into_iter()
+    let displays = system_displays()?;
+    let display = displays
+        .iter()
         .find(|display| display.display_id == display_id)
         .ok_or(EngineError::ElementChanged)?;
-    let (windows, elements, truncated) = system_windows(app.pid, control)?;
+    let (windows, _, truncated) = system_windows(app.pid, control)?;
     if truncated {
         return Err(EngineError::ElementChanged);
     }
-    for (window, element) in windows.into_iter().zip(elements) {
+    for window in windows {
         let Some(id) = window.window_id.filter(|id| !seen.contains(id)) else {
             continue;
         };
@@ -140,20 +144,48 @@ pub(super) fn place_start_windows(
         let y = display.bounds.y
             + 32.0
             + ((display.bounds.height - window.bounds.height - 32.0) / 2.0).max(0.0);
-        // Consume this window before native delivery: a failed or uncertain move is never replayed.
-        control.check_before_dispatch()?;
-        system_validated_handle(&identity)?;
-        seen.insert(id);
-        {
-            let point = CGPoint::new(x, y);
-            system_set_geometry(
-                &element,
-                kAXPositionAttribute,
-                kAXValueTypeCGPoint,
-                (&raw const point).cast(),
-            )
+        let authority = SystemAuthority {
+            created: Instant::now(),
+            session_id: control.session_id().to_string(),
+            identity: Some(identity.clone()),
+            launch: None,
+            intervention: intervention.clone(),
+            snapshot: SystemSnapshot {
+                observation_id: None,
+                observed_at: String::new(),
+                expires_in_ms: 0,
+                app: Some(app.clone()),
+                windows: vec![window.clone()],
+                displays: displays.clone(),
+                truncated: false,
+                intervention: Some(intervention.clone()),
+                unsupported: Vec::new(),
+                content_policy: String::new(),
+            },
+        };
+        let result = system_action(
+            &authority,
+            &SystemAction::Move {
+                window_id: window.id,
+                x,
+                y,
+            },
+            control,
+            || {
+                checkpoint()?;
+                // Consume before native delivery: an uncertain move is never repeated by this watch.
+                seen.insert(id);
+                Ok(())
+            },
+            checkpoint,
+            |_| {},
+        )?;
+        if !result.confirmed {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "placement_unconfirmed".into(),
+            ));
         }
-        .map_err(|error| EngineError::SystemOutcomeUnknown(error.to_string()))?;
+        moved.push(id);
     }
-    Ok(())
+    Ok(moved)
 }

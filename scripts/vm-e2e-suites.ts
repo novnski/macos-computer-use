@@ -70,6 +70,7 @@ export const allSuites: Record<string, string> = {
   "rust-capture-perf-contract": "bun e2e/rust-capture-perf-contract.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-system-lifecycle": "bun e2e/rust-system-lifecycle.ts",
+  "rust-retained-contracts": "bun e2e/rust-retained-contracts.ts",
   "rust-desktop-surfaces": "bun e2e/rust-desktop-surfaces.ts",
   "rust-desktop-space-guard":
     "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
