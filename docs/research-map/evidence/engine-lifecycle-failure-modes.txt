@@ -61,6 +61,11 @@ Startup/install race extension (failure cases before implementation)
 20. Compile-time ABI expectations and exact kernel result size must agree with an independent
     C helper built against the guest's public SDK. The returned region must contain the actual
     loaded image header; its vnode device/inode must equal the pinned executable descriptor.
+21. A bound socket does not prove operator feedback exists. Normal app startup requires
+    presentation in the same CaptureAdmission state before socket bind; until SystemUi marks
+    readiness, ordinary work and idle shutdown refuse. Session leases may register/release.
+    Status remains readable and distinguishes operator_presentation from explicit engine_only
+    diagnostics; production CLI rejects missing presentation/readiness or executable mismatch.
 
 Additional repeatable artifact: startup-install-admission-evidence.json must establish old
 loaded-image rejection after swap, new-image admission after lock release, lock validation,

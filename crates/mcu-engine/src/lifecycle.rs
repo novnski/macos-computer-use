@@ -1,9 +1,8 @@
 //! Process ownership and idle shutdown. CaptureAdmission is the sole admission lock.
 use crate::{EngineError, LocalEngine, RequestControl};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::{
-    Mutex, OnceLock,
+    OnceLock,
     atomic::{AtomicBool, Ordering},
 };
 use uuid::Uuid;
@@ -32,6 +31,9 @@ pub struct LifecycleStatus {
     pub pending_capture_confirmation: bool,
     pub stopping: bool,
     pub accepted: bool,
+    pub ready: bool,
+    pub presentation_ready: bool,
+    pub readiness_mode: String,
 }
 
 struct ProcessIdentity {
@@ -74,7 +76,6 @@ fn source_build_id() -> Option<String> {
 }
 
 pub(crate) struct LifecycleState {
-    sessions: Mutex<HashSet<String>>,
     accepted: AtomicBool,
     exit_ready: AtomicBool,
 }
@@ -83,52 +84,14 @@ impl Default for LifecycleState {
         // Capture executable identity while constructing the engine, before socket admission.
         let _ = process_identity();
         Self {
-            sessions: Mutex::new(HashSet::new()),
             accepted: AtomicBool::new(false),
             exit_ready: AtomicBool::new(false),
         }
     }
 }
 impl LifecycleState {
-    pub(crate) fn connect(&self, session: &str) -> Result<(), EngineError> {
-        if session.is_empty()
-            || session.len() > 128
-            || !session.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':')
-            })
-        {
-            return Err(crate::perception::error(
-                "invalid_input",
-                "A connected engine session must have a bounded identifier",
-            ));
-        }
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !sessions.contains(session) && sessions.len() >= 1024 {
-            return Err(crate::perception::error(
-                "engine_session_capacity",
-                "The engine has reached its connected-session capacity",
-            ));
-        }
-        sessions.insert(session.to_owned());
-        Ok(())
-    }
-    pub(crate) fn disconnect(&self, session: &str) {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(session);
-    }
     pub(crate) fn accepted(&self) -> bool {
         self.accepted.load(Ordering::Acquire)
-    }
-    fn active_sessions(&self) -> usize {
-        self.sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
     }
 }
 
@@ -142,15 +105,20 @@ impl LocalEngine {
                 &format!("Executable identity could not be read: {error}"),
             )
         })?;
-        Ok(self.capture_admission.inspect(|active_requests, stopping| {
-            let active_sessions = self.lifecycle.active_sessions();
+        Ok(self.capture_admission.inspect(|state| {
+            let active_requests = state.active_requests;
+            let active_sessions = state.active_sessions;
+            let stopping = state.stopping;
+            let presentation_required = state.presentation_required;
+            let presentation_ready = state.presentation_ready;
             let pending_capture_confirmation = self.operator_capture_confirmation_pending();
             LifecycleStatus {
                 pid: std::process::id(),
                 build_id: build_id.clone(),
                 source_build_id: identity.source_build_id.clone(),
                 instance_id: identity.instance_id,
-                busy: active_requests != 0
+                busy: (presentation_required && !presentation_ready)
+                    || active_requests != 0
                     || active_sessions != 0
                     || pending_capture_confirmation
                     || self.lifecycle_background_work(),
@@ -159,6 +127,14 @@ impl LocalEngine {
                 pending_capture_confirmation,
                 stopping,
                 accepted: false,
+                ready: (!presentation_required || presentation_ready) && !stopping,
+                presentation_ready,
+                readiness_mode: if presentation_required {
+                    "operator_presentation"
+                } else {
+                    "engine_only"
+                }
+                .into(),
             }
         }))
     }
@@ -177,9 +153,7 @@ impl LocalEngine {
     }
 
     pub(crate) fn lifecycle_idle(&self) -> bool {
-        self.lifecycle.active_sessions() == 0
-            && !self.operator_capture_confirmation_pending()
-            && !self.lifecycle_background_work()
+        !self.operator_capture_confirmation_pending() && !self.lifecycle_background_work()
     }
 
     pub(crate) fn handle_lifecycle(

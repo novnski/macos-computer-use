@@ -16,7 +16,11 @@ impl EngineService for LocalEngine {
             ),
             _ => control,
         };
-        let _capture_request = self.capture_admission.enter()?;
+        let _capture_request = if matches!(&request, EngineRequest::SessionConnected | EngineRequest::SessionDisconnected) {
+            self.capture_admission.enter_session()?
+        } else {
+            self.capture_admission.enter()?
+        };
         if matches!(&request, EngineRequest::SessionDisconnected) {
             self.presentation.stop(Some(control.session_id()), None);
         }

@@ -1,6 +1,7 @@
 //! Operator-only permission/privacy controls. These mutations have no agent wire request.
 use crate::{EngineError, LocalEngine, Permissions};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -21,10 +22,20 @@ struct Admission {
     active: usize,
     restarting: bool,
     fresh_grant: Option<(std::time::Instant, bool)>,
+    presentation_required: bool,
+    presentation_ready: bool,
+    sessions: HashSet<String>,
 }
 #[derive(Default)]
 pub(crate) struct CaptureAdmission(Mutex<Admission>);
 pub(crate) struct CaptureRequestGuard(Arc<CaptureAdmission>);
+pub(crate) struct AdmissionSnapshot {
+    pub active_requests: usize,
+    pub stopping: bool,
+    pub presentation_required: bool,
+    pub presentation_ready: bool,
+    pub active_sessions: usize,
+}
 impl Drop for CaptureRequestGuard {
     fn drop(&mut self) {
         self.0
@@ -51,6 +62,15 @@ impl CaptureAdmission {
     }
 
     pub fn enter(self: &Arc<Self>) -> Result<CaptureRequestGuard, EngineError> {
+        self.enter_internal(false)
+    }
+    pub(crate) fn enter_session(self: &Arc<Self>) -> Result<CaptureRequestGuard, EngineError> {
+        self.enter_internal(true)
+    }
+    fn enter_internal(
+        self: &Arc<Self>,
+        session_only: bool,
+    ) -> Result<CaptureRequestGuard, EngineError> {
         let mut state = self
             .0
             .lock()
@@ -61,22 +81,71 @@ impl CaptureAdmission {
                 "The operator admitted an idle restart; no new work was started",
             ));
         }
+        if !session_only && state.presentation_required && !state.presentation_ready {
+            return Err(crate::perception::error(
+                "engine_not_ready",
+                "Operator presentation is not ready; no engine work was started",
+            ));
+        }
         state.active += 1;
         Ok(CaptureRequestGuard(self.clone()))
     }
-    pub(crate) fn inspect<T>(&self, read: impl FnOnce(usize, bool) -> T) -> T {
+    pub(crate) fn inspect<T>(&self, read: impl FnOnce(AdmissionSnapshot) -> T) -> T {
         let state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        read(state.active, state.restarting)
+        read(AdmissionSnapshot {
+            active_requests: state.active,
+            stopping: state.restarting,
+            presentation_required: state.presentation_required,
+            presentation_ready: state.presentation_ready,
+            active_sessions: state.sessions.len(),
+        })
+    }
+    pub(crate) fn connect_session(&self, session: &str) -> Result<(), EngineError> {
+        if session.is_empty()
+            || session.len() > 128
+            || !session.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':')
+            })
+        {
+            return Err(crate::perception::error(
+                "invalid_input",
+                "A connected engine session must have a bounded identifier",
+            ));
+        }
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !state.sessions.contains(session) && state.sessions.len() >= 1024 {
+            return Err(crate::perception::error(
+                "engine_session_capacity",
+                "The engine has reached its connected-session capacity",
+            ));
+        }
+        state.sessions.insert(session.to_owned());
+        Ok(())
+    }
+    pub(crate) fn disconnect_session(&self, session: &str) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .sessions
+            .remove(session);
     }
     pub(crate) fn prepare_restart(&self, idle: impl FnOnce() -> bool) -> Result<(), EngineError> {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.restarting || state.active != 0 || !idle() {
+        if state.restarting
+            || state.active != 0
+            || !state.sessions.is_empty()
+            || (state.presentation_required && !state.presentation_ready)
+            || !idle()
+        {
             return Err(crate::perception::error(
                 "screen_access_restart_busy",
                 "An engine request is still in flight; restart was not admitted",
@@ -97,13 +166,39 @@ impl LocalEngine {
             false
         }
     }
+    /// Normal app startup calls this before exposing its socket. Explicit engine-only
+    /// diagnostics keep the default mode and never claim that operator UI is installed.
+    pub fn require_operator_presentation(&self) {
+        let mut state = self
+            .capture_admission
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.presentation_required = true;
+        state.presentation_ready = false;
+    }
+    pub fn mark_operator_presentation_ready(&self) {
+        {
+            let mut state = self
+                .capture_admission
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if state.presentation_required && !state.restarting {
+                state.presentation_ready = true;
+            }
+        }
+        self.refresh_presentation();
+    }
     pub fn operator_capture_lifecycle(&self) -> CaptureLifecycleStatus {
         let state = self
             .capture_admission
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let background_work = !self.lifecycle_idle();
+        let background_work = !state.sessions.is_empty()
+            || (state.presentation_required && !state.presentation_ready)
+            || !self.lifecycle_idle();
         CaptureLifecycleStatus {
             active_requests: state.active,
             stopping: state.restarting,
