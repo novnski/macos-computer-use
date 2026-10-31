@@ -10,13 +10,23 @@ impl LocalEngine {
         stored: Option<&StoredObservation>,
         control: &RequestControl,
     ) -> Result<Option<PreparedContractWait>, EngineError> {
-        let Some(expectation) = expectation.filter(|expectation| expectation.wait.is_some()) else {
+        let Some(expectation) = expectation
+            .filter(|expectation| expectation.wait.is_some() || expectation.window.is_some())
+        else {
             return Ok(None);
         };
         let stored = stored.ok_or(EngineError::StaleObservation)?;
+        let condition = if let Some(window) = &expectation.window {
+            serde_json::json!({"kind":"window","event":"created","type":window.kind.as_deref().unwrap_or("any"),"title":window.title,"exact":window.exact.or(expectation.exact).unwrap_or(true)})
+        } else {
+            expectation
+                .wait
+                .clone()
+                .ok_or_else(|| EngineError::InvalidExpectation("missing wait condition".into()))?
+        };
         let options: CompatibilityWaitOptions = serde_json::from_value(serde_json::json!({
             "target":{"kind":"pid","pid":stored.app.pid},
-            "conditions":[expectation.wait],"mode":"any","observe":false,
+            "conditions":[condition],"mode":"any","observe":false,
             "timeoutMs":expectation.timeout_ms,"recheckMs":50,"limit":1_200,"depth":30,
         }))
         .map_err(|error| EngineError::InvalidExpectation(error.to_string()))?;
@@ -32,6 +42,7 @@ impl LocalEngine {
         app: &RunningApplication,
         baseline: &[serde_json::Value],
         wait: Option<PreparedContractWait>,
+        intervention: Option<&InterventionStatus>,
         control: &RequestControl,
     ) -> serde_json::Value {
         let started = Instant::now();
@@ -48,6 +59,11 @@ impl LocalEngine {
             if let Err(error) = control
                 .check_after_dispatch()
                 .and_then(|()| self.require_operator(control, app))
+                .and_then(|()| {
+                    intervention.map_or(Ok(()), |intervention| {
+                        self.interventions.validate(intervention)
+                    })
+                })
             {
                 return serde_json::json!({"skipped":error.code()});
             }

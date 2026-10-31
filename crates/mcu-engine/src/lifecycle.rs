@@ -36,3 +36,9 @@ pub struct QuitAppOptions {
 fn quit_timeout() -> u64 {
     5_000
 }
+
+#[derive(Clone)]
+pub(crate) struct LaunchPlacement {
+    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub report: std::sync::Arc<std::sync::Mutex<serde_json::Value>>,
+}

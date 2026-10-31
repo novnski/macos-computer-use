@@ -2,6 +2,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
         EngineRequest::ActionContract(options)=>engine_operation(&options.request),
         EngineRequest::StartApp(_)=>"engine.start_app",
+        EngineRequest::PlacementStatus=>"engine.placement_status",
         EngineRequest::QuitApp(_)=>"engine.quit_app",
         EngineRequest::ObservationMenu{..}=>"engine.menu_invoke",
         EngineRequest::DesktopRead(_)=>"engine.desktop_read",
