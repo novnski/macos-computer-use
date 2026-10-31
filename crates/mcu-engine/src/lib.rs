@@ -286,6 +286,7 @@ mod native {
     include!("native_settings_blockers.inc.rs");
     include!("native_read_budget.inc.rs");
     include!("native_chromium_accessibility.inc.rs");
+    include!("native_observation_roots.inc.rs");
     include!("native_observation.inc.rs");
     include!("native_wait_observer.inc.rs");
     include!("native_wait_workspace.inc.rs");

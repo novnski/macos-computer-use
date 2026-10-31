@@ -54,6 +54,7 @@ type Metadata = {
 };
 type Observation = {
   observationId: string;
+  elements?: { role: string }[];
   windows: { windowId: number }[];
   ocr?: { lines: Line[]; structure?: { available: boolean }; level: string };
   marks?: {
@@ -203,6 +204,20 @@ try {
   assert.ok(ax.windows.length > 0);
   const windowId = ax.windows[0]?.windowId;
   assert.ok(windowId);
+  assert.ok(!ax.elements?.some((element) => element.role === "AXMenuBar"));
+  const menuObservation = data<Observation>(
+    await call(client, "macos_observe", {
+      app: fixture.bundle,
+      windowId,
+      includeMenuBar: true,
+      format: "json",
+      limit: 500,
+    }),
+  );
+  assert.ok(
+    menuObservation.elements?.some((element) => element.role === "AXMenuBar"),
+    "Explicitmenu-bar observation was dropped",
+  );
   const smallReply = await call(client, "macos_screenshot", {
     app: fixture.bundle,
     windowId,
@@ -259,6 +274,40 @@ try {
     "Full-density zoom did not preserve native pixels",
   );
   assert.equal(zoom.actedSince, false);
+  const securePath = initial.secureControls[0];
+  assert.ok(securePath);
+  const toPixels = (x: number, y: number) => ({
+    x: ((x - initial.window.x) * small.pixelWidth) / initial.window.width,
+    y: ((y - initial.window.y) * small.pixelHeight) / initial.window.height,
+  });
+  const pathStart = toPixels(
+    securePath.x + securePath.width / 2,
+    securePath.y - 8,
+  );
+  const pathEnd = toPixels(
+    securePath.x + securePath.width / 2,
+    securePath.y + securePath.height + 8,
+  );
+  const clicksBeforePath = (await readState()).clicks.length;
+  await call(
+    client,
+    "macos_drag",
+    {
+      app: fixture.bundle,
+      observationId: small.captureId,
+      x: pathStart.x,
+      y: pathStart.y,
+      to_x: pathEnd.x,
+      to_y: pathEnd.y,
+    },
+    "secure_field",
+  );
+  await Bun.sleep(150);
+  assert.equal(
+    (await readState()).clicks.length,
+    clicksBeforePath,
+    "A path crossing the native masked field dispatched mouse input",
+  );
   await verifyPerceptionPrivacy(
     client,
     artifact,

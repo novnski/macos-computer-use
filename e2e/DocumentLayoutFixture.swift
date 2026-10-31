@@ -5,6 +5,7 @@ import Foundation
 // no AX labels or product IDs supply recognition or layout answers.
 let statePath = CommandLine.arguments.dropFirst().first!
 var window: NSWindow!
+var secondary: NSWindow!
 var regions: [[String: Any]] = []
 func screenRect(_ rect: NSRect) -> [String: Double] {
     let top = NSScreen.screens.first?.frame.height ?? 0
@@ -65,7 +66,7 @@ final class Page: NSView {
 }
 func record() {
     guard window != nil else { return }
-    let state: [String: Any] = ["pid": Int(getpid()), "windowNumber": window.windowNumber, "window": screenRect(window.frame), "regions": regions, "source": "appkit_view_to_screen"]
+    let state: [String: Any] = ["pid": Int(getpid()), "windowNumber": window.windowNumber, "windowIds": [window.windowNumber, secondary?.windowNumber ?? 0], "window": screenRect(window.frame), "regions": regions, "source": "appkit_view_to_screen"]
     if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
 }
 final class Delegate: NSObject, NSApplicationDelegate {
@@ -73,6 +74,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         let visible = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
         window = NSWindow(contentRect: NSRect(x: visible.minX + 30, y: visible.maxY - 790, width: 900, height: 730), styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Document Layout Native Fixture"; window.contentView = Page(frame: NSRect(x: 0, y: 0, width: 900, height: 730)); window.orderFront(nil)
+        secondary = NSWindow(contentRect: NSRect(x: visible.minX + 960, y: visible.maxY - 340, width: 380, height: 200), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        secondary.title = "Secondary Layout Notes"; secondary.contentView?.addSubview(NSTextField(labelWithString: "SECOND WINDOW ONLY")); secondary.orderFront(nil)
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in record() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { record() }
     }

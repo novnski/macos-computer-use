@@ -13,6 +13,10 @@ pub struct ObserveOptions {
     pub max_depth: usize,
     pub include_blockers: bool,
     pub request_web_accessibility: bool,
+    #[serde(default)]
+    pub include_menu_bar: bool,
+    #[serde(default)]
+    pub window_id: Option<u32>,
 }
 
 impl ObserveOptions {
@@ -23,6 +27,8 @@ impl ObserveOptions {
             max_depth: max_depth.clamp(1, 32),
             include_blockers: false,
             request_web_accessibility: true,
+            include_menu_bar: false,
+            window_id: None,
         }
     }
 

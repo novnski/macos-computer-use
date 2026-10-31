@@ -141,7 +141,7 @@ fn core_graphics_window_any_space(
     core_graphics_window_with_options(pid, expected, kCGWindowListExcludeDesktopElements)
 }
 
-fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindow> {
+fn observed_windows(pid: i32, elements: &[ObservedElement],roots:&[AXUIElement]) -> Vec<ObservedWindow> {
     let mut accessibility_windows = elements
         .iter()
         .filter(|element| element.role.as_deref() == Some("AXWindow"))
@@ -150,6 +150,7 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
                 (
                     frame,
                     element.title.as_deref().unwrap_or_default().to_string(),
+                    roots.iter().find(|root|unsafe{CFHash(root.as_CFTypeRef())} as u64==element.identity_hash).and_then(topology_window_id),
                 )
             })
         })
@@ -198,8 +199,9 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
         // removal bind the CG row to a window the app actually exposes through Accessibility.
         let Some(index) = accessibility_windows
             .iter()
-            .position(|(frame, accessibility_title)| {
-                (frame.width - bounds.size.width).abs() < 2.0
+            .position(|(frame, accessibility_title,exact_id)| {
+                exact_id.is_none_or(|id|id==window_id)
+                    && (frame.width - bounds.size.width).abs() < 2.0
                     && (frame.height - bounds.size.height).abs() < 2.0
                     && core_graphics_title.as_ref().is_none_or(|title| {
                         accessibility_title.is_empty() || accessibility_title == title
@@ -208,7 +210,7 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
         else {
             continue;
         };
-        let (_, accessibility_title) = accessibility_windows.remove(index);
+        let (_, accessibility_title,exact_id) = accessibility_windows.remove(index);
         let title = core_graphics_title.unwrap_or(accessibility_title);
         windows.push(ObservedWindow {
             window_id,
@@ -220,7 +222,7 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
                 height: bounds.size.height,
             },
             on_screen: dictionary_bool(&description, &on_screen_key).unwrap_or(false),
-            match_strategy: "frame".to_string(),
+            match_strategy: if exact_id.is_some(){"window_id"}else{"frame"}.to_string(),
         });
     }
     windows
