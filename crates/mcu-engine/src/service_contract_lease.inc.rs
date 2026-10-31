@@ -1,4 +1,31 @@
 impl LocalEngine {
+    fn preflight_contract_lease(
+        &self,
+        request: &EngineRequest,
+        control: &RequestControl,
+    ) -> Result<Option<u64>, EngineError> {
+        let EngineRequest::ActionContract(options) = request else {
+            return Ok(None);
+        };
+        options.options.validate()?;
+        let wire = serde_json::to_value(&options.request)
+            .map_err(|error| EngineError::InvalidInput(error.to_string()))?;
+        if wire["delivery"] != "foreground_lease"
+            && wire["operation"]["delivery"] != "foreground_lease"
+        {
+            return Ok(None);
+        }
+        let id = wire["observationId"].as_str().ok_or_else(|| {
+            EngineError::InvalidInput("foreground delivery requires an observation".into())
+        })?;
+        let stored = self.observation_store().get(id)?;
+        if let Some(expect) = options.options.expect.clone() {
+            contract_expectation::Expectation::parse(expect, &stored)?;
+        }
+        self.await_contract_lease(&stored, &options.options, control)
+            .map(Some)
+    }
+
     fn await_contract_lease(
         &self,
         stored: &StoredObservation,
