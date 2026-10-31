@@ -25,11 +25,18 @@ impl LocalEngine {
         self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
-        let generation=self.structured.generation();
-        let capture=native::capture(&CaptureOptions{target:AppTarget::Pid{pid:app.pid},window_id:options.window_id},control)?;
-        self.require_operator(control,&app)?;
+        let generation = self.structured.generation();
+        let capture = native::capture(
+            &CaptureOptions {
+                target: AppTarget::Pid { pid: app.pid },
+                window_id: options.window_id,
+            },
+            control,
+        )?;
+        self.require_operator(control, &app)?;
         control.check_before_dispatch()?;
-        self.structured.observed(control.session_id(),app.pid,generation);
+        self.structured
+            .observed(control.session_id(), app.pid, generation);
         Ok(capture)
     }
 
@@ -136,8 +143,20 @@ impl LocalEngine {
             intervention,
             lease,
         } = read;
-        let settle_cap=action_contract::settle_cap(settle_cap);
-        let mut next_options=ObserveOptions::bounded(AppTarget::Pid {pid:app.pid},if action_contract::full_effect(){1_200}else{limit},if action_contract::full_effect(){30}else{max_depth});
+        let settle_cap = action_contract::settle_cap(settle_cap);
+        let mut next_options = ObserveOptions::bounded(
+            AppTarget::Pid { pid: app.pid },
+            if action_contract::full_effect() {
+                1_200
+            } else {
+                limit
+            },
+            if action_contract::full_effect() {
+                30
+            } else {
+                max_depth
+            },
+        );
         if before.is_some() {
             // An observation-backed action already requested renderer accessibility. Keep its
             // bounded successor read passive if it outlives the caller.
@@ -150,7 +169,7 @@ impl LocalEngine {
         let started = Instant::now();
         // This is the one deadline for the whole paired read, including immediate successors.
         // A zero settle cap changes polling only; it never restores the native 15 s budget.
-        let settle_deadline=started+settle_cap.max(Duration::from_millis(1_300));
+        let settle_deadline = started + settle_cap.max(Duration::from_millis(1_300));
         let deadline = control
             .deadline
             .map_or(settle_deadline, |request_deadline| {
@@ -361,14 +380,18 @@ impl LocalEngine {
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
         let include_blockers = options.include_blockers;
-        let request_web_accessibility=options.request_web_accessibility;
+        let request_web_accessibility = options.request_web_accessibility;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },
             options.limit,
             options.max_depth,
         )
         .with_blockers(include_blockers);
-        let options=if request_web_accessibility{options}else{options.passive_only()};
+        let options = if request_web_accessibility {
+            options
+        } else {
+            options.passive_only()
+        };
         let intervention_read = self.interventions.begin(resolved.pid);
         let structured_generation = self.structured.generation();
         match native::observe(&options, observation_id, ttl, Some(control)) {

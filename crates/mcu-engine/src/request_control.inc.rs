@@ -76,6 +76,7 @@ impl RequestControl {
         {
             return Err(EngineError::TimeoutBeforeDispatch);
         }
+        action_contract::frontmost_checkpoint(false)?;
         Ok(())
     }
 
@@ -89,6 +90,7 @@ impl RequestControl {
         {
             return Err(EngineError::TimeoutAfterDispatch);
         }
+        action_contract::frontmost_checkpoint(true)?;
         Ok(())
     }
 }

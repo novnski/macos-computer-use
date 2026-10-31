@@ -2,7 +2,7 @@
 pub struct LocalEngine {
     structured: Arc<structured::Registry>,
     presentation: Arc<presentation::Presentation>,
-    launch_placements:Arc<Mutex<HashMap<(String,i32),lifecycle::LaunchPlacement>>>,
+    launch_placements: Arc<Mutex<HashMap<(String, i32), lifecycle::LaunchPlacement>>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -30,11 +30,16 @@ impl LocalEngine {
         let interventions = Arc::new(intervention::InterventionMonitor::new());
         let focus_guard = focus::FocusGuard::new();
         let foreground_policy = Arc::new(foreground::ForegroundPolicy::new());
-        let desktop = Arc::new(desktop::DesktopRegistry::new(operator.clone(), interventions.clone(), focus_guard.clone(), foreground_policy.clone()));
+        let desktop = Arc::new(desktop::DesktopRegistry::new(
+            operator.clone(),
+            interventions.clone(),
+            focus_guard.clone(),
+            foreground_policy.clone(),
+        ));
         Self {
             structured: Arc::new(structured::Registry::default()),
             presentation: Arc::new(presentation::Presentation::default()),
-            launch_placements:Arc::new(Mutex::new(HashMap::new())),
+            launch_placements: Arc::new(Mutex::new(HashMap::new())),
             desktop,
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
@@ -51,15 +56,29 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
-        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }) {
-            let mut state=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            state.generation=state.generation.wrapping_add(1);
+        if matches!(
+            &command,
+            OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }
+        ) {
+            let mut state = self
+                .perception
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.generation = state.generation.wrapping_add(1);
             state.retained.clear();
             state.retained_display.clear();
             state.visual.clear();
         }
-        match &command {OperatorCommand::Pause|OperatorCommand::StopAll=>self.desktop.stop_target(None),OperatorCommand::StopTarget{key,..}=>self.desktop.stop_target(Some(key)),_=>{}}
-        match &command {OperatorCommand::Pause|OperatorCommand::StopAll=>self.presentation.stop(None,None),OperatorCommand::StopTarget{key,..}=>self.presentation.stop(None,Some(key)),_=>{}}
+        match &command {
+            OperatorCommand::Pause | OperatorCommand::StopAll => self.desktop.stop_target(None),
+            OperatorCommand::StopTarget { key, .. } => self.desktop.stop_target(Some(key)),
+            _ => {}
+        }
+        match &command {
+            OperatorCommand::Pause | OperatorCommand::StopAll => self.presentation.stop(None, None),
+            OperatorCommand::StopTarget { key, .. } => self.presentation.stop(None, Some(key)),
+            _ => {}
+        }
         match command {
             OperatorCommand::SetForegroundPolicy { mode, idle_seconds } => {
                 self.foreground_policy.set(mode, idle_seconds)
@@ -69,9 +88,13 @@ impl LocalEngine {
         self.refresh_presentation();
     }
 
-    pub fn desktop_has_active_ownership(&self) -> bool { self.desktop.has_active_ownership() }
+    pub fn desktop_has_active_ownership(&self) -> bool {
+        self.desktop.has_active_ownership()
+    }
 
-    pub fn cleanup_desktop_for_shutdown(&self) -> Result<(), EngineError> { self.desktop.cleanup() }
+    pub fn cleanup_desktop_for_shutdown(&self) -> Result<(), EngineError> {
+        self.desktop.cleanup()
+    }
 
     /// App-owned readback does not register the UI as an agent session.
     pub fn operator_overview(&self) -> OperatorStatus {

@@ -7,12 +7,21 @@ impl EngineService for LocalEngine {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
-        let control=match &request {EngineRequest::ActionContract(options)=>control.with_input_wait(Duration::from_millis(options.options.wait_for_input_ms.unwrap_or(0))),_=>control};
-        let _capture_request=self.capture_admission.enter()?;
-        if matches!(&request,EngineRequest::SessionDisconnected){self.presentation.stop(Some(control.session_id()),None);}
-        if let EngineRequest::TurnEnded{session_id}=&request{self.presentation.stop(Some(session_id),None);}
+        let control = match &request {
+            EngineRequest::ActionContract(options) => control.with_input_wait(
+                Duration::from_millis(options.options.wait_for_input_ms.unwrap_or(0)),
+            ),
+            _ => control,
+        };
+        let _capture_request = self.capture_admission.enter()?;
+        if matches!(&request, EngineRequest::SessionDisconnected) {
+            self.presentation.stop(Some(control.session_id()), None);
+        }
+        if let EngineRequest::TurnEnded { session_id } = &request {
+            self.presentation.stop(Some(session_id), None);
+        }
         self.perception_lifecycle(&request, &control);
-        let activity=self.presentation_begin(&request,&control);
+        let activity = self.presentation_begin(&request, &control);
         let operation = engine_operation(&request);
         let mut span = self
             .telemetry
@@ -20,10 +29,15 @@ impl EngineService for LocalEngine {
         let result = control.check_before_dispatch().and_then(|()| {
             // Human idle acquisition does not own the cross-process native input lock.
             // The primitive repeats idle/policy/identity immediately before native delivery.
-            let lease_wait=self.preflight_contract_lease(&request,&control)?;
-            let _lease_wait=action_contract::LeaseWaitScope::enter(lease_wait);
-            let _action_lock=if is_native_mutation(&request)
-                && !matches!(&request,EngineRequest::Structured(_)|EngineRequest::DesktopAction(_)|EngineRequest::AgentDesk(_)) {
+            let lease_wait = self.preflight_contract_lease(&request, &control)?;
+            let _lease_wait = action_contract::LeaseWaitScope::enter(lease_wait);
+            let _action_lock = if is_native_mutation(&request)
+                && !matches!(
+                    &request,
+                    EngineRequest::Structured(_)
+                        | EngineRequest::DesktopAction(_)
+                        | EngineRequest::AgentDesk(_)
+                ) {
                 let started = Instant::now();
                 let acquired = action_lock::ActionLock::acquire_controlled(&control);
                 span.count(
@@ -35,10 +49,10 @@ impl EngineService for LocalEngine {
                 None
             };
             self.presentation_acting(activity.as_deref());
-            self.dispatch_request(request,&control)
+            self.dispatch_request(request, &control)
         });
-        finish_engine_span(span,&self.telemetry,&trace,&result);
-        self.presentation_finish(activity.as_deref(),&result);
+        finish_engine_span(span, &self.telemetry, &trace, &result);
+        self.presentation_finish(activity.as_deref(), &result);
         result
     }
 }

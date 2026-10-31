@@ -10,6 +10,8 @@ pub struct CommonActionOptions {
     pub effect: Option<String>,
     #[serde(default)]
     pub include_screenshot: bool,
+    #[serde(default)]
+    pub require_frontmost: bool,
     pub lease_idle_ms: Option<u64>,
     pub lease_timeout_ms: Option<u64>,
     pub wait_for_input_ms: Option<u64>,
@@ -128,4 +130,28 @@ pub(crate) fn settle_cap(default: Duration) -> Duration {
 
 pub(crate) fn full_effect() -> bool {
     current().is_some_and(|(options, _)| options.effect.is_some())
+}
+
+// NativeBatch foreground pointer delivery remains PID-routed. This scoped precondition keeps
+// every native checkpoint honest without turning it into a foreground lease or moving the cursor.
+pub(crate) fn frontmost_checkpoint(dispatched: bool) -> Result<(), EngineError> {
+    let required = CURRENT.with(|current| {
+        current
+            .borrow()
+            .as_ref()
+            .is_some_and(|(options, _)| options.require_frontmost)
+    });
+    if !required {
+        return Ok(());
+    }
+    let pid = RESTORE_INTERVENTION
+        .with(|current| current.borrow().as_ref().map(|(_, status)| status.pid));
+    if pid.is_some() && crate::focus::frontmost_pid() == pid {
+        return Ok(());
+    }
+    if dispatched {
+        Err(EngineError::ForegroundChanged)
+    } else {
+        Err(EngineError::Remote {code:"app_not_frontmost".into(),message:"Foreground batch delivery requires the observed app already in front; nothing was sent.".into(),outcome:mcu_protocol::Outcome::Refused})
+    }
 }

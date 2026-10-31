@@ -23,19 +23,28 @@ impl LocalEngine {
                 "lease overrides require foreground lease delivery".into(),
             ));
         }
-        if matches!(
+        if !matches!(
             wire["method"].as_str(),
             Some(
-                "start_app"
-                    | "quit_app"
-                    | "batch"
-                    | "workflow"
-                    | "native_batch"
-                    | "saved_workflow"
-                    | "teach"
-                    | "teach_control"
-                    | "demonstration_control"
-                    | "browser_clipboard"
+                "press"
+                    | "press_key"
+                    | "menu_invoke"
+                    | "observation_menu"
+                    | "click"
+                    | "move_pointer"
+                    | "scroll"
+                    | "drag"
+                    | "ax_action"
+                    | "secondary_action"
+                    | "set_value"
+                    | "select_text"
+                    | "insert_text"
+                    | "type_text"
+                    | "compatibility_action"
+                    | "context_menu"
+                    | "precise_scroll"
+                    | "scroll_to"
+                    | "system_action"
             )
         ) {
             return Err(EngineError::InvalidInput(
@@ -46,6 +55,14 @@ impl LocalEngine {
             .get("observationId")
             .and_then(serde_json::Value::as_str);
         let stored = observation_id.and_then(|id| self.observation_store().get(id).ok());
+        if options.options.require_frontmost {
+            let app = stored.as_ref().ok_or_else(|| {
+                EngineError::InvalidInput("requireFrontmost requires an observation".into())
+            })?;
+            if focus::frontmost_pid() != Some(app.app.pid) {
+                return Err(EngineError::Remote {code:"app_not_frontmost".into(),message:"Foreground batch delivery requires the observed app already in front; nothing was sent.".into(),outcome:Outcome::Refused});
+            }
+        }
         let expectation = options
             .options
             .expect
@@ -173,61 +190,53 @@ impl LocalEngine {
             data["lease"] = serde_json::json!({"mode":"lease","activated":lease["activated"],"idleThresholdMs":options.options.lease_idle_ms.unwrap_or(2_000),"idleTimeoutMs":options.options.lease_timeout_ms.unwrap_or(15_000),"idleWaitMs":lease_wait_ms,"restored":{"app":if lease["restored"]==true {"restored"} else {"unconfirmed"},"keyWindow":if lease["keyWindowRestored"]==true {"restored"} else {"unconfirmed"},"space":if lease["spaceRestored"]==true {"restored"} else if lease.get("spaceRestored").is_none() {"unavailable"} else {"unconfirmed"}},"detail":lease});
         }
         if options.options.include_screenshot {
-            let shot = self.guarded_capture(
-                CaptureOptions {
-                    target: AppTarget::Pid { pid: app.pid },
+            // Use the owning perception transaction for stable tree/pixel pairing, returned-image
+            // budgets, retained zoom geometry and capture lifecycle ownership.
+            data["requiresObservation"] = serde_json::json!(true);
+            if let Some(object) = data.as_object_mut() {
+                object.remove("observationId");
+                object.remove("expiresInMs");
+            }
+            let paired = self.guarded_perceive(
+                PerceptionOptions {
+                    observe: ObserveOptions::bounded(
+                        AppTarget::Pid { pid: app.pid },
+                        stored.as_ref().map_or(120, |stored| stored.options.limit),
+                        stored
+                            .as_ref()
+                            .map_or(12, |stored| stored.options.max_depth),
+                    )
+                    .passive_only(),
                     window_id: None,
+                    image: ImageOptions::default(),
+                    text: None,
+                    marks: None,
+                    include_screenshot: true,
+                    capture_authority: false,
                 },
                 control,
             );
-            match shot {
-                Ok(shot) => {
-                    // Capture is followed by a fresh observation. The image cannot authorize a new
-                    // action if the window geometry changed while pixels and AX were paired.
-                    let paired = self.guarded_observe(
-                        ObserveOptions::bounded(
-                            AppTarget::Pid { pid: app.pid },
-                            stored.as_ref().map_or(120, |stored| stored.options.limit),
-                            stored
-                                .as_ref()
-                                .map_or(12, |stored| stored.options.max_depth),
-                        )
-                        .passive_only(),
-                        control,
-                    );
-                    match paired {
-                        Ok(observation)
-                            if !observation.intervention.requires_requery
-                                && observation.app.pid == shot.app.pid
-                                && observation.windows.iter().any(|window| {
-                                    window.window_id == shot.window_id
-                                        && window.bounds.x == shot.frame.x
-                                        && window.bounds.y == shot.frame.y
-                                        && window.bounds.width == shot.frame.width
-                                        && window.bounds.height == shot.frame.height
-                                }) =>
-                        {
-                            data["requiresObservation"] = serde_json::json!(false);
-                            data["observationId"] = serde_json::json!(observation.observation_id);
-                            data["elements"] = serde_json::json!(observation.elements);
-                            data["expiresInMs"] = serde_json::json!(observation.expires_in_ms);
-                            data["truncated"] = serde_json::json!(observation.truncated);
-                            data["intervention"] = serde_json::json!(observation.intervention);
-                            data["screenshot"] = serde_json::json!({"data":base64::engine::general_purpose::STANDARD.encode(&shot.png),"mimeType":"image/png","width":shot.pixel_width,"height":shot.pixel_height,"windowId":shot.window_id,"frame":shot.frame});
-                        }
-                        Ok(observation) => {
-                            self.observation_store().retire(&observation.observation_id);
-                            data["requiresObservation"] = serde_json::json!(true);
-                            if let Some(object) = data.as_object_mut() {
-                                object.remove("observationId");
-                                object.remove("expiresInMs");
-                            }
-                            data["screenshotError"] = serde_json::json!({"code":"capture_changed","message":"Window geometry changed while pairing capture and observation."});
-                        }
-                        Err(error) => {
-                            data["screenshotError"] =
-                                serde_json::json!({"code":error.code(),"message":error.to_string()})
-                        }
+            match paired {
+                Ok(pair) => {
+                    let observation = pair.observation;
+                    data["observationId"] = serde_json::json!(observation.observation_id);
+                    data["expiresInMs"] = serde_json::json!(observation.expires_in_ms);
+                    data["elements"] = serde_json::json!(observation.elements);
+                    data["truncated"] = serde_json::json!(observation.truncated);
+                    data["intervention"] = serde_json::json!(observation.intervention);
+                    data["requiresObservation"] = serde_json::json!(false);
+                    if let Some(shot) = pair.screenshot {
+                        let encoded = base64::engine::general_purpose::STANDARD.encode(&shot.data);
+                        let width = shot.pixel_width;
+                        let height = shot.pixel_height;
+                        let frame = shot.bounds;
+                        let mut image = serde_json::to_value(shot)
+                            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
+                        image["data"] = serde_json::json!(encoded);
+                        image["width"] = serde_json::json!(width);
+                        image["height"] = serde_json::json!(height);
+                        image["frame"] = serde_json::json!(frame);
+                        data["screenshot"] = image;
                     }
                 }
                 Err(error) => {

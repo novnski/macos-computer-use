@@ -19,12 +19,12 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-mod action_lock;
 mod action_contract;
-mod lifecycle;
+mod action_lock;
 mod contract_expectation;
+mod lifecycle;
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
-pub use lifecycle::{StartAppOptions, QuitAppOptions};
+pub use lifecycle::{QuitAppOptions, StartAppOptions};
 mod structured;
 pub use structured::StructuredOptions;
 mod transport;
@@ -79,22 +79,33 @@ pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
 mod blockers;
 mod browser_policy;
 mod clipboard;
-mod clipboard_types;
 mod clipboard_process;
+mod clipboard_types;
 pub use clipboard_process::{clipboard_child, clipboard_runtime_status};
-pub use clipboard_types::{ClipboardEntry, ClipboardItem, ClipboardOperation, ClipboardOptions, ClipboardResult};
-#[cfg(target_os = "macos")]
-mod native_clipboard;
+pub use clipboard_types::{
+    ClipboardEntry, ClipboardItem, ClipboardOperation, ClipboardOptions, ClipboardResult,
+};
 mod compatibility_input;
 mod compatibility_wait;
-pub use compatibility_wait::{CompatibilityWaitOptions, CompatibilityWaitCondition, CompatibilityWaitResult, WaitMatch, WaitMode};
-pub use compatibility_input::{CompatibilityActionOptions, CompatibilityOperation, InputTarget, PasteFormat, PasteResult, BackgroundModifier};
+#[cfg(target_os = "macos")]
+mod native_clipboard;
+pub use compatibility_input::{
+    BackgroundModifier, CompatibilityActionOptions, CompatibilityOperation, InputTarget,
+    PasteFormat, PasteResult,
+};
+pub use compatibility_wait::{
+    CompatibilityWaitCondition, CompatibilityWaitOptions, CompatibilityWaitResult, WaitMatch,
+    WaitMode,
+};
 mod pasteboard_lease;
-pub use pasteboard_lease::clipboard_lease_child;
 pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
 pub use browser_policy::BrowserPolicy;
+pub use pasteboard_lease::clipboard_lease_child;
 mod desktop;
-pub use desktop::{AgentDeskAction, AgentDeskOptions, DesktopActionOptions, DesktopMenuAction, DesktopMenuOperation, DesktopMenuRoute, DesktopReadOptions};
+pub use desktop::{
+    AgentDeskAction, AgentDeskOptions, DesktopActionOptions, DesktopMenuAction,
+    DesktopMenuOperation, DesktopMenuRoute, DesktopReadOptions,
+};
 mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
 mod system;
@@ -108,21 +119,25 @@ mod distractions;
 pub use distractions::Distraction;
 mod capture;
 mod perception;
-mod perception_state;
 #[cfg(target_os = "macos")]
 mod perception_native;
-pub use perception::{ImageOptions, ImageSize, TextReadOptions, MarkOptions, PerceptionOptions, ZoomOptions, PerceptionImage, OcrWord, OcrLine, OcrResult, OcrCaptureGeometry, VisualMark, MarksResult, PerceptionResult};
+mod perception_state;
+pub use perception::{
+    ImageOptions, ImageSize, MarkOptions, MarksResult, OcrCaptureGeometry, OcrLine, OcrResult,
+    OcrWord, PerceptionImage, PerceptionOptions, PerceptionResult, TextReadOptions, VisualMark,
+    ZoomOptions,
+};
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
 mod capture_consent;
 mod capture_operator;
-pub use capture_operator::{CapturePrivacySetting,CaptureLifecycleStatus};
+pub use capture_operator::{CaptureLifecycleStatus, CapturePrivacySetting};
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
 pub use capture_consent::{
-    AutomationPromptDefault, CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState, CaptureUserChoice, Permissions,
-    CaptureProbeResult,
+    AutomationPromptDefault, CaptureConsentOutcome, CaptureConsentStatus, CaptureProbeResult,
+    CapturePromptState, CaptureUserChoice, Permissions,
 };
 pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
 

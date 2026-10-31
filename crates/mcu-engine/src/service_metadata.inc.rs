@@ -1,16 +1,16 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
-        EngineRequest::ActionContract(options)=>engine_operation(&options.request),
-        EngineRequest::StartApp(_)=>"engine.start_app",
-        EngineRequest::PlacementStatus=>"engine.placement_status",
-        EngineRequest::QuitApp(_)=>"engine.quit_app",
-        EngineRequest::ObservationMenu{..}=>"engine.menu_invoke",
-        EngineRequest::DesktopRead(_)=>"engine.desktop_read",
-        EngineRequest::DesktopAction(_)=>"engine.desktop_action",
-        EngineRequest::AgentDesk(_)=>"engine.agent_desk",
-        EngineRequest::Clipboard(_)=>"engine.clipboard",
-        EngineRequest::CompatibilityWait(_)=>"engine.compatibility_wait",
-        EngineRequest::CompatibilityAction(_)=>"engine.compatibility_action",
+        EngineRequest::ActionContract(options) => engine_operation(&options.request),
+        EngineRequest::StartApp(_) => "engine.start_app",
+        EngineRequest::PlacementStatus => "engine.placement_status",
+        EngineRequest::QuitApp(_) => "engine.quit_app",
+        EngineRequest::ObservationMenu { .. } => "engine.menu_invoke",
+        EngineRequest::DesktopRead(_) => "engine.desktop_read",
+        EngineRequest::DesktopAction(_) => "engine.desktop_action",
+        EngineRequest::AgentDesk(_) => "engine.agent_desk",
+        EngineRequest::Clipboard(_) => "engine.clipboard",
+        EngineRequest::CompatibilityWait(_) => "engine.compatibility_wait",
+        EngineRequest::CompatibilityAction(_) => "engine.compatibility_action",
         EngineRequest::Structured(options) => match options.action.as_str() {
             "script_run" => "engine.script_run",
             "shortcut_run" => "engine.shortcut_run",
@@ -22,8 +22,8 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::BrowserActivity { .. } => "engine.browser_activity",
         EngineRequest::BrowserClipboard { .. } => "engine.browser_clipboard",
         EngineRequest::Snapshot => "engine.snapshot",
-        EngineRequest::WorkerPermissions{..}=>"engine.worker_permissions",
-        EngineRequest::CaptureProbe=>"engine.capture_probe",
+        EngineRequest::WorkerPermissions { .. } => "engine.worker_permissions",
+        EngineRequest::CaptureProbe => "engine.capture_probe",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
         EngineRequest::BrowserPolicy { .. } => "engine.browser_policy",
@@ -34,10 +34,10 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Capture(_) => "engine.capture",
         EngineRequest::Perceive(_) => "engine.perceive",
         EngineRequest::Zoom(_) => "engine.zoom",
-        EngineRequest::PerceiveDisplay {..} => "engine.perceive_display",
+        EngineRequest::PerceiveDisplay { .. } => "engine.perceive_display",
         EngineRequest::CaptureDisplay(_) => "engine.capture_display",
-        EngineRequest::RecordingList=>"engine.recording_list",
-        EngineRequest::RecordingStopAll=>"engine.recording_stop_all",
+        EngineRequest::RecordingList => "engine.recording_list",
+        EngineRequest::RecordingStopAll => "engine.recording_stop_all",
         EngineRequest::RecordingStart(_) => "engine.recording_start",
         EngineRequest::RecordingStatus { .. } => "engine.recording_status",
         EngineRequest::RecordingStop { .. } => "engine.recording_stop",
@@ -65,13 +65,29 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 }
 
 fn is_native_mutation(request: &EngineRequest) -> bool {
-    if let EngineRequest::ActionContract(options)=request {return is_native_mutation(&options.request);}
+    if let EngineRequest::ActionContract(options) = request {
+        return is_native_mutation(&options.request);
+    }
     matches!(request, EngineRequest::Structured(options) if matches!(options.action.as_str(), "script_run"|"shortcut_run"))
         || matches!(
             request,
-            EngineRequest::StartApp(_) | EngineRequest::QuitApp(_) | EngineRequest::ObservationMenu{..} | EngineRequest::DesktopAction(_)
-                | EngineRequest::AgentDesk(AgentDeskOptions{action:AgentDeskAction::Enable|AgentDeskAction::Move|AgentDeskAction::AdoptLaunched|AgentDeskAction::Release|AgentDeskAction::Disable,..})
-                | EngineRequest::Clipboard(ClipboardOptions {operation:ClipboardOperation::Write{..}|ClipboardOperation::WriteText{..},..})
+            EngineRequest::StartApp(_)
+                | EngineRequest::QuitApp(_)
+                | EngineRequest::ObservationMenu { .. }
+                | EngineRequest::DesktopAction(_)
+                | EngineRequest::AgentDesk(AgentDeskOptions {
+                    action: AgentDeskAction::Enable
+                        | AgentDeskAction::Move
+                        | AgentDeskAction::AdoptLaunched
+                        | AgentDeskAction::Release
+                        | AgentDeskAction::Disable,
+                    ..
+                })
+                | EngineRequest::Clipboard(ClipboardOptions {
+                    operation: ClipboardOperation::Write { .. }
+                        | ClipboardOperation::WriteText { .. },
+                    ..
+                })
                 | EngineRequest::CompatibilityAction(_)
                 | EngineRequest::BrowserClipboard { text: Some(_), .. }
                 | EngineRequest::Press(_)
