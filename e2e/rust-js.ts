@@ -313,12 +313,26 @@ try {
       (error) => ({ error: String(error) }),
     );
   await waitStarts(other, 2, peer.tracePath);
+  const disconnectedFile = resolve(artifact, "disconnect-forbidden");
+  const disconnectedQueued = other
+    .callTool({
+      name: "mcu_rust_js",
+      arguments: {
+        code: `require('fs').writeFileSync(${JSON.stringify(disconnectedFile)},'forbidden')`,
+      },
+    })
+    .then(
+      (result) => ({ result }),
+      (error) => ({ error: String(error) }),
+    );
+  await waitStarts(other, 3, peer.tracePath);
   const pid = peer.transport.pid;
   const closeStarted = Date.now();
   await other.close();
   other = undefined;
   evidence.push({
     disconnected: await closing,
+    disconnectedQueued: await disconnectedQueued,
     pid,
     closeMs: Date.now() - closeStarted,
   });
@@ -328,6 +342,7 @@ try {
   );
   assert.ok(pid, "server process id is available");
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await assert.rejects(readFile(disconnectedFile), { code: "ENOENT" });
 
   // A failed cell's timers cannot mutate the next cell, even when that cell yields to a timer.
   await run(
