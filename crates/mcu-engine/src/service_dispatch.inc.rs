@@ -139,6 +139,7 @@ impl LocalEngine {
                 .stop(&recording_id, control)
                 .map(EngineResponse::Recording),
             EngineRequest::SessionDisconnected => {
+                self.workflow_disconnect(control.session_id());
                 self.stop_start_placements(control.session_id());
                 self.desktop.release_session(control.session_id())?;
                 self.recordings.disconnect(control.session_id());
@@ -207,6 +208,9 @@ impl LocalEngine {
             EngineRequest::Workflow(options) => self
                 .run_sequence(options, control)
                 .map(EngineResponse::Workflow),
+            EngineRequest::SavedWorkflow(options)=>self.saved_workflow(options,control).map(EngineResponse::SavedWorkflow),
+            EngineRequest::NativeBatch(options)=>self.native_batch(options,control).map(EngineResponse::NativeBatch),
+            EngineRequest::Teach(options)=>self.run_teach(options,control).map(EngineResponse::Teach),
             EngineRequest::OperatorStatus {
                 session_id,
                 target_key,
@@ -217,6 +221,7 @@ impl LocalEngine {
                 Ok(EngineResponse::OperatorStatus(status))
             }
             EngineRequest::TurnEnded { session_id } => {
+                self.workflow_disconnect(&session_id);
                 self.stop_start_placements(&session_id);
                 self.recordings.end_turn(&session_id);
                 self.desktop.release_session(&session_id)?;

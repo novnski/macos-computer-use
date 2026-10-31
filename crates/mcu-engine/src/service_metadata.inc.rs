@@ -61,6 +61,9 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Wait(_) => "engine.wait",
         EngineRequest::Batch(_) => "engine.batch",
         EngineRequest::Workflow(_) => "engine.workflow",
+        EngineRequest::SavedWorkflow(_) => "engine.saved_workflow",
+        EngineRequest::NativeBatch(_) => "engine.native_batch",
+        EngineRequest::Teach(_) => "engine.teach",
         EngineRequest::OperatorStatus { .. } => "engine.operator_status",
         EngineRequest::TurnEnded { .. } => "engine.turn_ended",
         EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",
@@ -111,5 +114,6 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
                 | EngineRequest::TypeText(_)
                 | EngineRequest::Batch(_)
                 | EngineRequest::Workflow(_)
+                | EngineRequest::NativeBatch(_)
         )
 }

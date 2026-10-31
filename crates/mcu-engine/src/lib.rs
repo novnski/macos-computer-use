@@ -21,6 +21,10 @@ use uuid::Uuid;
 
 mod action_contract;
 mod action_lock;
+mod saved_workflow;
+mod teach;
+pub use saved_workflow::SavedWorkflowRequest;
+pub use teach::{TeachPanelRequest, TeachRequest};
 mod contract_expectation;
 mod lifecycle;
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
@@ -199,6 +203,7 @@ include!("service_rich_paste.inc.rs");
 include!("service_compatibility_wait.inc.rs");
 include!("service_waits.inc.rs");
 include!("service_workflows.inc.rs");
+include!("service_native_batch.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

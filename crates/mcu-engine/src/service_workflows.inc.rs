@@ -11,6 +11,47 @@ fn validate_sequence(options: &SequenceOptions) -> Result<(), EngineError> {
     }
     for step in &options.steps {
         match step {
+            SequenceStep::Native {
+                request,
+                identifier,
+            } => {
+                if !matches!(
+                    request.as_ref(),
+                    EngineRequest::Press(_)
+                        | EngineRequest::Click(_)
+                        | EngineRequest::MovePointer(_)
+                        | EngineRequest::Scroll(_)
+                        | EngineRequest::Drag(_)
+                        | EngineRequest::AxAction(_)
+                        | EngineRequest::SetValue(_)
+                        | EngineRequest::SelectText(_)
+                        | EngineRequest::InsertText(_)
+                        | EngineRequest::TypeText(_)
+                        | EngineRequest::PressKey(_)
+                ) {
+                    return Err(EngineError::InvalidStep(
+                        "Native sequence steps allow input actions only".into(),
+                    ));
+                }
+                if matches!(
+                    request.as_ref(),
+                    EngineRequest::Press(_)
+                        | EngineRequest::Click(_)
+                        | EngineRequest::MovePointer(_)
+                        | EngineRequest::Scroll(_)
+                        | EngineRequest::AxAction(_)
+                        | EngineRequest::SetValue(_)
+                        | EngineRequest::SelectText(_)
+                        | EngineRequest::InsertText(_)
+                ) && identifier
+                    .as_ref()
+                    .is_none_or(|s| s.is_empty() || s.len() > 256)
+                {
+                    return Err(EngineError::InvalidStep(
+                        "Targeted native steps need an exact unique identifier".into(),
+                    ));
+                }
+            }
             SequenceStep::Wait {
                 condition,
                 timeout_ms,
@@ -191,6 +232,25 @@ impl LocalEngine {
         self.require_operator(control, &stored.app)?;
         self.interventions.validate(&stored.intervention)?;
         match step {
+            SequenceStep::Native {
+                request,
+                identifier,
+            } => {
+                let mut request = serde_json::to_value(request)
+                    .map_err(|_| EngineError::InvalidStep("Invalid native step".into()))?;
+                request["observationId"] = serde_json::json!(authority);
+                if let Some(identifier) = identifier {
+                    request["elementId"] =
+                        serde_json::json!(sequence_element(&stored, &identifier)?);
+                }
+                if request["method"] == "press_key" {
+                    request["target"] = serde_json::Value::Null;
+                }
+                let request: EngineRequest = serde_json::from_value(request)
+                    .map_err(|_| EngineError::InvalidStep("Invalid native step options".into()))?;
+                self.workflow_native_action(request, control)
+                    .map(|action| SequenceStepOutcome::Action(Box::new(action)))
+            }
             SequenceStep::Press { identifier } => self
                 .observed_action(
                     authority,

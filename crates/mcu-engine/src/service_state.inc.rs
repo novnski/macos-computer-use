@@ -2,6 +2,8 @@
 pub struct LocalEngine {
     structured: Arc<structured::Registry>,
     presentation: Arc<presentation::Presentation>,
+    workflows: Arc<saved_workflow::WorkflowRegistry>,
+    teach: Arc<teach::TeachState>,
     launch_placements: Arc<Mutex<HashMap<(String, i32), lifecycle::LaunchPlacement>>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
@@ -39,6 +41,8 @@ impl LocalEngine {
         Self {
             structured: Arc::new(structured::Registry::default()),
             presentation: Arc::new(presentation::Presentation::default()),
+            workflows: Arc::new(saved_workflow::WorkflowRegistry::default()),
+            teach: Arc::new(teach::TeachState::default()),
             launch_placements: Arc::new(Mutex::new(HashMap::new())),
             desktop,
             telemetry,
@@ -56,6 +60,7 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) {self.teach.close_all("stopped");}
         if matches!(
             &command,
             OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }
