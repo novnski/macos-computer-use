@@ -312,6 +312,7 @@ mod native {
     include!("native_sck_capture.inc.rs");
     include!("native_stream_capture.inc.rs");
     include!("native_capture_probe.inc.rs");
+    include!("native_permission_metadata.inc.rs");
     include!("native_capture_privacy.inc.rs");
     include!("native_perception_policy.inc.rs");
     include!("native_capture_consent.inc.rs");
