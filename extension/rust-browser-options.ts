@@ -6,6 +6,7 @@ export function validateRustBrowserParams(
   const operation = params.operation;
   if (typeof operation !== "string") throw new Refusal("invalid_input");
   const fields: Record<string, string[]> = {
+    action_poll: ["jobId"],
     binding: [
       "action",
       "name",
@@ -50,6 +51,7 @@ export function validateRustBrowserParams(
     input: [
       "kind",
       "reading",
+      "ref",
       "x",
       "y",
       "deltaX",
@@ -95,7 +97,7 @@ export function validateRustBrowserParams(
     logs: ["filter", "levels", "limit"],
     screenshot: ["fullPage", "clip", "locator", "frame", "ref"],
     snapshot: ["limit", "frame", "headings"],
-    query: ["selector", "plan", "limit", "frame"],
+    query: ["selector", "plan", "limit", "frame", "actionability"],
     click: ["ref", "expected", "frame"],
     fill: ["ref", "text", "expected", "frame"],
     type: ["ref", "text", "expected", "frame"],
@@ -111,7 +113,11 @@ export function validateRustBrowserParams(
   };
   if (!(operation in fields)) throw new Refusal("unsupported_api");
   for (const key of Object.keys(params))
-    if (!["operation", "policy", "tabId", ...fields[operation]].includes(key))
+    if (
+      !["operation", "policy", "tabId", "defer", ...fields[operation]].includes(
+        key,
+      )
+    )
       throw new Refusal("unsupported_option");
   if (
     (operation === "snapshot" || operation === "query") &&
@@ -138,6 +144,8 @@ export function validateRustBrowserParams(
     )
       throw new Refusal("invalid_input");
   }
+  if (params.defer !== undefined && typeof params.defer !== "boolean")
+    throw new Refusal("invalid_input");
   if (
     params.reading !== undefined &&
     (operation !== "input" ||

@@ -26,6 +26,7 @@ type CommandContext = {
   tasks: Map<string, string>;
   stoppedTasks: Set<string>;
   assertClientActive: (clientId: string) => void;
+  trackWork: <T>(client: string, work: () => Promise<T>) => Promise<T>;
   sendTrackedCommand: (
     clientId: string,
     debuggee: chrome.debugger.Debuggee & { sessionId?: string },
@@ -52,6 +53,7 @@ export function createCommandHandler(context: CommandContext) {
     tasks,
     stoppedTasks,
     assertClientActive,
+    trackWork,
     sendTrackedCommand,
     emit,
     target,
@@ -87,6 +89,7 @@ export function createCommandHandler(context: CommandContext) {
     if (message.method === "MacOSComputerUse.rust") {
       return rustBrowserOperation(params, {
         client: clientId,
+        track: (work) => trackWork(clientId, work),
         emit: (method, params) => emit(clientId, { method, params }),
         task: tasks.get(clientId) ?? clientId,
         selected: scopes.get(clientId) ?? new Set(),

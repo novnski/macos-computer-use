@@ -10,7 +10,19 @@ function makeBrowserLocator(request,frame,helpers){
   const metadata=value=>{const found=plans.get(value);if(!found||JSON.stringify(found.frame)!==JSON.stringify(frame))throw new TypeError('expected a locator in the same frame');return found.plan;};
   const build=plan=>{
     const read=(method,args=[])=>request('locator',{plan,frame,method,args}).value;
-    const act=async(method,args=[],input)=>{const result=request('locator',{plan,frame,method,args,options:config(input)});await pump();return result.value;};
+    const act=async(method,args=[],input)=>{
+      const setting=config(input),timeout=setting.timeoutMs??setting.timeout??helpers.timeout?.()??10000;
+      if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid locator timeout');
+      if(!['scroll','scrollBy'].includes(method)){const site=request('sensitive_site');if(site.sensitive)throw new Error('site_blocked_by_user: input is refused by the legacy sensitive-site file');}
+      const deadline=timeout===0?Infinity:Date.now()+timeout;let reason='locator_not_found';
+      for(;;){await pump();const data=request('query',{plan,frame,limit:2,actionability:true}),rows=data.elements;if(rows.length>1)throw new Error('strict_mode_violation: locator matches multiple elements');const row=rows[0];
+        if(data.intervention?.requiresObservation)throw new Error('user_intervention_requires_observation');
+        if(row?.secure)throw new Error('secure_field');
+        reason=!row?'locator_not_found':row.disabled?'element_not_actionable':!row.visible?'element_not_actionable':row.inViewport&&!row.hitTarget?'element_occluded':['fill','type','pasteHTML'].includes(method)&&!row.editable?'element_not_editable':'';
+        if(!reason)break;if(Date.now()>=deadline)throw new Error(`${reason}: wait_timeout before dispatch`);await new Promise(resolve=>setTimeout(resolve,50));
+      }
+      const result=await finishBrowserAction(request,request('locator',{plan,frame,method,args,options:setting,defer:true}),{pump,invalidate:helpers.invalidate,dialog:!['scroll','scrollBy'].includes(method)});await pump();return result.value;
+    };
     const chain=(kind,value,input)=>{const raw={...input};if(raw.name!==undefined)raw.name=text(raw.name);const setting=options(input===undefined?undefined:raw,kind==='role'?['name','exact','checked','disabled','expanded','selected','pressed','level','includeHidden']:['exact']);return build({kind:'chain',base:plan,selector:{kind,value:text(value),...setting}});};
     const object={
       count:async()=>read('count'),allTextContents:async()=>read('allTextContents'),allInnerTexts:async()=>read('allInnerTexts'),
@@ -39,7 +51,7 @@ function makeBrowserLocator(request,frame,helpers){
       waitFor:async input=>{
         const config=options(input,['state','timeout','timeoutMs']),state=config.state??'visible',timeout=config.timeoutMs??config.timeout??10000;
         if(!['visible','hidden','attached','detached'].includes(state)||!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid wait state/timeout');
-        const deadline=Date.now()+timeout;
+        const deadline=timeout===0?Infinity:Date.now()+timeout;
         do{await pump();const count=read('count');if(count>1)throw new Error('strict_mode_violation');const visible=count===1&&read('isVisible');if(state==='attached'?count===1:state==='detached'?count===0:state==='visible'?visible:!visible)return;await new Promise(resolve=>setTimeout(resolve,50));}while(Date.now()<deadline);
         throw new Error('wait_timeout');
       },

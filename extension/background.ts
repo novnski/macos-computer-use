@@ -150,7 +150,8 @@ function eligible(tab: chrome.tabs.Tab): boolean {
 const attaching = new Map<number, Promise<Set<string>>>();
 const detaching = new Map<number, Promise<void>>();
 /**
- * Detaches the tab's debugger after `before` (held-input release, page cleanup), bounded to 5 s.
+ * Detaches the tab's debugger after confirmed input/service/page cleanup. The terminal
+ * cleanup coordinator owns its 5 s deadline and withholds its ACK if this promise is pending.
  * The tab has already left `attached`, but Chrome keeps the session until this resolves: an
  * attach in that window would fail with "Another debugger is already attached", so attach waits.
  */
@@ -200,6 +201,8 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
           waitForDebuggerOnStart: false,
           flatten: true,
         });
+        await chrome.debugger.sendCommand({ tabId }, "Page.enable");
+        await chrome.debugger.sendCommand({ tabId }, "Runtime.enable");
         const created = new Set<string>();
         attached.set(tabId, created);
         const info = (await chrome.debugger.sendCommand(
@@ -326,6 +329,7 @@ const command = createCommandHandler({
   tasks,
   stoppedTasks,
   assertClientActive,
+  trackWork: (client, work) => quiescence.track({ client }, work),
   sendTrackedCommand,
   emit,
   target,

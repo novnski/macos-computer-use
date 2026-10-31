@@ -36,7 +36,7 @@ function installBrowserPageWaits(object,request,scope,helpers){
   const navigate=async(operation,url,input)=>{
     const config=options(input,['timeout','timeoutMs','waitUntil','referer']),before=request('frame_tree',{frame:scope}).frame,end=deadline(config);ensure();
     if(config.referer!==undefined)throw new Error('navigation_referer_requires_context_headers');
-    const result=request(operation,{...(url!==undefined?{url}:{}),...(scope.length?{frame:scope}:{})});
+    const result=await finishBrowserAction(request,request(operation,{...(url!==undefined?{url}:{}),...(scope.length?{frame:scope}:{}),defer:true}),{pump,invalidate:helpers.invalidate});
     if(result.delivery==='not_delivered')return null;
     do{await sleep(25);await pump();const current=request('frame_tree',{frame:scope}).frame;if(current.loaderId!==before.loaderId||current.url!==before.url||result.loaderId===null){await object.waitForLoadState(config.waitUntil??'domcontentloaded',{timeout:Math.max(1,end-Date.now())});return helpers.navigationResponse?.(current.url)??null;}}while(Date.now()<end);
     throw new Error('navigation_timeout: observe before continuing; do not replay');
@@ -45,3 +45,15 @@ function installBrowserPageWaits(object,request,scope,helpers){
   if(!scope.length){object.goBack=input=>navigate('back',undefined,input);object.goForward=input=>navigate('forward',undefined,input);object.reload=input=>navigate('reload',undefined,input);}
   object.expectNavigation=async(action,input)=>{if(typeof action!=='function')throw new TypeError('expectNavigation requires action');const config=options(input,['timeout','timeoutMs','url','waitUntil']);const waiting=config.url?object.waitForURL(config.url,config):object.waitForNavigation(config);try{const [result]=await Promise.all([action(),waiting]);return result;}catch(error){void waiting.catch(()=>{});throw error;}};
 }
+
+async function finishBrowserAction(request,result,helpers={}){
+  if(!result?.jobId)return result;const jobId=result.jobId;
+  try{for(;;){await new Promise(resolve=>setTimeout(resolve,10));await helpers.pump?.();
+    if(helpers.dialog!==false){const site=request('sensitive_site');if(!site.sensitive&&request('dialog').dialog){const error=new Error('dialog_pending: resolve the JavaScript dialog; do not replay the triggering input');error.details={delivery:'unknown',requiresObservation:true};throw error;}}
+    result=request('action_poll',{jobId});if(!result.pending)return result;
+  }}catch(error){helpers.invalidate?.();if(error&&typeof error==='object')error.details={...(error.details??{}),delivery:'unknown',requiresObservation:true};throw error;}
+}
+
+function browserUtf8Bytes(text){return new TextEncoder().encode(text);}
+function browserDecode64(value){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',result=[];let buffer=0,bits=0;for(const char of value){if(char==='=')break;const n=alphabet.indexOf(char);if(n<0)continue;buffer=(buffer<<6)|n;bits+=6;if(bits>=8){bits-=8;result.push((buffer>>bits)&255);}}return new Uint8Array(result);}
+function browserEncode64(value){const data=typeof value==='string'?browserUtf8Bytes(value):value,alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let result='';for(let i=0;i<data.length;i+=3){const n=(data[i]<<16)|((data[i+1]??0)<<8)|(data[i+2]??0);result+=alphabet[(n>>18)&63]+alphabet[(n>>12)&63]+(i+1<data.length?alphabet[(n>>6)&63]:'=')+(i+2<data.length?alphabet[n&63]:'=');}return result;}

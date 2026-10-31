@@ -20,8 +20,15 @@ import {
   disposeBrowserActions,
   rustBrowserEvents,
 } from "./rust-browser-events";
+import { recordRustBrowserAction } from "./rust-browser-feedback";
 import { disposeRustFileChoosers } from "./rust-browser-files";
 import { rustBrowserInput } from "./rust-browser-input";
+import {
+  canDeferBrowserOperation,
+  disposeBrowserJobs,
+  pollBrowserJob,
+  startBrowserJob,
+} from "./rust-browser-jobs";
 import { validateRustBrowserParams } from "./rust-browser-options";
 import {
   allowedUrl,
@@ -34,17 +41,17 @@ import {
 import {
   browserServiceEvent,
   disposeBrowserServices,
-  recordBrowserAction,
   runBrowserService,
 } from "./rust-browser-services";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
-import { surfaceCommand } from "./surfaces";
+import { currentJsDialog, surfaceCommand } from "./surfaces";
 
 let enabled = false;
 let currentRules: Rule[] = [];
 export async function disposeRustBrowser(
   filter: { client?: string; task?: string; tabId?: number } = {},
 ) {
+  disposeBrowserJobs(filter);
   await Promise.allSettled([
     disposeBrowserActions(filter),
     disposeRustFileChoosers(filter),
@@ -102,6 +109,17 @@ export async function rustBrowserOperation(
       allowedUrl(url, currentRules, allowLegacy);
     };
     context.active();
+    if (operation === "action_poll")
+      return pollBrowserJob(params, context, (url, read) => {
+        if (!enabled) throw new Refusal("browser_policy_unavailable");
+        allowedUrl(url, policy, read);
+        allowedUrl(url, currentRules, read);
+      });
+    if (params.defer === true) {
+      if (!canDeferBrowserOperation(operation))
+        throw new Refusal("unsupported_option");
+      return startBrowserJob(params, context, rustBrowserOperation);
+    }
     if (operation === "list_tabs") {
       const all = await chrome.tabs.query({});
       const offset = typeof params.offset === "number" ? params.offset : 0,
@@ -264,6 +282,20 @@ export async function rustBrowserOperation(
     }
     await context.attach(tab);
     await check();
+    if (
+      currentJsDialog(tabId) &&
+      ![
+        "dialog",
+        "resolve_dialog",
+        "logs",
+        "events",
+        "clipboard_read",
+        "clipboard_write",
+        "clipboard_read_items",
+        "clipboard_write_items",
+      ].includes(operation)
+    )
+      throw new Refusal("dialog_pending");
     const send: Send = async (method, data = {}) => {
       await check();
       return context.send(tabId, method, data);
@@ -376,25 +408,8 @@ export async function rustBrowserOperation(
       ));
     const run = async (op: string, extra: Record<string, unknown> = {}) =>
       (await document()).run(op, extra);
-    const record = async (kind: string, result: Reply) => {
-      if (!result.ok) return;
-      let point = result.data?.targetPoint as
-        | { x: number; y: number }
-        | undefined;
-      const box = result.data?.target as
-        | { x: number; y: number; width: number; height: number }
-        | undefined;
-      if (!point && box) {
-        point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-        if (runtime && runtime.frame.id !== runtime.tree.frame.id) {
-          const offset = await runtime.offset().catch(() => undefined);
-          point = offset
-            ? { x: point.x + offset.x, y: point.y + offset.y }
-            : undefined;
-        }
-      }
-      recordBrowserAction(tabId, kind, point ?? {});
-    };
+    const record = (kind: string, result: Reply) =>
+      recordRustBrowserAction(tabId, kind, result, runtime);
     const service = await runBrowserService(
       operation,
       params,
@@ -474,6 +489,7 @@ export async function rustBrowserOperation(
             () => {
               dispatched = true;
             },
+            (method, data = {}) => context.send(tabId, method, data),
           ),
       );
       if (result.ok && dispatched) await record(String(params.method), result);
@@ -509,6 +525,7 @@ export async function rustBrowserOperation(
         () => {
           dispatched = true;
         },
+        (method, data = {}) => context.send(tabId, method, data),
       );
       await record(String(params.kind), result);
       return result;
@@ -570,6 +587,7 @@ export async function rustBrowserOperation(
         () => {
           dispatched = true;
         },
+        (method, data = {}) => context.send(tabId, method, data),
       );
       await record("keypress", result);
       return result;

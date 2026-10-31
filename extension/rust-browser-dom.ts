@@ -14,6 +14,7 @@ import {
   rustDocumentPointInfo,
 } from "./rust-document-inspect";
 import { type LocatorPlan, rustLocatorNodes } from "./rust-document-locators";
+import { rustDocumentSnapshot } from "./rust-document-snapshot";
 import { rustDocumentTools } from "./rust-document-tools";
 
 const worlds = new Map<number, Map<string, World>>();
@@ -205,7 +206,7 @@ export async function rustDocumentRuntime(
       rules: policy,
     };
     const reply = await target("Runtime.evaluate", {
-      expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()},${rustDocumentPointInfo.toString()})`,
+      expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()},${rustDocumentPointInfo.toString()},${rustDocumentSnapshot.toString()})`,
       contextId: world.context,
       returnByValue: true,
       awaitPromise: false,
@@ -304,7 +305,7 @@ export async function rustDocumentRuntime(
           rules: policy,
         };
         const result = await ownerSend("Runtime.evaluate", {
-          expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()},${rustDocumentPointInfo.toString()})`,
+          expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)},${rustDocumentTools.toString()},${rustLocatorNodes.toString()},${rustDocumentInspect.toString()},${rustDocumentAction.toString()},${rustDocumentPointInfo.toString()},${rustDocumentSnapshot.toString()})`,
           contextId: parent.context,
           returnByValue: true,
         });
@@ -468,6 +469,10 @@ export async function rustLocatorOperation(
     });
   }
   if (["click", "dblclick", "hover", "press"].includes(method)) {
+    if (row?.inViewport === false) {
+      const scrolled = await runtime.run("scroll", { ref });
+      if (!scrolled.ok) return scrolled;
+    }
     const probe = await runtime.run("probe", { ref });
     if (!probe.ok) return probe;
     if (config.trial === true) return { ok: true, data: {} };
@@ -499,6 +504,7 @@ export async function rustLocatorOperation(
       clickCount: method === "dblclick" ? 2 : config.clickCount,
       delay: config.delay,
       keys: config.modifiers,
+      ref,
     });
     return result;
   }

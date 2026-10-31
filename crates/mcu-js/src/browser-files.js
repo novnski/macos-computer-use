@@ -12,7 +12,7 @@ function makeBrowserFiles(request,helpers){
       staged.push(metadata.id);return {path:metadata.path,name:metadata.name,mimeType:metadata.mimeType,lastModified:metadata.lastModified};
     });}catch(error){if(staged.length)try{request('upload_discard',{ids:staged});}catch{}throw error;}
   };
-  const set=async(target,input,config)=>{options(config,['timeout','timeoutMs','noWaitAfter']);const prepared=prepare(input,target.frame??[]);const result=request('locator',{method:'setInputFiles',...target,args:[prepared]});await helpers.pump();return result;};
+  const set=async(target,input,config)=>{options(config,['timeout','timeoutMs','noWaitAfter']);const prepared=prepare(input,target.frame??[]);const result=await finishBrowserAction(request,request('locator',{method:'setInputFiles',...target,args:[prepared],defer:true}),{pump:helpers.pump,invalidate:helpers.invalidate});await helpers.pump();return result;};
   const arm=()=>request('locator',{method:'fileChooser',action:'arm'}),cancel=()=>request('locator',{method:'fileChooser',action:'cancel'});
   const chooser=data=>{
     const scope=data.frameId?[{id:data.frameId,deep:true}]:[],state=request('frame_tree',{frame:scope}).frame,target={backendNodeId:data.backendNodeId,loaderId:state.loaderId,frame:scope};

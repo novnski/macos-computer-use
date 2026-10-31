@@ -4,8 +4,9 @@ import type {
   rustDocumentPointInfo,
 } from "./rust-document-inspect";
 import type { rustLocatorNodes } from "./rust-document-locators";
+import type { rustDocumentSnapshot } from "./rust-document-snapshot";
 import type { rustDocumentTools } from "./rust-document-tools";
-import type { Input, Rect, Snapshot, World } from "./rust-document-types";
+import type { Input, Rect, World } from "./rust-document-types";
 
 // Serialized into a named isolated CDP world. Keep every runtime dependency inside this function.
 export function rustDocumentOperation(
@@ -15,6 +16,7 @@ export function rustDocumentOperation(
   inspect: typeof rustDocumentInspect,
   actions: typeof rustDocumentAction,
   pointInfo: typeof rustDocumentPointInfo,
+  captureSnapshot: typeof rustDocumentSnapshot,
 ) {
   const scope = globalThis as typeof globalThis & { __mcuRustDocument?: World };
   const nonce = () =>
@@ -76,20 +78,9 @@ export function rustDocumentOperation(
       );
   }
   const world = scope.__mcuRustDocument;
-  const {
-    privacy,
-    clip,
-    failure,
-    allowed,
-    rect,
-    visible,
-    rendered,
-    secure,
-    role,
-    name,
-    actionable,
-    geometry,
-  } = tools(input, world);
+  const toolkit = tools(input, world);
+  const { privacy, failure, allowed, visible, secure, role, name, geometry } =
+    toolkit;
   const blocked = allowed(location.href);
   if (blocked) return failure(blocked);
   if (input.operation === "point_info") {
@@ -147,164 +138,8 @@ export function rustDocumentOperation(
     world.snapshots.delete(input.task);
     return { ok: true, data: {} };
   }
-  if (input.operation === "snapshot" || input.operation === "query") {
-    const limit = Math.min(1000, Math.max(1, input.limit ?? 200));
-    const snapshot: Snapshot = {
-      id: nonce(),
-      at: performance.now(),
-      url: location.href,
-      inputGeneration: world.inputGeneration,
-      acknowledged: performance.now() - world.lastInput >= 750,
-      entries: new Map(world.snapshots.get(input.task)?.entries ?? []),
-    };
-    const elements: Record<string, unknown>[] = [];
-    const selected =
-      input.operation === "query"
-        ? new Set(
-            resolve(
-              input.plan ?? { kind: "selector", selector: input.selector },
-              { role, name, visible },
-            ),
-          )
-        : undefined;
-    const roots: (Document | ShadowRoot)[] = [document];
-    let scanned = 0,
-      truncated = false;
-    for (let root = 0; root < roots.length; root++) {
-      const walker = document.createTreeWalker(
-        roots[root],
-        NodeFilter.SHOW_ELEMENT,
-      );
-      let node = walker.nextNode();
-      while (node) {
-        if (++scanned > 5000 || performance.now() - snapshot.at > 500) {
-          truncated = true;
-          break;
-        }
-        const element = node as Element;
-        if (element.shadowRoot && roots.length < 64)
-          roots.push(element.shadowRoot);
-        if (
-          input.operation === "query"
-            ? selected?.has(element)
-            : (actionable(element) ||
-                (input.headings !== false && role(element) === "heading")) &&
-              rendered(element)
-        ) {
-          if (elements.length >= limit) {
-            truncated = true;
-            break;
-          }
-          let ref = world.nodeRefs.get(element);
-          if (!ref) {
-            ref = `@${world.documentId}:e${world.nextNode++}`;
-            world.nodeRefs.set(element, ref);
-          }
-          const currentRole = role(element),
-            currentName = name(element);
-          const href =
-            element instanceof HTMLAnchorElement ? element.href : undefined;
-          snapshot.entries.set(ref, {
-            node: element,
-            role: currentRole,
-            name: currentName,
-            href,
-          });
-          elements.push({
-            ref,
-            role: currentRole,
-            name: currentName,
-            secure: secure(element),
-            href,
-            value: secure(element)
-              ? "[REDACTED]"
-              : element instanceof HTMLInputElement ||
-                  element instanceof HTMLTextAreaElement ||
-                  element instanceof HTMLSelectElement
-                ? clip(element.value, 500)
-                : undefined,
-            disabled:
-              element.matches(":disabled") ||
-              element.getAttribute("aria-disabled") === "true",
-            focused: document.activeElement === element,
-            bounds: rect(element),
-            visible: rendered(element),
-            inViewport: visible(element),
-            actionable: actionable(element),
-            placeholder: element.getAttribute("placeholder") ?? undefined,
-            description: (
-              element.getAttribute("aria-description") ??
-              element.getAttribute("title") ??
-              ""
-            ).slice(0, 240),
-            nearby: clip(
-              (
-                element.closest(
-                  "article,li,tr,[role=row],[role=listitem],fieldset,form,section",
-                ) as HTMLElement | null
-              )?.innerText?.replace(currentName, "") ?? "",
-              200,
-            ),
-            heading: clip(
-              element
-                .closest("section,article,main")
-                ?.querySelector("h1,h2,h3,h4,h5,h6")?.textContent ?? "",
-              120,
-            ),
-            level: Number(
-              element.getAttribute("aria-level") ||
-                element.tagName.match(/^H(\d)$/)?.[1] ||
-                2,
-            ),
-            states: [
-              ...(element.matches(":disabled") ||
-              element.getAttribute("aria-disabled") === "true"
-                ? ["disabled"]
-                : []),
-              ...(element.hasAttribute("required") ? ["required"] : []),
-              ...(element.hasAttribute("readonly") ? ["readonly"] : []),
-              ...(document.activeElement === element ? ["focused"] : []),
-              ...(element instanceof HTMLInputElement && element.checked
-                ? ["checked"]
-                : []),
-            ],
-            text: secure(element)
-              ? "[REDACTED]"
-              : clip(element.textContent ?? "", 5000),
-          });
-        }
-        node = walker.nextNode();
-      }
-      if (truncated) break;
-    }
-    for (const [ref, entry] of snapshot.entries)
-      if (!entry.node.isConnected) snapshot.entries.delete(ref);
-    while (snapshot.entries.size > 5000)
-      snapshot.entries.delete(snapshot.entries.keys().next().value ?? "");
-    if (world.snapshots.size >= 16 && !world.snapshots.has(input.task))
-      world.snapshots.delete(world.snapshots.keys().next().value ?? "");
-    world.snapshots.set(input.task, snapshot);
-    return {
-      ok: true,
-      data: {
-        snapshotId: snapshot.id,
-        documentId: world.documentId,
-        url: location.href,
-        title: clip(document.title),
-        elements,
-        truncated,
-        scanned,
-        frameScope: "main-and-open-shadow",
-        intervention: {
-          requiresObservation: !snapshot.acknowledged,
-          quietRemainingMs: Math.max(
-            0,
-            750 - (performance.now() - world.lastInput),
-          ),
-        },
-      },
-    };
-  }
+  if (input.operation === "snapshot" || input.operation === "query")
+    return captureSnapshot(input, world, toolkit, resolve, nonce);
   if (input.operation === "expect_input") {
     if (performance.now() - world.lastInput < 750)
       return failure("user_interaction_active");
@@ -446,7 +281,7 @@ export function rustDocumentOperation(
   }
   if (input.operation === "scroll") {
     node.scrollIntoView({
-      block: "center",
+      block: "nearest",
       inline: "nearest",
       behavior: "instant",
     });
