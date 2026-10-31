@@ -395,6 +395,7 @@
             (Vec::new(), None)
         };
         let observation = Observation {
+            focus_guard_events:Vec::new(),
             observation_id,
             observed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),

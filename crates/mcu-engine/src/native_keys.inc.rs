@@ -6,9 +6,9 @@
         consume: impl FnOnce() -> Result<(), EngineError>,
         mut checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
-        if duration_ms > 10_000 {
+        if duration_ms > 120_000 {
             return Err(EngineError::InvalidInput(
-                "durationMs exceeds 10000".to_string(),
+                "durationMs exceeds 120000".to_string(),
             ));
         }
         let started = Instant::now();

@@ -192,9 +192,9 @@
                 "count must be between 1 and 3".to_string(),
             ));
         }
-        if options.duration_ms > 10_000 {
+        if options.duration_ms > 120_000 {
             return Err(EngineError::InvalidInput(
-                "duration_ms exceeds 10000".to_string(),
+                "duration_ms exceeds 120000".to_string(),
             ));
         }
         let foreground = matches!(options.delivery, KeyDelivery::ForegroundLease);
@@ -326,6 +326,7 @@
             options.pointer_route,
             options.delivery,
         )?;
+        pointer_window_bounds(prepared.app.pid,prepared.window_id,true).map_err(|_|EngineError::Remote{code:"hover_window_not_visible".into(),message:"Hover needs an on-screen non-minimized window".into(),outcome:mcu_protocol::Outcome::Refused})?;
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
         let mut event = (!foreground)
@@ -453,11 +454,12 @@
         let _ = root.set_frontmost(true);
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            if let Ok((window_id, window_bounds)) =
-                core_graphics_window(prepared.app.pid, prepared.window_frame)
-                && window_bounds.contains(&prepared.point)
+            if let Ok(window_bounds) =
+                pointer_window_bounds(prepared.app.pid, prepared.window_id,true)
+                && same_frame(frame(&prepared.window),Some(prepared.window_frame))
             {
-                prepared.window_id = window_id;
+                let local=CGPoint::new(prepared.point.x-prepared.window_bounds.origin.x,prepared.point.y-prepared.window_bounds.origin.y);
+                prepared.point=CGPoint::new(window_bounds.origin.x+local.x,window_bounds.origin.y+local.y);
                 prepared.window_bounds = window_bounds;
                 return Ok(());
             }

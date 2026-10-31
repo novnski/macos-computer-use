@@ -324,6 +324,8 @@ pub struct ElementFrame {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub app: RunningApplication,
     pub element_id: String,
     pub action: String,

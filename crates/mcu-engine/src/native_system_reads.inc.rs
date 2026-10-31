@@ -456,6 +456,7 @@ pub(super) fn system_read(
     }
     Ok((
         SystemSnapshot {
+            focus_guard_events:Vec::new(),
             observation_id: None,
             observed_at: chrono::Utc::now().to_rfc3339(),
             expires_in_ms: 60_000,

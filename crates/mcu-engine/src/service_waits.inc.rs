@@ -82,6 +82,7 @@ impl LocalEngine {
         self.operator.require_allowed(bounded.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(&bounded, &app)?;
+        self.focus_guard.note_read_target(bounded.session_id(),&app);
         let intervention = self
             .interventions
             .finish(self.interventions.begin(app.pid), true);

@@ -27,7 +27,7 @@ impl EngineService for LocalEngine {
         let mut span = self
             .telemetry
             .span(SafeLabel::from_static(operation), trace.clone());
-        let result = control.check_before_dispatch().and_then(|()| {
+        let mut result = control.check_before_dispatch().and_then(|()| {
             // Human idle acquisition does not own the cross-process native input lock.
             // The primitive repeats idle/policy/identity immediately before native delivery.
             let lease_wait = self.preflight_contract_lease(&request, &control)?;
@@ -52,6 +52,8 @@ impl EngineService for LocalEngine {
             self.presentation_acting(activity.as_deref());
             self.dispatch_request(request.clone(), &control)
         });
+        if let Ok(response) = &mut result { self.annotate_focus_result(response, &control); }
+        self.note_completed_native_read(&result, &control);
         finish_engine_span(span, &self.telemetry, &trace, &result);
         self.presentation_finish(activity.as_deref(), &result);
         self.workflow_finished(recording_candidate, &request, &result, &control);

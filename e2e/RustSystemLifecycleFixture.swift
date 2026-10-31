@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 var lifecycleStatePath = ""
 var lifecycleStallToken: String?
@@ -35,6 +36,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var compatibilityClicks = 0
     let compatibilityText = NSTextField(string: "")
     var compatibilityPulse = false
+    var compatibilityLastModifiers = 0
+    var compatibilityKeyDowns = 0
+    var compatibilityKeyUps = 0
+    let compatibilityRich = NSTextView(frame: NSRect(x: 15, y: 0, width: 255, height: 40))
     init(_ statePath: String) { self.statePath = statePath }
     func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -47,6 +52,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
         return window
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            if event.type == .keyDown { self?.compatibilityKeyDowns += 1 }
+            if event.type == .keyUp { self?.compatibilityKeyUps += 1 }
+            self?.tick(processCommands: false)
+            return event
+        }
         let bar = NSMenu()
         let application = NSMenuItem()
         let applicationMenu = NSMenu(title: "Rust System Lifecycle Fixture")
@@ -71,6 +82,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
         compatibilityText.setAccessibilityIdentifier("compat.text")
         compatibilityText.setAccessibilityLabel("Compatibility Text")
         main.contentView?.addSubview(compatibilityText)
+        compatibilityRich.isRichText = true
+        compatibilityRich.setAccessibilityIdentifier("compat.rich")
+        compatibilityRich.setAccessibilityLabel("Compatibility Rich")
+        main.contentView?.addSubview(compatibilityRich)
         let twins = NSPoint(x: screen.minX + 430, y: screen.maxY - 240)
         let a = make("Twin A", twins)
         let b = make("Twin B", twins)
@@ -86,6 +101,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     @objc func incrementCompatibility(_ sender: Any?) {
         compatibilityClicks += 1
+        compatibilityLastModifiers = Int(NSApp.currentEvent?.modifierFlags.rawValue ?? 0)
         if compatibilityPulse {
             let transient = make("Compatibility Transient", NSPoint(x: 100, y: 100))
             transient.setAccessibilityIdentifier("compat.transient")
@@ -160,6 +176,11 @@ final class Delegate: NSObject, NSApplicationDelegate {
                                    "deferredQuitReplies": deferredQuitReplies, "lastCancelledQuitRequest": lastCancelledQuitRequest,
                                    "menuInvocations": menuInvocations,
                                    "compatibilityClicks": compatibilityClicks, "compatibilityText": compatibilityText.stringValue,
+                                   "compatibilityLastModifiers": compatibilityLastModifiers,
+                                   "compatibilityKeyDowns": compatibilityKeyDowns, "compatibilityKeyUps": compatibilityKeyUps,
+                                   "compatibilityGlobalModifiers": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000),
+                                   "compatibilityRich": compatibilityRich.string,
+                                   "compatibilityRichBold": compatibilityRich.string.isEmpty ? false : ((compatibilityRich.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false),
                                    "command": appliedCommand, "windows": rows]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)

@@ -1,5 +1,11 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    #[derive(Clone)]pub(crate) struct DesktopSpaceBaseline;
+    pub(crate) fn desktop_focus_baseline()->Option<DesktopSpaceBaseline>{None}
+    pub(crate) fn desktop_focus_baseline_pid(_baseline:&DesktopSpaceBaseline)->i32{0}
+    pub(crate) fn desktop_space_changed(_baseline:&DesktopSpaceBaseline)->bool{false}
+    pub(crate) fn desktop_restore_focus_baseline(_baseline:&DesktopSpaceBaseline)->bool{false}
+    pub(super) fn coordinate_window_at_point(_state:&super::StoredObservation,_x:f64,_y:f64,_window_id:Option<u32>,_visible:bool)->Result<super::ObservedWindow,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn secondary_action(
         _state: &super::StoredObservation,
         _options: &super::SecondaryActionOptions,

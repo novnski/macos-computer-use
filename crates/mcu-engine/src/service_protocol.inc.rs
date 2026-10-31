@@ -1,6 +1,7 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    FocusGuard(FocusGuardOptions),
     SecondaryAction(SecondaryActionOptions),
     ScrollTo(ScrollToOptions),
     ContextMenu(ContextMenuOptions),
@@ -104,6 +105,7 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    FocusGuard(serde_json::Value),
     SecondaryAction(ActionResult),
     ScrollTo(ActionResult),
     ContextMenu(ActionResult),

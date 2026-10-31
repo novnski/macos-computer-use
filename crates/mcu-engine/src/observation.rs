@@ -46,6 +46,8 @@ impl ObserveOptions {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub observation_id: String,
     pub observed_at: String,
     pub expires_in_ms: u64,

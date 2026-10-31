@@ -1,7 +1,7 @@
 impl LocalEngine {
     pub(crate) fn compatibility_action(
         &self,
-        options: CompatibilityActionOptions,
+        mut options: CompatibilityActionOptions,
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         use CompatibilityOperation as Op;
@@ -11,8 +11,21 @@ impl LocalEngine {
         self.interventions.validate(&stored.intervention)?;
         let pointer = matches!(
             options.operation,
-            Op::Click { .. } | Op::Hover { .. } | Op::Scroll { .. }
+            Op::Click { .. }
+                | Op::Hover { .. }
+                | Op::Scroll { .. }
+                | Op::Drag { .. }
+                | Op::ContextMenu { .. }
         );
+        let require_visible = matches!(options.operation, Op::Hover { .. });
+        if let Op::Drag { points, .. } = &mut options.operation {
+            if let Some(mapped) =
+                self.resolve_capture_path(&options.observation_id, points, control)?
+            {
+                *points = mapped;
+            }
+        }
+
         let element_id = match options.target {
             InputTarget::Element { element_id } => {
                 if !stored.elements.iter().any(|row| row.id == element_id) {
@@ -43,8 +56,12 @@ impl LocalEngine {
                     if window_id.is_some_and(|id| id != window.window_id) {
                         return Err(EngineError::ElementChanged);
                     }
-                    stored.coordinate_target =
-                        Some(compatibility_input::CoordinateAuthority { point, window });
+                    stored.coordinate_target = Some(compatibility_input::CoordinateAuthority {
+                        point,
+                        window,
+                        point_is_ax: true,
+                        require_visible,
+                    });
                     return self.compatibility_pointer_operation(
                         stored,
                         options.observation_id,
@@ -56,26 +73,13 @@ impl LocalEngine {
                 if !x.is_finite() || !y.is_finite() {
                     return Err(EngineError::PointerOutsideWindow);
                 }
-                let mut windows = stored.windows.iter().filter(|window| {
-                    window.on_screen
-                        && window_id.is_none_or(|id| id == window.window_id)
-                        && x >= window.bounds.x
-                        && y >= window.bounds.y
-                        && x < window.bounds.x + window.bounds.width
-                        && y < window.bounds.y + window.bounds.height
-                });
-                let window = windows
-                    .next()
-                    .ok_or(EngineError::PointerOutsideWindow)?
-                    .clone();
-                if windows.next().is_some() {
-                    return Err(EngineError::InvalidInput(
-                        "point intersects multiple observed windows; pass windowId".into(),
-                    ));
-                }
+                let window =
+                    native::coordinate_window_at_point(&stored, x, y, window_id, require_visible)?;
                 stored.coordinate_target = Some(compatibility_input::CoordinateAuthority {
                     point: [x, y],
                     window,
+                    point_is_ax: true,
+                    require_visible,
                 });
                 "coordinate".into()
             }
@@ -90,8 +94,12 @@ impl LocalEngine {
                 if !stored.windows.iter().any(|row| row == &window) {
                     return Err(EngineError::ElementChanged);
                 }
-                stored.coordinate_target =
-                    Some(compatibility_input::CoordinateAuthority { point, window });
+                stored.coordinate_target = Some(compatibility_input::CoordinateAuthority {
+                    point,
+                    window,
+                    point_is_ax: true,
+                    require_visible,
+                });
                 visual_id
             }
             InputTarget::CapturePoint { x, y } => {
@@ -106,8 +114,12 @@ impl LocalEngine {
                 if !stored.windows.iter().any(|row| row == &window) {
                     return Err(EngineError::ElementChanged);
                 }
-                stored.coordinate_target =
-                    Some(compatibility_input::CoordinateAuthority { point, window });
+                stored.coordinate_target = Some(compatibility_input::CoordinateAuthority {
+                    point,
+                    window,
+                    point_is_ax: true,
+                    require_visible,
+                });
                 "capture_point".into()
             }
         };
@@ -186,6 +198,37 @@ impl LocalEngine {
                     delivery,
                     pointer_route,
                 },
+                control,
+            ),
+            Op::Drag {
+                points,
+                delivery,
+                pointer_route,
+                background_modifier,
+            } => {
+                stored.background_modifier = background_modifier;
+                self.drag_with_stored(
+                    stored,
+                    DragOptions {
+                        observation_id,
+                        points,
+                        delivery,
+                        pointer_route,
+                    },
+                    control,
+                )
+            }
+            Op::ContextMenu {
+                path,
+                menu_method,
+                delivery,
+            } => self.context_menu_with_stored(
+                stored,
+                &observation_id,
+                &element_id,
+                path,
+                menu_method,
+                delivery,
                 control,
             ),
             Op::Key {

@@ -29,7 +29,23 @@ unsafe extern "C" {
 }
 
 fn invalid(reason: &str) -> EngineError {
-    EngineError::InvalidInput(format!("clipboard_invalid: {reason}"))
+    let code = if reason.contains("exceeds")
+        || reason.contains("too many")
+        || reason.contains("more than")
+    {
+        "clipboard_too_large"
+    } else if reason == "clipboard_unreadable" {
+        "clipboard_unreadable"
+    } else if reason == "clipboard_changed_during_read" {
+        "clipboard_changed"
+    } else {
+        "clipboard_invalid"
+    };
+    EngineError::Remote {
+        code: code.into(),
+        message: reason.into(),
+        outcome: mcu_protocol::Outcome::Refused,
+    }
 }
 
 fn native_mime(kind: &str) -> String {
@@ -112,9 +128,11 @@ pub(crate) fn refuse_denied(clipboard: &NSPasteboard) -> Result<(), EngineError>
         && clipboard.accessBehavior() == NSPasteboardAccessBehavior::AlwaysDeny
         && clipboard.types().is_some_and(|types| !types.is_empty())
     {
-        return Err(EngineError::ActionUnsupported(
-            "clipboard_access_denied: allow Paste from Other Apps in System Settings".into(),
-        ));
+        return Err(EngineError::Remote {
+            code: "clipboard_access_denied".into(),
+            message: "Allow Paste from Other Apps in System Settings".into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
     }
     Ok(())
 }

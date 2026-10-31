@@ -5,6 +5,7 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::FocusGuard(options) => self.focus_guard_request(options,control).map(EngineResponse::FocusGuard),
             EngineRequest::SecondaryAction(options) => self
                 .secondary_action_request(options, control)
                 .map(EngineResponse::SecondaryAction),
@@ -149,6 +150,8 @@ impl LocalEngine {
                 self.stop_start_placements(control.session_id());
                 self.desktop.release_session(control.session_id())?;
                 self.recordings.disconnect(control.session_id());
+                self.focus_guard.release_session(control.session_id());
+                self.distractions.forget(control.session_id());
                 Ok(EngineResponse::SessionDisconnected)
             }
             EngineRequest::Press(options) => self

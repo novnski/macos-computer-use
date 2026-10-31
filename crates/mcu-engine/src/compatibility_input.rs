@@ -66,6 +66,23 @@ pub enum CompatibilityOperation {
         #[serde(default)]
         pointer_route: PointerRouteRequest,
     },
+    Drag {
+        points: Vec<crate::PointerPoint>,
+        #[serde(default)]
+        delivery: KeyDelivery,
+        #[serde(default)]
+        pointer_route: PointerRouteRequest,
+        #[serde(default)]
+        background_modifier: BackgroundModifier,
+    },
+    ContextMenu {
+        #[serde(default)]
+        path: Option<Vec<String>>,
+        #[serde(default)]
+        menu_method: crate::ContextMenuMethod,
+        #[serde(default)]
+        delivery: KeyDelivery,
+    },
     Key {
         key: String,
         duration_ms: u64,
@@ -115,6 +132,8 @@ pub struct CompatibilityActionOptions {
 pub(crate) struct CoordinateAuthority {
     pub point: [f64; 2],
     pub window: crate::ObservedWindow,
+    pub point_is_ax: bool,
+    pub require_visible: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -140,6 +159,8 @@ impl std::fmt::Debug for CompatibilityOperation {
             Self::Click { .. } => "Click",
             Self::Hover { .. } => "Hover",
             Self::Scroll { .. } => "Scroll",
+            Self::Drag { .. } => "Drag",
+            Self::ContextMenu { .. } => "ContextMenu",
             Self::Key { .. } => "Key",
             Self::TypeText { .. } => "TypeText([REDACTED])",
             Self::Paste { .. } => "Paste([REDACTED])",

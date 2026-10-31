@@ -87,7 +87,9 @@ impl LocalEngine {
             .ok_or(EngineError::StaleObservation)?;
         self.require_operator(control, app)?;
         let activating = matches!(options.action, SystemAction::Activate | SystemAction::Fullscreen { allow_space_switch: true, .. });
+        let space_switch=matches!(options.action,SystemAction::Fullscreen{allow_space_switch:true,..});
         let starting = matches!(options.action, SystemAction::Start);
+        let previous_space=starting.then(native::desktop_focus_baseline).flatten();
         let previous_pid = starting
             .then(|| {
                 native::applications()
@@ -140,7 +142,7 @@ impl LocalEngine {
                         Some(self.focus_guard.begin(control.session_id(), app));
                 }
                 if activating {
-                    self.focus_guard.allow(app.pid, Duration::from_secs(8));
+                    self.focus_guard.allow(app.pid, Duration::from_secs(if space_switch{20}else{8}));
                     activation_allowed = true;
                 }
                 Ok(())
@@ -158,6 +160,7 @@ impl LocalEngine {
                     control.session_id(),
                     launched,
                     previous_pid,
+                    previous_space.clone(),
                 );
                 *background_focus
                     .lock()
@@ -172,7 +175,7 @@ impl LocalEngine {
         {
             self.focus_guard.confirm_explicit_activation(app.pid);
         }
-        if activation_allowed {
+        if activation_allowed && (!space_switch || result.as_ref().is_ok_and(|value|value.confirmed)) {
             self.focus_guard.disallow(app.pid);
         }
         result

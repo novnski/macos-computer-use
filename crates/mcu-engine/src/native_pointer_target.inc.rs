@@ -14,7 +14,7 @@ fn prepare_pointer_target(
         .frame
         .filter(|frame| frame.width > 0.0 && frame.height > 0.0)
         .ok_or(EngineError::PointerFrameUnavailable)?;
-    let point = CGPoint::new(
+    let mut point = CGPoint::new(
         observed_frame.x + observed_frame.width / 2.0,
         observed_frame.y + observed_frame.height / 2.0,
     );
@@ -30,8 +30,14 @@ fn prepare_pointer_target(
             .or_else(|_| target.element.top_level_ui_element())
             .map_err(|_| EngineError::PointerWindowUnavailable)?
     };
-    let window_frame = frame(&window).ok_or(EngineError::PointerWindowUnavailable)?;
-    let (window_id, window_bounds) = core_graphics_window_any_space(target.app.pid, window_frame)?;
+    let observed_window = pointer_observed_window(state, &window)?;
+    let (window_frame, window_bounds) =
+        pointer_validate_window(state, &window, observed_window, false)?;
+    let window_id = observed_window.window_id;
+    point = CGPoint::new(
+        window_bounds.origin.x + point.x - window_frame.x,
+        window_bounds.origin.y + point.y - window_frame.y,
+    );
     if matches!(delivery, KeyDelivery::Background) && !window_bounds.contains(&point) {
         return Err(EngineError::PointerOutsideWindow);
     }

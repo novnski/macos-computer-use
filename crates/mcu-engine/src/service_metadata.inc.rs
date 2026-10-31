@@ -1,5 +1,6 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::FocusGuard(_) => "engine.focus_guard",
         EngineRequest::SecondaryAction(_) => "engine.secondary_action",
         EngineRequest::ScrollTo(_) => "engine.scroll_to",
         EngineRequest::ContextMenu(_) => "engine.context_menu",

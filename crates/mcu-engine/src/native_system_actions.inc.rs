@@ -66,6 +66,7 @@ pub(super) fn system_action(
         None => (None, None),
     };
     let mut window = None;
+    let mut frame_restored = None;
     let prepared = match action {
         SystemAction::Start => {
             let launch = authority
@@ -215,6 +216,18 @@ pub(super) fn system_action(
                     EngineError::SystemOutcomeUnknown("window_timeout_setup".to_string())
                 })?;
             checkpoint().map_err(unknown)?;
+            if matches!(action, SystemAction::Fullscreen { enabled: true, .. })
+                && before.full_screen != Some(true)
+            {
+                remember_fullscreen_frame(
+                    authority
+                        .identity
+                        .as_ref()
+                        .ok_or(EngineError::StaleObservation)?,
+                    &before,
+                    &authority.snapshot.displays,
+                );
+            }
             system_dispatch_window(&element, &before, requested, action, &checkpoint)?;
             let target = authority
                 .identity
@@ -227,7 +240,7 @@ pub(super) fn system_action(
                     Duration::from_secs(3)
                 };
             let mut stable = None;
-            loop {
+            let confirmed = loop {
                 checkpoint().map_err(unknown)?;
                 let (rows, _, truncated) =
                     system_windows(target.app.pid, control).map_err(unknown)?;
@@ -255,7 +268,28 @@ pub(super) fn system_action(
                     break false;
                 }
                 std::thread::sleep(Duration::from_millis(30));
+            };
+            if confirmed
+                && matches!(action, SystemAction::Fullscreen { enabled: false, .. })
+                && before.full_screen == Some(true)
+            {
+                frame_restored = restore_fullscreen_frame(
+                    target,
+                    &before,
+                    window.as_ref(),
+                    &authority.snapshot.displays,
+                    control,
+                    &checkpoint,
+                )
+                .map_err(unknown)?;
+                if frame_restored == Some(true) {
+                    let (rows, _, _) = system_windows(target.app.pid, control).map_err(unknown)?;
+                    window = rows
+                        .into_iter()
+                        .find(|row| row.id == before.id && row.window_id == before.window_id);
+                }
             }
+            confirmed
         }
     };
     checkpoint().map_err(unknown)?;
@@ -271,6 +305,7 @@ pub(super) fn system_action(
         );
     }
     Ok(SystemActionResult {
+        focus_guard_events:Vec::new(),
         status: if confirmed {
             "confirmed"
         } else {
@@ -278,6 +313,7 @@ pub(super) fn system_action(
         }
         .to_string(),
         confirmed,
+        frame_restored,
         app,
         window,
         requires_observation: true,

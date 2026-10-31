@@ -5,6 +5,7 @@ fn finish_engine_span(
     result: &Result<EngineResponse, EngineError>,
 ) {
     match result {
+        Ok(EngineResponse::FocusGuard(_)) => span.finish(Outcome::Success,None),
         Ok(
             EngineResponse::SavedWorkflow(_)
             | EngineResponse::NativeBatch(_)
