@@ -1,5 +1,6 @@
 // One explicit download collector per tab. No browser-wide download configuration or re-fetch.
 import { runtimeContexts } from "./surfaces";
+import { installDetachedHook, installHook } from "./transfers-hook";
 
 type Debuggee = chrome.debugger.Debuggee & { sessionId?: string };
 type Packet = Record<string, unknown>;
@@ -22,6 +23,7 @@ type Lease = {
   started: boolean;
   closed: boolean;
   setup?: Promise<void>;
+  checkUrl?: (url: string) => void;
   cleanup?: Promise<void>;
   timer: ReturnType<typeof setTimeout>;
   emit: (method: string, params: Packet) => void;
@@ -35,80 +37,6 @@ const limit = 64 * 1024 * 1024;
 const chunkSize = 256 * 1024;
 const send = (tabId: number, method: string, params: Packet = {}) =>
   chrome.debugger.sendCommand({ tabId }, method, params) as Promise<Packet>;
-
-// Runs in an isolated world; no caller text is interpolated into executable source.
-function installHook(binding: string) {
-  const target = globalThis as unknown as Record<string, unknown>;
-  if (target[`${binding}_state`]) return;
-  const handler = (event: MouseEvent) => {
-    const anchor = event
-      .composedPath()
-      .find((node) => node instanceof HTMLAnchorElement) as
-      | HTMLAnchorElement
-      | undefined;
-    if (!anchor?.hasAttribute("download")) return;
-    const url = new URL(anchor.href);
-    const local = url.protocol === "blob:" || url.protocol === "data:";
-    if (local) event.preventDefault();
-    const notify = target[binding];
-    if (typeof notify === "function")
-      notify(
-        JSON.stringify(
-          url.href.length > 65536 || anchor.download.length > 4096
-            ? {
-                error:
-                  "download_link_too_large: Use a Blob URL for large in-memory downloads",
-              }
-            : { url: url.href, filename: anchor.download, local },
-        ),
-      );
-  };
-  target[`${binding}_state`] = { handler };
-  addEventListener("click", handler, true);
-}
-
-// Detached anchor.click() never reaches a window listener. Temporarily connect only that
-// download link in a hidden container, dispatch the real click once, then restore its parent.
-// Keep the page's existing click implementation and restore its exact descriptor on cleanup.
-function installDetachedHook(name: string) {
-  const target = globalThis as unknown as Record<string, unknown>;
-  if (target[`${name}_detached`]) return;
-  const prototype = HTMLAnchorElement.prototype;
-  const descriptor = Object.getOwnPropertyDescriptor(prototype, "click");
-  const original = prototype.click;
-  const lifecycle = { active: true };
-  const wrapper = function (this: HTMLAnchorElement) {
-    if (
-      !lifecycle.active ||
-      this.isConnected ||
-      !this.hasAttribute("download") ||
-      !["http:", "https:", "blob:", "data:"].includes(
-        new URL(this.href).protocol,
-      )
-    )
-      return original.call(this);
-    const parent = this.parentNode;
-    const next = this.nextSibling;
-    const holder = document.createElement("div");
-    holder.hidden = true;
-    holder.appendChild(this);
-    document.documentElement.appendChild(holder);
-    try {
-      return original.call(this);
-    } finally {
-      if (parent)
-        parent.insertBefore(this, next?.parentNode === parent ? next : null);
-      else this.remove();
-      holder.remove();
-    }
-  };
-  Object.defineProperty(prototype, "click", {
-    configurable: true,
-    writable: true,
-    value: wrapper,
-  });
-  target[`${name}_detached`] = { prototype, descriptor, wrapper, lifecycle };
-}
 
 function live(lease: Lease) {
   return !lease.closed && leases.get(lease.tabId) === lease;
@@ -201,6 +129,7 @@ export async function armDownload(
   timeoutMs: number,
   emit: Lease["emit"],
   prepare: () => Promise<void>,
+  checkUrl?: (url: string) => void,
 ) {
   if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000)
     throw new Error(
@@ -228,6 +157,7 @@ export async function armDownload(
     started: false,
     closed: false,
     emit,
+    checkUrl,
     timer: setTimeout(() => {}, 0),
   };
   leases.set(tabId, lease);
@@ -305,6 +235,15 @@ export async function armDownload(
         );
       await send(tabId, "Fetch.enable", {
         patterns: [
+          ...(checkUrl
+            ? [
+                {
+                  urlPattern: "*",
+                  resourceType: "Document",
+                  requestStage: "Request",
+                },
+              ]
+            : []),
           {
             urlPattern: "*",
             resourceType: "Document",
@@ -337,6 +276,13 @@ async function response(lease: Lease, params: Packet) {
   const header = (name: string) =>
     headers.find((item) => item.name.toLowerCase() === name)?.value ?? "";
   const url = String((params.request as Packet)?.url ?? "");
+  lease.checkUrl?.(url);
+  if (params.responseStatusCode === undefined && !params.responseErrorReason) {
+    await send(lease.tabId, "Fetch.continueRequest", { requestId });
+    return;
+  }
+  if (status >= 300 && status < 400 && header("location"))
+    lease.checkUrl?.(new URL(header("location"), url).href);
   const anchor =
     lease.anchor &&
     new URL(lease.anchor.url).href.split("#")[0] === url.split("#")[0];
@@ -450,6 +396,7 @@ export function downloadEvent(
       if (input.error) throw new Error(String(input.error));
       if (typeof input.url !== "string" || typeof input.filename !== "string")
         throw new Error("Invalid download link");
+      lease.checkUrl?.(input.url);
       if (input.local === true)
         void blob(lease, Number(params.executionContextId), input).catch(
           (error) => failed(lease, error),

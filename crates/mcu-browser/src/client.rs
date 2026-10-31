@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -22,6 +22,23 @@ use crate::{
     registry::{probe_status, valid_endpoint},
     valid_identity, validate_request_mode,
 };
+
+static CONNECTION_TASKS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn pending_connections() -> usize {
+    CONNECTION_TASKS.load(Ordering::Acquire)
+}
+struct ConnectionGuard;
+impl ConnectionGuard {
+    fn begin() -> Self {
+        CONNECTION_TASKS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        CONNECTION_TASKS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 type Reply = oneshot::Sender<Result<Value, BrowserError>>;
 type Pending = Arc<Mutex<HashMap<u64, Reply>>>;
@@ -217,7 +234,9 @@ impl BrowserClient {
         let read_stop = stopped.clone();
         let tab_closed = Arc::new(AtomicBool::new(false));
         let read_closed = tab_closed.clone();
+        let connection_guard = ConnectionGuard::begin();
         tokio::spawn(async move {
+            let _connection_guard = connection_guard;
             loop {
                 tokio::select! {
                     biased;

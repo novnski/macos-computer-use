@@ -9,8 +9,12 @@ impl BrowserSession {
         mut data: Value,
         control: BrowserControl,
     ) -> Result<Value, BrowserError> {
+        if operation == "download_poll" && data["pending"] == true {
+            return Ok(data);
+        }
         let started = std::time::Instant::now();
         let deadline = control.deadline;
+        let until = started + deadline;
         let budget = || {
             if control.cancellation.is_cancelled() {
                 return Err(BrowserError::Uncertain(
@@ -44,7 +48,10 @@ impl BrowserSession {
                     .rpc(
                         binding,
                         "recording_frame",
-                        json!({"id":id}).as_object().expect("object").clone(),
+                        json!({"id":id,"index":index})
+                            .as_object()
+                            .expect("object")
+                            .clone(),
                         budget()?,
                     )
                     .await?;
@@ -61,11 +68,23 @@ impl BrowserSession {
             }
             budget()?;
             let cancellation = control.cancellation.clone();
-            return tokio::task::spawn_blocking(move || {
-                crate::gif::encode(frames, data, cancellation)
+            let saved = tokio::task::spawn_blocking(move || {
+                crate::gif::encode(frames, data, cancellation, until)
             })
             .await
-            .map_err(|_| crate::artifact::error())?;
+            .map_err(|_| crate::artifact::error())??;
+            let _ = self
+                .rpc(
+                    binding,
+                    "recording_discard",
+                    json!({"id":id}).as_object().expect("object").clone(),
+                    BrowserControl {
+                        deadline: std::time::Duration::from_secs(5),
+                        ..BrowserControl::default()
+                    },
+                )
+                .await;
+            return Ok(saved);
         }
         if let Some(id) = data["stream"].as_str().map(str::to_owned) {
             let max = if operation == "trace_stop" {
@@ -112,8 +131,16 @@ impl BrowserSession {
                 .ok_or_else(crate::artifact::error)?
                 .remove("stream");
             if operation == "trace_stop" {
+                let cancellation = control.cancellation.clone();
                 return tokio::task::spawn_blocking(move || {
-                    crate::artifact::save("traces", "trace.json", &bytes, &data)
+                    crate::artifact::save_controlled(
+                        "traces",
+                        "trace.json",
+                        &bytes,
+                        &data,
+                        &cancellation,
+                        until,
+                    )
                 })
                 .await
                 .map_err(|_| crate::artifact::error())?;
@@ -122,8 +149,8 @@ impl BrowserSession {
                 .as_str()
                 .unwrap_or("download")
                 .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || ".-_ ".contains(*c))
-                .take(100)
+                .filter(|c| !c.is_control() && !"/\\:".contains(*c))
+                .take(180)
                 .collect::<String>();
             let filename = if filename.is_empty() || filename == "." || filename == ".." {
                 "download".into()
@@ -131,17 +158,30 @@ impl BrowserSession {
                 filename
             };
             data["delivery"] = json!("delivered_unverified");
-            return tokio::task::spawn_blocking(move || {
-                crate::artifact::save("downloads", &filename, &bytes, &data)
+            let cancellation = control.cancellation.clone();
+            let value = tokio::task::spawn_blocking(move || {
+                crate::artifact::save_controlled(
+                    "downloads",
+                    &filename,
+                    &bytes,
+                    &data,
+                    &cancellation,
+                    until,
+                )
             })
             .await
-            .map_err(|_| crate::artifact::error())?;
+            .map_err(|_| crate::artifact::error())??;
+            return self.remember_download(binding, value);
         }
         // Older protocol-4 extension replies can contain bounded inline download chunks.
         if operation == "download" {
-            return tokio::task::spawn_blocking(move || crate::download::save(data))
-                .await
-                .map_err(|_| crate::artifact::error())?;
+            let cancellation = control.cancellation.clone();
+            let value = tokio::task::spawn_blocking(move || {
+                crate::download::save(data, cancellation, until)
+            })
+            .await
+            .map_err(|_| crate::artifact::error())??;
+            return self.remember_download(binding, value);
         }
         Err(crate::artifact::error())
     }
@@ -150,7 +190,12 @@ impl BrowserSession {
 pub(crate) fn supported_operation(operation: &str) -> bool {
     matches!(
         operation,
-        "browser_surface"
+        "download_arm"
+            | "download_poll"
+            | "download_cancel"
+            | "download_artifact"
+            | "binding"
+            | "browser_surface"
             | "locator"
             | "evaluate"
             | "input"
@@ -168,6 +213,7 @@ pub(crate) fn supported_operation(operation: &str) -> bool {
             | "recording_stop"
             | "recording_status"
             | "recording_frame"
+            | "recording_discard"
             | "service_read"
             | "download_media"
             | "content_export"

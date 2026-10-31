@@ -269,13 +269,19 @@ export async function recordingOperation(
       },
     };
   }
-  if (operation === "recording_frame") {
+  if (operation === "recording_frame" || operation === "recording_discard") {
     if (params.id !== r.id || r.state !== "captured")
       throw new Refusal("browser_scope_denied");
-    const frame = r.frames.shift();
+    if (operation === "recording_discard") {
+      recordings.delete(key);
+      r.frames = [];
+      r.actions = [];
+      return { ok: true, data: { discarded: true } };
+    }
+    const index = integer(params.index, 0, 0, 2999);
+    const frame = r.frames[index];
     if (!frame) throw new Refusal("recording_empty");
-    const data = { ...frame, eof: r.frames.length === 0 };
-    if (data.eof) recordings.delete(key);
+    const data = { ...frame, eof: index + 1 === r.frames.length };
     return { ok: true, data };
   }
   throw new Refusal("unsupported_api");
