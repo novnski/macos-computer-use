@@ -11,6 +11,10 @@ import { type BrowserContext, chromium } from "playwright-core";
 import { pngPixel } from "../src/png-pixel.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
+import {
+  browserCompatResponse,
+  browserCompatScenarios,
+} from "./rust-browser-compat-scenarios";
 import { verifyRustBrowserServices } from "./rust-browser-services";
 import { resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
@@ -69,6 +73,8 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (request) => {
+    const compatibility = browserCompatResponse(request);
+    if (compatibility) return compatibility;
     const path = new URL(request.url).pathname;
     if (path === "/service-slow")
       return new Promise<Response>((resolve) =>
@@ -131,7 +137,7 @@ const transport = new StdioClientTransport({
 });
 async function cell(code: string, error?: RegExp) {
   const result = await client.callTool(
-    { name: "mcu_rust_js", arguments: { code, timeout_ms: 20000 } },
+    { name: "js", arguments: { code, timeout_ms: 20000 } },
     { timeout: 30000 },
   );
   assert.equal(result.isError === true, !!error, resultText(result));
@@ -236,6 +242,7 @@ try {
     "await tab.playwright.locator('input[type=password]').inputValue()",
     /secure_field/,
   );
+  await browserCompatScenarios(cell, url);
   await page.evaluate(() => {
     const overlay = document.createElement("div");
     overlay.id = "occlusion-probe";
@@ -349,12 +356,12 @@ try {
   await cell("await tab.recording.stop()", /browser_/);
   await writeFile(operator, JSON.stringify({ action: "resume" }));
   await new Promise((resolveWait) => setTimeout(resolveWait, 700));
-  await client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+  await client.callTool({ name: "js_reset", arguments: {} });
   const delivered = await cell(
     `var browser=await cua.getBrowser(); var tab=await browser.tabs.new({url:${JSON.stringify(url)}}); await tab.snapshot({emit:false}); await tab.markDeliverable(); nodeRepl.write(JSON.stringify({id:tab.providerTabId}));`,
   );
   const deliveredId = Number(JSON.parse(resultText(delivered)).id);
-  await client.callTool({ name: "mcu_rust_js_reset", arguments: {} });
+  await client.callTool({ name: "js_reset", arguments: {} });
   await new Promise((resolveWait) => setTimeout(resolveWait, 500));
   const retained = await worker.evaluate(
     async (id) => Boolean(await chrome.tabs.get(id).catch(() => undefined)),

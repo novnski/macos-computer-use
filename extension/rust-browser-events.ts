@@ -1,6 +1,7 @@
 import { Refusal } from "./rust-browser-policy";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 import { surfaceCommand } from "./surfaces";
+import { routingCommand } from "./transfers";
 
 type Route = {
   client: string;
@@ -74,9 +75,9 @@ export async function disposeBrowserActions(filter: {
           })
           .catch(() => {});
       }
-      await chrome.debugger
-        .sendCommand({ tabId }, "Fetch.disable")
-        .catch(() => {});
+      await routingCommand({ tabId }, route.client, "Fetch.disable", () =>
+        chrome.debugger.sendCommand({ tabId }, "Fetch.disable"),
+      ).catch(() => {});
     }
 }
 export async function withBrowserFetchPolicy<T>(
@@ -96,15 +97,20 @@ export async function withBrowserFetchPolicy<T>(
     policyOnly: true,
   };
   routes.set(tabId, route);
+  let acquired = false;
   try {
     await send("Fetch.enable", {
       patterns: [{ urlPattern: "*", requestStage: "Request" }],
     });
+    acquired = true;
     context.active();
     return await action();
   } finally {
-    if (routes.get(tabId) === route)
-      await disposeBrowserActions({ tabId, client: context.client });
+    if (routes.get(tabId) === route) {
+      if (acquired)
+        await disposeBrowserActions({ tabId, client: context.client });
+      else routes.delete(tabId);
+    }
   }
 }
 export async function rustBrowserEvents(
