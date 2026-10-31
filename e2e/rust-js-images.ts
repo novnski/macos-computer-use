@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { tinyPng } from "./image-fixture.js";
 import { createJsConnection, resultText } from "./rust-js-connection.js";
@@ -23,6 +23,8 @@ const connection = createJsConnection(
   resolve(artifact, "trace.jsonl"),
 );
 const png = tinyPng();
+const pngPath = resolve(artifact, "fixture.png");
+await writeFile(pngPath, png);
 const digest = createHash("sha256").update(png).digest("hex");
 const evidence: unknown[] = [];
 let failure: string | undefined;
@@ -84,11 +86,67 @@ try {
     0,
     /invalid_image/,
   );
+  await cell("await nodeRepl.emitImage({bytes:png,mimeType:'image/jpeg'})", 1);
   await cell(
-    "await nodeRepl.emitImage({bytes:png,mimeType:'image/jpeg'})",
-    0,
-    /unsupported_image/,
+    `await nodeRepl.emitImage(require('fs').readFileSync(${JSON.stringify(pngPath)}))`,
+    1,
   );
+  await cell(
+    `await nodeRepl.emitImage(require('url').pathToFileURL(${JSON.stringify(pngPath)}).href)`,
+    1,
+  );
+  await cell("nodeRepl.emitImage(Promise.resolve(png)); 'issued-image'", 1);
+  await cell(
+    "nodeRepl.emitImage(Promise.resolve(png)); throw new Error('after-issued-image')",
+    1,
+    /after-issued-image/,
+  );
+  await cell(
+    "nodeRepl.emitImage(Promise.resolve(Buffer.from('not image'))); void 0",
+    0,
+    /invalid_image/,
+  );
+  const jpegPath = resolve(artifact, "fixture.jpg");
+  execFileSync(
+    "/usr/bin/sips",
+    ["-s", "format", "jpeg", pngPath, "--out", jpegPath],
+    { stdio: "pipe" },
+  );
+  const formats = [
+    {
+      mime: "image/gif",
+      data: Buffer.from(
+        "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAkQBADs=",
+        "base64",
+      ),
+    },
+    {
+      mime: "image/webp",
+      data: Buffer.from(
+        "UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8Por/zNExzH7V//lKvBY3N8AAA==",
+        "base64",
+      ),
+    },
+    { mime: "image/jpeg", data: await readFile(jpegPath) },
+  ];
+  for (const format of formats) {
+    const result = await connection.client.callTool({
+      name: "mcu_rust_js",
+      arguments: {
+        code: `await nodeRepl.emitImage({bytes:Buffer.from('${format.data.toString("base64")}','base64'),mimeType:'image/png'})`,
+      },
+    });
+    assert.notEqual(result.isError, true, resultText(result));
+    const images = result.content.filter((item) => item.type === "image");
+    assert.equal(images.length, 1);
+    assert.equal(images[0].mimeType, format.mime);
+    assert.deepEqual(Buffer.from(images[0].data, "base64"), format.data);
+    evidence.push({
+      format: format.mime,
+      bytes: format.data.length,
+      sha256: createHash("sha256").update(format.data).digest("hex"),
+    });
+  }
   await cell(
     "await nodeRepl.emitImage({get bytes(){throw new Error('getter-must-not-run')}})",
     0,
@@ -100,7 +158,7 @@ try {
     /unsupported image option/,
   );
   await cell(
-    "await nodeRepl.emitImage(new Uint8Array(8*1024*1024+1))",
+    "await nodeRepl.emitImage(new Uint8Array(16*1024*1024+1))",
     0,
     /invalid_image/,
   );

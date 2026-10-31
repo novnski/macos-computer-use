@@ -5,6 +5,8 @@
   const binaryCapture = globalThis.__mcuCapture;
   const binaryImage = globalThis.__mcuEmitImage;
   const now = globalThis.__mcuNow;
+  const rawUtility = globalThis.__mcuUtility;
+  const runtimeInfo = globalThis.__mcuRuntimeInfo;
   const settle = Promise.resolve.bind(Promise);
   // Public Promise species/constructor hooks must not intercept private job chaining.
   class CellPromise extends Promise {}
@@ -46,12 +48,27 @@
   delete globalThis.__mcuCapture;
   delete globalThis.__mcuEmitImage;
   delete globalThis.__mcuNow;
+  delete globalThis.__mcuUtility;
+  delete globalThis.__mcuRuntimeInfo;
   // GC callbacks have no cell lifetime and can otherwise acquire a later cell's authority.
   delete globalThis.FinalizationRegistry;
   const prepare = hoistDeclarations;
   const timers = new Map();
   let nextTimer = 0;
   let active = false;
+  let epoch = 0;
+  const guardCallback = callback => {
+    if (typeof callback !== "function") throw new InputError("callback must be a function");
+    const owner = epoch;
+    return function(...args) {
+      if (!active || owner !== epoch) throw new ErrorType("background_work_refused: callback belongs to an expired cell");
+      return apply(callback, this, args);
+    };
+  };
+  const utility = (method, args, input) => {
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    return rawUtility(method, stringify(args), input);
+  };
   let backgroundErrors = 0;
   const format = (value, depth = 0, seen = new Seen()) => {
     if (typeof value === "string") return stringSlice(value, 0, 24577);
@@ -175,11 +192,21 @@
       value = bytes.value;
     }
     if (typeof mime !== "string") throw new InputError("mimeType must be a string");
+    // Capture the exact view range; Rust receives one rooted byte view, never user getters.
+    if (isView(value) && !(value instanceof Uint8Array)) {
+      if (value instanceof DataView) value = new Uint8Array(value.buffer,value.byteOffset,value.byteLength);
+      else value = new Uint8Array(value.buffer,value.byteOffset,apply(viewLength,value,[]));
+    }
     binaryImage(value, mime);
   };
+  const runtimeBytes = makeRuntimeBuffer(utility);
+  const modules = makeRuntimeModules(utility,runtimeInfo,runtimeBytes,guardCallback,format);
+  Object.assign(globalThis,runtimeBytes,{require:modules.require,process:modules.process,URL:modules.URL,URLSearchParams:modules.URLSearchParams});
+  globalThis.performance = Object.freeze({now});
   const native = nativeBindings(call, encode, capture, emitImage, write);
-  const browsers = browserBindings(call, encode, capture, emitImage, write);
+  const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback);
   globalThis.cua = Object.freeze({
+    ...native.services,
     computer: native.computer,
     call: async (method, args = {}) => call(method, args),
     getApp: native.getApp,
@@ -195,8 +222,14 @@
     rewriteDocumentation: async (...args) => call("cua.rewriteDocumentation", args),
   });
   globalThis.nodeRepl = Object.freeze({
-    write,
-    emitImage: async value => emitImage(value),
+    cwd:runtimeInfo.cwd,homeDir:runtimeInfo.homeDir,tmpDir:runtimeInfo.tmpDir,
+    env:Object.freeze(runtimeInfo.env),requestMeta:null,
+    write(value,id) {
+      if (!active) throw new ErrorType("background_work_refused: cell has ended");
+      if (id !== undefined && (typeof id !== "string" || !id)) throw new InputError("Output item ID must be a nonempty string");
+      emit(format(value),id);
+    },
+    emitImage: value => then(settlePrivate(value),value=>emitImage(value)),
   });
   globalThis.console = Object.freeze(Object.fromEntries(
     ["log", "info", "warn", "error", "debug", "dir", "table", "trace"].map(key => [key, write]),
@@ -219,7 +252,8 @@
   };
   return {
     prepare, format, error, settle,
-    begin() { active = true; backgroundErrors = 0; },
+    resolveModule:modules.resolveModule,moduleSource:modules.moduleSource,requireModule:modules.require,
+    begin() { epoch++; active = true; backgroundErrors = 0; },
     failures() { return backgroundErrors; },
     end() { active = false; mapClear(timers); },
     poll() {
