@@ -47,9 +47,10 @@ pub(crate) fn applications() -> Result<
     EngineError,
 > {
     let result = call(1, "applications")?;
-    let applications = unsafe { objc2::rc::Retained::from_raw(result.applications.cast()) }
-        .ok_or_else(|| EngineError::ApplicationDiscovery("AppKit returned no inventory".into()))?;
+    let applications = unsafe { objc2::rc::Retained::from_raw(result.applications.cast()) };
     let frontmost = unsafe { objc2::rc::Retained::from_raw(result.frontmost.cast()) };
+    let applications = applications
+        .ok_or_else(|| EngineError::ApplicationDiscovery("AppKit returned no inventory".into()))?;
     Ok((applications, frontmost))
 }
 

@@ -16,8 +16,8 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Diagnostic {
-    Nonfinite,
-    ObjcRaise,
+    Nonfinite {},
+    ObjcRaise {},
     MainQueueStall {
         #[serde(rename = "durationMs")]
         duration_ms: u64,
