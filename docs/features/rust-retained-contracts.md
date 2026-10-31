@@ -18,3 +18,11 @@ Before implementation, the following failures must remain observable without rep
 - Agent Desk must be enabled before launch and adopt only the exact launched process.
 
 Verification is native E2E-only. The root session owns builds and reusable VM runs; this worktree never launches host fixtures, apps, prompts or VMs.
+
+## Placement teardown fence
+
+Cancellation is not settlement. A stopped or superseded placement watch remains registered
+until its native action, focus and intervention scopes have actually dropped. Closing
+watches count toward global background ownership and resource bounds. Session cleanup may
+advance only after every generation is settled, and is woken by a post-drop notification
+rather than polling. Thread-start failure must settle and notify without claiming activity.
