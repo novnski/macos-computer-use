@@ -18,8 +18,12 @@ mod effects;
 mod isolate;
 pub use effects::JsEffect;
 mod media;
+mod module_loader;
 mod output;
+mod utilities;
+mod utility_fs;
 use isolate::Isolate;
+pub use media::{image_dimensions, png_pixel};
 pub use output::{IMAGE_BYTES_LIMIT, JsImage, JsOutput, png_dimensions};
 
 pub const TEXT_LIMIT: usize = 24 * 1024;
