@@ -28,6 +28,7 @@ const parsed = (value: Result) => JSON.parse(resultText(value));
 export async function verifyRustBrowserServices(h: Harness) {
   const { cell, page, url, artifact } = h;
   const evidence: Record<string, unknown> = {};
+  await page.bringToFront();
   const network = parsed(
     await cell(
       `await tab.dev.network.start({maxRequests:20}); await tab.dev.trace.start({maxDurationMs:10000,maxBytes:4194304}); nodeRepl.write(await tab.dev.trace.status());`,
@@ -40,6 +41,12 @@ export async function verifyRustBrowserServices(h: Harness) {
       fetch("/service-slow?secret=network-query-canary"),
       fetch("/service-fail"),
     ]);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const shifted = document.createElement("div");
+    shifted.style.height = "120px";
+    shifted.textContent = "Trace layout shift fixture";
+    document.body.prepend(shifted);
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const until = performance.now() + 150;
     while (performance.now() < until) {}
   });
@@ -57,6 +64,14 @@ export async function verifyRustBrowserServices(h: Harness) {
   );
   assert.equal(trace.bytes, traceBytes.length);
   assert(trace.summary.longTasks.count >= 1, JSON.stringify(trace.summary));
+  assert(
+    trace.summary.navigations.some(
+      (n: { fcpMs: number | null }) => n.fcpMs !== null && n.fcpMs >= 0,
+    ),
+    JSON.stringify(trace.summary),
+  );
+  assert(trace.summary.lcp?.ms >= 0, JSON.stringify(trace.summary));
+  assert(trace.summary.cls?.value > 0, JSON.stringify(trace.summary));
   assert.doesNotMatch(JSON.stringify(trace.network), /network-query-canary/);
   assert(trace.network.requests >= 2);
   evidence.trace = { ...trace, path: trace.path };
@@ -235,11 +250,26 @@ export async function verifyRustBrowserServices(h: Harness) {
       "var clipboardLargeText='R'.repeat(1200000); await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:clipboardLargeText},{mimeType:'text/html',text:'<p>large rich clipboard</p>'}]}]); var clipboardLargeItems=await tab.clipboard.read(); if(!clipboardLargeItems.some(item=>item.entries.some(entry=>entry.mimeType==='text/plain'&&entry.text===clipboardLargeText)))throw new Error('rich clipboard >1MiB changed'); nodeRepl.write({bytes:clipboardLargeText.length,formats:clipboardLargeItems.flatMap(item=>item.entries.map(entry=>entry.mimeType))});",
     ),
   );
+  await cell(
+    "await tab.clipboard.writeText(clipboardLargeText); if(await tab.clipboard.readText()!==clipboardLargeText)throw new Error('text clipboard >1MiB changed');",
+  );
   evidence.largeClipboard = largeClipboard;
   evidence.clipboard = {
     formats: clipboard.flatMap((item: { entries: { mimeType: string }[] }) =>
       item.entries.map((e) => e.mimeType),
     ),
+  };
+  const clipboardPng = await page.screenshot({
+    clip: { x: 0, y: 0, width: 8, height: 8 },
+  });
+  const clipboardPng64 = clipboardPng.toString("base64");
+  await cell(
+    `await tab.clipboard.write([{entries:[{mimeType:'image/png',base64:${JSON.stringify(clipboardPng64)}}]}]); var pngClipboard=await tab.clipboard.read(); if(!pngClipboard.some(item=>item.entries.some(entry=>entry.mimeType==='image/png'&&entry.base64===${JSON.stringify(clipboardPng64)})))throw new Error('clipboard PNG bytes changed');`,
+  );
+  await writeFile(resolve(artifact, "clipboard-png.png"), clipboardPng);
+  evidence.clipboardPng = {
+    bytes: clipboardPng.length,
+    sha256: createHash("sha256").update(clipboardPng).digest("hex"),
   };
   const media = parsed(
     await cell(
