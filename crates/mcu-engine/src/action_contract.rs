@@ -6,7 +6,7 @@ use std::{cell::RefCell, time::Duration};
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommonActionOptions {
     pub expect: Option<serde_json::Value>,
-    pub settle_ms: Option<u64>,
+    pub settle_ms: Option<f64>,
     pub effect: Option<String>,
     #[serde(default)]
     pub include_screenshot: bool,
@@ -18,7 +18,9 @@ pub struct CommonActionOptions {
 
 impl CommonActionOptions {
     pub(crate) fn validate(&self) -> Result<(), EngineError> {
-        if self.settle_ms.is_some_and(|value| value > 5_000)
+        if self
+            .settle_ms
+            .is_some_and(|value| !value.is_finite() || !(0.0..=5_000.0).contains(&value))
             || self.effect.as_deref().is_some_and(|value| value != "full")
             || self
                 .lease_idle_ms
@@ -97,7 +99,7 @@ pub(crate) fn settle_cap(default: Duration) -> Duration {
     current().map_or(default, |(options, _)| {
         options
             .settle_ms
-            .map(Duration::from_millis)
+            .map(|value| Duration::from_secs_f64(value / 1_000.0))
             .unwrap_or_else(|| {
                 if options.expect.is_some() || options.effect.is_some() {
                     Duration::from_millis(1_000)

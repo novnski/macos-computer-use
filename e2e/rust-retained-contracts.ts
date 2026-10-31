@@ -130,10 +130,10 @@ try {
           expect: {
             elementId: target.id,
             title: "changed-private-title-menu-734296",
-            timeoutMs: 1_000,
+            timeoutMs: 1_000.5,
           },
           effect: "full",
-          settleMs: 250,
+          settleMs: 250.5,
           includeScreenshot: true,
           summary: "Renames the fixture window",
         },

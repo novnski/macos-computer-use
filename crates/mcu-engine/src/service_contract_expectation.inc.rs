@@ -27,7 +27,7 @@ impl LocalEngine {
         let options: CompatibilityWaitOptions = serde_json::from_value(serde_json::json!({
             "target":{"kind":"pid","pid":stored.app.pid},
             "conditions":[condition],"mode":"any","observe":false,
-            "timeoutMs":expectation.timeout_ms,"recheckMs":50,"limit":1_200,"depth":30,
+            "timeoutMs":expectation.timeout_ms.ceil() as u64,"recheckMs":50,"limit":1_200,"depth":30,
         }))
         .map_err(|error| EngineError::InvalidExpectation(error.to_string()))?;
         let seed = self
@@ -49,12 +49,12 @@ impl LocalEngine {
         if let Some(wait) = wait {
             return match self.finish_compatibility_wait(wait.options, wait.seed, control) {
                 Ok(result) => {
-                    serde_json::json!({"result":if result.matched {"met"} else if expectation.timeout_ms==0 {"unmet"} else {"timeout"},"timeoutMs":expectation.timeout_ms,"elapsedMs":started.elapsed().as_millis() as u64,"detail":{"trigger":result.trigger,"conditions":result.conditions}})
+                    serde_json::json!({"result":if result.matched {"met"} else if expectation.timeout_ms==0.0 {"unmet"} else {"timeout"},"timeoutMs":expectation.timeout_ms as u64,"elapsedMs":started.elapsed().as_millis() as u64,"detail":{"trigger":result.trigger,"conditions":result.conditions}})
                 }
                 Err(error) => serde_json::json!({"skipped":error.code()}),
             };
         }
-        let deadline = started + Duration::from_millis(expectation.timeout_ms);
+        let deadline = started + Duration::from_secs_f64(expectation.timeout_ms / 1_000.0);
         loop {
             if let Err(error) = control
                 .check_after_dispatch()
@@ -137,8 +137,8 @@ impl LocalEngine {
                 Ok(value) => value,
                 Err(error) => (false, serde_json::json!({"problem":error.code()})),
             };
-            if met || expectation.timeout_ms == 0 || Instant::now() >= deadline {
-                return serde_json::json!({"result":if met {"met"} else if expectation.timeout_ms==0 {"unmet"} else {"timeout"},"timeoutMs":expectation.timeout_ms,"elapsedMs":started.elapsed().as_millis() as u64,"detail":detail});
+            if met || expectation.timeout_ms == 0.0 || Instant::now() >= deadline {
+                return serde_json::json!({"result":if met {"met"} else if expectation.timeout_ms==0.0 {"unmet"} else {"timeout"},"timeoutMs":expectation.timeout_ms as u64,"elapsedMs":started.elapsed().as_millis() as u64,"detail":detail});
             }
             std::thread::sleep(
                 deadline
