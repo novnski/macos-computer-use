@@ -57,7 +57,7 @@ impl ResultLinks {
             created: Instant::now(),
         });
         Ok(
-            json!({"type":"resource_link","uri":uri,"name":name,"mimeType":"text/plain","size":text.len(),"description":"Whole tool result; kept 30 minutes in this MCP session"}),
+            json!({"type":"resource_link","uri":uri,"name":name,"mimeType":"text/plain","size":text.len(),"description":format!("The whole {name} ({} characters).",text.encode_utf16().count())}),
         )
     }
     pub fn list(&self) -> Value {
@@ -69,7 +69,7 @@ impl ResultLinks {
         let mut entries = self.entries.lock().expect("result resources");
         Self::expire(&mut entries);
         entries.iter().find(|entry| entry.uri == uri).map(
-            |entry| json!({"contents":[{"uri":uri,"mimeType":"text/plain","text":entry.text}]}),
+            |entry| json!({"resultType":"complete","ttlMs":Duration::from_secs(1800).saturating_sub(entry.created.elapsed()).as_millis() as u64,"cacheScope":"private","contents":[{"uri":uri,"mimeType":"text/plain","text":entry.text}]}),
         )
     }
 }

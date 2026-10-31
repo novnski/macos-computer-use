@@ -298,6 +298,20 @@ try {
       listed.resources.some((row) => row.uri === link.uri),
       listed.resources.length,
     );
+    const foreignReader = await connect("protocol-other-resource-owner");
+    let foreignDenied = false;
+    try {
+      await foreignReader.readResource({ uri: String(link.uri) });
+    } catch (error) {
+      foreignDenied = /expired or never existed|another.*session/.test(
+        String(error),
+      );
+    }
+    check(
+      "another MCP session cannot read this result resource",
+      foreignDenied,
+    );
+    await foreignReader.close();
     let missing = "";
     try {
       await claude.readResource({
