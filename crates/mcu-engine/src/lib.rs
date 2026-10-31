@@ -20,6 +20,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod action_lock;
+mod structured;
+pub use structured::StructuredOptions;
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 pub fn default_engine_socket() -> std::path::PathBuf {
@@ -546,6 +548,7 @@ mod intervention {
 mod native {
     include!("native_base.inc.rs");
     include!("native_system_reads.inc.rs");
+    include!("native_structured.inc.rs");
     include!("native_system_launch.inc.rs");
     include!("native_system_actions.inc.rs");
     include!("native_keys.inc.rs");

@@ -1,5 +1,6 @@
 fn finish_engine_span(mut span:mcu_telemetry::Span,telemetry:&Telemetry,trace:&TraceContext,result:&Result<EngineResponse,EngineError>){
         match result {
+            Ok(EngineResponse::Structured(_))=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::BrowserClipboard{..})=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::Activity(_)|EngineResponse::BrowserActivity)=>span.finish(Outcome::Success,None),
             Ok(EngineResponse::Snapshot(snapshot)) => {

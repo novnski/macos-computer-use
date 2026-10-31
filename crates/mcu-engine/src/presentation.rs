@@ -316,7 +316,7 @@ impl LocalEngine {
             EngineRequest::Drag(x) => Some((x.observation_id.as_str(), None)),
             _ => None,
         };
-        let (pid, name, key, bounds, window_bounds) = target
+        let (mut pid, mut name, mut key, bounds, window_bounds) = target
             .and_then(|(id, element_id)| {
                 let store = self.observation_store();
                 let stored = store
@@ -358,6 +358,30 @@ impl LocalEngine {
                 ))
             })
             .unwrap_or((None, None, None, None, None));
+        if let EngineRequest::Structured(options) = request {
+            if options.action == "script_run" {
+                if let Some((app, _, _)) = options.args["app"]
+                    .as_str()
+                    .and_then(|identity| crate::native::structured_target(identity).ok())
+                {
+                    pid = Some(app.pid);
+                    name = Some(app.name);
+                    key = app.bundle_id;
+                }
+            } else if options.action == "shortcut_run" {
+                let label = format!(
+                    "Shortcuts: {}",
+                    options.args["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(120)
+                        .collect::<String>()
+                );
+                key = Some(format!("name:{label}"));
+                name = Some(label);
+            }
+        }
         let entry = ActivityEntry {
             id: uuid::Uuid::new_v4().to_string(),
             session: control.session_id().chars().take(160).collect(),
