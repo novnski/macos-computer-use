@@ -23,6 +23,7 @@ pub(crate) struct State {
     pub(crate) bindings: HashMap<String, Binding>,
     pub(crate) profiles: HashMap<String, crate::isolated::Profile>,
     launching: bool,
+    pub(crate) artifacts: HashMap<String, crate::download_artifact::SavedArtifact>,
 }
 
 pub struct BrowserSession {
@@ -64,6 +65,7 @@ impl BrowserSession {
                 bindings: HashMap::new(),
                 profiles: HashMap::new(),
                 launching: false,
+                artifacts: HashMap::new(),
             }),
         }
     }
@@ -83,6 +85,7 @@ impl BrowserSession {
             binding.client.close();
         }
         state.profiles.clear();
+        state.artifacts.clear();
         state.launching = false;
         state.generation = generation;
         state.task = format!("rust-{}", uuid::Uuid::new_v4());
@@ -104,6 +107,7 @@ impl BrowserSession {
                 binding.client.close();
             }
             state.profiles.clear();
+            state.artifacts.clear();
             state.launching = false;
             state.generation = generation;
             state.task = format!("rust-{}", uuid::Uuid::new_v4());
@@ -396,6 +400,11 @@ impl BrowserSession {
                 if !crate::services::supported_operation(&args.operation) {
                     return Err(BrowserError::Unsupported);
                 }
+                if args.operation == "download_artifact" {
+                    return self
+                        .download_artifact(&args.handle, args.params, control)
+                        .await;
+                }
                 let binding = self.binding(&args.handle, generation)?;
                 let operation_started = std::time::Instant::now();
                 let data = self
@@ -408,6 +417,7 @@ impl BrowserSession {
                         | "download_media"
                         | "content_export"
                         | "download"
+                        | "download_poll"
                 ) {
                     let mut control = control;
                     control.deadline = control.deadline.saturating_sub(operation_started.elapsed());

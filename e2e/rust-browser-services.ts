@@ -182,6 +182,12 @@ export async function verifyRustBrowserServices(h: Harness) {
       ),
     ),
   );
+  const largeClipboard = parsed(
+    await cell(
+      "var clipboardLargeText='R'.repeat(1200000); await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:clipboardLargeText},{mimeType:'text/html',text:'<p>large rich clipboard</p>'}]}]); var clipboardLargeItems=await tab.clipboard.read(); if(!clipboardLargeItems.some(item=>item.entries.some(entry=>entry.mimeType==='text/plain'&&entry.text===clipboardLargeText)))throw new Error('rich clipboard >1MiB changed'); nodeRepl.write({bytes:clipboardLargeText.length,formats:clipboardLargeItems.flatMap(item=>item.entries.map(entry=>entry.mimeType))});",
+    ),
+  );
+  evidence.largeClipboard = largeClipboard;
   evidence.clipboard = {
     formats: clipboard.flatMap((item: { entries: { mimeType: string }[] }) =>
       item.entries.map((e) => e.mimeType),
@@ -200,6 +206,29 @@ export async function verifyRustBrowserServices(h: Harness) {
       .digest("hex"),
   );
   evidence.media = media;
+  const awaitedDownload = parsed(
+    await cell(
+      `var nextDownload=tab.playwright.waitForEvent('download',{timeout:10000}); await tab.playwright.getByRole('link',{name:'Download fixture',exact:true}).click(); var completedDownload=await nextDownload; var copiedPath=${JSON.stringify(resolve(artifact, "download-copy.txt"))}; await completedDownload.saveAs(copiedPath); var downloadStream=await completedDownload.createReadStream(); var streamed=[]; for await(var part of downloadStream)streamed.push(...part); nodeRepl.write({path:await completedDownload.path(),filename:completedDownload.suggestedFilename(),url:completedDownload.url(),failure:await completedDownload.failure(),streamed,copiedPath});`,
+    ),
+  );
+  assert.equal(
+    await readFile(awaitedDownload.path, "utf8"),
+    "rust-download-once\n",
+  );
+  assert.equal(
+    await readFile(awaitedDownload.copiedPath, "utf8"),
+    "rust-download-once\n",
+  );
+  assert.equal(
+    Buffer.from(awaitedDownload.streamed).toString(),
+    "rust-download-once\n",
+  );
+  assert.equal(awaitedDownload.filename, "fixture.txt");
+  assert.equal(awaitedDownload.failure, null);
+  await cell("await completedDownload.delete();");
+  assert(!existsSync(awaitedDownload.path));
+  await cell("await completedDownload.path()", /download_deleted/);
+  evidence.awaitedDownload = awaitedDownload;
   await h.context.addCookies([
     { name: "logged_in_canary", value: "user-profile-secret", url },
   ]);
