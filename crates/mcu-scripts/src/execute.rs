@@ -7,12 +7,17 @@ use objc2::{
     rc::{Allocated, Retained},
     runtime::{AnyObject, Bool},
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSRange, NSString};
 use serde_json::{Value, json};
 use std::{ffi::c_void, sync::Arc};
 
 #[link(name = "OSAKit", kind = "framework")]
-unsafe extern "C" {}
+unsafe extern "C" {
+    static OSAScriptErrorMessageKey: *const NSString;
+    static OSAScriptErrorBriefMessageKey: *const NSString;
+    static OSAScriptErrorNumberKey: *const NSString;
+    static OSAScriptErrorRangeKey: *const NSString;
+}
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 fn text(object: *mut AnyObject) -> String {
@@ -22,22 +27,42 @@ fn text(object: *mut AnyObject) -> String {
         unsafe { (&*object.cast::<NSString>()).to_string() }
     }
 }
-fn property(dictionary: *mut AnyObject, key: &str) -> *mut AnyObject {
+fn property(dictionary: *mut AnyObject, key: *const NSString) -> *mut AnyObject {
     if dictionary.is_null() {
         return std::ptr::null_mut();
     }
-    let key = NSString::from_str(key);
-    unsafe { msg_send![dictionary,objectForKey:&*key] }
+    unsafe { msg_send![dictionary,objectForKey:key] }
 }
-fn error(dictionary: *mut AnyObject) -> Value {
-    let message = text(property(dictionary, "OSAScriptErrorMessage"));
-    let number = property(dictionary, "OSAScriptErrorNumber");
+fn error(dictionary: *mut AnyObject, source: &str) -> Value {
+    let mut message = text(property(dictionary, unsafe { OSAScriptErrorMessageKey }));
+    if message.is_empty() {
+        message = text(property(dictionary, unsafe {
+            OSAScriptErrorBriefMessageKey
+        }));
+    }
+    let number = property(dictionary, unsafe { OSAScriptErrorNumberKey });
     let number: i64 = if number.is_null() {
         0
     } else {
         unsafe { msg_send![number, longLongValue] }
     };
-    json!({"message":if message.is_empty(){"Unknown scripting error".into()}else{message.chars().take(2000).collect::<String>()},"number":number})
+    let range = property(dictionary, unsafe { OSAScriptErrorRangeKey });
+    let mut result = json!({"message":if message.is_empty(){"Unknown scripting error".into()}else{message.chars().take(2000).collect::<String>()},"number":number});
+    if !range.is_null() {
+        let range: NSRange = unsafe { msg_send![range, rangeValue] };
+        if range.location < isize::MAX as usize {
+            result["range"] = json!({"location":range.location,"length":range.length});
+            result["line"] = json!(
+                source
+                    .encode_utf16()
+                    .take(range.location)
+                    .filter(|unit| *unit == 10)
+                    .count()
+                    + 1
+            );
+        }
+    }
+    result
 }
 pub fn run(request: Value, shared: Arc<Shared>) {
     if crate::output::grants() != (false, false) {
@@ -96,8 +121,8 @@ pub fn run(request: Value, shared: Arc<Shared>) {
     let compiled: Bool =
         unsafe { msg_send![&*script,compileAndReturnError:&raw mut compile_error] };
     if !compiled.as_bool() {
-        let error = error(compile_error);
-        shared.reply(run.envelope(json!({"ok":false,"error":{"code":"script_compile_error","message":error["message"],"details":{"number":error["number"],"outcome":"none"}}})));
+        let error = error(compile_error, request["source"].as_str().unwrap_or(""));
+        shared.reply(run.envelope(json!({"ok":false,"error":{"code":"script_compile_error","message":error["message"],"details":{"number":error["number"],"range":error["range"],"line":error["line"],"outcome":"none"}}})));
         return;
     }
     let mut display: *mut AnyObject = std::ptr::null_mut();
@@ -106,12 +131,12 @@ pub fn run(request: Value, shared: Arc<Shared>) {
         msg_send![&*script,executeAndReturnDisplayValue:&raw mut display,error:&raw mut execution_error]
     };
     if !execution_error.is_null() {
-        let error = error(execution_error);
+        let error = error(execution_error, request["source"].as_str().unwrap_or(""));
         let failure=run.refusal.clone().unwrap_or_else(||{
             let number=error["number"].as_i64().unwrap_or(0);
             let data_permission=match run.target_bundle.as_str(){"com.apple.iCal"=>Some("Calendars"),"com.apple.reminders"=>Some("Reminders"),"com.apple.AddressBook"=>Some("Contacts"),"com.apple.Photos"=>Some("Photos"),"com.apple.Music"=>Some("Media & Apple Music"),_=>None};
             let code=if [-1743,-1744].contains(&number){if run.permitted&&data_permission.is_some(){"privacy_permission_required"}else{"automation_permission_required"}}else{"script_error"};
-            json!({"code":code,"message":error["message"],"details":{"number":number,"permission":data_permission,"outcome":if shared.delivered.load(std::sync::atomic::Ordering::Acquire)>0{"unknown"}else{"none"}}})
+            json!({"code":code,"message":error["message"],"details":{"number":number,"range":error["range"],"line":error["line"],"permission":data_permission,"outcome":if shared.delivered.load(std::sync::atomic::Ordering::Acquire)>0{"unknown"}else{"none"}}})
         });
         shared.reply(run.envelope(json!({"ok":false,"error":failure})));
         return;

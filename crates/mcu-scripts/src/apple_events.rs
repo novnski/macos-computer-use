@@ -148,10 +148,10 @@ impl Run {
         };
         self.permitted = status == 0;
         self.automation = match status {
-            0 => "allowed",
+            0 => "authorized",
             -1744 => "not_determined",
             -1743 => "denied",
-            -600 => "not_running",
+            -600 => "target_not_running",
             _ => "unknown",
         };
         status
@@ -176,6 +176,12 @@ impl Run {
     }
     fn permission_refused(&mut self, event: &str, status: i32) -> i16 {
         self.shared.refused.fetch_add(1, Ordering::AcqRel);
+        self.automation = match status {
+            -1743 => "denied",
+            -1744 => "not_determined",
+            -600 => "target_not_running",
+            _ => "unknown",
+        };
         let prompt = format!(
             "“macOS Computer Use Scripts” wants access to control “{}”. Allowing control will provide access to documents and data in “{}”, and to perform actions within that app.",
             self.shared.target, self.shared.target

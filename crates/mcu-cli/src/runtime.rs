@@ -4,6 +4,7 @@ use mcu_engine::{
 };
 use mcu_protocol::{Outcome, TraceContext};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -104,6 +105,20 @@ pub fn plist(path: &Path, key: &str) -> Result<String> {
     )
     .map(|text| text.trim().into())
 }
+pub fn bundle_build_id(app: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut file = fs::File::open(app.join("Contents/MacOS/macos-computer-use-worker"))?;
+    let mut hash = Sha256::new();
+    let mut buffer = [0_u8; 65536];
+    loop {
+        let length = file.read(&mut buffer)?;
+        if length == 0 {
+            break;
+        }
+        hash.update(&buffer[..length]);
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
 pub fn launch(app: &Path) -> Result<()> {
     if !app.is_dir() {
         return Err(Failure::new(
@@ -202,12 +217,15 @@ pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
         && requirement
             .as_ref()
             .is_ok_and(|value| !value.contains("cdhash"));
-    checks.insert("signature".into(),json!({"status":if signed{"ok"}else{"fail"},"summary":if signed{"Certificate signature verified"}else{"Signature verification failed or ad-hoc"},"detail":requirement.unwrap_or_else(|error|error.message)}));
+    checks.insert("signature".into(),json!({"status":if signed{"ok"}else{"fail"},"summary":if signed{"Certificate signature verified"}else{"Signature verification failed or ad-hoc"},"detail":{"requirement":requirement.unwrap_or_else(|error|error.message)}}));
     let worker = match Worker::connect(args) {
         Ok(worker) => worker,
         Err(error) => {
             return Ok((
-                json!({"status":"unreachable","exitCode":2,"checks":checks,"error":{"code":error.code,"message":error.message}}),
+                {
+                    checks.insert("worker".into(),json!({"status":"fail","summary":error.message,"detail":{"code":error.code}}));
+                    doctor_report(checks, "unreachable", 2)
+                },
                 2,
             ));
         }
@@ -225,6 +243,47 @@ pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
         let grant = permissions[key].as_bool() == Some(true);
         checks.insert(if key=="screenRecording"{"screen_recording"}else{key}.into(),json!({"status":if grant{"ok"}else{"fail"},"summary":format!("{label}: {}",if grant{"allowed"}else{"not allowed"}),"detail":{"passive":args.flag("passive"),"captureAttempted":false,"evidence":permissions.get("screenCapture")}}));
     }
+    if !args.flag("passive") && permissions["accessibility"] == true {
+        let probe = worker.request(
+            EngineRequest::Observe(
+                mcu_engine::ObserveOptions::bounded(
+                    mcu_engine::AppTarget::Query {
+                        query: "com.apple.dock".into(),
+                    },
+                    100,
+                    8,
+                )
+                .passive_only(),
+            ),
+            false,
+        );
+        checks.insert("accessibility".into(),match probe{
+            Ok(EngineResponse::Observe(observation))=>json!({"status":if observation.elements.is_empty(){"warn"}else{"ok"},"summary":"Live Dock accessibility read completed","detail":{"trusted":true,"dockItems":observation.elements.len()}}),
+            Err(error)if error.code=="application_not_found"=>json!({"status":"ok","summary":"Accessibility allowed; Dock is not running, so its read was skipped","detail":{"trusted":true,"dockItems":0}}),
+            Err(error)=>json!({"status":"fail","summary":"Accessibility trust is present but a real AX read failed","detail":{"trusted":true,"code":error.code}}),
+            _=>json!({"status":"fail","summary":"Unexpected accessibility probe reply"}),
+        });
+    }
+    if permissions["screenRecording"] == true {
+        if args.flag("passive") {
+            let usable = permissions["screenCapture"]["lastCapture"] == "succeeded";
+            checks.insert("screen_recording".into(),json!({"status":if usable{"ok"}else{"warn"},"summary":if usable{"Allowed; last capture succeeded; live capture skipped"}else{"Allowed in Settings; no successful capture recorded; live capture skipped"},"detail":{"stored":true,"captureAttempted":false,"screenCapture":permissions["screenCapture"]}}));
+        } else {
+            let probe = serde_json::from_value::<EngineRequest>(json!({"method":"capture_probe"}))
+                .map_err(|_| {
+                    Failure::new(
+                        "capture_probe_unavailable",
+                        "Worker has no tiny diagnostic capture probe",
+                        1,
+                    )
+                })
+                .and_then(|request| worker.value(request, false));
+            checks.insert("screen_recording".into(),match probe{
+                Ok(probe)=>json!({"status":if probe["usable"]==true{"ok"}else{"fail"},"summary":if probe["usable"]==true{"Allowed; a 2x2-pixel ScreenCaptureKit probe succeeded"}else{"Allowed in Settings, but the guarded capture probe did not succeed; inspect confirmation evidence"},"detail":{"stored":true,"captureAttempted":probe["captureAttempted"],"screenCapture":probe["confirmation"],"outcome":probe["outcome"]}}),
+                Err(error)=>json!({"status":"fail","summary":"Capture probe unavailable or failed","detail":{"stored":true,"captureAttempted":false,"code":error.code}}),
+            });
+        }
+    }
     checks.insert("worker".into(),json!({"status":"ok","summary":"Rust engine reachable","detail":{"socket":socket_path(),"runtime":snapshot["runtime"],"phase":snapshot["phase"]}}));
     let browser_args = Arguments {
         command: "browsers".into(),
@@ -232,14 +291,77 @@ pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
         options: Default::default(),
     };
     checks.insert("browsers".into(),json!({"status":"info","summary":"Browser registration inventory","detail":crate::browser::run(&browser_args)?}));
+    let clients: Vec<_> = [
+        "claude",
+        "claude-desktop",
+        "codex",
+        "cursor",
+        "gemini",
+        "opencode",
+        "vscode",
+    ]
+    .into_iter()
+    .filter_map(|client| {
+        crate::config::client_path(client)
+            .ok()
+            .map(|path| json!({"client":client,"present":path.is_file(),"path":path}))
+    })
+    .collect();
+    checks.insert("clients".into(),json!({"status":"info","summary":"MCP client configuration inventory","detail":{"clients":clients}}));
+    let skills: Vec<_> = [
+        (
+            "claude",
+            env::var_os("CLAUDE_CONFIG_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home().join(".claude")),
+        ),
+        (
+            "codex",
+            env::var_os("CODEX_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home().join(".codex")),
+        ),
+    ]
+    .into_iter()
+    .map(|(target, path)| {
+        let path = path.join("skills/macos-computer-use/SKILL.md");
+        json!({"target":target,"present":path.is_file(),"path":path})
+    })
+    .collect();
+    checks.insert(
+        "skill".into(),
+        json!({"status":"info","summary":"Agent skill inventory","detail":{"targets":skills}}),
+    );
+    let gateway = env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join("Library/Caches/macos-computer-use/gateway-rust"));
+    let socket = gateway.join("ipc.sock");
+    let gateway_status = if socket.exists() {
+        sibling("mcu").and_then(|path|command(path.to_str().unwrap_or(""),&["gateway","--status"])).map(|output|json!({"status":"ok","summary":"Gateway is reachable","detail":{"status":serde_json::from_str::<Value>(&output).ok()}})).unwrap_or_else(|error|json!({"status":"warn","summary":"Gateway status read failed","detail":{"code":error.code}}))
+    } else {
+        json!({"status":"info","summary":"Gateway is not running","detail":{"directory":gateway}})
+    };
+    checks.insert("gateway".into(), gateway_status);
     let degraded = checks
         .values()
         .any(|check| check["status"] == "fail" || check["status"] == "warn");
     let exit = if degraded { 1 } else { 0 };
     Ok((
-        json!({"status":if degraded{"degraded"}else{"ok"},"exitCode":exit,"checks":checks}),
+        doctor_report(checks, if degraded { "degraded" } else { "ok" }, exit),
         exit,
     ))
+}
+fn doctor_report(checks: serde_json::Map<String, Value>, status: &str, exit: u8) -> Value {
+    let checks: Vec<_> = checks
+        .into_iter()
+        .map(|(id, mut check)| {
+            check["id"] = json!(id);
+            check["title"] = json!(id.replace('_', " "));
+            check
+        })
+        .collect();
+    let checked = command("/bin/date", &["-u", "+%Y-%m-%dT%H:%M:%SZ"]).unwrap_or_default();
+    json!({"status":status,"exitCode":exit,"checkedAt":checked.trim(),"version":env!("CARGO_PKG_VERSION"),"checks":checks})
 }
 
 pub fn atomic_file(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {

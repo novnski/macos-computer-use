@@ -219,7 +219,7 @@ try {
       "dev.novnski.macos-computer-use.worker",
       "macOS Computer Use Worker",
       "macos-computer-use-worker",
-      "<key>LSUIElement</key><true/><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>",
+      "<key>LSUIElement</key><true/><key>CFBundleIconName</key><string>AppIcon</string><key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>",
     ),
   );
   const usage = Object.entries({
@@ -247,6 +247,22 @@ try {
     ),
   );
   const resources = resolve(contents, "Resources/mcp");
+  await mkdir(resolve(contents, "Resources"), { recursive: true });
+  await run([
+    "xcrun",
+    "actool",
+    resolve(root, "assets/AppIcon.icon"),
+    "--compile",
+    resolve(contents, "Resources"),
+    "--platform",
+    "macosx",
+    "--minimum-deployment-target",
+    "14.2",
+    "--app-icon",
+    "AppIcon",
+    "--output-partial-info-plist",
+    resolve(staging, "icon-partial.plist"),
+  ]);
   await mkdir(resolve(resources, "extension"), { recursive: true });
   const extensionBuild = await Bun.build({
     entrypoints: [
@@ -299,20 +315,24 @@ try {
   await sign(helper, "dev.novnski.macos-computer-use.scripts", true);
   for (const product of copied.filter(
     (product) => !product.path.endsWith("/macos-computer-use-worker"),
-  ))
+  )) {
     product.sha256 = createHash("sha256")
       .update(await readFile(resolve(app, product.path)))
       .digest("hex");
+    product.bytes = (await stat(resolve(app, product.path))).size;
+  }
   await writeFile(
     resolve(contents, "Resources/rust-build-manifest.json"),
-    `${JSON.stringify({ version: 1, runtime: "rust", buildId, packageVersion: version, source: before, universal, products: copied }, null, 2)}\n`,
+    `${JSON.stringify({ version: 1, runtime: "rust", buildId, packageVersion: version, source: before, universal, products: copied.map((product) => (product.path.endsWith("/macos-computer-use-worker") ? { path: product.path, dependencies: product.dependencies, sealedByBundle: true } : product)) }, null, 2)}\n`,
   );
   await sign(app, "dev.novnski.macos-computer-use.worker");
   await run(["codesign", "--verify", "--deep", "--strict", app]);
-  for (const product of copied)
+  for (const product of copied) {
     product.sha256 = createHash("sha256")
       .update(await readFile(resolve(app, product.path)))
       .digest("hex");
+    product.bytes = (await stat(resolve(app, product.path))).size;
+  }
   assert.deepEqual(
     await source(),
     before,

@@ -16,7 +16,7 @@ Failure inventory recorded before implementation (RM-062/RM-063):
 - Uninstall removes user configuration/data or an unrelated executable named `mcu`.
 
 The Rust candidate is staged separately from the current default. Its executable layout is
-`Contents/MacOS/mcu-app`, `Contents/Resources/bin/{mcu,mcu-server,mcu-gateway,mcu-browser,
+`Contents/MacOS/{macos-computer-use-worker,mcu,mcu-server,mcu-gateway,mcu-browser-host,
 mcu-substitution-guard}` and `Contents/Resources/mcp/{extension,skills}`. The worker bundle
 identifier remains `dev.novnski.macos-computer-use.worker`. Scripts stay in their own nested
 application, with their existing separate identifier and Automation description.
@@ -26,3 +26,27 @@ build identity, doctor reports, client/skill/browser create/update/unchanged/ref
 native-host hello, direct fixture commands, refused busy upgrade, successful idle upgrade,
 restart, rollback and uninstall. Capture exact command lines and exit codes; no permission
 prompts or installations run on the host. Build and VM gates are run by the integration owner.
+
+Build a candidate with `bun scripts/build-rust-app.ts`; pass `--out` to select the eventual
+default app location. `MACOS_COMPUTER_USE_UNIVERSAL=1` builds both supported architectures.
+The signer uses the same worker and Scripts designated requirements as the previous app.
+The signed resource manifest inventories every component; the final worker SHA is recorded in
+the external build receipt, since a signed binary cannot contain its own final signature hash.
+
+`mcu install SOURCE.app`, `repair`, `rollback`, `restart` and `uninstall` use a private installer
+lock and preserve one complete predecessor. Shutdown first reads the engine's UUID instance
+identity, then requests `shutdown_if_idle` bound to that identity. A refusal changes no installed
+bundle; no lifecycle operation queues or replays computer-use requests. A private recovery journal
+repairs interrupted directory swaps on the next installer call. Client, skill and browser setup
+remain separate commands, with dry-run and exact backups. Uninstall preserves those user files.
+
+The VM suites are `rust-distribution-installers` and `rust-distribution`. The latter requires
+`MACOS_COMPUTER_USE_RUST_PREVIOUS_APP` or `dist/rust-previous.app`: another Rust app with a different
+build ID and the same signing certificate. A same-build reinstall cannot prove upgrade/rollback.
+Both suites retain command transcripts and `result.json`; the native suite also saves the real
+fixture PNG, dependency report, fixture state and permission-window observations.
+
+`bun scripts/release-rust.ts` prepares the universal DMG, native npm package and Node-free cask.
+It never publishes. Notarization requires explicit `--notarize`, a Developer ID Application
+identity and `MACOS_COMPUTER_USE_NOTARY_PROFILE`. Development previews remain
+`distributable: false`; a local certificate signature is not a notarization claim.
