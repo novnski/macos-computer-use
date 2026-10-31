@@ -24,7 +24,14 @@ fn desktop_item_signature(
 ) -> Result<Vec<String>, EngineError> {
     ["AXRole", "AXTitle", "AXDescription", "AXIdentifier"]
         .iter()
-        .map(|name| desktop_text(element, name, budget))
+        .map(|name| {
+            let text = command_menu_string(budget, element, name)?.unwrap_or_default();
+            if text.chars().count() > 500 {
+                Err(EngineError::MenuSearchIncomplete)
+            } else {
+                Ok(text)
+            }
+        })
         .collect()
 }
 fn desktop_menu_rows(
@@ -71,7 +78,7 @@ impl DesktopOwner {
         let mut rows = Vec::new();
         let mut refs = Vec::new();
         let mut errors = Vec::new();
-        let mut truncated = false;
+        let mut truncated = apps.len() > 512;
         for app in apps.into_iter().take(512) {
             if app.pid == std::process::id() as i32 || ensure_target_allowed(&app).is_err() {
                 continue;
@@ -280,7 +287,8 @@ impl DesktopOwner {
                         let mut matches = Vec::new();
                         for child in command_menu_children(&mut budget, &current)? {
                             if command_menu_role(&mut budget, &child)? == "AXMenuItem"
-                                && desktop_text(&child, "AXTitle", &mut budget)? == *title
+                                && command_menu_string(&mut budget, &child, "AXTitle")?.as_deref()
+                                    == Some(title.as_str())
                             {
                                 matches.push(child);
                             }
