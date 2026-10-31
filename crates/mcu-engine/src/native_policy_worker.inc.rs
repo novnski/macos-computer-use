@@ -187,3 +187,14 @@ pub(super) fn policy_cache_status() -> serde_json::Value {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     serde_json::json!({"available":POLICY_WORKER_STARTED.get().copied().unwrap_or(false),"parked":POLICY_WORKER_PARKED.load(std::sync::atomic::Ordering::Acquire),"warm":cache.fresh(&settings_domain())&&cache.values.is_some(),"generation":cache.generation,"activeConsumers":state.consumers.len(),"activePins":state.pins.values().sum::<usize>(),"preferenceReads":POLICY_PREFERENCE_READS.load(std::sync::atomic::Ordering::Relaxed),"categoryReads":POLICY_CATEGORY_READS.load(std::sync::atomic::Ordering::Relaxed),"workerWakeups":POLICY_WORKER_WAKES.load(std::sync::atomic::Ordering::Relaxed)})
 }
+
+pub(super) fn policy_release_session(session: &str) {
+    let queue = policy_work();
+    queue
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .consumers
+        .remove(session);
+    queue.ready.notify_all();
+}

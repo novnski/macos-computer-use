@@ -14,13 +14,64 @@ use std::sync::{
 unsafe extern "C" {}
 static VISION_JOBS: AtomicUsize = AtomicUsize::new(0);
 static ACCURATE_READY: AtomicBool = AtomicBool::new(false);
-struct VisionJob;
+type CancelSlot = Arc<Mutex<Option<usize>>>;
+type VisionOwners =
+    std::collections::HashMap<String, std::collections::HashMap<u64, (RequestControl, CancelSlot)>>;
+static VISION_OWNERS: std::sync::OnceLock<Mutex<VisionOwners>> = std::sync::OnceLock::new();
+static VISION_JOB_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+fn vision_owners() -> &'static Mutex<VisionOwners> {
+    VISION_OWNERS.get_or_init(|| Mutex::new(VisionOwners::new()))
+}
+struct VisionJob {
+    id: u64,
+    control: RequestControl,
+}
 impl Drop for VisionJob {
     fn drop(&mut self) {
         VISION_JOBS.fetch_sub(1, Ordering::AcqRel);
+        {
+            let mut owners = vision_owners()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(jobs) = owners.get_mut(self.control.session_id()) {
+                jobs.remove(&self.id);
+                if jobs.is_empty() {
+                    owners.remove(self.control.session_id());
+                }
+            }
+        }
+        self.control.notify_cleanup_changed();
     }
 }
-type CancelSlot = Arc<Mutex<Option<usize>>>;
+pub(crate) fn jobs_for_session(session: &str) -> usize {
+    vision_owners()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session)
+        .map_or(0, std::collections::HashMap::len)
+}
+fn cancel_vision_slot(slot: &CancelSlot) {
+    let slot = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(pointer) = *slot {
+        unsafe {
+            let _: () = msg_send![&*(pointer as *const AnyObject), cancel];
+        }
+    }
+}
+pub(crate) fn cancel_session_jobs(session: &str) {
+    let jobs = vision_owners()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(session)
+        .map(|jobs| jobs.values().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+    for (control, slot) in jobs {
+        control.cancel();
+        cancel_vision_slot(&slot);
+    }
+}
 fn vision_job<T: Send + 'static>(
     control: &RequestControl,
     timeout_ms: u64,
@@ -40,12 +91,27 @@ fn vision_job<T: Send + 'static>(
     }
     let slot: CancelSlot = Arc::new(Mutex::new(None));
     let worker_slot = slot.clone();
+    let id = VISION_JOB_IDS.fetch_add(1, Ordering::Relaxed);
+    vision_owners()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(control.session_id().into())
+        .or_default()
+        .insert(id, (control.clone(), slot.clone()));
+    let job = VisionJob {
+        id,
+        control: control.clone(),
+    };
+    control.notify_cleanup_changed();
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     if std::thread::Builder::new()
         .name("mcu-perception".into())
         .spawn(move || {
-            let _job = VisionJob;
-            let result = objc2::rc::autoreleasepool(|_| work(worker_slot.clone()));
+            let job = job;
+            let result = job
+                .control
+                .check_before_dispatch()
+                .and_then(|()| objc2::rc::autoreleasepool(|_| work(worker_slot.clone())));
             *worker_slot
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
@@ -53,25 +119,13 @@ fn vision_job<T: Send + 'static>(
         })
         .is_err()
     {
-        VISION_JOBS.fetch_sub(1, Ordering::AcqRel);
         return Err(error(
             "ocr_failed",
             "Could not start the bounded Vision worker",
         ));
     }
     let deadline = Instant::now() + std::time::Duration::from_millis(timeout_ms);
-    let cancel = || {
-        let slot = slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(pointer) = *slot {
-            // SAFETY: the slot lock pins the request until cancellation has returned. VNRequest's
-            // documented cancel method may be called while its handler performs on another thread.
-            unsafe {
-                let _: () = msg_send![&*(pointer as *const AnyObject), cancel];
-            }
-        }
-    };
+    let cancel = || cancel_vision_slot(&slot);
     loop {
         if let Err(error) = control.check_before_dispatch() {
             cancel();
