@@ -3,7 +3,7 @@ use mcu_engine::{
     EngineRequest, EngineResponse, EngineService, EngineSocketClient, RequestControl,
 };
 use mcu_protocol::{Outcome, TraceContext};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
@@ -15,6 +15,9 @@ use std::{
 #[path = "worker_session.rs"]
 mod worker_session;
 use worker_session::SessionLease;
+
+#[path = "doctor.rs"]
+mod doctor_impl;
 
 pub fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
@@ -197,13 +200,19 @@ pub fn launch(app: &Path) -> Result<()> {
 pub struct Worker {
     client: EngineSocketClient,
     session: SessionLease,
+    owner: Value,
+    launched: bool,
 }
 impl Worker {
     /// App readiness for transport bootstrap only. Passive lifecycle controls use their
     /// existing stateless path; neither this helper nor those controls enroll a tool owner.
     pub fn ensure_ready(args: &Arguments) -> Result<()> {
+        Self::prepare_owner(args).map(|_| ())
+    }
+    fn prepare_owner(args: &Arguments) -> Result<(Value, bool)> {
         let private = mcu_engine::private_engine_configuration()
             .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
+        let mut launched = false;
         if std::os::unix::net::UnixStream::connect(socket_path()).is_err() {
             if args.flag("no-launch") {
                 return Err(Failure::new(
@@ -213,20 +222,26 @@ impl Worker {
                 ));
             }
             launch(&app_path())?;
+            launched = true;
         }
-        crate::readiness::wait(
+        let owner = crate::readiness::wait(
             &socket_path(),
             &bundle_build_id(&app_path())?,
             private.as_ref(),
             Duration::from_secs(15),
         )?;
-        Ok(())
+        Ok((owner, launched))
     }
     pub fn connect(args: &Arguments) -> Result<Self> {
-        Self::ensure_ready(args)?;
+        let (owner, launched) = Self::prepare_owner(args)?;
         let client = EngineSocketClient::new(socket_path());
         let session = SessionLease::enroll(client.clone())?;
-        Ok(Self { client, session })
+        Ok(Self {
+            client,
+            session,
+            owner,
+            launched,
+        })
     }
     pub fn request(&self, request: EngineRequest, mutation: bool) -> Result<EngineResponse> {
         let control = RequestControl::with_timeout_for_session(
@@ -246,169 +261,8 @@ impl Worker {
     }
 }
 pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
-    let app = app_path();
-    let mut checks = serde_json::Map::new();
-    let present = app.join("Contents/Info.plist").is_file();
-    checks.insert("app".into(),json!({"status":if present{"ok"}else{"fail"},"summary":if present{"Worker bundle exists"}else{"Worker bundle missing"},"detail":{"path":app}}));
-    let signature = command(
-        "/usr/bin/codesign",
-        &["--verify", "--deep", "--strict", app.to_str().unwrap_or("")],
-    );
-    let requirement = command(
-        "/usr/bin/codesign",
-        &["-d", "-r-", app.to_str().unwrap_or("")],
-    );
-    let signed = signature.is_ok()
-        && requirement
-            .as_ref()
-            .is_ok_and(|value| !value.contains("cdhash"));
-    checks.insert("signature".into(),json!({"status":if signed{"ok"}else{"fail"},"summary":if signed{"Certificate signature verified"}else{"Signature verification failed or ad-hoc"},"detail":{"requirement":requirement.unwrap_or_else(|error|error.message)}}));
-    let worker = match Worker::connect(args) {
-        Ok(worker) => worker,
-        Err(error) => {
-            return Ok((
-                {
-                    checks.insert("worker".into(),json!({"status":"fail","summary":error.message,"detail":{"code":error.code}}));
-                    doctor_report(checks, "unreachable", 2)
-                },
-                2,
-            ));
-        }
-    };
-    let snapshot = worker.value(EngineRequest::Snapshot, false)?;
-    let permissions = if args.flag("passive") {
-        snapshot.get("permissions").cloned().unwrap_or(Value::Null)
-    } else {
-        worker.value(EngineRequest::Permissions, false)?
-    };
-    for (key, label) in [
-        ("accessibility", "Accessibility"),
-        ("screenRecording", "Screen Recording"),
-    ] {
-        let grant = permissions[key].as_bool() == Some(true);
-        checks.insert(if key=="screenRecording"{"screen_recording"}else{key}.into(),json!({"status":if grant{"ok"}else{"fail"},"summary":format!("{label}: {}",if grant{"allowed"}else{"not allowed"}),"detail":{"passive":args.flag("passive"),"captureAttempted":false,"evidence":permissions.get("screenCapture")}}));
-    }
-    if !args.flag("passive") && permissions["accessibility"] == true {
-        let probe = worker.request(
-            EngineRequest::Observe(
-                mcu_engine::ObserveOptions::bounded(
-                    mcu_engine::AppTarget::Query {
-                        query: "com.apple.dock".into(),
-                    },
-                    100,
-                    8,
-                )
-                .passive_only(),
-            ),
-            false,
-        );
-        checks.insert("accessibility".into(),match probe{
-            Ok(EngineResponse::Observe(observation))=>json!({"status":if observation.elements.is_empty(){"warn"}else{"ok"},"summary":"Live Dock accessibility read completed","detail":{"trusted":true,"dockItems":observation.elements.len()}}),
-            Err(error)if error.code=="application_not_found"=>json!({"status":"ok","summary":"Accessibility allowed; Dock is not running, so its read was skipped","detail":{"trusted":true,"dockItems":0}}),
-            Err(error)=>json!({"status":"fail","summary":"Accessibility trust is present but a real AX read failed","detail":{"trusted":true,"code":error.code}}),
-            _=>json!({"status":"fail","summary":"Unexpected accessibility probe reply"}),
-        });
-    }
-    if permissions["screenRecording"] == true {
-        if args.flag("passive") {
-            let usable = permissions["screenCapture"]["lastCapture"] == "succeeded";
-            checks.insert("screen_recording".into(),json!({"status":if usable{"ok"}else{"warn"},"summary":if usable{"Allowed; last capture succeeded; live capture skipped"}else{"Allowed in Settings; no successful capture recorded; live capture skipped"},"detail":{"stored":true,"captureAttempted":false,"screenCapture":permissions["screenCapture"]}}));
-        } else {
-            let probe = serde_json::from_value::<EngineRequest>(json!({"method":"capture_probe"}))
-                .map_err(|_| {
-                    Failure::new(
-                        "capture_probe_unavailable",
-                        "Worker has no tiny diagnostic capture probe",
-                        1,
-                    )
-                })
-                .and_then(|request| worker.value(request, false));
-            checks.insert("screen_recording".into(),match probe{
-                Ok(probe)=>json!({"status":if probe["usable"]==true{"ok"}else{"fail"},"summary":if probe["usable"]==true{"Allowed; a 2x2-pixel ScreenCaptureKit probe succeeded"}else{"Allowed in Settings, but the guarded capture probe did not succeed; inspect confirmation evidence"},"detail":{"stored":true,"captureAttempted":probe["captureAttempted"],"screenCapture":probe["confirmation"],"outcome":probe["outcome"]}}),
-                Err(error)=>json!({"status":"fail","summary":"Capture probe unavailable or failed","detail":{"stored":true,"captureAttempted":if error.code=="capture_probe_unavailable"{json!(false)}else{Value::Null},"code":error.code}}),
-            });
-        }
-    }
-    checks.insert("worker".into(),json!({"status":"ok","summary":"Rust engine reachable","detail":{"socket":socket_path(),"runtime":snapshot["runtime"],"phase":snapshot["phase"]}}));
-    let browser_args = Arguments {
-        command: "browsers".into(),
-        positional: vec![],
-        options: Default::default(),
-    };
-    checks.insert("browsers".into(),json!({"status":"info","summary":"Browser registration inventory","detail":crate::browser::run(&browser_args)?}));
-    let clients: Vec<_> = [
-        "claude",
-        "claude-desktop",
-        "codex",
-        "cursor",
-        "gemini",
-        "opencode",
-        "vscode",
-    ]
-    .into_iter()
-    .filter_map(|client| {
-        crate::config::client_path(client)
-            .ok()
-            .map(|path| json!({"client":client,"present":path.is_file(),"path":path}))
-    })
-    .collect();
-    checks.insert("clients".into(),json!({"status":"info","summary":"MCP client configuration inventory","detail":{"clients":clients}}));
-    let skills: Vec<_> = [
-        (
-            "claude",
-            env::var_os("CLAUDE_CONFIG_DIR")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home().join(".claude")),
-        ),
-        (
-            "codex",
-            env::var_os("CODEX_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home().join(".codex")),
-        ),
-    ]
-    .into_iter()
-    .map(|(target, path)| {
-        let path = path.join("skills/macos-computer-use/SKILL.md");
-        json!({"target":target,"present":path.is_file(),"path":path})
-    })
-    .collect();
-    checks.insert(
-        "skill".into(),
-        json!({"status":"info","summary":"Agent skill inventory","detail":{"targets":skills}}),
-    );
-    let gateway = env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("Library/Caches/macos-computer-use/gateway-rust"));
-    let socket = gateway.join("ipc.sock");
-    let gateway_status = if socket.exists() {
-        sibling("mcu").and_then(|path|command(path.to_str().unwrap_or(""),&["gateway","--status"])).map(|output|json!({"status":"ok","summary":"Gateway is reachable","detail":{"status":serde_json::from_str::<Value>(&output).ok()}})).unwrap_or_else(|error|json!({"status":"warn","summary":"Gateway status read failed","detail":{"code":error.code}}))
-    } else {
-        json!({"status":"info","summary":"Gateway is not running","detail":{"directory":gateway}})
-    };
-    checks.insert("gateway".into(), gateway_status);
-    let degraded = checks
-        .values()
-        .any(|check| check["status"] == "fail" || check["status"] == "warn");
-    let exit = if degraded { 1 } else { 0 };
-    Ok((
-        doctor_report(checks, if degraded { "degraded" } else { "ok" }, exit),
-        exit,
-    ))
+    doctor_impl::run(args)
 }
-fn doctor_report(checks: serde_json::Map<String, Value>, status: &str, exit: u8) -> Value {
-    let checks: Vec<_> = checks
-        .into_iter()
-        .map(|(id, mut check)| {
-            check["id"] = json!(id);
-            check["title"] = json!(id.replace('_', " "));
-            check
-        })
-        .collect();
-    let checked = command("/bin/date", &["-u", "+%Y-%m-%dT%H:%M:%SZ"]).unwrap_or_default();
-    json!({"status":status,"exitCode":exit,"checkedAt":checked.trim(),"version":env!("CARGO_PKG_VERSION"),"checks":checks})
-}
-
 pub fn atomic_file(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
