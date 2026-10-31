@@ -21,6 +21,10 @@
   Login status is the real SMAppService status. Reset preserves activity and unrelated defaults.
 - Reduce Motion prevents travel, bobbing, ripple and fades. Cursors and shadows cannot overlay a
   covering window or survive Pause, Stop, task end, target hiding or the idle bound.
+- Private UI E2E requests must fail outside the verified VM/App configuration, never activate the
+  worker, never write preferences or clear/export history, and return actual native window/table
+  state. Queue overflow, missing UI, cancellation and deadline expiry fail within a bounded wait.
+  A delayed close event from an old window cannot close a newly opened operator window.
 
 ## Verification
 

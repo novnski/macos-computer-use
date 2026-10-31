@@ -51,6 +51,7 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
             let tasks = engine.operator_activity_tasks();
             let operator = engine.operator_overview();
             let result = cx.update(|cx| {
+                for request in engine.operator_pending_ui_requests(){let result=cx.update_global::<crate::native_ui::NativeUi,_>(|ui,cx|ui.test_control(&request,cx));engine.operator_answer_ui_request(&request.id,result);}
                 if engine.operator_take_setup_request(){let _=sender.unbounded_send(crate::native_ui::Action::Page(crate::native_ui::Page::Status));}
                 let settings = cx.global::<SharedUi>().settings.clone();
                 let allowed = settings["displayAwakeAllowed"] == true;

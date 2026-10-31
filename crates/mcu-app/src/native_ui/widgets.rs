@@ -31,7 +31,7 @@ define_class!(
     unsafe impl NSWindowDelegate for Target {
         #[unsafe(method(windowWillClose:))]
         fn closed(&self, _notification: &NSNotification) {
-            let _ = self.ivars().sender.unbounded_send(Action::Closed);
+            let _ = self.ivars().sender.unbounded_send(self.ivars().action.clone());
         }
         #[unsafe(method(windowDidBecomeKey:))]
         fn became_key(&self, _notification: &NSNotification) {

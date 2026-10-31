@@ -25,6 +25,8 @@ struct Cursor {
     window: i64,
     bounds: [f64; 4],
     invalid: bool,
+    label:String,color:Retained<NSColor>,color_source:&'static str,scale:f64,pid:i32,
+    covered:bool,idle_hidden:bool,hidden_target:bool,thinking:bool,reduced:bool,last_move_ms:u64,
 }
 impl Drop for Cursor {
     fn drop(&mut self) {
@@ -36,6 +38,8 @@ impl Drop for Cursor {
 }
 impl Cursor {
     fn hide(&self) {
+        self.panel.setAlphaValue(0.);
+        if let Some(view)=self.panel.contentView(){stop_animations(&view);}
         self.panel.orderOut(None);
         if let Some(shadow) = &self.shadow {
             shadow.orderOut(None);
@@ -46,6 +50,7 @@ impl Cursor {
 pub struct Cursors {
     panels: HashMap<String, Cursor>,
     colors: crate::cursor_color::Colors,
+    last_order:Vec<i64>,
 }
 pub(crate) struct Window {
     pub id: i64,
@@ -120,9 +125,6 @@ pub(crate) fn image(mtm: MainThreadMarker, color: &NSColor) -> Retained<NSImage>
     image
 }
 impl Cursors {
-    pub fn snapshot(&self, settings: &Value) -> Value {
-        serde_json::json!(self.panels.iter().map(|(session,c)|serde_json::json!({"session":session,"shown":c.panel.isVisible(),"windowId":c.panel.windowNumber(),"targetWindowId":c.window,"scale":settings["cursorScale"],"shadowVisible":c.shadow.as_ref().is_some_and(|s|s.isVisible())})).collect::<Vec<_>>())
-    }
     pub fn hide(&mut self) {
         for (_, cursor) in self.panels.drain() {
             cursor.hide();
@@ -164,15 +166,12 @@ impl Cursors {
                     && row.window_bounds.is_some()
                     && row.state != "stopped"
                     && now >= row.started_ms
-                    && now.saturating_sub(row.started_ms) < 300_000
-                    && (matches!(row.state.as_str(), "waiting" | "acting")
-                        || now.saturating_sub(row.started_ms + row.duration_ms) < 30_000)
             })
             .take(16)
             .copied()
             .collect();
         entries.sort_by_key(|r| r.started_ms);
-        let keep: HashSet<_> = entries.iter().map(|r| r.session.as_str()).collect();
+        let keep: HashSet<_> = tasks.iter().map(|r| r.session.as_str()).collect();
         self.panels.retain(|session, cursor| {
             if keep.contains(session.as_str()) {
                 true
@@ -181,11 +180,13 @@ impl Cursors {
                 false
             }
         });
+        for (session,cursor) in &mut self.panels{if latest.get(session.as_str()).is_none_or(|r|r.target.is_none()){cursor.hidden_target=true;cursor.hide();}}
         if entries.is_empty() {
             return false;
         }
         let reduced = reduce_motion();
-        let current = windows();
+        let current = if entries.iter().any(|r|matches!(r.state.as_str(),"waiting"|"acting")||now.saturating_sub(r.started_ms+r.duration_ms)<30_000){windows()}else{Vec::new()};
+        self.last_order=current.iter().map(|w|w.id).collect();
         let primary_height = NSScreen::screens(mtm)
             .firstObject()
             .map(|s| s.frame().size.height)
@@ -196,6 +197,7 @@ impl Cursors {
             .unwrap_or(1.)
             .clamp(0.75, 1.75);
         for row in entries {
+            if !matches!(row.state.as_str(),"waiting"|"acting")&&now.saturating_sub(row.started_ms+row.duration_ms)>=30_000{if let Some(cursor)=self.panels.get_mut(&row.session){cursor.idle_hidden=true;cursor.hide();}continue;}
             let rect = row.target.expect("target filtered");
             let original = row.window_bounds.expect("window bounds filtered");
             let known = self.panels.get(&row.session).map(|c| c.window);
@@ -209,13 +211,16 @@ impl Cursors {
                     }))
                     && w.pid == row.app_pid.unwrap_or(0)
             }) else {
-                if let Some(cursor) = self.panels.remove(&row.session) {
+                if let Some(cursor) = self.panels.get_mut(&row.session) {
+                    cursor.hidden_target=true;
                     cursor.hide();
                 }
                 continue;
             };
             let x = rect.x + rect.width / 2. + window.bounds[0] - original.x;
             let y = rect.y + rect.height / 2. + window.bounds[1] - original.y;
+            let covered=current.iter().take_while(|w|w.id!=window.id).any(|w|w.pid!=row.app_pid.unwrap_or(0)&&w.pid!=std::process::id() as i32&&x>=w.bounds[0]&&y>=w.bounds[1]&&x<w.bounds[0]+w.bounds[2]&&y<w.bounds[1]+w.bounds[3]);
+            if covered{if let Some(cursor)=self.panels.get_mut(&row.session){cursor.covered=true;cursor.style.clear();cursor.hide();}continue;}
             if x < window.bounds[0]
                 || y < window.bounds[1]
                 || x >= window.bounds[0] + window.bounds[2]
@@ -266,6 +271,7 @@ impl Cursors {
                 cursor.hide();
             }
             let color = self.colors.color(&row.session, settings);
+            let color_source=self.colors.source(&row.session,settings);
             let label = if settings["cursorLabel"] == "none" {
                 String::new()
             } else {
@@ -392,29 +398,7 @@ impl Cursors {
             panel.setContentView(Some(&view));
             panel.orderWindow_relativeTo(NSWindowOrderingMode::Above, window.id as isize);
             let shadow = if settings["windowShadow"] == true {
-                let [x, y, w, h] = window.bounds;
-                let shadow = NSPanel::initWithContentRect_styleMask_backing_defer(
-                    NSPanel::alloc(mtm),
-                    NSRect::new(NSPoint::new(x, primary_height - y - h), NSSize::new(w, h)),
-                    NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-                    NSBackingStoreType::Buffered,
-                    false,
-                );
-                unsafe {
-                    shadow.setReleasedWhenClosed(false);
-                }
-                shadow.setFloatingPanel(false);
-                shadow.setBecomesKeyOnlyIfNeeded(true);
-                shadow.setOpaque(false);
-                shadow.setBackgroundColor(Some(&color.colorWithAlphaComponent(0.18)));
-                shadow.setIgnoresMouseEvents(true);
-                shadow.setHasShadow(true);
-                shadow.setHidesOnDeactivate(false);
-                shadow.setSharingType(NSWindowSharingType::None);
-                shadow.setLevel(0);
-                shadow.setTitle(&NSString::from_str("Computer Use window shadow"));
-                shadow.orderWindow_relativeTo(NSWindowOrderingMode::Below, window.id as isize);
-                Some(shadow)
+                Some(crate::window_shadow::build(window.bounds,primary_height,&color,window.id,mtm))
             } else {
                 None
             };
@@ -428,12 +412,16 @@ impl Cursors {
                     window: window.id,
                     bounds: window.bounds,
                     invalid: false,
+                    label,color,color_source,scale,pid:row.app_pid.unwrap_or(0),covered:false,idle_hidden:false,hidden_target:false,
+                    thinking:matches!(row.state.as_str(),"waiting"|"finished")&&settings["cursorThinking"]==true,reduced,last_move_ms:now,
                 },
             );
         }
-        !self.panels.is_empty()
+        self.panels.values().any(|c|!c.idle_hidden&&!c.hidden_target)
     }
 }
+fn stop_animations(view:&NSView){if let Some(layer)=view.layer(){layer.removeAllAnimations();}for child in view.subviews().iter(){stop_animations(&child);}}
+mod feedback;
 impl Drop for Cursors {
     fn drop(&mut self) {
         self.hide();

@@ -79,6 +79,7 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::ActivityControl{input}=>self.activity_control(input,control).map(EngineResponse::ActivityControl),
             EngineRequest::RequestPermissions => {
                 self.presentation
                     .setup_requested

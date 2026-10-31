@@ -165,6 +165,7 @@ pub fn read() -> Result<Value, String> {
     }
     result["rustHistoryDays"] = result["maxAgeDays"].clone();
     result["rustHistoryEnabled"] = result["enabled"].clone();
+    result["domain"]=json!(mcu_engine::interface_settings_domain());
     Ok(result)
 }
 pub fn update(key: &str, mut value: Value) -> Result<Value, String> {

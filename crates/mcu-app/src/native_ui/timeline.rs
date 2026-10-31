@@ -52,7 +52,7 @@ impl NativeUi {
             .filter(|r| r.state == "failed" || r.state == "refused")
             .count();
         f.label(
-            "activity.count",
+            "activity.overview",
             &format!(
                 "This week: {} actions · {sessions} sessions · {refusals} refusals",
                 week.len()
@@ -95,6 +95,7 @@ impl NativeUi {
         let data = rows
             .iter()
             .rev()
+            .filter(|r|self.activity_session.as_ref().is_none_or(|s|*s==r.session)&&self.activity_app.as_ref().is_none_or(|a|r.app_name.as_ref()==Some(a)||r.target_key.as_ref()==Some(a)))
             .filter(|r| {
                 !self.failed_only
                     || r.state == "failed"
@@ -109,7 +110,8 @@ impl NativeUi {
                     format!("{} ms · {}", r.duration_ms, r.delivery),
                 ]
             })
-            .collect();
+            .collect::<Vec<_>>();
+        f.label("activity.count",&format!("{} actions",data.len()),13.,false);
         let mtm = MainThreadMarker::new().expect("native UI main thread");
         let source: Retained<TableSource> =
             unsafe { msg_send![TableSource::alloc(mtm).set_ivars(Rows { rows: data }), init] };
@@ -134,6 +136,7 @@ impl NativeUi {
         table.setAccessibilityIdentifier(Some(&NSString::from_str("activity.table")));
         table.setRowHeight(28.);
         table.reloadData();
+        self.table_view=Some(table.clone());
         let scroll = NSScrollView::initWithFrame(
             NSScrollView::alloc(mtm),
             rect(24., f.y - 360., 548., 360.),

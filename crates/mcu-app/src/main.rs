@@ -14,6 +14,7 @@ mod cursors;
 mod dialogs;
 mod journal;
 mod login;
+mod main_queue;
 mod menu_art;
 mod native_panels;
 mod native_ui;
@@ -27,6 +28,7 @@ mod startup;
 mod status;
 mod system_ui;
 mod teach_panels;
+mod window_shadow;
 gpui::actions!(
     computer_use,
     [
@@ -244,6 +246,7 @@ fn main() -> ExitCode {
         .detach();
         presentation::install(cx, engine.clone());
         let sender = native_ui::install(cx, engine.clone(), snapshot.clone());
+        main_queue::install(cx,engine.clone());
         for (pause, resume) in [(true, false), (false, true)] {
             let engine = engine.clone();
             let sender = sender.clone();

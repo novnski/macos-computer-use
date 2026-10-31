@@ -39,6 +39,7 @@ pub fn panel(frame: NSRect, mtm: MainThreadMarker) -> Retained<NSPanel> {
     let panel: Retained<MCUPassivePanel> = unsafe {
         msg_send![MCUPassivePanel::alloc(mtm),initWithContentRect:frame styleMask:NSWindowStyleMask::Borderless|NSWindowStyleMask::NonactivatingPanel backing:NSBackingStoreType::Buffered defer:false]
     };
+    panel.setCollectionBehavior(objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces|objc2_app_kit::NSWindowCollectionBehavior::FullScreenAuxiliary|objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle);
     panel.into_super()
 }
 pub fn button(

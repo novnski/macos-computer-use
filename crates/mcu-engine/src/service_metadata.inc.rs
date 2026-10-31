@@ -2,6 +2,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
         EngineRequest::Feedback=>"engine.feedback",
         EngineRequest::RequestPermissions=>"engine.request_permissions",
+        EngineRequest::ActivityControl{..}=>"engine.activity_control",
         EngineRequest::Consent{..}=>"engine.consent",
         EngineRequest::KeepAwake{..}=>"engine.keep_awake",
         EngineRequest::Activity{..} => "engine.activity",

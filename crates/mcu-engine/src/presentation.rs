@@ -3,51 +3,12 @@ use crate::{
     ElementFrame, EngineError, EngineRequest, EngineResponse, LocalEngine, RequestControl,
 };
 use futures::channel::mpsc::{self, Receiver, Sender};
-use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     sync::Mutex,
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::Instant,
 };
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActivityEntry {
-    pub id: String,
-    pub session: String,
-    #[serde(default)]
-    pub client: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub summary: Option<String>,
-    pub operation: String,
-    pub state: String,
-    pub started_ms: u64,
-    pub duration_ms: u64,
-    pub app_pid: Option<i32>,
-    pub app_name: Option<String>,
-    pub target_key: Option<String>,
-    pub target: Option<ElementFrame>,
-    #[serde(default)]
-    pub window_bounds: Option<ElementFrame>,
-    pub delivery: String,
-    pub error_code: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thumbnail: Option<String>,
-}
-/// App-owned task presence, separate from retained action history. Never serialized to disk.
-#[derive(Clone, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ActivityTask {
-    pub session: String,
-    pub client: String,
-    pub started_ms: u64,
-    pub last_request_ms: u64,
-    pub in_flight: usize,
-    pub app_pid: Option<i32>,
-    pub app_name: Option<String>,
-    pub target_key: Option<String>,
-    pub display_requested: bool,
-}
+pub use crate::activity_types::{ActivityEntry,ActivityTask,now_ms,activity_timestamp,activity_today_ms,activity_entry_json};
 struct Pending {
     entry: ActivityEntry,
     started: Instant,
@@ -65,13 +26,7 @@ pub(crate) struct Presentation {
     pub(crate) power: crate::activity_power::PowerState,
     pub(crate) feedback: Mutex<serde_json::Value>,
     pub(crate) setup_requested: std::sync::atomic::AtomicBool,
-}
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .min(u128::from(u64::MAX)) as u64
+    pub(crate) ui:crate::operator_ui::OperatorUiState,
 }
 impl Presentation {
     fn changed(state: &mut State) {

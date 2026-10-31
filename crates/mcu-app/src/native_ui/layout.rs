@@ -7,9 +7,10 @@ impl NativeUi {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = &self.window else {
+        let Some(window) = self.window.clone() else {
             return;
         };
+        if self.page!=Page::Activity{self.table=None;self.table_view=None;}
         let size = window
             .contentView()
             .map(|v| v.bounds().size)
