@@ -13,6 +13,14 @@ use url::Url;
 
 use crate::BrowserError;
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SiteRuleOrigin {
+    Legacy,
+    #[default]
+    Settings,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SiteRule {
@@ -21,6 +29,8 @@ pub struct SiteRule {
     pub path: String,
     pub subdomains: bool,
     pub www_alias: bool,
+    #[serde(default)]
+    pub origin: SiteRuleOrigin,
 }
 
 fn rule(raw: &str, legacy: bool) -> Result<SiteRule, BrowserError> {
@@ -71,6 +81,11 @@ fn rule(raw: &str, legacy: bool) -> Result<SiteRule, BrowserError> {
         path: parsed.path().trim_end_matches('/').to_owned(),
         subdomains: legacy || wildcard,
         www_alias: !legacy && !wildcard,
+        origin: if legacy {
+            SiteRuleOrigin::Legacy
+        } else {
+            SiteRuleOrigin::Settings
+        },
     })
 }
 
@@ -106,7 +121,7 @@ fn legacy_rules() -> Result<Vec<SiteRule>, BrowserError> {
     }
     let mut rules = Vec::new();
     let mut count = 0;
-    for line in text.lines() {
+    for (index, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("").trim();
         if line.is_empty() {
             continue;
@@ -115,10 +130,16 @@ fn legacy_rules() -> Result<Vec<SiteRule>, BrowserError> {
         if count > 5000 {
             return Err(BrowserError::Policy("browser_policy_invalid"));
         }
-        let parsed = rule(line.strip_prefix('-').unwrap_or(line), true)?;
         // Negative entries only retired old built-ins; they never remove explicit user rules.
-        if !line.starts_with('-') {
-            rules.push(parsed);
+        if line.starts_with('-') {
+            continue;
+        }
+        match rule(line, true) {
+            Ok(parsed) => rules.push(parsed),
+            Err(_) => eprintln!(
+                "browser_policy_warning: ignored malformed legacy sensitive-site rule on line {}",
+                index + 1
+            ),
         }
     }
     Ok(rules)

@@ -23,6 +23,7 @@ import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 
 export { recordBrowserAction };
 export const serviceFields: Record<string, string[]> = {
+  snapshot_export: ["text"],
   download_arm: ["timeoutMs"],
   download_poll: ["id"],
   download_cancel: ["id"],
@@ -222,7 +223,7 @@ export async function runBrowserService(
       check,
       checkUrl,
     );
-  if (operation === "download_artifact")
+  if (operation === "download_artifact" || operation === "snapshot_export")
     return { ok: true, data: { authorized: true } };
   if (operation === "service_read")
     return { ok: true, data: readBrowserBytes(tabId, context, params.id) };

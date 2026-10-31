@@ -198,7 +198,8 @@ impl BrowserSession {
 pub(crate) fn supported_operation(operation: &str) -> bool {
     matches!(
         operation,
-        "download_arm"
+        "snapshot_export"
+            | "download_arm"
             | "download_poll"
             | "download_cancel"
             | "download_artifact"
