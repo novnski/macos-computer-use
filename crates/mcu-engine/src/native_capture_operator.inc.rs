@@ -51,3 +51,25 @@ pub(super) fn perception_window_for_bounds(pid:i32,frame:ElementFrame)->Result<u
     let matches=capture_candidates(pid)?.into_iter().filter(|(_,bounds)|capture_frame_matches(frame,*bounds)).collect::<Vec<_>>();
     if matches.len()!=1{return Err(EngineError::WindowNotFound);}Ok(matches[0].0)
 }
+
+pub(super) fn operator_classify_apps(apps:&[String])->Result<Vec<serde_json::Value>,EngineError>{
+    if apps.len()>100||apps.iter().any(|query|query.is_empty()||query.len()>4096||query.contains('\0')){return Err(EngineError::InvalidInput("Classify at most 100 bounded app identifiers".into()));}
+    let mut result=Vec::new();
+    for query in apps{
+        let resolved=resolve_target_candidate(&AppTarget::Query{query:query.clone()});
+        let (app,running,installed)=match resolved {
+            Ok(app)=>(app,true,true),
+            Err(EngineError::ApplicationNotFound)=>{
+                let installed=NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(query)).is_some();
+                (RunningApplication{pid:0,name:query.clone(),bundle_id:Some(query.clone()),active:false,activation_policy:ActivationPolicy::Accessory},false,installed)
+            },
+            Err(error)=>return Err(error),
+        };
+        let bundle=app.bundle_id.as_deref().unwrap_or_default();
+        let category=if PASSWORD_MANAGERS.contains(&bundle){"password_manager"}else if bundle=="com.apple.keychainaccess"{"keychain"}else if FINANCE_APPS.contains(&bundle){"finance"}else if DEVELOPER_APPS.contains(&bundle)||bundle.starts_with("com.jetbrains."){"developer_tools"}else if protected_kind(&app).is_some(){"protected_system"}else{"ordinary"};
+        let excluded=capture_exclusion_reason(&app);
+        let mut block_policy=BLOCK_POLICY.get_or_init(||Mutex::new(BlockPolicyCache::empty())).lock().unwrap_or_else(std::sync::PoisonError::into_inner);block_policy.refresh();
+        let blocked=block_policy.blocks_known(&app)||(running&&block_policy.blocks(&app));drop(block_policy);
+        result.push(serde_json::json!({"query":query,"key":if running{target_key(&app).unwrap_or_else(||query.clone())}else{query.clone()},"name":app.name,"bundleId":app.bundle_id,"pid":if running{Some(app.pid)}else{None},"running":running,"installed":installed,"category":category,"neverCapture":excluded.is_some(),"captureExclusionReason":excluded,"blocked":blocked,"protected":protected_kind(&app).is_some(),"approvalAuthority":"harness","harnessMode":"unknown"}));
+    }Ok(result)
+}

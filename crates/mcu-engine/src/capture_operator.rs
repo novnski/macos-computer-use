@@ -79,6 +79,20 @@ impl LocalEngine {
             background_work,
         }
     }
+    pub fn operator_classify_apps(
+        &self,
+        apps: &[String],
+    ) -> Result<Vec<serde_json::Value>, EngineError> {
+        #[cfg(target_os = "macos")]
+        {
+            crate::native::operator_classify_apps(apps)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = apps;
+            Err(EngineError::UnsupportedPlatform)
+        }
+    }
     pub fn operator_permissions(&self) -> Permissions {
         crate::native::permissions_with_confirmation()
     }
