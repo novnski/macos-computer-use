@@ -25,6 +25,7 @@ export type FrameOffset = {
   }[];
 };
 export type RustDocumentRuntime = {
+  owner: { tabId: number; client: string; task: string };
   run: (operation: string, extra?: Record<string, unknown>) => Promise<Reply>;
   send: Send;
   world: FrameWorld;

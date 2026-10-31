@@ -1,6 +1,6 @@
 // Locator plans contain data only; every read/action resolves again in the selected frame.
 function makeBrowserLocator(request,frame,helpers){
-  const {options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame}=helpers;
+  const {options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame,files}=helpers;
   const text=value=>{
     if(typeof value==='string'){if(value.length>2000)throw new TypeError('selector is too long');return value;}
     if(value instanceof RegExp)return {source:value.source,flags:value.flags.replace(/[gy]/g,'')};
@@ -21,6 +21,7 @@ function makeBrowserLocator(request,frame,helpers){
       fill:(value,input)=>{if(typeof value!=='string')throw new TypeError('fill expects text');return act('fill',[value],input);},
       clear:input=>act('fill',[''],input),type:(value,input)=>act('type',[value],input),pressSequentially:(value,input)=>act('type',[value],input),press:(key,input)=>act('press',[key],input),
       check:input=>act('check',[],input),uncheck:input=>act('uncheck',[],input),setChecked:(value,input)=>{if(typeof value!=='boolean')throw new TypeError('setChecked expects boolean');return act(value?'check':'uncheck',[],input);},
+      setInputFiles:(value,input)=>files.set({plan,frame},value,input),
       selectOption:(value,input)=>act('selectOption',[value],input),scrollIntoViewIfNeeded:input=>act('scroll',[],input),
       dispatchEvent:(type,event,input)=>act('dispatchEvent',[type,event],input),selectText:input=>act('selectText',[],input),
       evaluate:(source,arg,input)=>{options(input,['timeout']);return evaluate(source,arg,{plan,frame});},evaluateAll:(source,arg)=>evaluate(source,arg,{plan,frame,all:true}),evaluateHandle:(source,arg)=>evaluate(source,arg,{plan,frame,asHandle:true}),

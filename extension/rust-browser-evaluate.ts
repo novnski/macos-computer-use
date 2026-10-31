@@ -88,6 +88,8 @@ export async function rustBrowserEvaluate(
     method !== "jsonValue" &&
     method !== "getProperties" &&
     method !== "getProperty" &&
+    method !== "backendHandle" &&
+    method !== "elementRef" &&
     (typeof source !== "string" || source.length > 50000)
   )
     throw new Refusal("invalid_evaluation");
@@ -106,6 +108,70 @@ export async function rustBrowserEvaluate(
   };
   const handle =
     params.handleId === undefined ? undefined : get(params.handleId);
+  if (method === "backendHandle") {
+    if (
+      !Number.isInteger(params.backendNodeId) ||
+      (params.loaderId !== undefined &&
+        params.loaderId !== runtime.frame.loaderId)
+    )
+      throw new Refusal("stale_handle");
+    const remote = await runtime.send("DOM.resolveNode", {
+      backendNodeId: params.backendNodeId,
+      executionContextId: runtime.world.context,
+    });
+    const isolated = (remote.object as { objectId?: string })?.objectId;
+    if (!isolated) throw new Refusal("stale_handle");
+    try {
+      const proof = await runtime.send("Runtime.callFunctionOn", {
+        objectId: isolated,
+        functionDeclaration:
+          "function(){return this instanceof Element&&this.isConnected&&this.ownerDocument===document}",
+        returnByValue: true,
+      });
+      if (!(proof.result as { value?: boolean })?.value)
+        throw new Refusal("stale_handle");
+      const main = await runtime.send("DOM.resolveNode", {
+        backendNodeId: params.backendNodeId,
+      });
+      return {
+        ok: true,
+        data: { handle: store(main.object as Record<string, unknown>) },
+      };
+    } finally {
+      await runtime
+        .send("Runtime.releaseObject", { objectId: isolated })
+        .catch(() => {});
+    }
+  }
+  if (method === "elementRef") {
+    if (!handle) throw new Refusal("stale_handle");
+    await runtime.run("geometry");
+    const described = await runtime.send("DOM.describeNode", {
+      objectId: handle.objectId,
+    });
+    const resolved = await runtime.send("DOM.resolveNode", {
+      backendNodeId: (described.node as { backendNodeId: number })
+        ?.backendNodeId,
+      executionContextId: runtime.world.context,
+    });
+    const objectId = (resolved.object as { objectId?: string })?.objectId;
+    if (!objectId) throw new Refusal("stale_handle");
+    try {
+      const result = await runtime.send("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: `function(task){if(!(this instanceof Element)||!this.isConnected||this.ownerDocument!==document)throw new Error('stale_handle');const world=globalThis.__mcuRustDocument;if(!world)throw new Error('stale_handle');const tools=(${rustDocumentTools.toString()})({rules:[]},world),id=crypto.randomUUID(),ref='@'+id+':e1',role=tools.role(this),name=tools.name(this),href=this instanceof HTMLAnchorElement?this.href:undefined;world.snapshots.set(task,{id,at:performance.now(),url:location.href,inputGeneration:world.inputGeneration,acknowledged:performance.now()-world.lastInput>=750,entries:new Map([[ref,{node:this,role,name,href}]])});return {ref};}`,
+        arguments: [{ value: context.task }],
+        returnByValue: true,
+      });
+      if (result.exceptionDetails) throw new Refusal("stale_handle");
+      return {
+        ok: true,
+        data: (result.result as { value: Record<string, unknown> }).value,
+      };
+    } finally {
+      await runtime.send("Runtime.releaseObject", { objectId }).catch(() => {});
+    }
+  }
   if (method === "dispose") {
     if (handle) {
       handles.delete(String(params.handleId));

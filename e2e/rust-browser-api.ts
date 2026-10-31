@@ -242,7 +242,7 @@ try {
     "await tab.playwright.locator('input[type=password]').inputValue()",
     /secure_field/,
   );
-  await browserCompatScenarios(cell, url);
+  await browserCompatScenarios(cell, url, artifact);
   await page.evaluate(() => {
     const overlay = document.createElement("div");
     overlay.id = "occlusion-probe";
