@@ -12,11 +12,13 @@ export const explicitSuites = new Set([
   "rust-capture-perf-contract",
   "rust-capture-displays",
   "rust-desktop-space-guard",
+  "rust-release-performance",
 ]);
 
 export const allSuites: Record<string, string> = {
   universal: "bun run e2e:universal",
   "retained-contracts": "bun e2e/retained-contracts.ts",
+  "eval-spend": "bun e2e/eval-spend.ts",
   "build-accounting": "python3 e2e/build-accounting.py",
   "marks-electron": "bun e2e/marks-electron.ts",
   "workflow-maintenance": "bun e2e/workflow-maintenance.ts",
@@ -86,6 +88,8 @@ export const allSuites: Record<string, string> = {
     "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
   "rust-engine-lifecycle": "bun e2e/rust-engine-lifecycle.ts",
   "rust-startup-install-admission": "bun e2e/rust-startup-install-admission.ts",
+  "rust-cli-session-enrollment": "bun e2e/rust-cli-session-enrollment.ts",
+  "rust-release-performance": "bun e2e/rust-release-performance.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
   "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",

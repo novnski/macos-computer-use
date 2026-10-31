@@ -99,3 +99,35 @@ outcomes, and sets `releaseAcceptance` only for a complete passing ordinary matr
 production evidence and no legacy comparison results. Unconfirmed private engine cleanup
 retains its socket directory and writes a failed artifact instead of silently deleting a live
 endpoint.
+
+## Paid benchmark admission
+
+The supported paid path is the aggregate orchestrator, with one remaining allowance across all
+selected families and infrastructure attempts:
+
+```sh
+bun run vm bench 15 --suite macarena --suite macosworld-port --suite osworld-port \
+  --max-usd 25 --approved
+```
+
+The host fingerprints the signed Rust CLI/server/app and bundle manifest. The lab copies that
+bundle and its matching extension, retires only the old runtimes in its dedicated product
+folder, registers the Rust native host, and checks actual guest file hashes before model calls.
+Both the model and full-profile readiness probes use the real public `mcu mcp` command.
+
+Each paid call first obtains the official no-cost token count. The reservation includes a
+protocol margin, the highest configured input/cache-write rate and the full output allowance.
+Unknown counts prevent paid dispatch. SDK retries and opt-in server fallback are disabled;
+serving model, cache TTL and usage counters are checked. Pricing sources and verification date
+are written to the plan and version 2 spend receipt.
+
+A durable pending record is written before a model request. A lost response, invalid usage or
+unconfirmed accounting leaves spending unresolved: no episode retry, resume or next family is
+authorized by that receipt. Reported usage is debited across known infrastructure retries. An
+old receipt or larger resume cap is refused. Reconciliation must establish prior spending
+before any new allocation; another command never creates another $25 allowance for this work.
+
+`eval-spend` uses the real SDK and real Rust MCP against a local HTTP fixture, with a literal
+non-secret test key. It drops the second model response and checks that the SDK/episode/resume
+issue no additional model request. It makes zero paid calls. External CLI agent-smoke remains a
+separate VM-only diagnostic and is outside this aggregate budget.

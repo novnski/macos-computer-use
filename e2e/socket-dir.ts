@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -28,7 +29,8 @@ let directory: string | undefined;
  */
 export function socketDir(): string {
   if (directory) return directory;
-  for (const base of [tmpdir(), "/tmp"]) {
+  for (const candidate of [tmpdir(), "/tmp"]) {
+    const base = realpathSync(candidate);
     if (Buffer.byteLength(resolve(base, "mcu-XXXXXX", longestName)) > limit)
       continue;
     directory = mkdtempSync(resolve(base, "mcu-"));

@@ -206,7 +206,15 @@ export async function reusePreparation(
     throw new Error(
       "Dependencies changed since preparation; run vm prepare again",
     );
-  const provenance = await captureBuildProvenance(root, directory, source);
+  let provenance: Provenance;
+  try {
+    provenance = await captureBuildProvenance(root, directory, source);
+  } catch (error) {
+    throw new Error(
+      "Build outputs changed since preparation; run vm prepare again",
+      { cause: error },
+    );
+  }
   if (receipt.buildDigest !== digest(provenance))
     throw new Error(
       "Build outputs changed since preparation; run vm prepare again",
