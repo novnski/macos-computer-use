@@ -1,0 +1,33 @@
+CLI/doctor production corrections — failure inventory before implementation
+
+Source evidence: first production CLI VM report 2026-10-31T23-18-18-069Z (29/36 passed)
+and doctor healthy.json 2026-10-31T23-18-51-951Z. No new runtime verdict is implied.
+
+1. Invalid CLI syntax/numbers connect to or launch the app before returning usage_error. The
+   later --no-launch check then finds that unintended owner. Parse all CLI-owned numeric,
+   choice, coordinate, selector, menu-path and wait-condition inputs before Worker::connect;
+   reuse the same parsers for actual requests so validation bounds cannot silently diverge.
+2. --element is rejected only after observation and its message loses why IDs cannot be reused.
+   Refuse it during argument validation with the retained "do not carry" explanation.
+3. Human observe output dumps JSON/observation identifiers instead of the real readable AX tree.
+   Render returned roles/titles/state only, with no extra observation and no JSON-output changes.
+4. Human action output dumps metadata without distinguishing dispatch from verification. Say
+   "Dispatched ...; not verified" only for actual dispatch evidence; preserve unknown/error exits.
+5. Doctor drops real app launch/instance/build evidence or claims a Node runtime is installed.
+   Report the actual native CLI executable and Rust runtime; preserve independent app/signature,
+   worker identity/readiness and missing-runtime/owner failures. Never fabricate a Node check.
+6. Doctor assumes a stored Screen Recording grant proves capture works. The saved healthy report
+   has a real failed probe (capture_failed, lastCapture error): keep it degraded until the native
+   capture provider proves success. Passive doctor performs no AX/capture probe.
+7. Missing app/--no-launch owner errors omit grant checks and crash consumers expecting explicit
+   skipped checks. Keep exit 2/unreachable, launched false and skipped readbacks; do not launch.
+8. Test-grant/simulation metadata is inferred from the CLI environment instead of the actual app.
+   Consume app-owned WorkerPermissions and consent fields; an unavailable field stays unknown.
+   Simulated missing grants must fail honestly without triggering an AX or capture prompt.
+9. Consent compatibility information revives retired app approval tiers. Keep the real harness
+   authority/settings.enforced false readback informational, preserving effective user blocklists.
+10. Node-specific old harness assumptions are erased wholesale. Coordinate only the equivalent
+    Rust runtime assertion; preserve every app/signature/worker/grant positive and negative check.
+
+Verification remains the retained CLI/doctor native VM suites with fixture state, socket absence
+after invalid arguments, actual owner identities, report JSON and prompt-watch artifacts.

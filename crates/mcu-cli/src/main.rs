@@ -4,6 +4,7 @@ mod config;
 mod config_json;
 mod direct;
 mod installation;
+mod output;
 mod readiness;
 mod runtime;
 mod waits;
@@ -127,17 +128,18 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
 fn main() -> ExitCode {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let json_output = raw.iter().any(|value| value == "--json");
-    let result = Arguments::parse(raw).and_then(|args| run(&args));
+    let result = Arguments::parse(raw).and_then(|args| {
+        let (value, exit) = run(&args)?;
+        let human = (!json_output).then(|| output::format(&args, &value));
+        Ok((value, exit, human))
+    });
     match result {
-        Ok((value, exit)) => {
+        Ok((value, exit, human)) => {
             if !value.is_null() {
                 if json_output {
                     println!("{}", json!({"ok":exit == 0,"data":value}));
                 } else {
-                    println!(
-                        "{}",
-                        serde_json::to_string_pretty(&value).unwrap_or_default()
-                    );
+                    println!("{}", human.unwrap_or_default());
                 }
             }
             ExitCode::from(exit)
