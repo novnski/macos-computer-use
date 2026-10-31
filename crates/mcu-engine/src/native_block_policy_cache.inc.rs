@@ -1,78 +1,86 @@
-struct BlockPolicyCache {
-    domain: String,
-    read_at: Instant,
-    blocked_apps: HashSet<String>,
-    block_password_managers: bool,
-    block_finance: bool,
-    block_developer_tools: bool,
+include!("native_policy_snapshot.inc.rs");
+include!("native_policy_categories.inc.rs");
+include!("native_policy_worker.inc.rs");
+
+fn policy_snapshot() -> Result<std::sync::Arc<BlockPolicyValues>, EngineError> {
+    initialize_policy_cache();
+    let control = POLICY_READ_CONTROL.with(|value| value.borrow().clone());
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let domain = settings_domain();
+        {
+            let cache = block_policy_cache()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.fresh(&domain) {
+                return cache.values.clone().ok_or_else(|| {
+                    policy_failure(
+                        "policy_unavailable",
+                        "Saved app/site policy is malformed or unreadable; nothing was sent",
+                    )
+                });
+            }
+        }
+        policy_demand_refresh();
+        let Some(control) = &control else {
+            return Err(policy_failure(
+                "policy_refresh_pending",
+                "App/site policy is not current; observe again before acting; nothing was sent",
+            ));
+        };
+        control.check_before_dispatch()?;
+        if Instant::now() >= deadline {
+            return Err(policy_failure(
+                "policy_refresh_timeout",
+                "A bounded app/site policy refresh did not finish; nothing was sent",
+            ));
+        }
+        policy_wait();
+    }
+}
+fn policy_require_app(
+    app: &RunningApplication,
+    retained: Option<&NSRunningApplication>,
+) -> Result<(), EngineError> {
+    for _ in 0..2 {
+        let policy = policy_snapshot()?;
+        if policy.blocks_known(app) {
+            return Err(EngineError::UserBlocked);
+        }
+        if !policy.block_finance && !policy.block_developer_tools {
+            return Ok(());
+        }
+        if app.bundle_id.is_none() {
+            return Ok(());
+        }
+        let discovered = if retained.is_none() {
+            NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)
+        } else {
+            None
+        };
+        let native = retained
+            .or(discovered.as_deref())
+            .ok_or(EngineError::ApplicationNotFound)?;
+        let identity = policy_application_identity(native)?;
+        if identity.pid != app.pid || identity.bundle != app.bundle_id || identity.name != app.name
+        {
+            return Err(EngineError::ElementChanged);
+        }
+        let category = policy_category(&identity)?;
+        if !std::sync::Arc::ptr_eq(&policy, &policy_snapshot()?) {
+            continue;
+        }
+        if policy.blocks_category(category.as_deref()) {
+            return Err(EngineError::UserBlocked);
+        }
+        return Ok(());
+    }
+    Err(policy_failure(
+        "policy_changed",
+        "App/site policy changed during validation; observe again; nothing was sent",
+    ))
 }
 
-impl BlockPolicyCache {
-    fn empty() -> Self {
-        Self {
-            domain: String::new(),
-            read_at: Instant::now()
-                .checked_sub(SETTINGS_CACHE_AGE)
-                .unwrap_or_else(Instant::now),
-            blocked_apps: HashSet::new(),
-            block_password_managers: false,
-            block_finance: false,
-            block_developer_tools: false,
-        }
-    }
-
-    fn refresh(&mut self) {
-        let domain = settings_domain();
-        if self.domain != domain || self.read_at.elapsed() >= SETTINGS_CACHE_AGE {
-            let values = read_block_policy(&domain);
-            self.blocked_apps = values.blocked_apps;
-            self.block_password_managers = values.block_password_managers;
-            self.block_finance = values.block_finance;
-            self.block_developer_tools = values.block_developer_tools;
-            self.domain = domain;
-            self.read_at = Instant::now();
-        }
-    }
-
-    fn blocks_known(&self, app: &RunningApplication) -> bool {
-        if target_key(app).is_some_and(|key| self.blocked_apps.contains(&key)) {
-            return true;
-        }
-        let Some(bundle) = app.bundle_id.as_deref() else {
-            return false;
-        };
-        (self.block_password_managers && PASSWORD_MANAGERS.contains(&bundle))
-            || (self.block_finance && FINANCE_APPS.contains(&bundle))
-            || (self.block_developer_tools
-                && (DEVELOPER_APPS.contains(&bundle) || bundle.starts_with("com.jetbrains.")))
-    }
-
-    fn blocks_category(&self, category: Option<&str>) -> bool {
-        match category {
-            Some("public.app-category.finance") => self.block_finance,
-            Some("public.app-category.developer-tools") => self.block_developer_tools,
-            _ => false,
-        }
-    }
-
-    fn blocks(&mut self, app: &RunningApplication) -> bool {
-        self.refresh();
-        self.blocks_known(app)
-            || (app.bundle_id.is_some()
-                && self.blocks_category(application_category(app).as_deref()))
-    }
-
-    fn blocks_retained(&mut self, app: &RunningApplication, native: &NSRunningApplication) -> bool {
-        self.refresh();
-        if self.blocks_known(app) {
-            return true;
-        }
-        if !self.block_finance && !self.block_developer_tools {
-            return false;
-        }
-        match retained_application_category(native) {
-            Ok(category) => self.blocks_category(category.as_deref()),
-            Err(()) => true, // An enabled category rule cannot be evaluated: refuse.
-        }
-    }
+pub(super) fn policy_guard_app(app: &RunningApplication) -> Result<(), EngineError> {
+    policy_require_app(app, None)
 }

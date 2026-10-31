@@ -27,6 +27,9 @@ impl EngineService for LocalEngine {
         if let EngineRequest::TurnEnded { session_id } = &request {
             self.presentation.stop(Some(session_id), None);
         }
+        control.check_before_dispatch()?;
+        #[cfg(target_os="macos")]
+        let _policy = native::policy_scope(&control, !is_native_mutation(&request), policy_request_consumer(&request), matches!(&request, EngineRequest::SessionDisconnected|EngineRequest::TurnEnded { .. }))?;
         self.perception_lifecycle(&request, &control);
         let activity = self.presentation_begin(&request, &control);
         let operation = engine_operation(&request);

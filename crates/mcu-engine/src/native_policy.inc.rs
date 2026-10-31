@@ -13,14 +13,7 @@
         if is_worker(&app) {
             return Err(EngineError::WorkerTarget);
         }
-        if BLOCK_POLICY
-            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .blocks(&app)
-        {
-            return Err(EngineError::UserBlocked);
-        }
+        policy_require_app(&app,None)?;
         Ok(app)
     }
 
@@ -89,14 +82,7 @@
 
     fn ensure_target_allowed(app: &RunningApplication) -> Result<(), EngineError> {
         ensure_target_unprotected(app)?;
-        if BLOCK_POLICY
-            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .blocks(app)
-        {
-            return Err(EngineError::UserBlocked);
-        }
+        policy_require_app(app,None)?;
         Ok(())
     }
 
@@ -112,14 +98,7 @@
 
     fn ensure_retained_target_allowed(app: &RunningApplication, native: &NSRunningApplication) -> Result<(), EngineError> {
         ensure_target_unprotected(app)?;
-        if BLOCK_POLICY
-            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .blocks_retained(app, native)
-        {
-            return Err(EngineError::UserBlocked);
-        }
+        policy_require_app(app,Some(native))?;
         Ok(())
     }
 
@@ -219,23 +198,6 @@
             .or_else(|| executable_path(app.pid).map(|path| format!("path:{path}")))
     }
 
-    fn application_category(app: &RunningApplication) -> Option<String> {
-        let native = NSRunningApplication::runningApplicationWithProcessIdentifier(app.pid)?;
-        let path = native.bundleURL()?.path()?.to_string();
-        let url = CFURL::from_path(path, true)?;
-        // SAFETY: `url` stays alive for the call. The Copy-rule result is null or retained.
-        let raw = unsafe { CFBundleCopyInfoDictionaryForURL(url.as_concrete_TypeRef()) };
-        if raw.is_null() {
-            return None;
-        }
-        // SAFETY: CFBundleCopyInfoDictionaryForURL returns a retained property-list dictionary.
-        let info: CFDictionary<CFString, CFType> =
-            unsafe { CFDictionary::wrap_under_create_rule(raw) };
-        info.find(CFString::new("LSApplicationCategoryType"))
-            .and_then(|value| value.downcast::<CFString>())
-            .map(|value| value.to_string())
-    }
-
     // This path never rediscovers a PID. Missing category is valid; unavailable/invalid metadata
     // is distinct so an enabled category policy cannot silently become an allow decision.
     fn retained_application_category(native: &NSRunningApplication) -> Result<Option<String>, ()> {
@@ -275,68 +237,4 @@
                     })
             })
             .unwrap_or_else(|| if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref()==Ok("1"){format!("{DEFAULT_SETTINGS_DOMAIN}.e2e")}else{DEFAULT_SETTINGS_DOMAIN.to_string()})
-    }
-
-    fn read_block_policy(domain: &str) -> BlockPolicyValues {
-        let key = CFString::new("InterfaceSettings");
-        let application = CFString::new(domain);
-        // SAFETY: both CFStrings remain alive for the call. The Copy-rule result is null or retained.
-        let raw = unsafe {
-            CFPreferencesCopyAppValue(key.as_concrete_TypeRef(), application.as_concrete_TypeRef())
-        };
-        if raw.is_null() {
-            return BlockPolicyValues::default();
-        }
-        // SAFETY: CFPreferencesCopyAppValue returns a retained CF property list object.
-        let value = unsafe { CFType::wrap_under_create_rule(raw.cast()) };
-        let Some(settings) = value.downcast::<CFDictionary>() else {
-            return BlockPolicyValues::default();
-        };
-        // SAFETY: this retains the same dictionary while assigning its property-list key/value
-        // types; CFPreferences dictionaries contain CFString keys and CFType values.
-        let settings: CFDictionary<CFString, CFType> =
-            unsafe { CFDictionary::wrap_under_get_rule(settings.as_concrete_TypeRef()) };
-        let blocked_apps = settings
-            .find(CFString::new("blockedApps"))
-            .and_then(|value| value.downcast::<CFArray>())
-            .map(|blocked| {
-                // SAFETY: InterfaceSettings.blockedApps is a property-list array of dictionaries.
-                unsafe { CFArray::<CFType>::wrap_under_get_rule(blocked.as_concrete_TypeRef()) }
-            })
-            .map(|blocked| {
-                let row_key = CFString::new("key");
-                blocked
-                    .iter()
-                    .take(500)
-                    .filter_map(|value| value.downcast::<CFDictionary>())
-                    .map(|row| {
-                        // SAFETY: blockedApps entries are property-list dictionaries.
-                        unsafe {
-                            CFDictionary::<CFString, CFType>::wrap_under_get_rule(
-                                row.as_concrete_TypeRef(),
-                            )
-                        }
-                    })
-                    .filter_map(|row| {
-                        row.find(&row_key)
-                            .and_then(|value| value.downcast::<CFString>())
-                            .map(|value| value.to_string())
-                    })
-                    .filter(|value| !value.is_empty() && value.len() <= 4_096)
-                    .collect()
-            })
-            .unwrap_or_default();
-        BlockPolicyValues {
-            blocked_apps,
-            block_password_managers: setting_bool(&settings, "blockPasswordManagers"),
-            block_finance: setting_bool(&settings, "blockFinance"),
-            block_developer_tools: setting_bool(&settings, "blockDeveloperTools"),
-        }
-    }
-
-    fn setting_bool(settings: &CFDictionary<CFString, CFType>, key: &str) -> bool {
-        settings
-            .find(CFString::new(key))
-            .and_then(|value| value.downcast::<CFBoolean>())
-            .is_some_and(bool::from)
     }

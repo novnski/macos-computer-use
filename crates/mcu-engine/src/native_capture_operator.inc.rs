@@ -202,13 +202,18 @@ pub(super) fn operator_classify_apps(
             "ordinary"
         };
         let excluded = capture_exclusion_reason(&app);
-        let mut block_policy = BLOCK_POLICY
-            .get_or_init(|| Mutex::new(BlockPolicyCache::empty()))
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        block_policy.refresh();
-        let blocked = block_policy.blocks_known(&app) || (running && block_policy.blocks(&app));
-        drop(block_policy);
+        let policy = policy_snapshot()?;
+        let blocked = if policy.blocks_known(&app) {
+            true
+        } else if running {
+            match policy_require_app(&app, None) {
+                Ok(()) => false,
+                Err(EngineError::UserBlocked) => true,
+                Err(error) => return Err(error),
+            }
+        } else {
+            false
+        };
         result.push(serde_json::json!({"query":query,"key":if running{target_key(&app).unwrap_or_else(||query.clone())}else{query.clone()},"name":app.name,"bundleId":app.bundle_id,"pid":if running{Some(app.pid)}else{None},"running":running,"installed":installed,"category":category,"neverCapture":excluded.is_some(),"captureExclusionReason":excluded,"blocked":blocked,"protected":protected_kind(&app).is_some(),"approvalAuthority":"harness","harnessMode":"unknown"}));
     }
     Ok(result)

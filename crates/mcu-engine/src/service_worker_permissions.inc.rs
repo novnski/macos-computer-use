@@ -50,6 +50,10 @@ impl LocalEngine {
             "approvalAuthority":"harness","harnessMode":"unknown","pid":std::process::id()
         });
         #[cfg(target_os = "macos")]
+        {
+            result["policyCache"] = native::policy_cache_status();
+        }
+        #[cfg(target_os = "macos")]
         match native::input_runtime_status() {
             Ok(serde_json::Value::Object(input)) => {
                 if let Some(result) = result.as_object_mut() {

@@ -21,9 +21,9 @@ impl LocalEngine {
         if browser_pid <= 0 {
             return Err(EngineError::InvalidInput("invalid browser pid".into()));
         }
-        let blocked_sites = crate::native::browser_blocked_sites()?;
         let app = crate::native::resolve_target(&AppTarget::Pid { pid: browser_pid })?;
         self.require_operator(control, &app)?;
+        let blocked_sites = crate::native::browser_blocked_sites()?;
         control.check_before_dispatch()?;
         Ok(BrowserPolicy { app, blocked_sites })
     }

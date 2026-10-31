@@ -29,6 +29,7 @@ impl LocalEngine {
         // Both the stdio server and connected native app construct this engine. Recover here
         // before either can accept input; each new owner also recovers its locked domain.
         let _ = substitutions::recover_abandoned();
+        #[cfg(target_os="macos")] native::initialize_policy_cache();
         let operator = Arc::new(operator::OperatorState::default());
         let interventions = Arc::new(intervention::InterventionMonitor::new());
         let focus_guard = focus::FocusGuard::new();
