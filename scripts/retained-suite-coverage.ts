@@ -33,12 +33,7 @@ export const retainedSuiteCoverage = [
       "GIF playback and privacy",
       "isolated ownership",
     ],
-    pending: [
-      "Deliberate trace truncation or buffer-full assertion",
-      "Forced recording crowding/copy timing oracle",
-      "Native helper restart interrupts trace and recording",
-      "Foreign JavaScript session discovery and ownership refusal",
-    ],
+    pending: [],
   },
   {
     legacy: "surfaces",
@@ -116,6 +111,7 @@ export function suiteSurface(name: string, runtime: string) {
       "vm-workflow",
       "benchmark-iteration",
       "retained-contracts",
+      "eval-spend",
     ].includes(name)
   )
     return "infrastructure";
@@ -134,6 +130,8 @@ export function suiteSurface(name: string, runtime: string) {
       "rust-perception",
       "rust-distribution",
       "rust-startup-install-admission",
+      "rust-cli-session-enrollment",
+      "rust-release-performance",
       "rust-distribution-installers",
       "rust-operator-ui",
       "rust-native-compatibility",

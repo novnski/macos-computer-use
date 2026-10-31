@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { toolProfiles } from "../src/perception.js";
+import { toolProfiles } from "./fixtures/public-tool-profiles.js";
 import { launchInBackground } from "./focus-guard.js";
 import { stageTestWorker } from "./test-worker.js";
 export async function phase1(suiteContext: {

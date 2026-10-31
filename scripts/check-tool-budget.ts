@@ -14,7 +14,7 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/client/stdio";
-import { toolProfiles } from "../src/perception.js";
+import { toolProfiles } from "../e2e/fixtures/public-tool-profiles.js";
 import { productExecutable, productRuntime } from "./product-entrypoints.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -52,8 +52,8 @@ async function measure(profile?: string): Promise<Measured> {
     ...(profile ? { MACOS_COMPUTER_USE_TOOL_PROFILE: profile } : {}),
   };
   const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve(root, "src/server.ts")],
+    command: process.env.MACOS_COMPUTER_USE_NODE_PATH ?? "node",
+    args: [resolve(root, "build/legacy/dist/server.js")],
     env,
     stderr: "pipe",
   });

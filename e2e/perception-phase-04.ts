@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import { validateImage } from "../src/images.js";
-import { isInteractive } from "../src/perception.js";
+import { isInteractive } from "./fixtures/perception-baseline.js";
 import type {
   Content,
   Observation,

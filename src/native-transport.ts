@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import {
   productLaunch,
   productRuntime,
+  rustBuildManifest,
 } from "../scripts/product-entrypoints.js";
 import { NativeError } from "./native-error.js";
 
@@ -384,7 +385,17 @@ async function rustLifecycleControl(
 }
 
 /** Refuse a stale legacy endpoint before the first real request on this same connection. */
-export function verifyRustDaemon(socket: Socket): Promise<void> {
+export function verifyRustDaemon(socket: Socket, app: string): Promise<void> {
+  const expected = rustBuildManifest(app).products.find(
+    (product) => product.path === "Contents/MacOS/mcu-server",
+  )?.sha256;
+  if (!expected)
+    return Promise.reject(
+      new NativeError(
+        "worker_missing",
+        "Rust server identity is missing from the signed manifest",
+      ),
+    );
   return new Promise((resolveIdentity, rejectIdentity) => {
     const lines = createInterface({ input: socket });
     const finish = (error?: Error) => {
@@ -424,7 +435,8 @@ export function verifyRustDaemon(socket: Socket): Promise<void> {
           reply.id !== 0 ||
           !reply.ok ||
           reply.result?.runtime !== "rust" ||
-          reply.result?.transport !== "worker-json"
+          reply.result?.transport !== "worker-json" ||
+          reply.result?.serverBuildId !== expected
         )
           throw new NativeError(
             "worker_runtime_mismatch",

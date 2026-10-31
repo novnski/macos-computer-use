@@ -9,6 +9,7 @@ import {
 import {
   allSuites,
   expandSuites,
+  explicitSuites,
   ordinarySuites,
   performanceSuites,
 } from "./vm-e2e-suites.js";
@@ -146,6 +147,7 @@ export function verificationPlan(root: string, args: string[]) {
       const match = Object.entries(allSuites).filter(
         ([name, cmd]) =>
           !performanceSuites.has(name) &&
+          !explicitSuites.has(name) &&
           !legacyBaselineSuites.has(name) &&
           !productionAliases.has(name) &&
           cmd.includes(path) &&
