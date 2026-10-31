@@ -88,13 +88,19 @@ pub(crate) struct Output {
     items: Vec<JsOutput>,
     kinds: Vec<OutputKind>,
     text_bytes: usize,
+    text_received: usize,
     state_bytes: usize,
+    state_received: usize,
     state_count: usize,
     state_truncated: bool,
+    diagnostic_bytes: usize,
+    diagnostic_received: usize,
+    diagnostic_truncated: bool,
     image_bytes: usize,
     images: usize,
     truncated: bool,
     named: std::collections::HashMap<String, usize>,
+    named_source: std::collections::HashMap<String, usize>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum OutputKind {
@@ -112,18 +118,44 @@ impl Output {
     }
 
     pub fn diagnostic(&mut self, text: String) {
-        let before = self.items.len();
-        self.write(text);
-        if self.items.len() > before {
-            self.kinds[before] = OutputKind::Diagnostic;
+        self.diagnostic_received = self.diagnostic_received.saturating_add(text.len());
+        let mut end = text
+            .len()
+            .min(TEXT_LIMIT.saturating_sub(self.diagnostic_bytes));
+        while !text.is_char_boundary(end) {
+            end -= 1;
         }
+        if end > 0 {
+            self.items.push(JsOutput::Text(text[..end].to_owned()));
+            self.kinds.push(OutputKind::Diagnostic);
+            self.diagnostic_bytes += end;
+        }
+        self.diagnostic_truncated |= end < text.len();
     }
     pub fn write(&mut self, text: String) {
         self.write_named(text, None);
     }
 
     pub fn write_named(&mut self, text: String, id: Option<String>) {
+        self.write_named_counted(text, id, None);
+    }
+
+    pub fn write_named_counted(
+        &mut self,
+        text: String,
+        id: Option<String>,
+        source_bytes: Option<usize>,
+    ) {
+        let source_bytes = source_bytes.unwrap_or(text.len()).max(text.len());
         let previous = id.as_ref().and_then(|id| self.named.get(id).copied());
+        if let Some(id) = &id
+            && previous.is_some()
+        {
+            self.text_received = self
+                .text_received
+                .saturating_sub(self.named_source.get(id).copied().unwrap_or(0));
+        }
+        self.text_received = self.text_received.saturating_add(source_bytes);
         if let Some(index) = previous
             && let JsOutput::Text(old) = &self.items[index]
         {
@@ -138,8 +170,8 @@ impl Output {
             if let Some(index) = previous {
                 self.items[index] = value;
             } else {
-                if let Some(id) = id {
-                    self.named.insert(id, self.items.len());
+                if let Some(id) = &id {
+                    self.named.insert(id.clone(), self.items.len());
                 }
                 self.items.push(value);
                 self.kinds.push(OutputKind::User);
@@ -148,10 +180,17 @@ impl Output {
         } else if let Some(index) = previous {
             self.items[index] = JsOutput::Text(String::new());
         }
-        self.truncated |= end < text.len();
+        if let Some(id) = id
+            && self.named.contains_key(&id)
+        {
+            self.named_source.insert(id, source_bytes);
+        }
+        self.truncated |= end < source_bytes;
     }
 
-    pub fn state(&mut self, text: String) {
+    pub fn state_counted(&mut self, text: String, source_bytes: Option<usize>) {
+        let source_bytes = source_bytes.unwrap_or(text.len()).max(text.len());
+        self.state_received = self.state_received.saturating_add(source_bytes);
         self.state_count += 1;
         let mut end = text.len().min(TEXT_LIMIT.saturating_sub(self.state_bytes));
         while !text.is_char_boundary(end) {
@@ -162,7 +201,7 @@ impl Output {
             self.kinds.push(OutputKind::State);
             self.state_bytes += end;
         }
-        self.state_truncated |= end < text.len();
+        self.state_truncated |= end < source_bytes;
     }
 
     pub fn guide(&mut self, text: String) {
@@ -201,13 +240,14 @@ impl Output {
                     "[{count} app states this cell read are left out of the failed result; read them again with app.getAXState() or macos_observe.]"
                 )
             };
+            self.diagnostic_received = self.diagnostic_received.saturating_add(notice.len());
             self.items.insert(0, JsOutput::Text(notice));
-            self.kinds.insert(0, OutputKind::User);
+            self.kinds.insert(0, OutputKind::Diagnostic);
         }
         self.state_truncated = false;
+        self.state_received = 0;
         if guide {
-            self.items.push(JsOutput::Text("[The cua API guide is withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(), or call cua.rewriteDocumentation().]".to_owned()));
-            self.kinds.push(OutputKind::User);
+            self.diagnostic("[The cua API guide is withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(), or call cua.rewriteDocumentation().]".to_owned());
         }
     }
 
@@ -227,36 +267,100 @@ impl Output {
         Ok(())
     }
 
-    pub fn take(&mut self) -> Vec<JsOutput> {
-        let mut left = TEXT_LIMIT;
+    pub fn guide_bytes(&self) -> usize {
+        self.items
+            .iter()
+            .zip(&self.kinds)
+            .filter_map(|(item, kind)| match (item, kind) {
+                (JsOutput::Text(text), OutputKind::Guide) => Some(text.len()),
+                _ => None,
+            })
+            .sum()
+    }
+
+    pub fn take(&mut self) -> (Vec<JsOutput>, Vec<usize>) {
         let mut items = Vec::new();
-        let mut truncated = self.truncated || self.state_truncated;
+        let mut protected = Vec::new();
+        let total = self
+            .text_received
+            .saturating_add(self.state_received)
+            .saturating_add(self.diagnostic_received);
+        let stored = self
+            .items
+            .iter()
+            .zip(&self.kinds)
+            .filter_map(|(item, kind)| match item {
+                JsOutput::Text(text) if *kind != OutputKind::Guide => Some(text.len()),
+                _ => None,
+            })
+            .sum::<usize>();
+        let truncated = self.truncated
+            || self.state_truncated
+            || self.diagnostic_truncated
+            || stored > TEXT_LIMIT;
+        let marker = if truncated {
+            let digits = total.to_string();
+            let count = digits
+                .as_bytes()
+                .rchunks(3)
+                .rev()
+                .map(|chunk| std::str::from_utf8(chunk).expect("decimal ASCII"))
+                .collect::<Vec<_>>()
+                .join(",");
+            Some(format!(
+                "[output truncated: {count} bytes of text, the first 24,576 shown. Write a summary or a slice.]"
+            ))
+        } else {
+            None
+        };
+        let available = TEXT_LIMIT.saturating_sub(marker.as_ref().map_or(0, String::len));
+        let diagnostics = self
+            .items
+            .iter()
+            .zip(&self.kinds)
+            .filter_map(|(item, kind)| match (item, kind) {
+                (JsOutput::Text(text), OutputKind::Diagnostic) => Some(text.len()),
+                _ => None,
+            })
+            .sum::<usize>();
+        let mut diagnostic_left = diagnostics.min(available);
+        let mut left = available.saturating_sub(diagnostic_left);
         for (item, kind) in std::mem::take(&mut self.items)
             .into_iter()
             .zip(std::mem::take(&mut self.kinds))
         {
             match item {
                 JsOutput::Text(text) if kind != OutputKind::Guide => {
-                    let mut end = text.len().min(left);
+                    let budget = if kind == OutputKind::Diagnostic {
+                        &mut diagnostic_left
+                    } else {
+                        &mut left
+                    };
+                    let mut end = text.len().min(*budget);
                     while !text.is_char_boundary(end) {
                         end -= 1;
                     }
                     if end > 0 {
+                        if kind == OutputKind::Diagnostic {
+                            protected.push(items.len());
+                        }
                         items.push(JsOutput::Text(text[..end].to_owned()));
-                        left -= end;
+                        *budget -= end;
                     }
-                    truncated |= end < text.len();
                 }
-                item => items.push(item),
+                item => {
+                    if kind == OutputKind::Guide {
+                        protected.push(items.len());
+                    }
+                    items.push(item);
+                }
             }
         }
-        if truncated {
-            items.push(JsOutput::Text(
-                "[output truncated: first 24,576 bytes shown; write a summary or a slice]"
-                    .to_owned(),
-            ));
+        if let Some(marker) = marker {
+            protected.push(items.len());
+            items.push(JsOutput::Text(marker));
         }
         *self = Self::default();
-        items
+        (items, protected)
     }
 }

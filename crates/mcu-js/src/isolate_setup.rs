@@ -17,9 +17,16 @@ pub(crate) fn install<'js>(
     let sink = output.clone();
     ctx.globals().set(
         "__mcuEmit",
-        Function::new(ctx.clone(), move |text: String, id: Opt<String>| {
-            sink.lock().expect("cell output").write_named(text, id.0);
-        })?,
+        Function::new(
+            ctx.clone(),
+            move |text: String, id: Opt<Option<String>>, source_bytes: Opt<usize>| {
+                sink.lock().expect("cell output").write_named_counted(
+                    text,
+                    id.0.flatten(),
+                    source_bytes.0,
+                );
+            },
+        )?,
     )?;
     let guide = output.clone();
     ctx.globals().set(
@@ -31,9 +38,15 @@ pub(crate) fn install<'js>(
     let state = output.clone();
     ctx.globals().set(
         "__mcuEmitState",
-        Function::new(ctx.clone(), move |text: String| {
-            state.lock().expect("cell output").state(text)
-        })?,
+        Function::new(
+            ctx.clone(),
+            move |text: String, source_bytes: Opt<usize>| {
+                state
+                    .lock()
+                    .expect("cell output")
+                    .state_counted(text, source_bytes.0)
+            },
+        )?,
     )?;
     let diagnostic = output.clone();
     ctx.globals().set(
