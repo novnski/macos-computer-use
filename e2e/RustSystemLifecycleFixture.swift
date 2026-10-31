@@ -32,6 +32,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var lastCancelledQuitRequest = 0
     let instance = UUID().uuidString
     var appliedCommand = ""
+    var compatibilityClicks = 0
+    let compatibilityText = NSTextField(string: "")
     init(_ statePath: String) { self.statePath = statePath }
     func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -59,7 +61,15 @@ final class Delegate: NSObject, NSApplicationDelegate {
         bar.addItem(lifecycle)
         NSApp.mainMenu = bar
         let screen = NSScreen.screens.first!.visibleFrame
-        _ = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
+        let main = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
+        let increment = NSButton(title: "Compatibility Increment", target: self, action: #selector(incrementCompatibility(_:)))
+        increment.frame = NSRect(x: 15, y: 105, width: 255, height: 30)
+        increment.setAccessibilityIdentifier("compat.increment")
+        main.contentView?.addSubview(increment)
+        compatibilityText.frame = NSRect(x: 15, y: 50, width: 255, height: 25)
+        compatibilityText.setAccessibilityIdentifier("compat.text")
+        compatibilityText.setAccessibilityLabel("Compatibility Text")
+        main.contentView?.addSubview(compatibilityText)
         let twins = NSPoint(x: screen.minX + 430, y: screen.maxY - 240)
         let a = make("Twin A", twins)
         let b = make("Twin B", twins)
@@ -73,6 +83,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         windows[0].title = "changed-private-title-menu-734296"
         tick()
     }
+    @objc func incrementCompatibility(_ sender: Any?) { compatibilityClicks += 1; tick() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         quitRequests += 1
         if deferQuit {
@@ -133,6 +144,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                                    "deferQuit": deferQuit, "pendingQuitRequest": pendingQuitRequest.map { $0 as Any } ?? NSNull(),
                                    "deferredQuitReplies": deferredQuitReplies, "lastCancelledQuitRequest": lastCancelledQuitRequest,
                                    "menuInvocations": menuInvocations,
+                                   "compatibilityClicks": compatibilityClicks, "compatibilityText": compatibilityText.stringValue,
                                    "command": appliedCommand, "windows": rows]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)

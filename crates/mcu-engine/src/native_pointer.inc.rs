@@ -31,6 +31,7 @@
         window_frame: ElementFrame,
         plan: PointerPlan,
         synthetic_focus: bool,
+        modifiers: CGEventFlags,
         started: Instant,
     }
 
@@ -203,6 +204,8 @@
             options.pointer_route,
             options.delivery,
         )?;
+        let (held_down,held_up,held_flags)=prepare_click_modifiers(state,options.delivery)?;
+        prepared.modifiers|=held_flags;
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
         let mut pairs = (!foreground)
@@ -222,6 +225,7 @@
             })
             .transpose()?;
         consume()?;
+        revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)
                 .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
@@ -263,6 +267,9 @@
         } else {
             options.duration_ms
         };
+        let mut held_release=KeyRelease::new(prepared.app.pid,options.delivery,held_up);
+        for event in held_down {post_key_event(&event,prepared.app.pid,options.delivery);}
+        dispatched_pointer_checkpoint(prepared.app.pid,&mut checkpoint)?;
         for (down, up) in pairs.expect("pointer events prepared before dispatch") {
             let mut release = PointerRelease::new(
                 up,
@@ -274,6 +281,7 @@
             release.release();
             dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
         }
+        held_release.release();
         if foreground {
             hold_pointer(prepared.app.pid, 150, &mut checkpoint)?;
         }
@@ -334,6 +342,7 @@
             })
             .transpose()?;
         consume()?;
+        revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)
                 .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
@@ -383,62 +392,6 @@
             pointer_restored,
         ));
         Ok(result)
-    }
-
-    fn prepare_pointer_target(
-        state: &StoredObservation,
-        element_id: &str,
-        requested: PointerRouteRequest,
-        delivery: KeyDelivery,
-    ) -> Result<PreparedPointerTarget, EngineError> {
-        let started = Instant::now();
-        let target = validated_target(state, element_id)?;
-        let observed_frame = target
-            .observed
-            .frame
-            .filter(|frame| frame.width > 0.0 && frame.height > 0.0)
-            .ok_or(EngineError::PointerFrameUnavailable)?;
-        let point = CGPoint::new(
-            observed_frame.x + observed_frame.width / 2.0,
-            observed_frame.y + observed_frame.height / 2.0,
-        );
-        if !point.x.is_finite() || !point.y.is_finite() {
-            return Err(EngineError::PointerFrameUnavailable);
-        }
-        let window = if target.observed.role.as_deref() == Some("AXWindow") {
-            target.element.clone()
-        } else {
-            target
-                .element
-                .window()
-                .or_else(|_| target.element.top_level_ui_element())
-                .map_err(|_| EngineError::PointerWindowUnavailable)?
-        };
-        let window_frame = frame(&window).ok_or(EngineError::PointerWindowUnavailable)?;
-        let (window_id, window_bounds) =
-            core_graphics_window_any_space(target.app.pid, window_frame)?;
-        if matches!(delivery, KeyDelivery::Background) && !window_bounds.contains(&point) {
-            return Err(EngineError::PointerOutsideWindow);
-        }
-        if set_window_location().is_none() {
-            return Err(EngineError::WindowRoutingUnavailable);
-        }
-        let plan = pointer_plan(&target.app, requested, delivery)?;
-        let synthetic_focus = matches!(delivery, KeyDelivery::Background)
-            && super::focus::frontmost_pid() != Some(target.app.pid);
-        Ok(PreparedPointerTarget {
-            app: target.app,
-            element: target.element,
-            window,
-            element_id: element_id.to_string(),
-            point,
-            window_id,
-            window_bounds,
-            window_frame,
-            plan,
-            synthetic_focus,
-            started,
-        })
     }
 
     fn prepare_click_pairs(

@@ -6,6 +6,10 @@ struct StoredObservation {
     intervention: InterventionStatus,
     elements: Vec<ObservedElement>,
     selector_tree_complete: bool,
+    windows: Vec<ObservedWindow>,
+    coordinate_target: Option<compatibility_input::CoordinateAuthority>,
+    click_key: Option<String>,
+    background_modifier: BackgroundModifier,
 }
 struct ObservationStore {
     ttl: Duration,
@@ -52,6 +56,10 @@ impl ObservationStore {
                 options,
                 intervention: observation.intervention.clone(),
                 elements: observation.elements.clone(),
+                windows: observation.windows.clone(),
+                coordinate_target: None,
+                click_key: None,
+                background_modifier: BackgroundModifier::Auto,
                 selector_tree_complete: !observation.truncated
                     && !observation.truncated_by_time
                     && observation.app_unresponsive.is_none(),

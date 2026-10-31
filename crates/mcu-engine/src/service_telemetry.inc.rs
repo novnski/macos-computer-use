@@ -28,7 +28,7 @@ fn finish_action_span(
         "successorElements",
         result.elements.as_ref().map_or(0, |elements| elements.len()) as u64,
     );
-    if result.typing.as_ref().is_some_and(|typing| !typing.verified) {
+    if result.typing.as_ref().is_some_and(|typing| !typing.verified) || result.paste.as_ref().is_some_and(|paste|!paste.verified) {
         span.finish(
             Outcome::Unknown,
             Some(SafeLabel::from_static("text_readback_unconfirmed")),

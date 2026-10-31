@@ -176,6 +176,7 @@
         )
         .ok_or(EngineError::EventCreation)?;
         let event = core_graphics_event(&ns_event)?;
+        event.set_flags(prepared.modifiers);
         event.set_location(point);
         event.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, button as i64);
         event.set_integer_value_field(EventField::MOUSE_EVENT_SUB_TYPE, 3);

@@ -10,7 +10,7 @@ use super::{
 
 pub(super) fn system_resolve_target(target: &AppTarget) -> Result<RunningApplication, EngineError> {
     let app = resolve_target(target)?;
-        system_allowed(&app)?;
+    system_allowed(&app)?;
     Ok(app)
 }
 
@@ -64,7 +64,9 @@ fn system_identity_from_handle(native: &NSRunningApplication) -> Result<AppIdent
     let app = application(native).ok_or(EngineError::ApplicationNotFound)?;
     ensure_retained_target_allowed(&app, native)?;
     if is_system_ui_surface(&app) || app.activation_policy != ActivationPolicy::Regular {
-        return Err(EngineError::ProtectedTarget("unsupported_system_surface".to_string()));
+        return Err(EngineError::ProtectedTarget(
+            "unsupported_system_surface".to_string(),
+        ));
     }
     // Public NSRunningApplication.launchDate, sent dynamically to avoid broadening AppKit
     // feature flags. Retention keeps the NSDate alive through the timestamp read.
@@ -263,6 +265,18 @@ fn system_windows_inner(
         }
         let modal = system_bool(&element, "AXModal", &mut budget).unwrap_or(true);
         let minimized = system_bool(&element, "AXMinimized", &mut budget).unwrap_or(true);
+        let full_screen = budget
+            .read(&element, || {
+                element.attribute(&AXAttribute::<CFType>::new(&CFString::from_static_string(
+                    "AXFullScreen",
+                )))
+            })
+            .and_then(|value| value.downcast::<CFBoolean>())
+            .map(bool::from);
+        let minimizable = system_settable(&element, "AXMinimized", &mut budget);
+        let full_screen_supported =
+            full_screen.is_some() && system_settable(&element, "AXFullScreen", &mut budget);
+        let closable = system_close_button(&element).is_some();
         let subrole = budget
             .read_structural(&element, true, || element.subrole())
             .map(|value| value.to_string());
@@ -283,17 +297,23 @@ fn system_windows_inner(
             .unwrap_or(false);
         windows.push(SystemWindow {
             id: stable_element_id(pid, &element),
-            window_id: None,
+            window_id: if minimized {
+                topology_window_id(&element)
+            } else {
+                None
+            },
             title: title.chars().take(240).collect(),
             bounds,
             movable,
             resizable,
+            minimized,
+            minimizable,
+            full_screen,
+            full_screen_supported,
+            closable,
             raisable: actions
                 .is_some_and(|values| values.iter().any(|value| value.to_string() == "AXRaise")),
-            actionable: title_bounded
-                && !modal
-                && !minimized
-                && subrole.as_deref() == Some("AXStandardWindow"),
+            actionable: title_bounded && !modal && subrole.as_deref() == Some("AXStandardWindow"),
         });
         retained.push(element);
     }
@@ -347,10 +367,20 @@ fn system_match_cg_windows(pid: i32, windows: &mut [SystemWindow]) -> Result<(),
     let layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
     let number = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
     let frame = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+    let mut owned_ids = HashSet::new();
     for row in rows.iter() {
         if dictionary_number(&row, &owner) != Some(i64::from(pid))
             || dictionary_number(&row, &layer) != Some(0)
         {
+            continue;
+        }
+        let current_id = dictionary_number(&row, &number).and_then(|id| u32::try_from(id).ok());
+        if let Some(id) = current_id {
+            owned_ids.insert(id);
+        }
+        if windows.iter().any(|window| {
+            window.minimized && window.window_id == current_id && current_id.is_some()
+        }) {
             continue;
         }
         let Some(rect) = row
@@ -383,7 +413,7 @@ fn system_match_cg_windows(pid: i32, windows: &mut [SystemWindow]) -> Result<(),
         window.window_id = dictionary_number(&row, &number).and_then(|id| u32::try_from(id).ok());
     }
     for row in windows {
-        row.actionable &= row.window_id.is_some();
+        row.actionable &= row.window_id.is_some_and(|id| owned_ids.contains(&id));
     }
     Ok(())
 }

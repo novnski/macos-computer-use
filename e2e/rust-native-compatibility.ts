@@ -1,0 +1,429 @@
+// Real native fixture + clipboard + production engine socket. setup() verifies the VM first.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFile, writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import {
+  data,
+  eventually,
+  type Snapshot,
+  setup,
+} from "./rust-system-lifecycle-helpers.js";
+
+type ClipboardItem = {
+  entries: { mimeType: string; text?: string; base64?: string }[];
+};
+type Observation = {
+  observationId: string;
+  elements: {
+    id: string;
+    identifier?: string;
+    focused?: boolean;
+    frame?: { x: number; y: number; width: number; height: number };
+  }[];
+  windows: {
+    windowId: number;
+    bounds: Snapshot["windows"][number]["bounds"];
+  }[];
+};
+type Fixture = {
+  compatibilityClicks: number;
+  compatibilityText: string;
+};
+const lab = await setup();
+const passed: string[] = [];
+const evidence: Record<string, unknown>[] = [];
+const expected = 14;
+const secret = "native-input-private-892743";
+let failure: unknown;
+let cleanupFailure: unknown;
+let original: ClipboardItem[] | undefined;
+const pass = (name: string, result?: unknown) => {
+  passed.push(name);
+  evidence.push({ name, result });
+};
+const clipboard = async (operation: Record<string, unknown>) =>
+  data<{ items?: ClipboardItem[]; text?: string }>(
+    await lab.call({ method: "clipboard", operation }),
+  );
+const fixture = async () => (await lab.readFixture()) as unknown as Fixture;
+try {
+  original = (await clipboard({ kind: "read" })).items ?? [];
+  const items: ClipboardItem[] = [
+    {
+      entries: [
+        { mimeType: "text/plain", text: secret },
+        { mimeType: "text/html", text: `<b>${secret}</b>` },
+        {
+          mimeType:
+            "application/x-macos-computer-use-uti-6465762e6e6f766e736b692e6d63752e70726976617465",
+          base64: "AAH+/w==",
+        },
+      ],
+    },
+    { entries: [{ mimeType: "text/plain", text: "second item" }] },
+  ];
+  await clipboard({ kind: "write", items });
+  assert.deepEqual((await clipboard({ kind: "read" })).items, items);
+  pass("multiple clipboard items and native binary representations round trip");
+  const duplicate = await lab.call({
+    method: "clipboard",
+    operation: {
+      kind: "write",
+      items: [
+        {
+          entries: [
+            { mimeType: "text/plain", text: "first" },
+            {
+              mimeType:
+                "application/x-macos-computer-use-uti-7075626c69632e757466382d706c61696e2d74657874",
+              text: "duplicate native type",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  assert.equal(duplicate.ok, false);
+  assert.deepEqual((await clipboard({ kind: "read" })).items, items);
+  pass("duplicate native representations refuse before clearing", duplicate);
+  const invalid = await lab.call({
+    method: "clipboard",
+    operation: {
+      kind: "write",
+      items: [{ entries: [{ mimeType: "image/png", base64: "invalid!" }] }],
+    },
+  });
+  assert.equal(invalid.ok, false);
+  assert.deepEqual((await clipboard({ kind: "read" })).items, items);
+  pass("invalid base64 preserves clipboard", invalid);
+
+  // A distinct owner process re-execs the signed app. Killing that parent closes stdin;
+  // the clipboard child must restore without the E2E process asking it to do so.
+  const owner = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const {spawn}=require('node:child_process');const child=spawn(${JSON.stringify(resolve(lab.root, "dist/mcu-app"))},['--pasteboard-lease-child'],{stdio:['pipe','pipe','ignore']});child.stdout.pipe(process.stdout);child.stdin.write(JSON.stringify({items:[{entries:[{mimeType:'text/plain',text:'temporary-owner'}]}]})+'\\n');setInterval(()=>{},1000);`,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let childEvents = "";
+  owner.stdout.on("data", (chunk) => {
+    childEvents += chunk;
+  });
+  try {
+    await eventually(
+      async () => childEvents,
+      (value) => value.includes('"event":"ready"'),
+      "clipboard child is ready",
+    );
+    assert.equal(
+      (await clipboard({ kind: "read_text" })).text,
+      "temporary-owner",
+    );
+    owner.kill("SIGKILL");
+    await eventually(
+      async () => (await clipboard({ kind: "read" })).items,
+      (value) => JSON.stringify(value) === JSON.stringify(items),
+      "clipboard restored after parent death",
+    );
+    pass(
+      "clipboard ownership survives parent death and restores exact original formats",
+    );
+  } finally {
+    if (owner.exitCode === null && owner.signalCode === null)
+      owner.kill("SIGKILL");
+  }
+
+  const plan = data<Snapshot>(
+    await lab.call({
+      method: "system_read",
+      kind: "launch",
+      bundlePath: lab.bundlePath,
+    }),
+  );
+  const started = data<{ confirmed: boolean; app: { pid: number } }>(
+    await lab.call({
+      method: "system_action",
+      observationId: plan.observationId,
+      action: "start",
+    }),
+  );
+  assert(started.confirmed);
+  const pid = started.app.pid;
+  const observe = async () =>
+    data<Observation>(
+      await lab.call({
+        method: "observe",
+        target: { kind: "pid", pid },
+        limit: 2000,
+        maxDepth: 32,
+        includeBlockers: false,
+        requestWebAccessibility: false,
+      }),
+    );
+  const click = (observation: Observation, target: Record<string, unknown>) =>
+    lab.call({
+      method: "compatibility_action",
+      observationId: observation.observationId,
+      target,
+      operation: { kind: "click", button: "left", count: 1, durationMs: 0 },
+    });
+  const point = (observation: Observation, identifier: string) => {
+    const element = observation.elements.find(
+      (row) => row.identifier === identifier,
+    );
+    assert(element?.frame);
+    const x = element.frame.x + element.frame.width / 2;
+    const y = element.frame.y + element.frame.height / 2;
+    const window = observation.windows.find(
+      (row) =>
+        x >= row.bounds.X &&
+        x < row.bounds.X + row.bounds.Width &&
+        y >= row.bounds.Y &&
+        y < row.bounds.Y + row.bounds.Height,
+    );
+    assert(window);
+    return { kind: "point", x, y, windowId: window.windowId };
+  };
+  let observation = await observe();
+  const before = (await fixture()).compatibilityClicks;
+  const target = point(observation, "compat.increment");
+  const clicked = data<{ pointerRoute: { point: { x: number; y: number } } }>(
+    await click(observation, target),
+  );
+  assert.deepEqual(clicked.pointerRoute.point, { x: target.x, y: target.y });
+  await eventually(
+    fixture,
+    (state) => state.compatibilityClicks === before + 1,
+    "native exact-coordinate button effect",
+  );
+  pass(
+    "screen coordinates dispatch one native click at the exact requested point",
+    clicked,
+  );
+  assert.equal((await click(observation, target)).ok, false);
+  assert.equal((await fixture()).compatibilityClicks, before + 1);
+  pass("coordinate authority cannot replay");
+  observation = await observe();
+  assert.equal(
+    (await click(observation, { kind: "point", x: -99999, y: -99999 })).ok,
+    false,
+  );
+  data(await click(observation, point(observation, "compat.increment")));
+  await eventually(
+    fixture,
+    (state) => state.compatibilityClicks === before + 2,
+    "valid action after rejected coordinates",
+  );
+  pass("off-window points refuse without consuming valid authority");
+  observation = await observe();
+  data(await click(observation, point(observation, "compat.text")));
+  observation = await observe();
+  const typed = await lab.call({
+    method: "compatibility_action",
+    observationId: observation.observationId,
+    target: { kind: "focused" },
+    operation: { kind: "type_text", text: secret },
+  });
+  data(typed);
+  await eventually(
+    fixture,
+    (state) => state.compatibilityText === secret,
+    "focused native text effect",
+  );
+  pass("focused target text inserts into the exact native editor", typed);
+  const waited = data<{ matched: boolean; observation?: Observation }>(
+    await lab.call({
+      method: "compatibility_wait",
+      target: { kind: "pid", pid },
+      conditions: [
+        {
+          kind: "element",
+          state: "appears",
+          match: { identifier: "compat.text", value: secret, exact: true },
+        },
+      ],
+      timeoutMs: 2000,
+    }),
+  );
+  assert(waited.matched && waited.observation?.observationId);
+  pass("full element wait returns fresh native observation", waited);
+  const file = resolve(lab.privateDirectory, "stable-file.txt");
+  await writeFile(file, "first");
+  const changing = setTimeout(() => {
+    void writeFile(file, "second");
+  }, 100);
+  try {
+    const stable = data<{ matched: boolean; elapsedMs: number }>(
+      await lab.call({
+        method: "compatibility_wait",
+        conditions: [
+          { kind: "file", path: file, state: "stable", stableMs: 250 },
+        ],
+        observe: false,
+        timeoutMs: 2000,
+      }),
+    );
+    assert(stable.matched && stable.elapsedMs >= 250);
+    pass("file metadata stability restarts after a real write", stable);
+  } finally {
+    clearTimeout(changing);
+  }
+  const all = data<{ matched: boolean }>(
+    await lab.call({
+      method: "compatibility_wait",
+      target: { kind: "pid", pid },
+      mode: "all",
+      timeoutMs: 100,
+      observe: false,
+      conditions: [
+        { kind: "file", path: file, state: "exists" },
+        {
+          kind: "element",
+          state: "appears",
+          match: { identifier: "compat.never", exact: true },
+        },
+      ],
+    }),
+  );
+  assert.equal(all.matched, false);
+  pass("all mode cannot pass from only one satisfied condition", all);
+
+  const system = async () =>
+    data<
+      Omit<Snapshot, "windows"> & {
+        windows: (Snapshot["windows"][number] & {
+          minimized: boolean;
+          minimizable: boolean;
+        })[];
+      }
+    >(
+      await lab.call({
+        method: "system_read",
+        kind: "app",
+        target: { kind: "pid", pid },
+      }),
+    );
+  let snapshot = await system();
+  let window = snapshot.windows.find((row) =>
+    row.title.startsWith("lifecycle-private-title"),
+  );
+  assert(window?.actionable && window.minimizable);
+  const minimized = data<{ confirmed: boolean }>(
+    await lab.call({
+      method: "system_action",
+      observationId: snapshot.observationId,
+      action: "minimize",
+      windowId: window.id,
+    }),
+  );
+  assert(minimized.confirmed);
+  snapshot = await system();
+  window = snapshot.windows.find((row) => row.id === window?.id);
+  assert(window?.actionable && window.minimized);
+  const unminimized = data<{ confirmed: boolean }>(
+    await lab.call({
+      method: "system_action",
+      observationId: snapshot.observationId,
+      action: "unminimize",
+      windowId: window.id,
+    }),
+  );
+  assert(unminimized.confirmed);
+  pass("minimized windows retain exact authority for confirmed unminimize");
+  snapshot = await system();
+  window = snapshot.windows.find((row) =>
+    row.title.startsWith("lifecycle-private-title"),
+  );
+  assert(window?.actionable);
+  const noConsent = await lab.call({
+    method: "system_action",
+    observationId: snapshot.observationId,
+    action: "fullscreen",
+    windowId: window.id,
+    enabled: true,
+    allowSpaceSwitch: false,
+  });
+  assert.equal(noConsent.ok, false);
+  data(
+    await lab.call({
+      method: "system_action",
+      observationId: snapshot.observationId,
+      action: "raise",
+      windowId: window.id,
+    }),
+  );
+  pass(
+    "full screen refuses without Space-switch consent and preserves authority",
+    noConsent,
+  );
+  snapshot = await system();
+  const fixed = snapshot.windows.find((row) => row.title === "Fixed");
+  assert(fixed?.actionable);
+  const closed = data<{ confirmed: boolean; requiresObservation: boolean }>(
+    await lab.call({
+      method: "system_action",
+      observationId: snapshot.observationId,
+      action: "close",
+      windowId: fixed.id,
+    }),
+  );
+  assert(closed.confirmed && closed.requiresObservation);
+  assert(!(await system()).windows.some((row) => row.id === fixed.id));
+  pass(
+    "close presses the native close button once and confirms disappearance",
+    closed,
+  );
+  const trace = await readFile(lab.trace, "utf8");
+  assert(!trace.includes(secret) && !trace.includes("temporary-owner"));
+} catch (error) {
+  failure = error;
+} finally {
+  if (original) {
+    try {
+      await clipboard({ kind: "write", items: original });
+    } catch (error) {
+      cleanupFailure = error;
+    }
+  }
+  try {
+    await lab.close();
+  } catch (error) {
+    cleanupFailure = error;
+  }
+  await writeFile(
+    resolve(lab.privateDirectory, "native-compatibility.json"),
+    JSON.stringify({ passed, evidence }, null, 2),
+  );
+  await writeFile(
+    resolve(lab.artifact, "summary.json"),
+    JSON.stringify(
+      {
+        suite: "rust-native-compatibility",
+        ok:
+          failure === undefined &&
+          cleanupFailure === undefined &&
+          passed.length === expected,
+        expected,
+        count: passed.length,
+        passed,
+        error: failure === undefined ? null : String(failure),
+        cleanupError:
+          cleanupFailure === undefined ? null : String(cleanupFailure),
+        privateEvidence: "private/native-compatibility.json",
+        nativeFixture: true,
+        transport: "production engine socket",
+      },
+      null,
+      2,
+    ),
+  );
+}
+if (failure) throw failure;
+if (cleanupFailure) throw cleanupFailure;
+assert.equal(passed.length, expected);
+console.log(
+  `PASS rust-native-compatibility ${passed.length} scenarios; artifact ${lab.artifact}`,
+);

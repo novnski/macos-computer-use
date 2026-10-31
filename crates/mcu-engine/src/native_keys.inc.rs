@@ -27,6 +27,8 @@
         }
         let events = prepare_key_events(&chord)?;
         consume()?;
+        checkpoint().map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
+        type_focus_matches(&target.element,target.app.pid).map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
         let pid = target.app.pid;
         let target_was_background = !state.app.active;
         let front_before = super::focus::frontmost_pid();

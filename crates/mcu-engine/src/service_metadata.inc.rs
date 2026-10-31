@@ -3,6 +3,9 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Activity{..} => "engine.activity",
         EngineRequest::BrowserActivity{..} => "engine.browser_activity",
         EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
+        EngineRequest::Clipboard(_) => "engine.clipboard",
+        EngineRequest::CompatibilityWait(_) => "engine.compatibility_wait",
+        EngineRequest::CompatibilityAction(_) => "engine.compatibility_action",
         EngineRequest::Snapshot => "engine.snapshot",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
@@ -42,7 +45,9 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(
         request,
-        EngineRequest::BrowserClipboard{text:Some(_),..}
+        EngineRequest::Clipboard(ClipboardOptions { operation: ClipboardOperation::Write {..} | ClipboardOperation::WriteText {..}, .. })
+            | EngineRequest::CompatibilityAction(_)
+            | EngineRequest::BrowserClipboard{text:Some(_),..}
             | EngineRequest::Press(_)
             | EngineRequest::PressKey(_)
             | EngineRequest::MenuInvoke(_)

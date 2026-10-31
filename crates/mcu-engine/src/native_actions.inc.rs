@@ -351,6 +351,7 @@
             scroll: None,
             drag: None,
             typing: None,
+            paste: None,
             substitutions: None,
             effect: None,
             post_read_error: None,

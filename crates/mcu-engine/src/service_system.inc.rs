@@ -86,7 +86,7 @@ impl LocalEngine {
             .as_ref()
             .ok_or(EngineError::StaleObservation)?;
         self.require_operator(control, app)?;
-        let activating = matches!(options.action, SystemAction::Activate);
+        let activating = matches!(options.action, SystemAction::Activate | SystemAction::Fullscreen { allow_space_switch: true, .. });
         let starting = matches!(options.action, SystemAction::Start);
         let previous_pid = starting
             .then(|| {

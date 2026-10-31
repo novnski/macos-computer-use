@@ -31,20 +31,15 @@ fn system_window_target(
         || current.movable != expected.movable
         || current.resizable != expected.resizable
         || current.raisable != expected.raisable
+        || current.minimized != expected.minimized
+        || current.minimizable != expected.minimizable
+        || current.full_screen != expected.full_screen
+        || current.full_screen_supported != expected.full_screen_supported
+        || current.closable != expected.closable
     {
         return Err(EngineError::ElementChanged);
     }
     Ok((current.clone(), elements[index].clone()))
-}
-
-fn system_visible(bounds: WindowBounds, displays: &[SystemDisplay]) -> bool {
-    displays.iter().any(|display| {
-        let rect = display.bounds;
-        bounds.x >= rect.x
-            && bounds.y >= rect.y + 24.0
-            && bounds.x + bounds.width <= rect.x + rect.width
-            && bounds.y + bounds.height <= rect.y + rect.height
-    })
 }
 
 pub(super) fn system_action(
@@ -97,44 +92,23 @@ pub(super) fn system_action(
             }
             None
         }
-        SystemAction::Raise { window_id }
-        | SystemAction::Move { window_id, .. }
-        | SystemAction::Resize { window_id, .. } => {
+        action if system_window_id(action).is_some() => {
             let (row, element) = system_window_target(
                 authority,
-                window_id,
+                system_window_id(action).ok_or(EngineError::ElementNotObserved)?,
                 control,
                 native.as_deref().ok_or(EngineError::StaleObservation)?,
             )?;
-            let mut requested = row.bounds;
-            match action {
-                SystemAction::Raise { .. } if !row.raisable => {
-                    return Err(EngineError::ActionUnsupported("AXRaise".to_string()));
-                }
-                SystemAction::Move { x, y, .. } => {
-                    if !row.movable {
-                        return Err(EngineError::ActionUnsupported("AXPosition".to_string()));
-                    }
-                    requested.x = *x;
-                    requested.y = *y;
-                }
-                SystemAction::Resize { width, height, .. } => {
-                    if !row.resizable {
-                        return Err(EngineError::ActionUnsupported("AXSize".to_string()));
-                    }
-                    requested.width = *width;
-                    requested.height = *height;
-                }
-                _ => {}
-            }
-            if !system_finite(requested) || !system_visible(requested, &authority.snapshot.displays)
-            {
-                return Err(EngineError::InvalidInput("window geometry must be finite, positive and fully visible below a display menu bar".to_string()));
-            }
+            let requested = system_window_request(&row, action, &authority.snapshot.displays)?;
             element
                 .set_messaging_timeout(system_action_timeout(control, 0.5)?)
                 .map_err(|_| EngineError::ActionPreparation("window_timeout_setup".to_string()))?;
             Some((row, element, requested))
+        }
+        _ => {
+            return Err(EngineError::InvalidInput(
+                "unsupported system action".into(),
+            ));
         }
     };
     consume()?;
@@ -241,52 +215,47 @@ pub(super) fn system_action(
                     EngineError::SystemOutcomeUnknown("window_timeout_setup".to_string())
                 })?;
             checkpoint().map_err(unknown)?;
-            match action {
-                SystemAction::Raise { .. } => {
-                    element.perform_action(&CFString::from_static_string("AXRaise"))
-                }
-                SystemAction::Move { .. } => {
-                    let point = CGPoint::new(requested.x, requested.y);
-                    system_set_geometry(
-                        &element,
-                        kAXPositionAttribute,
-                        kAXValueTypeCGPoint,
-                        (&raw const point).cast(),
-                    )
-                }
-                SystemAction::Resize { .. } => {
-                    let size = CGSize::new(requested.width, requested.height);
-                    system_set_geometry(
-                        &element,
-                        kAXSizeAttribute,
-                        kAXValueTypeCGSize,
-                        (&raw const size).cast(),
-                    )
-                }
-                _ => unreachable!(),
-            }
-            .map_err(|_| EngineError::SystemOutcomeUnknown("window_dispatch_failed".to_string()))?;
+            system_dispatch_window(&element, &before, requested, action, &checkpoint)?;
             let target = authority
                 .identity
                 .as_ref()
                 .ok_or(EngineError::StaleObservation)?;
-            let (rows, _, truncated) = system_windows(target.app.pid, control).map_err(unknown)?;
-            window = rows
-                .into_iter()
-                .find(|row| row.id == before.id && row.window_id == before.window_id);
-            !truncated
-                && window.as_ref().is_some_and(|row| match action {
-                    SystemAction::Raise { .. } => {
-                        row.title == before.title
-                            && row.actionable
-                            && system_window_is_raised(target.app.pid, &row.id, control)
+            let deadline = Instant::now()
+                + if matches!(action, SystemAction::Fullscreen { .. }) {
+                    Duration::from_secs(6)
+                } else {
+                    Duration::from_secs(3)
+                };
+            let mut stable = None;
+            loop {
+                checkpoint().map_err(unknown)?;
+                let (rows, _, truncated) =
+                    system_windows(target.app.pid, control).map_err(unknown)?;
+                let done = system_confirm_window(
+                    &before,
+                    requested,
+                    action,
+                    &rows,
+                    truncated,
+                    control,
+                    target.app.pid,
+                );
+                window = rows
+                    .into_iter()
+                    .find(|row| row.id == before.id && row.window_id == before.window_id);
+                if done {
+                    let since = stable.get_or_insert_with(Instant::now);
+                    if since.elapsed() >= Duration::from_millis(150) {
+                        break true;
                     }
-                    _ => {
-                        row.title == before.title
-                            && row.actionable
-                            && system_bounds_equal(row.bounds, requested)
-                    }
-                })
+                } else {
+                    stable = None;
+                }
+                if Instant::now() >= deadline {
+                    break false;
+                }
+                std::thread::sleep(Duration::from_millis(30));
+            }
         }
     };
     checkpoint().map_err(unknown)?;

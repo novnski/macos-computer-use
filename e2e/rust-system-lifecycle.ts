@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
+import { assertNativeSystemSupport } from "./rust-native-system-support.js";
 import { verifyRm044Transport } from "./rust-rm044-transport.js";
 import { verifyRetainedCategoryPolicy } from "./rust-system-category-policy.js";
 import {
@@ -74,20 +75,7 @@ try {
   const topology = data<Snapshot>(
     await lab.call({ method: "system_read", kind: "topology" }),
   );
-  assert(topology.displays.length > 0);
-  assert.equal(topology.observationId, null);
-  for (const unsupported of [
-    "system_ui",
-    "menu_extras",
-    "notifications",
-    "dock",
-    "window_close",
-    "discard_changes",
-    "force_quit",
-    "document_open",
-    "app_reopen",
-  ])
-    assert(topology.unsupported.includes(unsupported));
+  assertNativeSystemSupport(topology);
   pass("bounded public topology and explicit unsupported parity");
 
   const redirected = resolve(lab.artifact, "Redirected.app");
