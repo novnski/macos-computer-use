@@ -19,7 +19,8 @@ pub(super) fn contract_surfaces(
                     children
                         .into_iter()
                         .take(100)
-                        .filter(|child| child.role().ok().is_some_and(|role| role == "AXSheet")),
+                        .filter(|child| child.role().ok().is_some_and(|role| role == "AXSheet"))
+                        .map(|child| (*child).clone()),
                 );
             }
         }

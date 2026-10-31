@@ -2895,6 +2895,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "thiserror 2.0.21",
+ "url",
  "uuid",
 ]
 
@@ -2920,12 +2921,15 @@ name = "mcu-js"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "image",
+ "libc",
  "mcu-protocol",
  "png 0.18.1",
  "rquickjs",
  "serde_json",
  "tokio",
  "tokio-util",
+ "url",
 ]
 
 [[package]]

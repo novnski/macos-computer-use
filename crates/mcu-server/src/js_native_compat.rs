@@ -53,10 +53,21 @@ impl NativeJsBridge {
         mut args: Value,
         control: &JsCallContext,
     ) -> Result<Value, JsError> {
-        let mut shared=serde_json::json!({});
-        if let Some(args)=args.as_object_mut(){
-            for key in ["expect","settleMs","effect","includeScreenshot","leaseIdleMs","leaseTimeoutMs","waitForInputMs","summary"] {
-                if let Some(value)=args.remove(key){shared[key]=value;}
+        let mut shared = serde_json::json!({});
+        if let Some(args) = args.as_object_mut() {
+            for key in [
+                "expect",
+                "settleMs",
+                "effect",
+                "includeScreenshot",
+                "leaseIdleMs",
+                "leaseTimeoutMs",
+                "waitForInputMs",
+                "summary",
+            ] {
+                if let Some(value) = args.remove(key) {
+                    shared[key] = value;
+                }
             }
         }
         match method {

@@ -1,4 +1,4 @@
-use super::{FORMAT, fail, flag, storage, text};
+use super::{FORMAT, flag, storage, text};
 use crate::EngineError;
 use serde_json::{Value, json};
 pub(super) fn compiled(workflow: &Value, saved: &Value) -> Value {
@@ -24,7 +24,7 @@ pub(super) fn finalize(
         let _ = step.as_object_mut().map(|s| s.remove("_t"));
         step["id"] = json!(index + 1);
         let kind = text(step, "do").to_owned();
-        if ["set_value", "type_text", "paste"].contains(&kind) {
+        if ["set_value", "type_text", "paste"].contains(&kind.as_str()) {
             let mut base = text(&step["target"], "name")
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '_')

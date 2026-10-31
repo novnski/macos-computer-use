@@ -174,7 +174,7 @@ pub(super) fn prepare_start(
     system_allowed(&app)?;
     let documents = lifecycle_documents(options.open.as_deref(), &launch)?;
     let baseline_window_ids = if running.is_some() {
-        observed_windows(app.pid, &[])
+        observed_windows(app.pid, &[], &HashMap::new())
             .into_iter()
             .map(|window| window.window_id)
             .collect()

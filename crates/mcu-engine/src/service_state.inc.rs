@@ -63,6 +63,8 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        #[cfg(target_os = "macos")]
+        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) { native::policy_stop_consumers(); }
         match &command {
             OperatorCommand::Pause => self.teach.close_all("operator_paused"),
             OperatorCommand::StopAll => self.teach.close_all("app_stopped_by_user"),

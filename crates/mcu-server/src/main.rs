@@ -6,8 +6,8 @@ use mcu_engine::{
     DragOptions, EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
     InsertTextOptions, KeyDelivery, LocalEngine, MenuInvokeOptions, MenuListOptions,
     MovePointerOptions, ObserveOptions, ObservedAction, PointerButton, PointerRouteRequest,
-    PressKeyOptions, PressOptions, ScrollDirection, ScrollOptions,
-    SelectTextOptions, SetValueOptions, TextRoute, TextSelection, TypeTextMode, TypeTextOptions,
+    PressKeyOptions, PressOptions, ScrollDirection, ScrollOptions, SelectTextOptions,
+    SetValueOptions, TextRoute, TextSelection, TypeTextMode, TypeTextOptions,
 };
 use mcu_js::JsSession;
 use mcu_protocol::{Outcome, TraceContext};
@@ -28,24 +28,24 @@ mod js_native;
 mod js_native_actions;
 mod js_native_compat;
 mod js_native_extra;
+mod native_documentation;
 mod production;
 mod production_actions;
 mod production_catalog;
-mod production_reads;
-mod production_recording;
-mod production_perception;
+mod production_errors;
 mod production_images;
 mod production_observations;
-mod production_errors;
-mod production_shape;
+mod production_perception;
+mod production_reads;
+mod production_recording;
 mod production_resources;
+mod production_shape;
 mod production_validation;
 mod runtime_session;
-mod worker_transport;
-mod worker_dispatch;
-mod worker_waits;
 mod worker_daemon;
-mod native_documentation;
+mod worker_dispatch;
+mod worker_transport;
+mod worker_waits;
 
 #[derive(Clone)]
 struct MigrationServer {
@@ -59,7 +59,7 @@ struct MigrationServer {
     catalog: Arc<production_catalog::Catalog>,
     result_shape: Arc<production_shape::ResultShape>,
     client_label: Arc<std::sync::Mutex<Option<String>>>,
-    native_bridge:Arc<js_native::NativeJsBridge>,
+    native_bridge: Arc<js_native::NativeJsBridge>,
 }
 
 impl MigrationServer {

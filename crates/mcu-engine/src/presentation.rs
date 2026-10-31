@@ -283,6 +283,9 @@ impl Presentation {
                 entry: ActivityEntry {
                     id,
                     session: owner.chars().take(160).collect(),
+                    client: "MCP client".into(),
+                    summary: None,
+                    thumbnail: None,
                     operation: "recording".into(),
                     state: status.state.clone(),
                     started_ms: now_ms(),

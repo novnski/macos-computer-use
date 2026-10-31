@@ -53,6 +53,7 @@ fn description(stored: &StoredObservation, row: &ObservedElement) -> Value {
 }
 fn snapshot(stored: &StoredObservation, id: &str) -> Observation {
     Observation {
+        focus_guard_events: Vec::new(),
         observation_id: id.into(),
         observed_at: String::new(),
         expires_in_ms: 0,

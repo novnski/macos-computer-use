@@ -154,6 +154,8 @@ pub(crate) fn install<'js>(
             "\n",
             include_str!("browser-snapshot.js"),
             "\n",
+            include_str!("browser-registry.js"),
+            "\n",
             include_str!("browser.js")
         ),
         include_str!("bootstrap.js")

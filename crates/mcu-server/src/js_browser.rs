@@ -8,8 +8,12 @@ static FEEDBACK_SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore
     std::sync::OnceLock::new();
 
 fn operation(method: &str, args: &Value) -> Option<&'static str> {
-    if method == "browser.close" { return Some("browser.close"); }
-    if method == "browser.get" && args["isolated"] == true { return Some("browser.launch"); }
+    if method == "browser.close" {
+        return Some("browser.close");
+    }
+    if method == "browser.get" && args["isolated"] == true {
+        return Some("browser.launch");
+    }
     if method != "browser.request" {
         return None;
     }
@@ -33,7 +37,23 @@ fn operation(method: &str, args: &Value) -> Option<&'static str> {
         "mark" => Some("browser.mark"),
         "name_session" => Some("browser.name_session"),
         "resolve_dialog" => Some("browser.resolve_dialog"),
-        "locator" if ["click","dblclick","fill","type","press","check","uncheck","selectOption","setInputFiles","dragTo"].contains(&args["params"]["action"].as_str().unwrap_or("")) => Some("browser.locator"),
+        "locator"
+            if [
+                "click",
+                "dblclick",
+                "fill",
+                "type",
+                "press",
+                "check",
+                "uncheck",
+                "selectOption",
+                "setInputFiles",
+                "dragTo",
+            ]
+            .contains(&args["params"]["action"].as_str().unwrap_or("")) =>
+        {
+            Some("browser.locator")
+        }
         "evaluate" => Some("browser.evaluate"),
         "input" => Some("browser.input"),
         "route" => Some("browser.route"),
@@ -45,7 +65,11 @@ fn operation(method: &str, args: &Value) -> Option<&'static str> {
         "download_media" => Some("browser.download_media"),
         "clipboard_write_items" => Some("browser.clipboard_write"),
         "download_arm" | "download_cancel" => Some("browser.download"),
-        "download_artifact" if ["delete","save_as"].contains(&args["params"]["action"].as_str().unwrap_or(""))=>Some("browser.download_artifact"),
+        "download_artifact"
+            if ["delete", "save_as"].contains(&args["params"]["action"].as_str().unwrap_or("")) =>
+        {
+            Some("browser.download_artifact")
+        }
         _ => None,
     }
 }
@@ -67,12 +91,25 @@ fn error(error: BrowserError) -> JsError {
 }
 
 impl NativeJsBridge {
-    pub(super) fn stage_browser_upload(&self,mut args:Value,bytes:Vec<u8>,control:&JsCallContext)->Result<Value,JsError>{
+    pub(super) fn stage_browser_upload(
+        &self,
+        mut args: Value,
+        bytes: Vec<u8>,
+        control: &JsCallContext,
+    ) -> Result<Value, JsError> {
         control.check()?;
-        let object=args.as_object_mut().ok_or_else(||JsError::new("invalid_input","upload metadata must be an object"))?;
-        let handle=object.remove("browserHandle").filter(Value::is_string).ok_or_else(||JsError::new("invalid_input","upload requires an owned browserHandle"))?;
-        object.insert("handle".into(),handle);
-        let cancellation=CancellationToken::new();let effect=control.begin_effect("browser.stage_upload")?;
+        let object = args
+            .as_object_mut()
+            .ok_or_else(|| JsError::new("invalid_input", "upload metadata must be an object"))?;
+        let handle = object
+            .remove("browserHandle")
+            .filter(Value::is_string)
+            .ok_or_else(|| {
+                JsError::new("invalid_input", "upload requires an owned browserHandle")
+            })?;
+        object.insert("handle".into(), handle);
+        let cancellation = CancellationToken::new();
+        let effect = control.begin_effect("browser.stage_upload")?;
         let result=self.runtime.block_on(async{
             let staged=self.browser.stage_upload(args,bytes,control.generation,BrowserControl{deadline:control.deadline.saturating_duration_since(Instant::now()),cancellation:cancellation.clone()});
             tokio::pin!(staged);
@@ -87,8 +124,16 @@ impl NativeJsBridge {
                 }
             }
         });
-        control.finish_effect(effect,if result.is_ok(){"delivered_unverified"}else{"unknown"});
-        control.check()?;result
+        control.finish_effect(
+            effect,
+            if result.is_ok() {
+                "delivered_unverified"
+            } else {
+                "unknown"
+            },
+        );
+        control.check()?;
+        result
     }
     pub(super) fn browser_call(
         &self,
@@ -103,7 +148,9 @@ impl NativeJsBridge {
             match args["operation"].as_str() {
                 Some("clipboard_read") => Some(json!({"kind":"read_text"})),
                 Some("clipboard_read_items") => Some(json!({"kind":"read"})),
-                Some("clipboard_write_items") => Some(json!({"kind":"write","items":args["params"]["items"]})),
+                Some("clipboard_write_items") => {
+                    Some(json!({"kind":"write","items":args["params"]["items"]}))
+                }
                 Some("clipboard_write") => Some(json!({"kind":"write_text","text":
                     args["params"]["text"]
                         .as_str()
@@ -222,7 +269,21 @@ impl NativeJsBridge {
         let handle = args
             .get("browserHandle")
             .and_then(Value::as_str)
-            .filter(|_| args.as_object().is_some_and(|map| map.keys().all(|key|["browserHandle","fullPage","clip","locator","frame","ref"].contains(&key.as_str()))))
+            .filter(|_| {
+                args.as_object().is_some_and(|map| {
+                    map.keys().all(|key| {
+                        [
+                            "browserHandle",
+                            "fullPage",
+                            "clip",
+                            "locator",
+                            "frame",
+                            "ref",
+                        ]
+                        .contains(&key.as_str())
+                    })
+                })
+            })
             .ok_or_else(|| {
                 JsError::new(
                     "invalid_input",
@@ -230,7 +291,10 @@ impl NativeJsBridge {
                 )
             })?;
         let mut capture_args = args.clone();
-        capture_args.as_object_mut().unwrap().remove("browserHandle");
+        capture_args
+            .as_object_mut()
+            .unwrap()
+            .remove("browserHandle");
         capture_args["handle"] = json!(handle);
         let cancellation = CancellationToken::new();
         let image=self.runtime.block_on(async {

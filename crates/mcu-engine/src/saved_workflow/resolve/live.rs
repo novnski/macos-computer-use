@@ -130,7 +130,6 @@ impl LocalEngine {
                                     32,
                                 ),
                                 window_id,
-                                focus_guard_events,
                                 image: ImageOptions::default(),
                                 text: Some(TextReadOptions {
                                     level: "fast".into(),
@@ -173,6 +172,7 @@ impl LocalEngine {
                             .into();
                             let cache = json!({"strategy":"ocr","text":line.text,"windowTitle":target["window"]["title"],"relativeCenter":{"x":line.bounds.x+line.bounds.width/2.0,"y":line.bounds.y+line.bounds.height/2.0},"validatedAt":chrono::Utc::now().to_rfc3339()});
                             return Ok(Resolved {
+                                focus_guard_events,
                                 observation: perceived.observation,
                                 element: None,
                                 strategy: "ocr".into(),

@@ -27,12 +27,12 @@ mod workflow_budget;
 pub use saved_workflow::SavedWorkflowRequest;
 pub use teach::{TeachPanelRequest, TeachRequest};
 pub use workflow_budget::workflow_request_budget_ms;
-mod contract_expectation;
 mod app_lifecycle;
+mod contract_expectation;
 mod lifecycle;
-pub use lifecycle::{LifecycleRequest, LifecycleStatus};
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
+pub use lifecycle::{LifecycleRequest, LifecycleStatus};
 mod structured;
 pub use structured::StructuredOptions;
 mod private_engine;
@@ -80,17 +80,17 @@ pub fn interface_settings_domain() -> String {
 pub fn refresh_interface_settings() -> Result<(), EngineError> {
     native::publish_interface_policy()
 }
-mod presentation;
-mod activity_power;
 mod activity_feedback;
+mod activity_power;
+mod presentation;
 pub use activity_power::KeepAwakeStatus;
 pub use presentation::{ActivityEntry, ActivityTask, now_ms};
 mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 mod focus;
 mod focus_api;
-pub use focus_api::FocusGuardOptions;
 pub use focus::{FocusGuardEvent, FocusGuardStatus, FocusTargetStatus};
+pub use focus_api::FocusGuardOptions;
 mod foreground;
 pub use foreground::{ForegroundMode, ForegroundPolicyStatus};
 mod blockers;
@@ -152,7 +152,9 @@ pub use permission_simulation::simulated_missing_grants;
 mod capture_operator;
 pub use capture_operator::{CaptureLifecycleStatus, CapturePrivacySetting, OperatorModalGuard};
 mod startup_admission;
-pub use startup_admission::{EngineStartupAdmission, StartupAdmissionEvidence, acquire_engine_startup_admission};
+pub use startup_admission::{
+    EngineStartupAdmission, StartupAdmissionEvidence, acquire_engine_startup_admission,
+};
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
@@ -255,14 +257,14 @@ mod native {
     include!("native_lifecycle_quit.inc.rs");
     include!("native_system_actions.inc.rs");
     include!("native_system_window_states.inc.rs");
-include!("native_fullscreen_frames.inc.rs");
+    include!("native_fullscreen_frames.inc.rs");
     include!("native_keys.inc.rs");
     include!("native_menus.inc.rs");
     include!("native_menu_reads.inc.rs");
     include!("native_menu_commands.inc.rs");
     include!("native_pointer.inc.rs");
     include!("native_pointer_target.inc.rs");
-include!("native_pointer_window.inc.rs");
+    include!("native_pointer_window.inc.rs");
     include!("native_input_status.inc.rs");
     include!("native_pointer_routes.inc.rs");
     include!("native_input_policy.inc.rs");
@@ -285,7 +287,7 @@ include!("native_pointer_window.inc.rs");
 
     include!("native_type_text.inc.rs");
     include!("native_rich_paste.inc.rs");
-include!("native_markdown_paste.inc.rs");
+    include!("native_markdown_paste.inc.rs");
     include!("native_type_text_routes.inc.rs");
     include!("native_type_text_key_plan.inc.rs");
     include!("native_type_text_key_focus.inc.rs");

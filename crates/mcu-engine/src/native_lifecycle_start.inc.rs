@@ -151,6 +151,7 @@ pub(super) fn place_start_windows(
             launch: None,
             intervention: intervention.clone(),
             snapshot: SystemSnapshot {
+                focus_guard_events: Vec::new(),
                 observation_id: None,
                 observed_at: String::new(),
                 expires_in_ms: 0,

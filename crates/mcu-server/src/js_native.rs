@@ -38,10 +38,10 @@ struct ObservationOptions {
     max_depth: Option<usize>,
     #[serde(default, rename = "includeBlockers")]
     include_blockers: bool,
-    #[serde(default,rename="includeMenuBar")]
-    include_menu_bar:bool,
-    #[serde(default,rename="windowId")]
-    window_id:Option<u32>,
+    #[serde(default, rename = "includeMenuBar")]
+    include_menu_bar: bool,
+    #[serde(default, rename = "windowId")]
+    window_id: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -138,9 +138,11 @@ impl NativeJsBridge {
             }
         });
         let delivery = match &result {
-            Ok(EngineResponse::ActionContract(result)) => {
-                match result["dispatched"].as_bool(){Some(true)=>"delivered_unverified",Some(false)=>"not_delivered",None=>"unknown"}
-            }
+            Ok(EngineResponse::ActionContract(result)) => match result["dispatched"].as_bool() {
+                Some(true) => "delivered_unverified",
+                Some(false) => "not_delivered",
+                None => "unknown",
+            },
             Ok(
                 EngineResponse::Drag(result)
                 | EngineResponse::Press(result)
@@ -267,15 +269,25 @@ impl NativeJsBridge {
 }
 
 impl JsBridge for NativeJsBridge {
-    fn stage_upload(&self,args:Value,bytes:Vec<u8>,control:&JsCallContext)->Result<Value,JsError>{self.stage_browser_upload(args,bytes,control)}
+    fn stage_upload(
+        &self,
+        args: Value,
+        bytes: Vec<u8>,
+        control: &JsCallContext,
+    ) -> Result<Value, JsError> {
+        self.stage_browser_upload(args, bytes, control)
+    }
     fn reset(&self, generation: u64) {
         self.observations.lock().expect("JS observations").clear();
         self.images.lock().expect("JS images").clear();
         self.browser.reset(generation);
     }
     fn capture(&self, args: Value, control: &JsCallContext) -> Result<JsImage, JsError> {
-        control.check()?;control.mark_app_content();
-        if args.get("nativeImageHandle").is_some(){return self.result_image(&args,control);}
+        control.check()?;
+        control.mark_app_content();
+        if args.get("nativeImageHandle").is_some() {
+            return self.result_image(&args, control);
+        }
         if args.get("nativePerceive").is_some() || args.get("nativeZoom").is_some() {
             return self.perception_capture(args, control);
         }
@@ -321,11 +333,40 @@ impl JsBridge for NativeJsBridge {
 
     fn call(&self, method: &str, args: Value, control: &JsCallContext) -> Result<Value, JsError> {
         control.check()?;
-        if method=="native.configuration" {return Ok(json!({"productionCompatibility":self.production_compatibility}));}
-        if method=="cua.rewriteDocumentation"{return Ok(json!(super::native_documentation::DOCUMENTATION));}
-        if !["native.clipboard","native.keep_awake"].contains(&method){control.mark_app_content();}
-        if ["native.pixel", "native.compatibility_action", "native.precise_scroll", "native.secondary_action", "native.context_menu", "native.clipboard", "native.public_wait", "native.public_batch", "native.saved_workflow", "native.teach", "native.structured", "native.desktop.read", "native.desktop.action", "native.agent_desk", "native.perceive", "native.keep_awake", "native.start_app", "native.quit_app", "native.record", "native.placement_status"].contains(&method) {
-            return self.extra_call(method,args,control);
+        if method == "native.configuration" {
+            return Ok(json!({"productionCompatibility":self.production_compatibility}));
+        }
+        if method == "cua.rewriteDocumentation" {
+            return Ok(json!(super::native_documentation::DOCUMENTATION));
+        }
+        if !["native.clipboard", "native.keep_awake"].contains(&method) {
+            control.mark_app_content();
+        }
+        if [
+            "native.pixel",
+            "native.compatibility_action",
+            "native.precise_scroll",
+            "native.secondary_action",
+            "native.context_menu",
+            "native.clipboard",
+            "native.public_wait",
+            "native.public_batch",
+            "native.saved_workflow",
+            "native.teach",
+            "native.structured",
+            "native.desktop.read",
+            "native.desktop.action",
+            "native.agent_desk",
+            "native.perceive",
+            "native.keep_awake",
+            "native.start_app",
+            "native.quit_app",
+            "native.record",
+            "native.placement_status",
+        ]
+        .contains(&method)
+        {
+            return self.extra_call(method, args, control);
         }
         if method.starts_with("browser.") {
             return self.browser_call(method, args, control);
@@ -336,7 +377,9 @@ impl JsBridge for NativeJsBridge {
             || method.starts_with("native.system.")
             || method == "native.blockers"
         {
-            return self.compatibility(method, args, control).and_then(|data|self.retain_result_images(data,control));
+            return self
+                .compatibility(method, args, control)
+                .and_then(|data| self.retain_result_images(data, control));
         }
         match method {
             "native.action" => self.action(args, control),
@@ -357,8 +400,13 @@ impl JsBridge for NativeJsBridge {
                 }
                 let mut request = ObserveOptions::bounded(app_target(options.app), limit, depth)
                     .with_blockers(options.include_blockers);
-                request.include_menu_bar=options.include_menu_bar;request.window_id=options.window_id;
-                let request=if self.production_compatibility{request}else{request.passive_only()};
+                request.include_menu_bar = options.include_menu_bar;
+                request.window_id = options.window_id;
+                let request = if self.production_compatibility {
+                    request
+                } else {
+                    request.passive_only()
+                };
                 let EngineResponse::Observe(observation) =
                     self.request(EngineRequest::Observe(request), control)?
                 else {

@@ -136,7 +136,8 @@ fn precise_contents(area: &AXUIElement, budget: &mut NativeAxReadBudget) -> Vec<
     let attr = AXAttribute::<CFType>::new(&CFString::from_static_string("AXContents"));
     budget
         .read(area, || area.attribute(&attr))
-        .and_then(|v| v.downcast::<CFArray<CFType>>())
+        .and_then(|v| v.downcast::<CFArray>())
+        .map(|values| unsafe { CFArray::<CFType>::wrap_under_get_rule(values.as_concrete_TypeRef()) })
         .map(|values| {
             values
                 .iter()
