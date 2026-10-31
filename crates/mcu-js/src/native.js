@@ -23,7 +23,7 @@ function nativeBindings(call, encode, capture, emitImage, write) {
   const documentation=()=>{if(!documented){if(call("native.configuration",{}).productionCompatibility===true)write(call("cua.rewriteDocumentation",[]));documented=true;}};
   const clone=value=>parse(encode(value));
   const ErrorType=Error;
-  const error=message=>{const failure=new ErrorType(message),prefix=message.split(":",1)[0];if(/^[a-z][a-z0-9_]+$/.test(prefix))failure.code=prefix;throw failure;};
+  const error=(message,details)=>{const failure=new ErrorType(message),prefix=message.split(":",1)[0];if(/^[a-z][a-z0-9_]+$/.test(prefix))failure.code=prefix;if(details!==undefined)failure.details=clone(details);throw failure;};
   const options=(input,allowed)=>{
     const value=input===undefined?{}:clone(input);
     if(!value||typeof value!=="object"||isArray(value))throw new TypeError("options must be an object");
@@ -37,8 +37,14 @@ function nativeBindings(call, encode, capture, emitImage, write) {
   };
   const services=makeServices(call,encode,write,{options,emitOption,appTarget});
   const makeApp=identity=>{
-    let observed,lastResult,windows,screenshot,reference,refreshedFrom,requiresExplicitRead=false,production,imageInvalid=false;
+    let observed,lastResult,windows,screenshot,reference,refreshedFrom,requiresExplicitRead=false,production,imageInvalid=false,foregroundMode=false;
     let readOptions={limit:500,max_depth:14,includeBlockers:false,includeMenuBar:false};
+    const sameControl=(left,right)=>{
+      const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value]);
+      if(identity(left)!==identity(right))return false;
+      if(!left.frame||!right.frame)return left.id===right.id&&!left.frame&&!right.frame;
+      return ["x","y","width","height"].every(key=>finite(left.frame[key])&&finite(right.frame[key])&&Math.abs(left.frame[key]-right.frame[key])<=1);
+    };
     const signature=(state,values)=>stringify([state.app.pid,state.windows.map(row=>[row.windowId,row.bounds]),state.elements.map(row=>[row.role,row.subrole,row.identifier,row.title,row.description,row.frame,...(values?[row.value,row.focused]:[])])]);
     const context={identity,options,emitOption,clone,appTarget:()=>appTarget(identity),
       current(){if(!observed)error("observation_required: read fresh state before acting; the previous authority was consumed");return observed;},
@@ -61,15 +67,14 @@ function nativeBindings(call, encode, capture, emitImage, write) {
       finish(result){lastResult=clone(result);return result;},
       consume(){const state=context.current();observed=undefined;lastResult=undefined;return state;},
       clear(){observed=undefined;windows=undefined;lastResult=undefined;},
-      requireRead(){requiresExplicitRead=true;},
+      requireRead(failure){requiresExplicitRead=failure?.details?.delivery!=="not_delivered";},
       target(value){
         const state=context.current();
         if(typeof value==="number"){
           const previous=(refreshedFrom??state).elements[value];
           if(!integer(value)||value<0||!previous)throw new TypeError("element index is not in the preceding observation");
           if(!refreshedFrom)return {kind:"element",elementId:previous.id};
-          const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value,row.frame]);
-          const expected=identity(previous),found=[];for(let i=0;i<state.elements.length;i++)if(identity(state.elements[i])===expected)found.push(state.elements[i]);
+          const found=[];for(let i=0;i<state.elements.length;i++)if(sameControl(previous,state.elements[i]))found.push(state.elements[i]);
           if(found.length!==1)error("element_changed: read state and choose a fresh index; no action sent");
           return {kind:"element",elementId:found[0].id};
         }
@@ -87,8 +92,7 @@ function nativeBindings(call, encode, capture, emitImage, write) {
         if(refreshedFrom){
           const previous=refreshedFrom.elements.find(row=>value===`@${refreshedFrom.observationId}:${row.id}`||value===row.id);
           if(previous){
-            const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value,row.frame]);
-            const expected=identity(previous),found=state.elements.filter(row=>identity(row)===expected);
+            const found=state.elements.filter(row=>sameControl(previous,row));
             if(found.length!==1)error("element_changed: read state and choose a fresh ref; no action sent");
             return {kind:"element",elementId:found[0].id};
           }
@@ -100,9 +104,10 @@ function nativeBindings(call, encode, capture, emitImage, write) {
       element(value){const target=context.target(value);if(target.kind!=="element")throw new TypeError("this operation requires an observed element");return target.elementId;},
       act(method,fields,config={}){
         const state=context.current(),args={observationId:state.observationId,...fields};
+        if(foregroundMode&&config.foreground!=="lease")args.foregroundAuto=true;
         for(const key of ["expect","settleMs","effect","includeScreenshot","summary","leaseIdleMs","leaseTimeoutMs","waitForInputMs"])if(config[key]!==undefined)args[key]=config[key];
         encode(args);context.consume();if(screenshot)screenshot.actedSince=true;
-        try{return context.finish(call(method,args));}catch(failure){requiresExplicitRead=true;throw failure;}
+        try{return context.finish(call(method,args));}catch(failure){context.requireRead(failure);throw failure;}
       },
       windowAction(kind,input,extra={}){
         const config=options(input,["windowId","summary","allowSpaceSwitch","displayId"]);
@@ -133,8 +138,8 @@ function nativeBindings(call, encode, capture, emitImage, write) {
     app.invokeMenu=async(path,input)=>{const config=options(input,["summary","expect","settleMs","effect","includeScreenshot"]);context.clear();return context.finish(call("native.menu.invoke",{app:identity,path:typeof path==="string"?path.split(" > "):clone(path),...config}));};
     app.getBlockers=async input=>{const config=options(input,["emit"]),result=call("native.blockers",{app:identity});if(emitOption(config))write(stringify(result));return result.blockers;};
     app.getWindows=async input=>{const config=options(input,["emit","disableDiffing"]);windows=call("native.system.read",{kind:"app",target:appTarget(identity)});if(emitOption(config))write(stringify(windows));return clone(windows.windows);};
-    app.activate=async input=>context.windowAction("activate",input);
-    app.background=()=>{};
+    app.activate=async input=>{const result=context.windowAction("activate",input);if(result.confirmed===false)error("foreground_activation_failed: activation was not confirmed; observe before deciding what to do",result);foregroundMode=true;};
+    app.background=()=>{foregroundMode=false;};
     app.quit=async input=>{const config=options(input,["force","timeoutMs","summary"]);context.clear();return context.finish(call("native.quit_app",{app:identity,...config}));};
     app.raiseWindow=async input=>context.windowAction("raise",input);
     app.closeWindow=async input=>context.windowAction("close",input);

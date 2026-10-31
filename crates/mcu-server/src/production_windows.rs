@@ -20,3 +20,27 @@ pub fn adapt(value: &mut Value) {
         }
     }
 }
+
+pub fn result(value: &mut Value) {
+    adapt(value);
+    if let Some(dispatched) = value["dispatched"].as_bool() {
+        value["requiresObservation"] = json!(dispatched);
+        if dispatched {
+            value["status"] = json!("dispatched");
+        }
+    }
+    if value["unchanged"] == true {
+        value["status"] = json!("unchanged");
+    }
+    for key in ["windowId", "match"] {
+        if value.get(key).is_none() {
+            let metadata = ["after", "before", "window"]
+                .iter()
+                .find_map(|field| value[*field].get(key))
+                .cloned();
+            if let Some(metadata) = metadata {
+                value[key] = metadata;
+            }
+        }
+    }
+}

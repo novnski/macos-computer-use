@@ -41,20 +41,43 @@ fn operation(method: &str, args: &Value) -> Option<&'static str> {
             if [
                 "click",
                 "dblclick",
+                "hover",
+                "focus",
+                "blur",
                 "fill",
                 "type",
                 "press",
                 "check",
                 "uncheck",
                 "selectOption",
+                "scroll",
+                "scrollBy",
+                "selectText",
+                "pasteHTML",
+                "dispatchEvent",
                 "setInputFiles",
-                "dragTo",
             ]
-            .contains(&args["params"]["action"].as_str().unwrap_or("")) =>
+            .contains(&args["params"]["method"].as_str().unwrap_or(""))
+                || args["params"]["method"] == "fileChooser"
+                    && ["arm", "cancel"]
+                        .contains(&args["params"]["action"].as_str().unwrap_or(""))
+                || args["params"]["method"] == "probeOverlay" =>
         {
             Some("browser.locator")
         }
-        "evaluate" => Some("browser.evaluate"),
+        "evaluate"
+            if ![
+                "poll",
+                "getProperties",
+                "backendHandle",
+                "elementRef",
+                "handleFrame",
+                "dispose",
+            ]
+            .contains(&args["params"]["method"].as_str().unwrap_or("evaluate")) =>
+        {
+            Some("browser.evaluate")
+        }
         "input" => Some("browser.input"),
         "route" => Some("browser.route"),
         "cdp" => Some("browser.cdp"),
@@ -62,6 +85,7 @@ fn operation(method: &str, args: &Value) -> Option<&'static str> {
         "network_start" | "network_stop" => Some("browser.network"),
         "recording_start" | "recording_stop" => Some("browser.recording"),
         "content_export" => Some("browser.content_export"),
+        "snapshot_export" => Some("browser.snapshot_export"),
         "download_media" => Some("browser.download_media"),
         "clipboard_write_items" => Some("browser.clipboard_write"),
         "download_arm" | "download_cancel" => Some("browser.download"),
@@ -79,8 +103,6 @@ fn error(error: BrowserError) -> JsError {
         BrowserError::Policy(_)
             | BrowserError::Scope(_)
             | BrowserError::Unsupported
-            | BrowserError::Cancelled
-            | BrowserError::Timeout
             | BrowserError::Busy
             | BrowserError::Operation {
                 uncertain: false,
@@ -143,6 +165,7 @@ impl NativeJsBridge {
     ) -> Result<Value, JsError> {
         control.check()?;
         let feedback_operation = operation(method, &args);
+        let deferred = args["params"]["defer"] == true;
         let feedback_pid = self.browser.feedback_pid(&args, control.generation);
         let clipboard = if method == "browser.request" {
             match args["operation"].as_str() {
@@ -217,6 +240,9 @@ impl NativeJsBridge {
         if let Some(effect) = effect {
             let delivery = match &result {
                 Ok(value) if value["delivery"] == "not_delivered" => "not_delivered",
+                Ok(value) if deferred && value.get("jobId").is_some_and(|id| !id.is_null()) => {
+                    "unknown"
+                }
                 Ok(_) => "delivered_unverified",
                 Err(error)
                     if error

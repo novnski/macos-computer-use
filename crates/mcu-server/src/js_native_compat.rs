@@ -64,6 +64,7 @@ impl NativeJsBridge {
                 "leaseTimeoutMs",
                 "waitForInputMs",
                 "summary",
+                "foregroundAuto",
             ] {
                 if let Some(value) = args.remove(key) {
                     shared[key] = value;
@@ -74,10 +75,10 @@ impl NativeJsBridge {
             "native.activity" => {
                 let args: ActivityRead = parse(args)?;
                 let limit = args.limit.unwrap_or(100);
-                if !(1..=200).contains(&limit) {
+                if !(1..=500).contains(&limit) {
                     return Err(JsError::new(
                         "invalid_input",
-                        "activity limit must be 1 through 200",
+                        "activity limit must be 1 through 500",
                     ));
                 }
                 let response = self.request_controlled(

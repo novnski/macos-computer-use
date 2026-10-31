@@ -34,14 +34,37 @@ impl SessionFactory {
             engine.handle_controlled(
                 EngineRequest::SessionConnected,
                 TraceContext::root(),
-                RequestControl::for_session(owner),
+                RequestControl::with_timeout_for_session(Duration::from_secs(10), owner),
             )
         })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-        if !matches!(connected, EngineResponse::SessionConnected) {
-            return Err("engine returned mismatched session registration".into());
+        .await;
+        let registration_error = match connected {
+            Ok(Ok(EngineResponse::SessionConnected)) => None,
+            Ok(Ok(_)) => Some("engine returned mismatched session registration".to_owned()),
+            Ok(Err(error)) => Some(error.to_string()),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(error) = registration_error {
+            let engine = self.engine.clone();
+            let owner = session_id.clone();
+            // Registration can commit before its acknowledgement is lost. No binding resources
+            // exist yet; an owner-authenticated close safely rolls back only this provisional lease.
+            let rollback = tokio::task::spawn_blocking(move || {
+                engine.handle_controlled(
+                    EngineRequest::SessionDisconnected,
+                    TraceContext::root(),
+                    RequestControl::with_timeout_for_session(Duration::from_secs(5), owner),
+                )
+            })
+            .await;
+            return Err(match rollback {
+                Ok(Ok(EngineResponse::SessionDisconnected)) => error,
+                Ok(Ok(_)) => {
+                    format!("{error}; registration rollback returned mismatched acknowledgement")
+                }
+                Ok(Err(cleanup)) => format!("{error}; registration rollback incomplete: {cleanup}"),
+                Err(cleanup) => format!("{error}; registration rollback join failed: {cleanup}"),
+            });
         }
         let lifetime = CancellationToken::new();
         let client_label = Arc::new(Mutex::new(None));

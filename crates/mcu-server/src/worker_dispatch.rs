@@ -189,10 +189,15 @@ impl MigrationServer {
         if method == "window" && args["operation"].is_null() {
             args["operation"] = json!("get");
         }
-        let args = self
+        let include_elements = method == "read_text"
+            && (args["includeElements"] == true || args["includeObservation"] == true);
+        let mut args = self
             .catalog
             .normalize(public, args)
             .map_err(PublicError::invalid)?;
+        if include_elements {
+            args["includeElements"] = json!(true);
+        }
         result_data(self.production_native(public, args, cancellation).await?)
     }
 
@@ -225,7 +230,7 @@ impl MigrationServer {
             "context_menu" => "macos_context_menu",
             "drag" => "macos_drag",
             "paste" => {
-                let request = json!({"observationId":args["observationId"],"target":{"kind":"focused"},"operation":{"kind":"paste","text":args["text"],"format":args["format"].as_str().unwrap_or("text"),"delivery":if args["foreground"]=="lease"||args["delivery"]=="foreground"{"foreground_lease"}else{"background"}}});
+                let request = json!({"observationId":args["observationId"],"target":{"kind":"focused"},"operation":{"kind":"paste","text":args["text"],"format":args["format"].as_str().unwrap_or("text"),"delivery":if args["foreground"]=="lease"{"foreground_lease"}else{"background"}}});
                 return result_data(success(
                     self.public_action_data("compatibility_action", request, &args, cancellation)
                         .await?,

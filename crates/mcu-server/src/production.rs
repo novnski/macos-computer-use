@@ -14,17 +14,18 @@ pub struct PublicError {
 
 impl PublicError {
     pub fn invalid(message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
             code: "invalid_input".into(),
-            message: message.into(),
+            message: super::production_errors::message("invalid_input", &message),
             details: json!({"delivery":"not_delivered"}),
         }
     }
     pub fn unsupported(feature: &str) -> Self {
         Self {
             code: "unsupported_api".into(),
-            message: format!("{feature} is unavailable in this Rust candidate; no action was sent"),
-            details: json!({"feature":feature,"runtime":"rust","delivery":"not_delivered","cutoverReady":false}),
+            message: format!("{feature} is unavailable; no action was sent"),
+            details: json!({"feature":feature,"runtime":"rust","delivery":"not_delivered"}),
         }
     }
     pub fn result(self) -> CallToolResult {
@@ -162,7 +163,7 @@ impl MigrationServer {
                 }
                 PublicError {
                     code: super::production_errors::code(error.code()).into(),
-                    message: error.to_string(),
+                    message: super::production_errors::message(error.code(), &error.to_string()),
                     details,
                 }
             })
@@ -205,10 +206,14 @@ impl MigrationServer {
             "leaseTimeoutMs",
             "waitForInputMs",
             "summary",
+            "foregroundAuto",
         ] {
             if let Some(value) = source.get(key) {
                 options[key] = value.clone();
             }
+        }
+        if source["delivery"] == "foreground" && source["foreground"] != "lease" {
+            options["foregroundAuto"] = json!(true);
         }
         self.public_data(
             "action_contract",
