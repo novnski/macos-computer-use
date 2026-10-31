@@ -439,6 +439,17 @@ export function rustDocumentOperation(
     }
   }
   if (!box) return failure("element_occluded");
+  if (input.operation === "probe" && input.point) {
+    const { x, y } = input.point;
+    let hit = document.elementFromPoint(x, y);
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    if (!hit || !(hit === node || node.contains(hit)))
+      return failure("element_occluded");
+  }
   if (
     ![
       "click",

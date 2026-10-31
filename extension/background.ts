@@ -13,6 +13,7 @@ import {
   receiveNativePacket,
 } from "./native-transport";
 import {
+  browserActionChildAttached,
   disposeRustBrowser,
   forgetRustBrowser,
   rustBrowserEvent,
@@ -425,6 +426,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     source.tabId,
     method,
     (params ?? {}) as Record<string, unknown>,
+    source.sessionId,
   );
   if (downloadEvent(source, method, (params ?? {}) as Record<string, unknown>))
     return;
@@ -447,6 +449,7 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
         .sendCommand(child, "Runtime.enable")
         .catch(() => {});
       await chrome.debugger.sendCommand(child, "Page.enable").catch(() => {});
+      await browserActionChildAttached(source.tabId as number, sessionId);
       await chrome.debugger
         .sendCommand(child, "Target.setAutoAttach", {
           autoAttach: true,

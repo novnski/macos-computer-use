@@ -3,80 +3,136 @@ import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 import { runtimeContexts, surfaceCommand } from "./surfaces";
 import { routingCommand } from "./transfers";
 
+type Pending = {
+  packet: Record<string, unknown>;
+  rawId: string;
+  timer: ReturnType<typeof setTimeout>;
+};
 type Route = {
+  tabId: number;
+  session?: string;
   client: string;
   task: string;
   send: Send;
   checkUrl: (url: string) => void;
-  policyOnly?: boolean;
-  pending: Map<
-    string,
-    { packet: Record<string, unknown>; timer: ReturnType<typeof setTimeout> }
-  >;
+  policyOnly: boolean;
+  pending: Map<string, Pending>;
+  childSend?: (session: string) => Send;
 };
-const routes = new Map<number, Route>();
+const routes = new Map<string, Route>();
+const key = (tabId: number, session?: string) => `${tabId}:${session ?? ""}`;
 export function browserActionEvent(
   tabId: number,
   method: string,
   params: Record<string, unknown>,
+  session?: string,
 ) {
   if (method !== "Fetch.requestPaused") return;
-  const route = routes.get(tabId);
+  const route = routes.get(key(tabId, session));
   if (!route) return;
-  const id = String(params.requestId),
+  const rawId = String(params.requestId),
     request = params.request as { url?: string };
   try {
     route.checkUrl(String(request?.url ?? ""));
   } catch {
     void route
       .send("Fetch.failRequest", {
-        requestId: id,
+        requestId: rawId,
         errorReason: "BlockedByClient",
       })
       .catch(() => {});
     return;
   }
   if (route.policyOnly) {
-    void route.send("Fetch.continueRequest", { requestId: id }).catch(() => {});
+    void route
+      .send("Fetch.continueRequest", { requestId: rawId })
+      .catch(() => {});
     return;
   }
   if (route.pending.size >= 100) {
     void route
-      .send("Fetch.failRequest", { requestId: id, errorReason: "Aborted" })
+      .send("Fetch.failRequest", { requestId: rawId, errorReason: "Aborted" })
       .catch(() => {});
     return;
   }
-  const timer = setTimeout(() => {
-    route.pending.delete(id);
-    void route
-      .send("Fetch.failRequest", { requestId: id, errorReason: "TimedOut" })
-      .catch(() => {});
-  }, 30000);
-  route.pending.set(id, { packet: params, timer });
+  const id = crypto.randomUUID(),
+    timer = setTimeout(() => {
+      route.pending.delete(id);
+      void route
+        .send("Fetch.failRequest", {
+          requestId: rawId,
+          errorReason: "TimedOut",
+        })
+        .catch(() => {});
+    }, 30000);
+  route.pending.set(id, {
+    rawId,
+    timer,
+    packet: {
+      ...params,
+      requestId: id,
+      ...(session ? { sessionId: session } : {}),
+    },
+  });
+}
+export async function browserActionChildAttached(
+  tabId: number,
+  session: string,
+) {
+  const root = routes.get(key(tabId));
+  if (
+    !root ||
+    root.policyOnly ||
+    !root.childSend ||
+    routes.has(key(tabId, session))
+  )
+    return;
+  const route: Route = {
+    ...root,
+    session,
+    send: root.childSend(session),
+    pending: new Map(),
+  };
+  routes.set(key(tabId, session), route);
+  try {
+    await route.send("Fetch.enable", {
+      patterns: [{ urlPattern: "*", requestStage: "Request" }],
+    });
+  } catch {
+    routes.delete(key(tabId, session));
+  }
 }
 export async function disposeBrowserActions(filter: {
   client?: string;
   task?: string;
   tabId?: number;
+  scope?: string;
+  userOnly?: boolean;
 }) {
-  for (const [tabId, route] of routes)
+  for (const [id, route] of routes)
     if (
       (filter.client === undefined || route.client === filter.client) &&
       (filter.task === undefined || route.task === filter.task) &&
-      (filter.tabId === undefined || tabId === filter.tabId)
+      (filter.tabId === undefined || route.tabId === filter.tabId) &&
+      (filter.scope === undefined || filter.scope === id) &&
+      (!filter.userOnly || !route.policyOnly)
     ) {
-      routes.delete(tabId);
-      for (const [requestId, pending] of route.pending) {
+      routes.delete(id);
+      const debuggee = {
+        tabId: route.tabId,
+        ...(route.session ? { sessionId: route.session } : {}),
+      };
+      for (const pending of route.pending.values()) {
         clearTimeout(pending.timer);
         await chrome.debugger
-          .sendCommand({ tabId }, "Fetch.failRequest", {
-            requestId,
+          .sendCommand(debuggee, "Fetch.failRequest", {
+            requestId: pending.rawId,
             errorReason: "Aborted",
           })
           .catch(() => {});
       }
-      await routingCommand({ tabId }, route.client, "Fetch.disable", () =>
-        chrome.debugger.sendCommand({ tabId }, "Fetch.disable"),
+      await routingCommand(debuggee, route.client, "Fetch.disable", () =>
+        chrome.debugger.sendCommand(debuggee, "Fetch.disable"),
       ).catch(() => {});
     }
 }
@@ -86,9 +142,19 @@ export async function withBrowserFetchPolicy<T>(
   send: Send,
   checkUrl: (url: string) => void,
   action: () => Promise<T>,
+  session?: string,
 ): Promise<T> {
-  if (routes.has(tabId)) throw new Refusal("request_interception_busy");
+  const id = key(tabId, session);
+  if (
+    routes.has(id) ||
+    [...routes.values()].some(
+      (route) => route.tabId === tabId && !route.policyOnly,
+    )
+  )
+    throw new Refusal("request_interception_busy");
   const route: Route = {
+    tabId,
+    session,
     client: context.client,
     task: context.task,
     send,
@@ -96,7 +162,7 @@ export async function withBrowserFetchPolicy<T>(
     pending: new Map(),
     policyOnly: true,
   };
-  routes.set(tabId, route);
+  routes.set(id, route);
   let acquired = false;
   try {
     await send("Fetch.enable", {
@@ -106,10 +172,9 @@ export async function withBrowserFetchPolicy<T>(
     context.active();
     return await action();
   } finally {
-    if (routes.get(tabId) === route) {
-      if (acquired)
-        await disposeBrowserActions({ tabId, client: context.client });
-      else routes.delete(tabId);
+    if (routes.get(id) === route) {
+      if (acquired) await disposeBrowserActions({ scope: id });
+      else routes.delete(id);
     }
   }
 }
@@ -156,51 +221,93 @@ export async function rustBrowserEvents(
       }
     return { ok: true, data: data as Record<string, unknown> };
   }
-  const action = params.action;
+  const action = params.action,
+    rootId = key(tabId);
   if (action === "enable") {
-    const previous = routes.get(tabId);
-    if (previous && previous.client !== context.client)
+    const group = [...routes.values()].filter((route) => route.tabId === tabId);
+    if (
+      group.some((route) => route.client !== context.client || route.policyOnly)
+    )
       throw new Refusal("request_interception_busy");
-    if (!previous) {
-      const route: Route = {
-        client: context.client,
-        task: context.task,
-        send,
-        checkUrl,
-        pending: new Map(),
+    const childSend =
+      (session: string): Send =>
+      async (method, data = {}) => {
+        await send("Page.getFrameTree");
+        context.active();
+        const current = await context.send(
+          tabId,
+          "Page.getFrameTree",
+          {},
+          session,
+        );
+        const frame = (
+          current.frameTree as { frame?: { url?: string } } | undefined
+        )?.frame;
+        if (!frame) throw new Refusal("frame_unavailable");
+        checkUrl(frame.url ?? "about:blank");
+        return context.send(tabId, method, data, session);
       };
-      routes.set(tabId, route);
-      try {
+    const added: string[] = [];
+    try {
+      for (const session of [undefined, ...(context.sessions?.(tabId) ?? [])]) {
+        const id = key(tabId, session);
+        if (routes.has(id)) continue;
+        const route: Route = {
+          tabId,
+          session,
+          client: context.client,
+          task: context.task,
+          send: session ? childSend(session) : send,
+          checkUrl,
+          pending: new Map(),
+          policyOnly: false,
+          childSend,
+        };
+        routes.set(id, route);
+        added.push(id);
         dispatched();
-        await send("Fetch.enable", {
+        await route.send("Fetch.enable", {
           patterns: [{ urlPattern: "*", requestStage: "Request" }],
         });
-      } catch (error) {
-        routes.delete(tabId);
-        throw error;
       }
+    } catch (error) {
+      for (const scope of added) await disposeBrowserActions({ scope });
+      throw error;
     }
     return { ok: true, data: {} };
   }
-  const route = routes.get(tabId);
-  if (!route || route.client !== context.client || route.task !== context.task)
+  const group = [...routes.values()].filter(
+    (route) =>
+      route.tabId === tabId &&
+      route.client === context.client &&
+      route.task === context.task &&
+      !route.policyOnly,
+  );
+  if (!group.length || !routes.has(rootId))
     throw new Refusal("route_not_owned");
   if (action === "disable") {
     dispatched();
-    await disposeBrowserActions({ tabId, client: context.client });
+    await disposeBrowserActions({
+      tabId,
+      client: context.client,
+      userOnly: true,
+    });
     return { ok: true, data: {} };
   }
   if (action === "poll")
     return {
       ok: true,
       data: {
-        requests: [...route.pending.values()].map((value) => value.packet),
+        requests: group.flatMap((route) =>
+          [...route.pending.values()].map((value) => value.packet),
+        ),
       },
     };
   const id = String(params.requestId),
-    pending = route.pending.get(id);
-  if (!pending) throw new Refusal("stale_route");
-  const packet: Record<string, unknown> = { requestId: id };
+    route = group.find((route) => route.pending.has(id)),
+    pending = route?.pending.get(id);
+  if (!route || !pending) throw new Refusal("stale_route");
+  const packet: Record<string, unknown> = { requestId: pending.rawId };
   let method: string;
   if (action === "abort") {
     method = "Fetch.failRequest";
@@ -212,8 +319,8 @@ export async function rustBrowserEvents(
       checkUrl(params.url);
       packet.url = params.url;
     }
-    for (const key of ["method", "postData", "headers"])
-      if (params[key] !== undefined) packet[key] = params[key];
+    for (const name of ["method", "postData", "headers"])
+      if (params[name] !== undefined) packet[name] = params[name];
   } else if (action === "fulfill") {
     method = "Fetch.fulfillRequest";
     const status = Number(params.status ?? 200);
@@ -245,6 +352,6 @@ export async function rustBrowserEvents(
   dispatched();
   route.pending.delete(id);
   clearTimeout(pending.timer);
-  await send(method, packet);
+  await route.send(method, packet);
   return { ok: true, data: { delivery: "delivered_unverified" } };
 }
