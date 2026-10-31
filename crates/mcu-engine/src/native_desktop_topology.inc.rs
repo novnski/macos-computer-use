@@ -92,14 +92,32 @@ struct DesktopSpaceAPI {
     windows: Option<DesktopWindowSpaces>,
 }
 fn desktop_symbol(names: &[&str]) -> Option<*mut c_void> {
-    for name in names {
+    // Match the existing Swift resolver: inspect an already loaded SkyLight image only.
+    let skylight = unsafe {
+        libc::dlopen(
+            c"/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight".as_ptr(),
+            libc::RTLD_LAZY | libc::RTLD_NOLOAD,
+        )
+    };
+    let found = names.iter().find_map(|name| {
         let name = std::ffi::CString::new(*name).ok()?;
-        let pointer = unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) };
-        if !pointer.is_null() {
-            return Some(pointer);
+        for handle in [libc::RTLD_DEFAULT, skylight] {
+            if handle.is_null() {
+                continue;
+            }
+            let pointer = unsafe { libc::dlsym(handle, name.as_ptr()) };
+            if !pointer.is_null() {
+                return Some(pointer);
+            }
+        }
+        None
+    });
+    if !skylight.is_null() {
+        unsafe {
+            libc::dlclose(skylight);
         }
     }
-    None
+    found
 }
 fn desktop_space_api() -> Option<&'static DesktopSpaceAPI> {
     static API: OnceLock<Option<DesktopSpaceAPI>> = OnceLock::new();

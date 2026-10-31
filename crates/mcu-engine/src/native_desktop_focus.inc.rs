@@ -16,7 +16,14 @@ unsafe impl Send for DesktopSpaceBaseline {}
 unsafe impl Sync for DesktopSpaceBaseline {}
 
 fn desktop_current_spaces() -> Option<Vec<(u32, i64)>> {
-    let displays = CGDisplay::active_displays().ok()?;
+    let displays = CGDisplay::active_displays()
+        .ok()?
+        .into_iter()
+        .filter(|id| {
+            let display = CGDisplay::new(*id);
+            !(display.vendor_number() == 0x1D5E && display.model_number() == 0xA6D5)
+        })
+        .collect::<Vec<_>>();
     let spaces = desktop_spaces(&displays);
     if spaces["available"] != true {
         return None;
@@ -118,7 +125,7 @@ pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) ->
     {
         return false;
     }
-    let deadline = Instant::now() + Duration::from_millis(800);
+    let deadline = Instant::now() + Duration::from_millis(1500);
     while Instant::now() < deadline {
         if desktop_hardware_generation() != baseline.hardware_generation
             || super::focus::frontmost_pid() != Some(baseline.identity.app.pid)
