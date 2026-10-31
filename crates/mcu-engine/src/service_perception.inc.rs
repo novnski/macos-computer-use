@@ -1,4 +1,5 @@
 include!("service_visual_targets.inc.rs");
+include!("service_capture_path.inc.rs");
 impl LocalEngine {
     fn perception_lifecycle(&self, request: &EngineRequest, control: &RequestControl) {
         let mut state = self
@@ -23,9 +24,12 @@ impl LocalEngine {
     }
     fn guarded_perceive(
         &self,
-        options: PerceptionOptions,
+        mut options: PerceptionOptions,
         control: &RequestControl,
     ) -> Result<PerceptionResult, EngineError> {
+        if options.window_id.is_some() {
+            options.observe.window_id = options.window_id;
+        }
         options.image.validate()?;
         if let Some(text) = &options.text {
             text.validate()?;

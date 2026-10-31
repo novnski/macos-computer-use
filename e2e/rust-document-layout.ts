@@ -54,6 +54,7 @@ export async function documentLayoutEvidence(
     JSON.parse(await readFile(fixture.state, "utf8")) as {
       pid: number;
       windowNumber: number;
+      windowIds: number[];
       source: string;
       regions: { kind: string; text?: string; table?: string; rect: Box }[];
     };
@@ -63,6 +64,25 @@ export async function documentLayoutEvidence(
   );
   const native = await readState();
   assert.equal(native.source, "appkit_view_to_screen");
+  assert.equal(native.windowIds.length, 2);
+  for (const windowId of native.windowIds) {
+    const selected = await client.callTool({
+      name: "macos_observe",
+      arguments: { app: fixture.bundle, windowId, format: "json", limit: 1 },
+    });
+    assert.notEqual(selected.isError, true, JSON.stringify(selected));
+    const selection = (
+      selected.structuredContent as {
+        data: { windows: { windowId: number }[] };
+      }
+    ).data;
+    assert.equal(
+      selection.windows[0]?.windowId,
+      windowId,
+      "Namedwindow was not walkedfirst under the one-node budget",
+    );
+  }
+
   const reply = await client.callTool(
     {
       name: "macos_read_text",

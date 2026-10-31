@@ -377,6 +377,7 @@ impl LocalEngine {
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
         let include_blockers = options.include_blockers;
+        let include_menu_bar=options.include_menu_bar;let window_id=options.window_id;
         let request_web_accessibility=options.request_web_accessibility;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },
@@ -384,7 +385,8 @@ impl LocalEngine {
             options.max_depth,
         )
         .with_blockers(include_blockers);
-        let options=if request_web_accessibility{options}else{options.passive_only()};
+        let mut options=if request_web_accessibility{options}else{options.passive_only()};
+        options.include_menu_bar=include_menu_bar;options.window_id=window_id;
         let intervention_read = self.interventions.begin(resolved.pid);
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {

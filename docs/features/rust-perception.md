@@ -26,6 +26,9 @@
 10. A recording substitutes sampled screenshots for a continuous stream or exposes a frame whose
     secure mask is stale. State the engine honestly; only publish privacy-validated frames and
     never claim SCStream/hardware acceptance from a synthetic or single-output VM receipt.
+11. A screenshot drag has safe vertices but crosses masked pixels between them. Validate each
+    complete segment against the retained secure rectangles before consumption or dispatch.
+    Screenshot-only pixel authority is also refused by batch, whose coordinates name AX points.
 
 Native E2Es must write the actual PNG/zoom, OCR and marks JSON, native fixture identity/geometry,
 build identity, refusal receipts and final result. Static checks are not hardware acceptance.

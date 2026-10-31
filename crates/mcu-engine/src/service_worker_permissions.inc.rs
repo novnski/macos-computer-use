@@ -39,7 +39,7 @@ impl LocalEngine {
         let settings = self.operator_capture_privacy()?;
         let platform = native::snapshot()?.platform;
         control.check_before_dispatch()?;
-        Ok(serde_json::json!({
+        let mut result = serde_json::json!({
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
             "simulation":if simulated_missing_grants(){Some("missing_grants_vm_only")}else{None},
             "passive":!recheck_screen_capture,"screenCapture":permissions.screen_capture,
@@ -48,6 +48,22 @@ impl LocalEngine {
             "captureProbe":probe,"capturePrivacy":{"apps":settings,"passwordManagersExcludedByDefault":true,"keychainExcludedByDefault":true},
             "capabilities":platform,"consentKeepAlive":{"available":false,"reason":"Tool approval is owned by the MCP host"},
             "approvalAuthority":"harness","harnessMode":"unknown","pid":std::process::id()
-        }))
+        });
+        #[cfg(target_os = "macos")]
+        match native::input_runtime_status() {
+            Ok(serde_json::Value::Object(input)) => {
+                if let Some(result) = result.as_object_mut() {
+                    result.extend(input);
+                }
+            }
+            Ok(_) => {
+                result["inputRuntimeError"] =
+                    serde_json::json!({"code":"invalid_native_input_status"});
+            }
+            Err(error) => {
+                result["inputRuntimeError"] = serde_json::json!({"code":error.code(),"message":"Native input status could not be read; unavailable fields were not inferred"});
+            }
+        }
+        Ok(result)
     }
 }

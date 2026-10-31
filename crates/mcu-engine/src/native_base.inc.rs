@@ -345,7 +345,7 @@
             .request_web_accessibility
             .then(|| enable_chromium_accessibility(&app, &root, &mut budget))
             .flatten();
-        let roots = observation_roots_budgeted(&root, &mut budget);
+        let roots = perception_observation_roots(&root,options,&mut budget)?;
         let mut seen = HashSet::new();
         let prior_child_counts = prior_elements.map(|elements| {
             elements
@@ -368,8 +368,8 @@
                 control,
                 cancelled: &mut cancelled,
             };
-            for entry in roots {
-                visit(&entry, 0, None, &mut traversal);
+            for entry in &roots {
+                visit(entry, 0, None, &mut traversal);
                 if traversal.rows.len() >= options.limit {
                     *traversal.truncated = true;
                     break;
@@ -386,7 +386,7 @@
         if elements.is_empty() && timed_out_reads > 0 {
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
-        let windows = observed_windows(app.pid, &elements);
+        let windows = observed_windows(app.pid, &elements,&roots);
         let (native_blockers, blocker_scan) = if options.include_blockers {
             external_blockers(Some(&app))
         } else {
@@ -414,26 +414,6 @@
             web_accessibility,
         };
         Ok((observation, structurally_complete))
-    }
-
-    fn observation_roots_budgeted(
-        root: &AXUIElement,
-        budget: &mut NativeAxReadBudget,
-    ) -> Vec<AXUIElement> {
-        let windows = budget
-            .read_structural(root, true, || root.windows())
-            .map(|windows| windows.iter().map(|window| window.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        if !windows.is_empty() {
-            return windows;
-        }
-        if let Some(window) = budget.read_structural(root, true, || root.focused_window()) {
-            return vec![window];
-        }
-        if let Some(window) = budget.read_structural(root, true, || root.main_window()) {
-            return vec![window];
-        }
-        vec![root.clone()]
     }
 
     fn process_missing(pid: i32) -> bool {
