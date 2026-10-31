@@ -549,6 +549,7 @@ mod native {
     include!("native_base.inc.rs");
     include!("native_system_reads.inc.rs");
     include!("native_structured.inc.rs");
+    include!("native_structured_prompt.inc.rs");
     include!("native_system_launch.inc.rs");
     include!("native_system_actions.inc.rs");
     include!("native_keys.inc.rs");
