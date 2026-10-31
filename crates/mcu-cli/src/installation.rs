@@ -1,9 +1,4 @@
-use crate::{
-    Failure, Result,
-    arguments::Arguments,
-    runtime::{self, Worker},
-};
-use mcu_engine::EngineRequest;
+use crate::{Failure, Result, arguments::Arguments, runtime};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -95,25 +90,13 @@ fn lifecycle(action: &str) -> Result<Option<Value>> {
     if std::os::unix::net::UnixStream::connect(runtime::socket_path()).is_err() {
         return Ok(None);
     }
-    let args = Arguments {
-        command: "restart".into(),
-        positional: vec![],
-        options: std::collections::BTreeMap::from([("no-launch".into(), Vec::new())]),
-    };
-    let worker = Worker::connect(&args)?;
     let mut wire = json!({"method":"lifecycle","action":action});
     if action == "shutdown_if_idle" {
-        let status: EngineRequest = serde_json::from_value(
+        let status = crate::readiness::control(
+            &runtime::socket_path(),
             json!({"method":"lifecycle","action":"status"}),
-        )
-        .map_err(|_| {
-            Failure::new(
-                "lifecycle_unavailable",
-                "Installed worker has no safe lifecycle contract",
-                1,
-            )
-        })?;
-        let status = worker.value(status, false)?;
+            Duration::from_secs(2),
+        )?;
         let instance = status["instanceId"]
             .as_str()
             .filter(|value| uuid::Uuid::parse_str(value).is_ok())
@@ -126,8 +109,7 @@ fn lifecycle(action: &str) -> Result<Option<Value>> {
             })?;
         wire["expectedInstanceId"] = json!(instance);
     }
-    let request:EngineRequest=serde_json::from_value(wire).map_err(|_|Failure::new("lifecycle_unavailable","Installed runtime has no safe lifecycle contract; finish pending work and quit it explicitly before updating",1))?;
-    let state = worker.value(request, false)?;
+    let state = crate::readiness::control(&runtime::socket_path(), wire, Duration::from_secs(2))?;
     if action == "shutdown_if_idle"
         && (state["busy"] != false
             || state["pendingCaptureConfirmation"] != false
@@ -143,10 +125,22 @@ fn lifecycle(action: &str) -> Result<Option<Value>> {
     Ok(Some(state))
 }
 fn stop() -> Result<bool> {
-    let running = lifecycle("shutdown_if_idle")?.is_some();
-    if running {
+    let state = lifecycle("shutdown_if_idle")?;
+    if let Some(state) = state {
+        let pid = state["pid"]
+            .as_i64()
+            .filter(|pid| *pid > 0 && *pid <= i64::from(i32::MAX))
+            .ok_or_else(|| {
+                Failure::new(
+                    "worker_identity_unverified",
+                    "Accepted shutdown did not identify its process",
+                    1,
+                )
+            })? as i32;
         let start = Instant::now();
-        while std::os::unix::net::UnixStream::connect(runtime::socket_path()).is_ok() {
+        while std::os::unix::net::UnixStream::connect(runtime::socket_path()).is_ok()
+            || process_alive(pid)
+        {
             if start.elapsed() > Duration::from_secs(15) {
                 return Err(Failure::new(
                     "worker_shutdown_timeout",
@@ -156,8 +150,32 @@ fn stop() -> Result<bool> {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
+        return Ok(true);
     }
-    Ok(running)
+    Ok(false)
+}
+fn process_alive(pid: i32) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_bsdinfo is a plain C data buffer; proc_pidinfo only reads process metadata.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>();
+        let count = unsafe {
+            libc::proc_pidinfo(
+                pid,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                (&raw mut info).cast(),
+                size as i32,
+            )
+        };
+        if count == size as i32 && info.pbi_status == libc::SZOMB {
+            return false;
+        }
+    }
+    // Signal zero is a read-only existence probe. Permission errors never prove owner exit.
+    let result = unsafe { libc::kill(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 struct Lock(fs::File);
 struct StageCleanup(PathBuf);

@@ -4,6 +4,7 @@ mod config;
 mod config_json;
 mod direct;
 mod installation;
+mod readiness;
 mod runtime;
 mod waits;
 

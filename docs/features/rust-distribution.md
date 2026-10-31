@@ -11,6 +11,8 @@ Failure inventory recorded before implementation (RM-062/RM-063):
 - An invalid, foreign or symlinked target is silently overwritten; dry-run writes anything.
 - Browser registration points into a transient build or replaces another host without consent.
 - Doctor prompts for permission, treats missing evidence as a grant, or hides signature failures.
+- A bound socket is mistaken for ready operator controls, or a diagnostic engine is accepted as a
+  production app before its actual loaded-code identity and presentation evidence are checked.
 - A scripts helper inherits the worker's grants or sends Apple Events to an undeclared target.
 - Signing seals the outer bundle before nested executables; universal slices are incomplete.
 - Uninstall removes user configuration/data or an unrelated executable named `mcu`.
@@ -49,6 +51,13 @@ never opens setup or requests grants. `observe --window` returns the matching re
 `--menu-bar` adds the native menu listing as `menuBar`, without inventing reusable AX authority.
 Active doctor proves a Dock AX read and a guarded 2×2 SCK capture with no returned pixels;
 passive doctor reports existing evidence and performs neither probe.
+Before ordinary CLI work, lifecycle must report the installed signed executable's actual SHA,
+its UUID instance, `ready: true`, `presentationReady: true`, and
+`readinessMode: operator_presentation`. Unknown fields or mismatched identity fail closed.
+Only the explicit guarded EngineHost VM mode accepts `readinessMode: engine_only` with ready
+true and presentationReady false. Lifecycle shutdown bypasses ordinary-work readiness so an
+outdated owner can still stop through its UUID-bound idle handshake. Restart waits for owner
+process exit as well as socket closure before asking LaunchServices to launch again.
 
 The VM suites are `rust-distribution-installers` and `rust-distribution`. The latter requires
 `MACOS_COMPUTER_USE_RUST_PREVIOUS_APP` or `dist/rust-previous.app`: another Rust app with a different

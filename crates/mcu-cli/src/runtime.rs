@@ -9,7 +9,7 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub fn home() -> PathBuf {
@@ -181,18 +181,13 @@ pub fn launch(app: &Path) -> Result<()> {
     }
     let borrowed: Vec<_> = arguments.iter().map(String::as_str).collect();
     command("/usr/bin/open", &borrowed)?;
-    let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(15) {
-        if std::os::unix::net::UnixStream::connect(socket_path()).is_ok() {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    Err(Failure::new(
-        "worker_unreachable",
-        "Worker did not become reachable after launch",
-        2,
-    ))
+    crate::readiness::wait(
+        &socket_path(),
+        &bundle_build_id(app)?,
+        private.as_ref(),
+        Duration::from_secs(15),
+    )?;
+    Ok(())
 }
 
 pub struct Worker {
@@ -201,7 +196,7 @@ pub struct Worker {
 }
 impl Worker {
     pub fn connect(args: &Arguments) -> Result<Self> {
-        mcu_engine::private_engine_configuration()
+        let private = mcu_engine::private_engine_configuration()
             .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
         if std::os::unix::net::UnixStream::connect(socket_path()).is_err() {
             if args.flag("no-launch") {
@@ -213,6 +208,12 @@ impl Worker {
             }
             launch(&app_path())?;
         }
+        crate::readiness::wait(
+            &socket_path(),
+            &bundle_build_id(&app_path())?,
+            private.as_ref(),
+            Duration::from_secs(15),
+        )?;
         Ok(Self {
             client: EngineSocketClient::new(socket_path()),
             session: format!("cli-{}", uuid::Uuid::new_v4()),
