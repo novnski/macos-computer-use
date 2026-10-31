@@ -1,28 +1,65 @@
 import { leaseTab, markTab, nameTask, updateCursor } from "./activity";
+import { rustBrowserCapture } from "./rust-browser-capture";
+import {
+  forgetRustDocuments,
+  rustDocumentRuntime,
+  rustLocatorOperation,
+} from "./rust-browser-dom";
 import { collectRustDownload } from "./rust-browser-download";
+import {
+  disposeRustHandles,
+  rustBrowserEvaluate,
+} from "./rust-browser-evaluate";
+import {
+  browserActionEvent,
+  disposeBrowserActions,
+  rustBrowserEvents,
+} from "./rust-browser-events";
+import { rustBrowserInput } from "./rust-browser-input";
+import { validateRustBrowserParams } from "./rust-browser-options";
 import {
   allowedUrl,
   Refusal,
   type Rule,
   parseRules as rules,
 } from "./rust-browser-policy";
+import {
+  browserServiceEvent,
+  disposeBrowserServices,
+  recordBrowserAction,
+  runBrowserService,
+} from "./rust-browser-services";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
-import { rustDocumentOperation } from "./rust-document";
 import { surfaceCommand } from "./surfaces";
 
 let enabled = false;
 let currentRules: Rule[] = [];
-const worlds = new Map<
-  number,
-  { frame: string; loader: string; context: number }
->();
+export async function disposeRustBrowser(
+  filter: { client?: string; task?: string; tabId?: number } = {},
+) {
+  await Promise.allSettled([
+    disposeBrowserActions(filter),
+    disposeRustHandles(filter),
+    disposeBrowserServices(filter),
+  ]);
+}
+export function rustBrowserEvent(
+  tabId: number,
+  method: string,
+  params: Record<string, unknown>,
+) {
+  browserActionEvent(tabId, method, params);
+  browserServiceEvent(tabId, method, params);
+}
 export function forgetRustBrowser(tabId: number) {
-  worlds.delete(tabId);
+  void disposeRustBrowser({ tabId });
+  forgetRustDocuments(tabId);
 }
 export function setRustBrowserReady(value: unknown) {
   enabled = value === true;
+  if (!enabled) void disposeRustBrowser();
   currentRules = [];
-  worlds.clear();
+  forgetRustDocuments();
 }
 export function setRustBrowserPolicy(value: unknown) {
   try {
@@ -46,99 +83,7 @@ export async function rustBrowserOperation(
       allowedUrl(url, policy);
       allowedUrl(url, currentRules);
     };
-    const operation = params.operation;
-    if (typeof operation !== "string") throw new Refusal("invalid_input");
-    if (
-      ![
-        "list_tabs",
-        "name_session",
-        "new_tab",
-        "info",
-        "mark",
-        "close",
-        "goto",
-        "reload",
-        "back",
-        "forward",
-        "dialog",
-        "resolve_dialog",
-        "logs",
-        "screenshot",
-        "query",
-        "keypress",
-        "download",
-        "clipboard_read",
-        "clipboard_write",
-        "history",
-        "snapshot",
-        "click",
-        "fill",
-        "type",
-        "select",
-        "check",
-        "uncheck",
-        "scroll",
-      ].includes(operation)
-    )
-      throw new Refusal("unsupported_api");
-    const fields: Record<string, string[]> = {
-      list_tabs: ["limit", "offset"],
-      name_session: ["name"],
-      new_tab: ["url"],
-      info: [],
-      mark: ["mode"],
-      close: [],
-      goto: ["url"],
-      reload: [],
-      back: [],
-      forward: [],
-      dialog: [],
-      resolve_dialog: ["id", "accept", "text"],
-      logs: [],
-      screenshot: [],
-      snapshot: ["limit"],
-      query: ["selector", "limit"],
-      click: ["ref"],
-      fill: ["ref", "text"],
-      type: ["ref", "text"],
-      select: ["ref", "text"],
-      check: ["ref"],
-      uncheck: ["ref"],
-      scroll: ["ref"],
-      keypress: ["ref", "key"],
-      download: ["ref", "timeoutMs"],
-      clipboard_read: [],
-      clipboard_write: ["text"],
-      history: ["queries", "from", "to", "limit"],
-    };
-    for (const key of Object.keys(params))
-      if (!["operation", "policy", "tabId", ...fields[operation]].includes(key))
-        throw new Refusal("unsupported_option");
-    if (
-      (operation === "snapshot" || operation === "query") &&
-      params.limit !== undefined &&
-      (!Number.isInteger(params.limit) ||
-        Number(params.limit) < 1 ||
-        Number(params.limit) > 1000)
-    )
-      throw new Refusal("invalid_input");
-    if (operation === "query") {
-      const selector = params.selector as Record<string, unknown> | undefined;
-      if (
-        !selector ||
-        typeof selector.value !== "string" ||
-        selector.value.length > 2000 ||
-        !["css", "role", "label", "placeholder", "testId", "text"].includes(
-          String(selector.kind),
-        ) ||
-        (selector.name !== undefined && typeof selector.name !== "string") ||
-        (selector.exact !== undefined && typeof selector.exact !== "boolean") ||
-        Object.keys(selector).some(
-          (key) => !["kind", "value", "name", "exact"].includes(key),
-        )
-      )
-        throw new Refusal("invalid_input");
-    }
+    const operation = validateRustBrowserParams(params);
     context.active();
     if (operation === "list_tabs") {
       const all = await chrome.tabs.query({});
@@ -167,6 +112,19 @@ export async function rustBrowserOperation(
         },
       };
     }
+    if (operation === "browser_surface") {
+      if (!["viewport", "visibility"].includes(String(params.kind)))
+        throw new Refusal("invalid_input");
+      dispatched = true;
+      const data = await surfaceCommand(
+        `MacOSComputerUse.${params.kind}`,
+        params,
+        context.task,
+        context.selected,
+      );
+      context.active();
+      return { ok: true, data: data as Record<string, unknown> };
+    }
     if (operation === "history") {
       const value = await surfaceCommand(
         "MacOSComputerUse.history",
@@ -189,7 +147,10 @@ export async function rustBrowserOperation(
       checkUrl(params.url);
       context.active();
       dispatched = true;
-      const tab = await chrome.tabs.create({ url: params.url, active: false });
+      const tab = await chrome.tabs.create({
+        url: params.url,
+        active: params.visible === true,
+      });
       try {
         context.active();
       } catch (error) {
@@ -197,7 +158,15 @@ export async function rustBrowserOperation(
           await chrome.tabs.remove(tab.id).catch(() => {});
         throw error;
       }
-      if (tab.id !== undefined) await leaseTab(tab.id, context.task, true);
+      if (tab.id !== undefined)
+        await leaseTab(
+          tab.id,
+          context.task,
+          true,
+          typeof params.sessionName === "string"
+            ? params.sessionName
+            : undefined,
+        );
       return { ok: true, data: { tab } };
     }
     const tabId = params.tabId;
@@ -315,60 +284,141 @@ export async function rustBrowserOperation(
       context.active();
       return { ok: true, data: data as Record<string, unknown> };
     }
-    const frame = (await send("Page.getFrameTree")) as {
-      frameTree: { frame: { id: string; loaderId: string } };
-    };
-    const identity = frame.frameTree.frame;
-    let world = worlds.get(tabId);
-    if (
-      !world ||
-      world.frame !== identity.id ||
-      world.loader !== identity.loaderId
-    ) {
-      const created = (await send("Page.createIsolatedWorld", {
-        frameId: identity.id,
-        worldName: "macos-computer-use-rust-v1",
-        grantUniveralAccess: false,
-      })) as { executionContextId: number };
-      world = {
-        frame: identity.id,
-        loader: identity.loaderId,
-        context: created.executionContextId,
-      };
-      worlds.set(tabId, world);
-    }
-    const contextId = world.context;
-    const run = async (op: string) => {
-      const input = {
-        operation: op,
-        task: context.task,
-        rules: [...policy, ...currentRules],
-        ...(params.selector && typeof params.selector === "object"
-          ? { selector: params.selector }
-          : {}),
-        ...(typeof params.ref === "string" ? { ref: params.ref } : {}),
-        ...(typeof params.text === "string" ? { text: params.text } : {}),
-        ...(typeof params.limit === "number" ? { limit: params.limit } : {}),
-      };
-      let reply: { result?: { value?: Reply }; exceptionDetails?: unknown };
-      try {
-        reply = await send("Runtime.evaluate", {
-          expression: `(${rustDocumentOperation.toString()})(${JSON.stringify(input)})`,
-          contextId,
+    let runtime: Awaited<ReturnType<typeof rustDocumentRuntime>> | undefined;
+    const document = async () =>
+      (runtime ??= await rustDocumentRuntime(
+        params,
+        tabId,
+        context,
+        send,
+        checkUrl,
+        [...policy, ...currentRules],
+      ));
+    const run = async (op: string, extra: Record<string, unknown> = {}) =>
+      (await document()).run(op, extra);
+    const service = await runBrowserService(
+      operation,
+      params,
+      tabId,
+      context,
+      send,
+      check,
+      checkUrl,
+      () => {
+        dispatched = true;
+      },
+      () =>
+        rustBrowserOperation(
+          { operation: "screenshot", tabId, policy: params.policy },
+          context,
+        ),
+      async () => {
+        const doc = await document(),
+          result = await doc.run("media_source", {
+            point:
+              typeof params.x === "number"
+                ? { x: params.x, y: params.y }
+                : undefined,
+          });
+        return result.ok
+          ? { ...result, data: { ...result.data, frameId: doc.frame.id } }
+          : result;
+      },
+    );
+    if (service) return service;
+    if (operation === "events" || operation === "route")
+      return rustBrowserEvents(
+        operation,
+        params,
+        tabId,
+        context,
+        send,
+        checkUrl,
+        () => {
+          dispatched = true;
+        },
+      );
+    if (operation === "frame_tree") {
+      const doc = await document(),
+        state = await doc.send("Runtime.evaluate", {
+          expression: "document.readyState",
+          contextId: doc.world.context,
           returnByValue: true,
-          awaitPromise: false,
-          timeout: 1500,
         });
-      } catch (error) {
-        worlds.delete(tabId);
-        throw error;
+      return {
+        ok: true,
+        data: {
+          tree: doc.tree,
+          readyState: (state.result as { value?: string })?.value,
+        },
+      };
+    }
+    if (operation === "locator") {
+      const result = await rustLocatorOperation(
+        params,
+        await document(),
+        () => {
+          dispatched = true;
+        },
+        (data) =>
+          rustBrowserInput(
+            data,
+            tabId,
+            runtime as Awaited<ReturnType<typeof rustDocumentRuntime>>,
+            runtime?.send as Send,
+            () => {
+              dispatched = true;
+            },
+          ),
+      );
+      if (result.ok && dispatched)
+        recordBrowserAction(tabId, String(params.method), params);
+      return result;
+    }
+    if (operation === "evaluate")
+      return rustBrowserEvaluate(
+        params,
+        tabId,
+        context,
+        await document(),
+        () => {
+          dispatched = true;
+        },
+      );
+    if (operation === "input")
+      return rustBrowserInput(params, tabId, await document(), send, () => {
+        dispatched = true;
+      });
+    if (operation === "cdp") {
+      const method = params.method;
+      if (
+        typeof method !== "string" ||
+        !/^(Accessibility|CSS|DOM|DOMSnapshot|Emulation|Input|Log|Network|Page|Runtime)\./.test(
+          method,
+        )
+      )
+        throw new Refusal("unsupported_cdp_domain");
+      const origin = new URL(tab.url ?? "").origin;
+      if (typeof params.origin !== "string" || params.origin !== origin)
+        throw new Refusal("cdp_origin_changed");
+      const data = (params.params ?? {}) as Record<string, unknown>;
+      if (!data || typeof data !== "object" || Array.isArray(data))
+        throw new Refusal("invalid_input");
+      if (method === "Page.navigate") {
+        checkUrl(String(data.url));
+        if (new URL(String(data.url), tab.url).origin !== origin)
+          throw new Refusal("cdp_origin_changed");
       }
-      if (reply.exceptionDetails || !reply.result?.value) {
-        worlds.delete(tabId);
-        throw new Error("document operation failed");
-      }
-      return reply.result.value;
-    };
+      const privacy = await (await document()).send("Runtime.evaluate", {
+        expression: `!!document.querySelector('input[type=password],input[autocomplete=current-password],input[autocomplete=new-password]')`,
+        contextId: (await document()).world.context,
+        returnByValue: true,
+      });
+      if ((privacy.result as { value?: boolean })?.value)
+        throw new Refusal("secure_field");
+      dispatched = true;
+      return { ok: true, data: await send(method, data) };
+    }
     if (operation === "download")
       return collectRustDownload(
         params,
@@ -446,47 +496,19 @@ export async function rustBrowserOperation(
       };
     }
     if (operation === "screenshot") {
-      let changed = "unknown";
-      // Captures are passive reads. A debugger banner/resize may settle during the
-      // first frame; discard its bytes and acquire a new matching geometry pair.
-      // Never reuse masks from a different layout, navigate, or replay any input.
-      for (let attempt = 0; attempt < 3; attempt++) {
-        const before = await run("geometry");
-        if (!before.ok || before.data?.truncated)
-          throw new Refusal("capture_geometry_incomplete");
-        const picture = (await send("Page.captureScreenshot", {
-          format: "png",
-          captureBeyondViewport: false,
-          fromSurface: true,
-          clip: {
-            x: before.data?.scrollX,
-            y: before.data?.scrollY,
-            width: before.data?.width,
-            height: before.data?.height,
-            scale: 1,
-          },
-        })) as { data: string };
-        const after = await run("geometry");
-        if (
-          after.ok &&
-          JSON.stringify(before.data) === JSON.stringify(after.data)
-        )
-          return {
-            ok: true,
-            data: { ...before.data, data: picture.data, mimeType: "image/png" },
-          };
-        changed = after.ok
-          ? (Object.keys(before.data ?? {}).find(
-              (key) =>
-                JSON.stringify(before.data?.[key]) !==
-                JSON.stringify(after.data?.[key]),
-            ) ?? "unknown")
-          : "document_unavailable";
-        context.active();
-        if (attempt < 2)
-          await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      throw new Refusal(`capture_changed_${changed.toLowerCase()}`);
+      const selected = await document(),
+        main =
+          Array.isArray(params.frame) && params.frame.length
+            ? await rustDocumentRuntime(
+                { ...params, frame: [] },
+                tabId,
+                context,
+                send,
+                checkUrl,
+                [...policy, ...currentRules],
+              )
+            : selected;
+      return rustBrowserCapture(params, context, send, main, selected);
     }
     if (
       ![
@@ -504,6 +526,7 @@ export async function rustBrowserOperation(
       throw new Refusal("unsupported_api");
     dispatched = operation !== "snapshot" && operation !== "query";
     const result = await run(operation);
+    if (result.ok && dispatched) recordBrowserAction(tabId, operation, params);
     if (result.ok && dispatched) {
       const box = result.data?.target as
         | { x: number; y: number; width: number; height: number }

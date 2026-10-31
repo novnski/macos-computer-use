@@ -13,7 +13,9 @@ import {
   receiveNativePacket,
 } from "./native-transport";
 import {
+  disposeRustBrowser,
   forgetRustBrowser,
+  rustBrowserEvent,
   setRustBrowserPolicy,
   setRustBrowserReady,
 } from "./rust-browser";
@@ -191,6 +193,7 @@ async function detachClient(clientId: string) {
   dropNativeChunks(clientId);
   const taskId = tasks.get(clientId);
   tasks.delete(clientId);
+  await disposeRustBrowser({ client: clientId });
   await cancelClientDownloads(clientId);
   await releaseHeldInput(clientId);
   for (const key of deliveredContexts.keys())
@@ -412,6 +415,11 @@ chrome.runtime.onStartup.addListener(() => void connect());
 chrome.runtime.onInstalled.addListener(() => void connect());
 chrome.debugger.onEvent.addListener((source, method, params) => {
   if (source.tabId === undefined) return;
+  rustBrowserEvent(
+    source.tabId,
+    method,
+    (params ?? {}) as Record<string, unknown>,
+  );
   if (downloadEvent(source, method, (params ?? {}) as Record<string, unknown>))
     return;
   recordEvent(

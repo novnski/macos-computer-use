@@ -8,6 +8,7 @@ export type Reply = {
   error?: { code: string; delivery: string };
 };
 export type BrowserContext = {
+  sessions?: (tabId: number) => string[];
   task: string;
   client: string;
   selected: Set<number>;
@@ -17,5 +18,6 @@ export type BrowserContext = {
     tabId: number,
     method: string,
     params: Record<string, unknown>,
+    sessionId?: string,
   ) => Promise<Record<string, unknown>>;
 };
