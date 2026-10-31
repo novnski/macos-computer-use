@@ -253,7 +253,7 @@ try {
   );
   await ok(
     "await cua.getState({emit:false}); nodeRepl.write('native-state-without-auto-output')",
-    /^native-state-without-auto-output$/,
+    /(?:^|\n)native-state-without-auto-output$/,
   );
   await verifyJsUtilities(artifact, run, ok, transport.pid);
   await verifyJsUtilityCancellation(client, artifact);

@@ -329,6 +329,9 @@ impl Isolate {
             error: result.err(),
             generation: control.generation,
             effects: control.effects.snapshot(),
+            read_app_content: control
+                .app_content
+                .load(std::sync::atomic::Ordering::Relaxed),
         }
     }
 }

@@ -52,3 +52,11 @@ claimed compatible merely because its CommonJS entrypoint resolves. No retained 
 has been changed into an unsupported assertion. The ordinary legacy runtime suite still contains
 Node-process-topology assumptions and requires the integration lane's production-entrypoint
 adaptation; the added Rust suites cover real bytes and effects rather than claiming Node itself.
+
+The approved release boundary is Rust-only, preserving documented and exercised JavaScript
+product APIs. Arbitrary Node-native addons are explicitly outside that release scope. This
+boundary does not exempt any existing positive product-documentation or E2E behavior.
+
+Application-content labeling belongs to each cell's `JsCallContext`: `mark_app_content()` sets
+its independent atomic flag, and `JsResult.read_app_content` preserves it on success or failure.
+Queue admission and pure-JavaScript cells do not inherit another cell's read label.
