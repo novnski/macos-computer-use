@@ -1,5 +1,10 @@
+import { withBrowserFetchPolicy } from "./rust-browser-events";
 import { Refusal } from "./rust-browser-policy";
-import { chunkBase64, stashBrowserBytes } from "./rust-browser-streams";
+import {
+  chunkBase64,
+  collectBrowserStream,
+  stashBrowserBytes,
+} from "./rust-browser-streams";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 
 // Executes in the page's isolated world. Never re-fetch a response after collection starts.
@@ -57,15 +62,20 @@ export async function contentOperation(
   const tree = await send("Page.getFrameTree");
   const frame = (tree.frameTree as { frame: { id: string; url: string } })
     .frame;
-  const created = await send("Page.createIsolatedWorld", {
-    frameId: frame.id,
-    worldName: "macos-computer-use-rust-services-v1",
-    grantUniveralAccess: false,
-  });
+  let frameId = frame.id;
+  let contextId: unknown;
   const evaluate = async (expression: string) => {
+    if (contextId === undefined) {
+      const created = await send("Page.createIsolatedWorld", {
+        frameId,
+        worldName: "macos-computer-use-rust-services-v1",
+        grantUniveralAccess: false,
+      });
+      contextId = created.executionContextId;
+    }
     const reply = await send("Runtime.evaluate", {
       expression,
-      contextId: created.executionContextId,
+      contextId,
       returnByValue: true,
       awaitPromise: true,
       timeout: 30000,
@@ -81,6 +91,7 @@ export async function contentOperation(
     if (typeof reply.data?.url !== "string")
       throw new Refusal("media_source_unavailable");
     url = reply.data.url;
+    if (typeof reply.data.frameId === "string") frameId = reply.data.frameId;
     filename =
       typeof reply.data.filename === "string" ? reply.data.filename : "media";
   } else {
@@ -139,7 +150,7 @@ export async function contentOperation(
   // Already loaded media uses the exact browser resource, preserving cookies and one-fetch semantics.
   try {
     const result = await send("Page.getResourceContent", {
-      frameId: frame.id,
+      frameId,
       url,
     });
     if (typeof result.content === "string") {
@@ -148,18 +159,76 @@ export async function contentOperation(
     }
   } catch {}
   if (!chunks) {
-    markDispatched();
-    const result = await evaluate(
-      `(${resourceBody.toString()})(${JSON.stringify(url)},${64 * 1024 * 1024})`,
+    const collected = await withBrowserFetchPolicy(
+      tabId,
+      context,
+      send,
+      checkUrl,
+      async () => {
+        markDispatched();
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          const loaded = await send("Network.loadNetworkResource", {
+            frameId,
+            url,
+            options: { disableCache: false, includeCredentials: true },
+          });
+          const resource = loaded.resource as {
+            success?: boolean;
+            httpStatusCode?: number;
+            stream?: string;
+            headers?: Record<string, string>;
+          };
+          if (
+            !resource?.success ||
+            typeof resource.stream !== "string" ||
+            (resource.httpStatusCode ?? 200) >= 400
+          ) {
+            if (typeof resource?.stream === "string")
+              await chrome.debugger
+                .sendCommand({ tabId }, "IO.close", { handle: resource.stream })
+                .catch(() => {});
+            throw new Error("resource_fetch_failed");
+          }
+          const result = await collectBrowserStream(
+            (method, p) =>
+              method === "IO.close"
+                ? (chrome.debugger.sendCommand({ tabId }, method, p) as Promise<
+                    Record<string, unknown>
+                  >)
+                : send(method, p),
+            resource.stream,
+            64 * 1024 * 1024,
+            context.active,
+          );
+          if (result.truncated) throw new Error("resource_too_large");
+          const expected = Object.entries(resource.headers ?? {}).find(
+            ([key]) => key.toLowerCase() === "content-length",
+          )?.[1];
+          const encoding = Object.entries(resource.headers ?? {}).find(
+            ([key]) => key.toLowerCase() === "content-encoding",
+          )?.[1];
+          if (
+            expected !== undefined &&
+            (!encoding || encoding === "identity") &&
+            Number(expected) !== result.bytes
+          )
+            throw new Error("resource_incomplete");
+          return result;
+        }
+        const result = await evaluate(
+          `(${resourceBody.toString()})(${JSON.stringify(url)},${64 * 1024 * 1024})`,
+        );
+        if (
+          !Array.isArray(result.chunks) ||
+          !result.chunks.every((c) => typeof c === "string") ||
+          typeof result.bytes !== "number"
+        )
+          throw new Error("resource_body_invalid");
+        return { chunks: result.chunks as string[], bytes: result.bytes };
+      },
     );
-    if (
-      !Array.isArray(result.chunks) ||
-      !result.chunks.every((c) => typeof c === "string") ||
-      typeof result.bytes !== "number"
-    )
-      throw new Error("resource_body_invalid");
-    chunks = result.chunks;
-    bytes = result.bytes;
+    chunks = collected.chunks;
+    bytes = collected.bytes;
   }
   context.active();
   await check();
