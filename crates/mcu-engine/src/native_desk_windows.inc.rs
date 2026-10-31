@@ -8,9 +8,6 @@ impl DesktopOwner {
             .desk
             .display_id()
             .ok_or_else(|| desktop_error("agent_desk_not_enabled"))?;
-        if !self.desk.owners.contains(control.session_id()) {
-            return Err(desktop_error("agent_desk_session_not_enabled"));
-        }
         let app = system_resolve_target(
             options
                 .target
@@ -41,6 +38,11 @@ impl DesktopOwner {
         let intervention = self.interventions.finish(read, true);
         self.interventions.validate(&intervention)?;
         desktop_same_process(&identity)?;
+        let session_was_registered = self
+            .desk
+            .targets
+            .get(&app.pid)
+            .is_some_and(|target| target.sessions.contains(control.session_id()));
         let focus = self.focus.begin(control.session_id(), &app);
         let target = self
             .desk
@@ -101,7 +103,12 @@ impl DesktopOwner {
             .get(&app.pid)
             .is_none_or(|target| target.windows.is_empty());
         if pending && !matches!(options.action, AgentDeskAction::AdoptLaunched) {
-            self.desk.targets.remove(&app.pid);
+            if !session_was_registered && let Some(target) = self.desk.targets.get_mut(&app.pid) {
+                target.sessions.remove(control.session_id());
+            }
+            self.desk
+                .targets
+                .retain(|_, target| !target.sessions.is_empty() || !target.windows.is_empty());
             return Err(desktop_error("window_move_refused"));
         }
         Ok(
