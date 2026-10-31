@@ -159,9 +159,13 @@ struct Job {
     control: JsCallContext,
     reply: oneshot::Sender<JsResult>,
 }
+enum Command {
+    Execute(Box<Job>),
+    Fence(oneshot::Sender<()>),
+}
 struct SessionInner {
     active: Arc<Mutex<Option<JsCallContext>>>,
-    sender: Option<mpsc::SyncSender<Job>>,
+    sender: Option<mpsc::SyncSender<Command>>,
     thread: Option<std::thread::JoinHandle<()>>,
     generation: Arc<AtomicU64>,
     reset_token: Arc<Mutex<CancellationToken>>,
@@ -192,7 +196,7 @@ impl Default for JsSession {
 }
 impl JsSession {
     pub fn new(bridge: Arc<dyn JsBridge>, lifetime: CancellationToken) -> Self {
-        let (sender, receiver) = mpsc::sync_channel::<Job>(32);
+        let (sender, receiver) = mpsc::sync_channel::<Command>(32);
         let generation = Arc::new(AtomicU64::new(1));
         let reset_token = Arc::new(Mutex::new(CancellationToken::new()));
         let lifecycle_bridge = bridge.clone();
@@ -202,7 +206,18 @@ impl JsSession {
             .name("mcu-js".into())
             .spawn(move || {
                 let mut engine: Option<(u64, Isolate)> = None;
-                while let Ok(job) = receiver.recv() {
+                while let Ok(command) = receiver.recv() {
+                    let job = match command {
+                        Command::Execute(job) => job,
+                        Command::Fence(reply) => {
+                            // Ack follows destruction, not just the last cell's reply. Session
+                            // cleanup cancels lifetime/reset first, so later submissions cannot act.
+                            engine = None;
+                            *thread_active.lock().expect("active JavaScript cell") = None;
+                            let _ = reply.send(());
+                            continue;
+                        }
+                    };
                     let generation = job.control.generation;
                     if let Err(error) = job.control.check() {
                         let _ = job.reply.send(JsResult {
@@ -284,6 +299,56 @@ impl JsSession {
         generation
     }
 
+    /// Wait for preceding jobs and isolate destruction. Cleanup must cancel the session's
+    /// lifetime and reset first; the fence also works while MCP handlers retain session clones.
+    pub async fn wait_for_idle(&self, timeout: Duration) -> Result<(), JsError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let (reply, response) = oneshot::channel();
+        let mut command = Command::Fence(reply);
+        loop {
+            match self
+                .inner
+                .sender
+                .as_ref()
+                .expect("live session sender")
+                .try_send(command)
+            {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    return Err(JsError::new(
+                        "runtime_failure",
+                        "JavaScript isolate stopped before its cleanup fence",
+                    ));
+                }
+                Err(mpsc::TrySendError::Full(returned)) => command = returned,
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(JsError::new(
+                    "timeout",
+                    "JavaScript cleanup queue did not settle before its deadline",
+                ));
+            }
+            tokio::time::sleep_until(
+                (tokio::time::Instant::now() + Duration::from_millis(1)).min(deadline),
+            )
+            .await;
+        }
+        tokio::time::timeout_at(deadline, response)
+            .await
+            .map_err(|_| {
+                JsError::new(
+                    "timeout",
+                    "JavaScript cleanup did not settle before its deadline",
+                )
+            })?
+            .map_err(|_| {
+                JsError::new(
+                    "runtime_failure",
+                    "JavaScript isolate stopped before acknowledging cleanup",
+                )
+            })
+    }
+
     pub async fn execute(
         &self,
         code: String,
@@ -355,11 +420,11 @@ impl JsSession {
             .sender
             .as_ref()
             .expect("live session sender")
-            .try_send(Job {
+            .try_send(Command::Execute(Box::new(Job {
                 code,
                 control,
                 reply,
-            }) {
+            }))) {
             Ok(()) => response.await.unwrap_or_else(|_| {
                 fail(JsError::new(
                     "runtime_failure",
