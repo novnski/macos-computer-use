@@ -26,6 +26,7 @@ struct Marker {
 pub(crate) struct Profile {
     pub path: PathBuf,
     pub task: String,
+    disarmed: bool,
 }
 fn root() -> PathBuf {
     std::env::var_os("MACOS_COMPUTER_USE_ISOLATED_ROOT")
@@ -55,7 +56,7 @@ fn command(pid: u32) -> String {
         .map(|r| String::from_utf8_lossy(&r.stdout).trim().to_owned())
         .unwrap_or_default()
 }
-fn cleanup(path: &Path, task: Option<&str>) -> bool {
+pub(crate) fn cleanup(path: &Path, task: Option<&str>) -> bool {
     let base = root();
     if !private(&base)
         || fs::canonicalize(&base).ok().as_ref() != Some(&base)
@@ -117,31 +118,21 @@ fn cleanup(path: &Path, task: Option<&str>) -> bool {
 }
 impl Drop for Profile {
     fn drop(&mut self) {
-        let path = self.path.clone();
-        let task = self.task.clone();
-        let _ = std::thread::Builder::new()
-            .name("browser-profile-cleanup".into())
-            .spawn(move || {
-                cleanup(&path, Some(&task));
-            });
+        if self.disarmed {
+            return;
+        }
+        crate::isolated_cleanup::schedule(self.path.clone(), self.task.clone());
     }
 }
 impl Profile {
-    pub(crate) async fn close(self) -> Result<(), BrowserError> {
-        let path = self.path.clone();
-        let task = self.task.clone();
-        let done = tokio::task::spawn_blocking(move || cleanup(&path, Some(&task)))
-            .await
-            .unwrap_or(false);
-        if done {
-            Ok(())
-        } else {
-            Err(BrowserError::Uncertain(
-                "isolated profile cleanup could not be proven".into(),
-            ))
-        }
+    pub(crate) async fn close(mut self) -> Result<(), BrowserError> {
+        crate::isolated_cleanup::schedule(self.path.clone(), self.task.clone());
+        let result = crate::isolated_cleanup::wait(Some(&self.path), Duration::from_secs(8)).await;
+        self.disarmed = true;
+        result
     }
 }
+
 fn executable() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_CHROME_FOR_TESTING") {
         return PathBuf::from(path).is_file().then(|| {
@@ -188,7 +179,21 @@ fn write(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()
 }
-fn prepare(task: &str) -> Result<Profile, BrowserError> {
+fn prepare(
+    task: &str,
+    cancellation: &tokio_util::sync::CancellationToken,
+    deadline: std::time::Instant,
+) -> Result<Profile, BrowserError> {
+    let check = || {
+        if cancellation.is_cancelled() {
+            Err(BrowserError::Cancelled)
+        } else if std::time::Instant::now() >= deadline {
+            Err(BrowserError::Timeout)
+        } else {
+            Ok(())
+        }
+    };
+    check()?;
     let fail = || {
         BrowserError::Unavailable("isolated browser requires built Rust native host/extension and installed Chrome for Testing".into())
     };
@@ -257,6 +262,7 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
         .filter(|e| e.path().join(MARKER).exists())
         .collect::<Vec<_>>();
     for entry in &entries {
+        check()?;
         cleanup(&entry.path(), None);
     }
     if entries.iter().filter(|e| e.path().exists()).count() >= 4 {
@@ -284,7 +290,9 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
     let profile = Profile {
         path: path.clone(),
         task: task.into(),
+        disarmed: false,
     };
+    crate::isolated_cleanup::owned(&path);
     fs::DirBuilder::new()
         .mode(0o700)
         .create(path.join("NativeMessagingHosts"))
@@ -305,6 +313,18 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
     )
     .map_err(|_| fail())?;
     // The marker exists before spawn so every failure leaves a safely sweepable directory.
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(path.join("Default"))
+        .map_err(|_| fail())?;
+    let prefs = serde_json::json!({"download":{"default_directory":path.join("downloads"),"prompt_for_download":false},"savefile":{"default_directory":path.join("downloads")}});
+    write(
+        &path.join("Default/Preferences"),
+        prefs.to_string().as_bytes(),
+        0o600,
+    )
+    .map_err(|_| fail())?;
+    check()?;
     let mut child = Command::new(chrome)
         .arg(format!("--user-data-dir={}", path.display()))
         .args([
@@ -319,6 +339,8 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
             "--disable-component-update",
             "--disable-background-networking",
             "--mute-audio",
+            "--disk-cache-size=33554432",
+            "--media-cache-size=33554432",
             "--window-size=1280,800",
         ])
         .arg(format!(
@@ -355,16 +377,24 @@ fn prepare(task: &str) -> Result<Profile, BrowserError> {
     std::thread::spawn(move || {
         let _ = child.wait();
     });
+    check()?;
+    crate::profile_budget::start(path, task.into());
     Ok(profile)
 }
 pub(crate) async fn launch(
     task: String,
     control: &BrowserControl,
 ) -> Result<(Profile, BrowserEndpoint), BrowserError> {
-    let profile = tokio::task::spawn_blocking(move || prepare(&task))
-        .await
-        .map_err(|_| BrowserError::Uncertain("isolated launch worker failed".into()))??;
-    let deadline = tokio::time::Instant::now() + control.deadline.min(Duration::from_secs(20));
+    let until = std::time::Instant::now() + control.deadline.min(Duration::from_secs(20));
+    let cancellation = control.cancellation.clone();
+    let launch = crate::isolated_cleanup::Launch::begin();
+    let profile = tokio::task::spawn_blocking(move || {
+        let _launch = launch;
+        prepare(&task, &cancellation, until)
+    })
+    .await
+    .map_err(|_| BrowserError::Uncertain("isolated launch worker failed".into()))??;
+    let deadline = tokio::time::Instant::from_std(until);
     loop {
         if control.cancellation.is_cancelled() {
             return Err(BrowserError::Cancelled);

@@ -1,4 +1,8 @@
 import { contentOperation } from "./rust-browser-content";
+import {
+  disposeDownloadWaits,
+  downloadEventOperation,
+} from "./rust-browser-download-events";
 import { NetworkCapture } from "./rust-browser-network";
 import { Refusal } from "./rust-browser-policy";
 import {
@@ -19,6 +23,10 @@ import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 
 export { recordBrowserAction };
 export const serviceFields: Record<string, string[]> = {
+  download_arm: ["timeoutMs"],
+  download_poll: ["id"],
+  download_cancel: ["id"],
+  download_artifact: ["id", "action", "path", "offset", "length"],
   trace_start: ["maxDurationMs", "maxBytes", "categories"],
   trace_stop: [],
   trace_status: [],
@@ -28,7 +36,8 @@ export const serviceFields: Record<string, string[]> = {
   recording_start: ["maxDurationMs", "fps", "maxWidth"],
   recording_stop: ["keepFrames"],
   recording_status: [],
-  recording_frame: ["id"],
+  recording_frame: ["id", "index"],
+  recording_discard: ["id"],
   service_read: ["id"],
   download_media: [
     "ref",
@@ -106,6 +115,7 @@ export async function disposeBrowserServices(
   filter: { client?: string; task?: string; tabId?: number } = {},
 ) {
   discardBrowserBytes(filter);
+  await disposeDownloadWaits(filter);
   await disposeRecordings(filter);
   for (const [id, s] of sessions) {
     if (
@@ -200,6 +210,17 @@ export async function runBrowserService(
   resolveMedia?: () => Promise<Reply>,
 ): Promise<Reply | undefined> {
   if (!(operation in serviceFields)) return;
+  if (["download_arm", "download_poll", "download_cancel"].includes(operation))
+    return downloadEventOperation(
+      operation,
+      params,
+      tabId,
+      context,
+      check,
+      checkUrl,
+    );
+  if (operation === "download_artifact")
+    return { ok: true, data: { authorized: true } };
   if (operation === "service_read")
     return { ok: true, data: readBrowserBytes(tabId, context, params.id) };
   if (operation.startsWith("recording_"))
