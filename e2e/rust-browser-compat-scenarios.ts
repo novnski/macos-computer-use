@@ -4,6 +4,10 @@ import {
   verifyBrowserFileScenarios,
 } from "./rust-browser-file-scenarios";
 import { verifyBrowserHandleScenarios } from "./rust-browser-handle-scenarios";
+import {
+  browserSnapshotResponse,
+  verifyBrowserSnapshotScenarios,
+} from "./rust-browser-snapshot-scenarios";
 // Failure inventory written before the compatibility implementation. This helper runs only in
 // the VM's real Chrome/Rust API suite, whose repeatable JSON artifact retains every cell.
 // 1. Chaining escapes its parent; nth/filter order, regex, has/hasNot or shadow roots drift.
@@ -18,6 +22,8 @@ export type BrowserCompatCell = (
 export function browserCompatResponse(
   request: Request,
 ): Response | Promise<Response> | undefined {
+  const snapshots = browserSnapshotResponse(request);
+  if (snapshots) return snapshots;
   const upload = browserFileResponse(request);
   if (upload) return upload;
   const url = new URL(request.url);
@@ -86,6 +92,7 @@ export async function browserCompatScenarios(
     `var oldFrame=cpw.frameLocator('iframe[title=Child]').getByRole('button');await cpw.locator('iframe[title=Child]').evaluate(e=>e.remove());await oldFrame.click()`,
     /frame_not_found/,
   );
+  await verifyBrowserSnapshotScenarios(cell, rootUrl, artifact);
   await verifyBrowserFileScenarios(cell, url, artifact);
   await verifyBrowserHandleScenarios(cell, rootUrl, artifact);
   await cell(`await compatTab.close();`);

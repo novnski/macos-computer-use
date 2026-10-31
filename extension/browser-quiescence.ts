@@ -199,6 +199,26 @@ export function createBrowserQuiescence(hooks: Hooks) {
       receipts.set(id, reply);
       await save().catch(() => {});
       hooks.post(reply);
+      if (reply.code === "cleanup_not_quiescent")
+        void cleanup
+          .then(
+            async () => {
+              const current = receipts.get(id);
+              if (
+                current?.cleanupId !== packet.cleanupId ||
+                current.type !== "task_cleanup_failed" ||
+                current.code !== "cleanup_not_quiescent" ||
+                recovered.has(id)
+              )
+                return;
+              const done: Receipt = { ...packet, type: "task_cleanup_done" };
+              receipts.set(id, done);
+              await save();
+              hooks.post(done);
+            },
+            () => {},
+          )
+          .catch(() => {});
     }
   };
   return {
@@ -221,6 +241,8 @@ export function createBrowserQuiescence(hooks: Hooks) {
       const id = resourceKey(resource);
       if (receipts.get(id)?.type === "task_cleanup_done")
         throw new Error("resource_reused_after_cleanup");
+      if (terminal.has(taskId) && !complete.has(taskId))
+        throw new Error("resource_cleanup_pending");
       if (complete.has(taskId)) {
         terminal.delete(taskId);
         complete.delete(taskId);

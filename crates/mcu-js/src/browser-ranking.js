@@ -195,7 +195,7 @@ function rankElements(elements, query, limit = 20) {
       ...element.nearby ? { nearby: element.nearby } : {}
     });
   }
-  scored.sort((a, b) => b.score - a.score || a.ref.localeCompare(b.ref, "en", { numeric: true }));
+  scored.sort((a, b) => b.score - a.score || Number(a.ref.slice(1))-Number(b.ref.slice(1)));
   if (!scored.length)
     return {
       query,
