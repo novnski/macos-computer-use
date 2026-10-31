@@ -54,8 +54,24 @@ pub(crate) type RestoreIntervention = (
 );
 
 thread_local! {
+    static LEASE_WAIT_MS: std::cell::Cell<Option<u64>> = const {std::cell::Cell::new(None)};
     static RESTORE_INTERVENTION: RefCell<Option<RestoreIntervention>> = const {RefCell::new(None)};
     static CURRENT: RefCell<Option<(CommonActionOptions, RequestControl)>> = const { RefCell::new(None) };
+}
+
+pub(crate) struct LeaseWaitScope(Option<u64>);
+impl LeaseWaitScope {
+    pub(crate) fn enter(wait: Option<u64>) -> Self {
+        Self(LEASE_WAIT_MS.with(|current| current.replace(wait)))
+    }
+}
+impl Drop for LeaseWaitScope {
+    fn drop(&mut self) {
+        LEASE_WAIT_MS.with(|current| current.set(self.0));
+    }
+}
+pub(crate) fn acquired_lease_wait() -> Option<u64> {
+    LEASE_WAIT_MS.with(std::cell::Cell::get)
 }
 
 pub(crate) struct Scope(
