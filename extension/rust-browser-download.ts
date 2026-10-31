@@ -42,55 +42,114 @@ export async function collectRustDownload(
       async () => {
         await check();
       },
+      (url) => allowDownloadUrl(url, checkUrl),
     );
     markDispatched();
     const clicked = await run("click");
     if (!clicked.ok) return clicked;
     const info = await ready;
-    await check();
-    if (typeof info.url !== "string") throw new Error("invalid download URL");
-    checkUrl(info.url);
-    if (typeof info.id !== "string")
-      throw new Error("invalid download identity");
-    const chunks: string[] = [];
-    let bytes = 0;
-    for (let i = 0; i < 512; i++) {
-      await check();
-      const part = (await readDownload(tabId, context.client, info.id)) as {
-        data?: string;
-        base64Encoded?: boolean;
-        eof?: boolean;
-      };
-      if (typeof part.data !== "string")
-        throw new Error("invalid download chunk");
-      const binary = part.base64Encoded
-        ? atob(part.data)
-        : new TextEncoder().encode(part.data);
-      const length = binary.length;
-      bytes += length;
-      if (bytes > 64 * 1024 * 1024) throw new Error("download_too_large");
-      let text = "";
-      for (let at = 0; at < length; at += 8192)
-        text +=
-          typeof binary === "string"
-            ? binary.slice(at, at + 8192)
-            : String.fromCharCode(...binary.subarray(at, at + 8192));
-      chunks.push(btoa(text));
-      if (part.eof)
-        return {
-          ok: true,
-          data: {
-            filename: info.filename ?? "download",
-            url: info.url ?? "",
-            stream: stashBrowserBytes(tabId, context, chunks, bytes),
-            bytes,
-            delivery: "delivered_unverified",
-          },
-        };
-    }
-    throw new Error("download_too_large");
+    return collectDownloadBody(info, tabId, context, check, checkUrl);
   } finally {
     clearInterval(watcher);
     await cancelDownload(tabId, context.client);
   }
+}
+
+export function allowDownloadUrl(url: string, checkUrl: (url: string) => void) {
+  const parsed = new URL(url);
+  if (parsed.protocol === "blob:") checkUrl(parsed.origin + "/");
+  else if (parsed.protocol !== "data:") checkUrl(url);
+}
+export function downloadFilename(info: Record<string, unknown>) {
+  const disposition = String(info.disposition ?? "");
+  let name = typeof info.filename === "string" ? info.filename : "";
+  if (!name) {
+    const encoded = /filename\*\s*=\s*UTF-8'[^']*'([^;]+)/i.exec(
+      disposition,
+    )?.[1];
+    if (encoded)
+      try {
+        name = decodeURIComponent(encoded.trim());
+      } catch {}
+  }
+  if (!name)
+    name =
+      /filename\s*=\s*"([^"]*)"/i.exec(disposition)?.[1] ??
+      /filename\s*=\s*([^;]+)/i.exec(disposition)?.[1]?.trim() ??
+      "";
+  if (!name && typeof info.url === "string" && /^https?:/.test(info.url))
+    try {
+      name = decodeURIComponent(
+        new URL(info.url).pathname.split("/").at(-1) ?? "",
+      );
+    } catch {}
+  name = Array.from(name || "download", (c) =>
+    c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 || "/\\:".includes(c)
+      ? "_"
+      : c,
+  )
+    .join("")
+    .replace(/^\.+/, "_")
+    .trim();
+  const chars = Array.from(name);
+  while (new TextEncoder().encode(name).length > 180) {
+    chars.pop();
+    name = chars.join("");
+  }
+  return name && name !== ".download.json" ? name : "download";
+}
+export async function collectDownloadBody(
+  info: Record<string, unknown>,
+  tabId: number,
+  context: Pick<BrowserContext, "client" | "task" | "active">,
+  check: () => Promise<unknown>,
+  checkUrl: (url: string) => void,
+): Promise<Reply> {
+  await check();
+  if (typeof info.url !== "string") throw new Error("invalid download URL");
+  allowDownloadUrl(info.url, checkUrl);
+  if (typeof info.id !== "string") throw new Error("invalid download identity");
+  const chunks: string[] = [];
+  let bytes = 0;
+  for (let i = 0; i < 512; i++) {
+    await check();
+    const part = (await readDownload(tabId, context.client, info.id)) as {
+      data?: string;
+      base64Encoded?: boolean;
+      eof?: boolean;
+    };
+    if (typeof part.data !== "string")
+      throw new Error("invalid download chunk");
+    const binary = part.base64Encoded
+      ? atob(part.data)
+      : new TextEncoder().encode(part.data);
+    const length = binary.length;
+    bytes += length;
+    if (bytes > 64 * 1024 * 1024) throw new Error("download_too_large");
+    let text = "";
+    for (let at = 0; at < length; at += 8192)
+      text +=
+        typeof binary === "string"
+          ? binary.slice(at, at + 8192)
+          : String.fromCharCode(...binary.subarray(at, at + 8192));
+    chunks.push(btoa(text));
+    if (part.eof) {
+      if (
+        typeof info.expectedBytes === "number" &&
+        info.expectedBytes !== bytes
+      )
+        throw new Error("download_incomplete");
+      return {
+        ok: true,
+        data: {
+          filename: downloadFilename(info),
+          url: info.url ?? "",
+          stream: stashBrowserBytes(tabId, context, chunks, bytes),
+          bytes,
+          delivery: "delivered_unverified",
+        },
+      };
+    }
+  }
+  throw new Error("download_too_large");
 }

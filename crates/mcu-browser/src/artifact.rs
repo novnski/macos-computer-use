@@ -68,14 +68,6 @@ fn write_verified(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     Ok(())
 }
-pub(crate) fn save(
-    kind: &str,
-    name: &str,
-    bytes: &[u8],
-    metadata: &Value,
-) -> Result<Value, BrowserError> {
-    save_with_frames(kind, name, bytes, metadata, Vec::new(), None)
-}
 pub(crate) fn save_with_frames(
     kind: &str,
     name: &str,
@@ -83,8 +75,15 @@ pub(crate) fn save_with_frames(
     metadata: &Value,
     frames: Vec<(String, Vec<u8>)>,
     cancellation: Option<&tokio_util::sync::CancellationToken>,
+    deadline: Option<std::time::Instant>,
 ) -> Result<Value, BrowserError> {
     let base = root(kind)?;
+    let retained = frames
+        .iter()
+        .map(|(_, bytes)| bytes.len() as u64)
+        .sum::<u64>();
+    let _admission =
+        crate::artifact_budget::admit(&base, bytes.len() as u64 + retained + 1024 * 1024)?;
     let id = uuid::Uuid::new_v4().to_string();
     let directory = base.join(&id);
     let temporary = base.join(format!(".{id}.partial"));
@@ -94,7 +93,9 @@ pub(crate) fn save_with_frames(
         .map_err(|_| error())?;
     let result = (|| {
         let check = || {
-            if cancellation.is_some_and(|c| c.is_cancelled()) {
+            if cancellation.is_some_and(|c| c.is_cancelled())
+                || deadline.is_some_and(|d| std::time::Instant::now() >= d)
+            {
                 Err(std::io::Error::other(
                     "artifact cancelled before publication",
                 ))
@@ -103,6 +104,12 @@ pub(crate) fn save_with_frames(
             }
         };
         check()?;
+        write_verified(
+            &crate::artifact_budget::owner_marker(&temporary),
+            serde_json::json!({"pid":std::process::id()})
+                .to_string()
+                .as_bytes(),
+        )?;
         write_verified(&temporary.join(name), bytes)?;
         let mut value = metadata.as_object().cloned().unwrap_or_default();
         value.insert("path".into(), json!(directory.join(name)));
@@ -136,10 +143,30 @@ pub(crate) fn save_with_frames(
             .sync_all()?;
         check()?;
         fs::rename(&temporary, &directory)?;
+        let _ = fs::remove_file(crate::artifact_budget::owner_marker(&directory));
         Ok::<_, std::io::Error>(Value::Object(value))
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&temporary);
     }
     result.map_err(|_| error())
+}
+
+pub(crate) fn save_controlled(
+    kind: &str,
+    name: &str,
+    bytes: &[u8],
+    metadata: &Value,
+    cancellation: &tokio_util::sync::CancellationToken,
+    deadline: std::time::Instant,
+) -> Result<Value, BrowserError> {
+    save_with_frames(
+        kind,
+        name,
+        bytes,
+        metadata,
+        Vec::new(),
+        Some(cancellation),
+        Some(deadline),
+    )
 }

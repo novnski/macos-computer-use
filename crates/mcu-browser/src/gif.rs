@@ -204,6 +204,7 @@ pub(crate) fn encode(
     frames: Vec<Frame>,
     metadata: Value,
     cancellation: tokio_util::sync::CancellationToken,
+    deadline: std::time::Instant,
 ) -> Result<Value, BrowserError> {
     let duration = metadata["durationMs"]
         .as_f64()
@@ -228,7 +229,7 @@ pub(crate) fn encode(
     let mut frame_files = Vec::new();
     let mut frame_bytes = 0usize;
     for (i, frame) in frames.into_iter().enumerate() {
-        if cancellation.is_cancelled() {
+        if cancellation.is_cancelled() || std::time::Instant::now() >= deadline {
             return Err(BrowserError::Uncertain(
                 "recording encoding canceled before publication".into(),
             ));
@@ -311,6 +312,7 @@ pub(crate) fn encode(
         &Value::Object(meta),
         frame_files,
         Some(&cancellation),
+        Some(deadline),
     )
 }
 fn encode_png(p: &Pixels) -> Result<Vec<u8>, BrowserError> {

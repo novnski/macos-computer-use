@@ -11,5 +11,18 @@ function makeBrowserServices(request, info, tab, helpers) {
   tab.content=api({exportGsuite:async type=>request("content_export",{kind:"gsuite",type}),exportYouTubeTranscript:async()=>request("content_export",{kind:"youtube"})});
   const downloadMedia=async input=>effect("download_media",input,["ref","x","y","node_id","timeoutMs","selector","frame"]);
   const download=async input=>effect("download",input,["ref","timeoutMs"]);
-  return {downloadMedia,download};
+  const waitForDownload=async input=>{
+    const config=options(input,["timeout","timeoutMs"]),timeout=config.timeoutMs??config.timeout??30000;
+    if(!Number.isInteger(timeout)||timeout<1||timeout>120000)throw new TypeError("download timeout must be 1..120000ms");
+    const armed=request("download_arm",{timeoutMs:timeout});let id=armed.id;const started=Date.now();
+    try{for(;;){await new Promise(resolve=>setTimeout(resolve,25));const result=request("download_poll",{id});if(result.pending){if(Date.now()-started>=timeout)throw new Error("download_timeout: observe before deciding what happened; do not replay");continue;}id=undefined;let deleted=false;
+      const objectAction=(action,params={})=>request("download_artifact",{id:result.artifactId,action,...params});
+      const saved=api({url:()=>result.url,suggestedFilename:()=>result.filename,page:()=>tab,
+        path:async()=>{if(deleted)throw new Error("download_deleted");return objectAction("status").path;},failure:async()=>{objectAction("status");return null;},cancel:async()=>{objectAction("status");},
+        delete:async()=>{if(!deleted)objectAction("delete");deleted=true;},saveAs:async path=>{if(deleted)throw new Error("download_deleted");if(typeof path!=="string")throw new TypeError("saveAs expects a path");return objectAction("save_as",{path});},
+        createReadStream:async()=>{if(deleted)throw new Error("download_deleted");let offset=0,closed=false;const stream={destroy(){closed=true;return stream;},async *[Symbol.asyncIterator](){while(!closed){const part=objectAction("read",{offset,length:65536});offset+=part.bytes.length;if(part.bytes.length)yield new Uint8Array(part.bytes);if(part.eof){closed=true;break;}}}};return stream;}
+      });return saved;
+    }}finally{if(id!==undefined)try{request("download_cancel",{id});}catch{}}
+  };
+  return {downloadMedia,download,waitForDownload};
 }
