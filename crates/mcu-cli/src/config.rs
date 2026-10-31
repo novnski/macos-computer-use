@@ -306,7 +306,11 @@ pub fn skill(args: &Arguments) -> Result<Value> {
             ));
         }
         let mut existing = Default::default();
-        let same = files(&path, &path, &mut existing).is_ok() && existing == wanted;
+        let same = !metadata
+            .as_ref()
+            .is_some_and(|metadata| metadata.file_type().is_symlink())
+            && files(&path, &path, &mut existing).is_ok()
+            && existing == wanted;
         let action = if same {
             "unchanged"
         } else if metadata.is_some() {
