@@ -40,6 +40,8 @@ impl LocalEngine {
         let platform = native::snapshot()?.platform;
         control.check_before_dispatch()?;
         let mut result = serde_json::json!({
+            "automationPrompt":permissions.automation_prompt,
+            "testMode":crate::private_engine_configuration()?.is_some(),
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
             "simulation":if simulated_missing_grants(){Some("missing_grants_vm_only")}else{None},
             "passive":!recheck_screen_capture,"screenCapture":permissions.screen_capture,

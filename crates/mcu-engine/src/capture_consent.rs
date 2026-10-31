@@ -67,6 +67,12 @@ pub enum CaptureUserChoice {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureProbeResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pixel_width: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pixel_height: Option<usize>,
     pub capture_attempted: bool,
     pub usable: bool,
     pub outcome: String,

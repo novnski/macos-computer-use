@@ -11,6 +11,9 @@ pub(super) fn capture_probe(
     };
     let grants = permissions_with_confirmation();
     let refused = |outcome: &str| super::CaptureProbeResult {
+        detail: None,
+        pixel_width: None,
+        pixel_height: None,
         capture_attempted: false,
         usable: false,
         outcome: outcome.into(),
@@ -26,6 +29,8 @@ pub(super) fn capture_probe(
     let job = CaptureJob::begin(control)?;
     let attempted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let callback_attempted = attempted.clone();
+    let geometry = std::sync::Arc::new(Mutex::new(None));
+    let image_geometry = geometry.clone();
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let callback_control = control.clone();
     let callback = RcBlock::new(
@@ -65,6 +70,7 @@ pub(super) fn capture_probe(
                 let image_control = callback_control.clone();
                 let image_job = job.clone();
                 let image_sender = sender.clone();
+                let image_geometry = image_geometry.clone();
                 let completion = RcBlock::new(
                     move |image: *mut objc2_core_graphics::CGImage,
                           native_error: *mut objc2_foundation::NSError| {
@@ -82,6 +88,10 @@ pub(super) fn capture_probe(
                             let image = unsafe {
                                 <core_graphics::image::CGImageRef as foreign_types::ForeignTypeRef>::from_ptr(image.cast())
                             };
+                            *image_geometry
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                                Some((image.width(), image.height()));
                             if image.width() != 2 || image.height() != 2 {
                                 return Err(EngineError::Capture(
                                     "ScreenCaptureKit probe geometry differs from2x2".into(),
@@ -119,7 +129,17 @@ pub(super) fn capture_probe(
     }
     control.check_before_dispatch()?;
     let usable = result.is_ok() && capture_require_confirmation_answer().is_ok();
+    let detail = result.as_ref().err().map(|error| match error {
+        EngineError::Capture(message) => message.clone(),
+        _ => error.code().into(),
+    });
+    let dimensions = *geometry
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     Ok(super::CaptureProbeResult {
+        detail,
+        pixel_width: dimensions.map(|value| value.0),
+        pixel_height: dimensions.map(|value| value.1),
         capture_attempted,
         usable,
         outcome: if usable {
