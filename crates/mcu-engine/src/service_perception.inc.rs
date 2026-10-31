@@ -61,14 +61,15 @@ impl LocalEngine {
             let now=Instant::now();
             let retained=Retained{capture:capture.clone(),id:if options.capture_authority{after_id.clone()}else{Uuid::new_v4().to_string()},captured_at,created,returned_width:width,returned_height:height,acted:false};
             let mut targets=HashMap::new();
-            if let Some(ocr)=&ocr {for line in &ocr.lines {targets.insert(line.id.clone(),line.bounds);for word in &line.words{targets.insert(word.id.clone(),word.bounds);}}}
-            if let Some(marks)=&marks{for mark in &marks.marks {targets.insert(mark.id.clone(),mark.bounds);}}
+            let mut intents=HashMap::new();
+            if let Some(ocr)=&ocr {for line in &ocr.lines {targets.insert(line.id.clone(),line.bounds);intents.insert(line.id.clone(),serde_json::json!({"kind":"text","text":line.text}));for word in &line.words{targets.insert(word.id.clone(),word.bounds);intents.insert(word.id.clone(),serde_json::json!({"kind":"text","text":word.text}));}}}
+            if let Some(marks)=&marks{for mark in &marks.marks {targets.insert(mark.id.clone(),mark.bounds);intents.insert(mark.id.clone(),if let Some(id)=&mark.element_id{serde_json::json!({"kind":"element","elementId":id,"text":mark.label})}else if !mark.label.is_empty(){serde_json::json!({"kind":"text","text":mark.label})}else{serde_json::json!({"kind":"shape","source":mark.source})});}}
             let screenshot=prepared.map(|encoded|perception_image(&retained,crop,encoded));
             control.check_before_dispatch()?;
             let mut state=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.generation!=generation{return Err(perception::error("observation_changed","Input was admitted during image pairing; observe again"));}
             state.visual.retain(|_,value|value.owner!=control.session_id()||value.capture.app.pid!=capture.app.pid);
-            state.visual.insert(after_id.clone(),VisualAuthority{owner:control.session_id().into(),created:now,capture: capture.clone(),window,capture_space:options.capture_authority.then_some((width,height)),targets});
+            state.visual.insert(after_id.clone(),VisualAuthority{owner:control.session_id().into(),created:now,capture: capture.clone(),window,capture_space:options.capture_authority.then_some((width,height)),targets,intents});
             if screenshot.is_some(){state.retained_display.remove(control.session_id());state.retained.insert(control.session_id().into(),retained);}
             state.prune();
             Ok(PerceptionResult{observation:after,screenshot,ocr:ocr.take(),marks:marks.take()})
@@ -100,6 +101,26 @@ impl LocalEngine {
             control.check_before_dispatch()?;
             Ok(perception_image(&retained,crop,encoded))
         }
+    }
+    pub(crate) fn describe_visual_intent(&self,observation_id:&str,visual_id:&str,control:&RequestControl)->Result<serde_json::Value,EngineError>{
+        let stored=self.observation_store().get(observation_id)?;self.require_operator(control,&stored.app)?;self.interventions.validate(&stored.intervention)?;
+        let authority=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).visual.get(observation_id).filter(|value|value.owner==control.session_id()).cloned().ok_or_else(||perception::error("visual_target_not_observed","Visual targets belong to another or expired observation"))?;
+        let mut intent=authority.intents.get(visual_id).cloned().ok_or_else(||perception::error("visual_target_not_observed","This visual ID was not returned"))?;
+        if intent["kind"]=="shape"{return Err(perception::error("visual_intent_unavailable","An unlabeled shape has no semantic identity for a later observation; observe again"));}
+        #[cfg(target_os="macos")] native::perception_validate_capture(&authority.capture,control)?;
+        intent["windowId"]=serde_json::json!(authority.window.window_id);intent["windowTitle"]=serde_json::json!(authority.window.title);intent["appPid"]=serde_json::json!(authority.capture.app.pid);intent["bundleId"]=serde_json::json!(authority.capture.app.bundle_id);
+        Ok(intent)
+    }
+    pub(crate) fn alias_visual_authority(&self,from:&str,to:&str,control:&RequestControl)->Result<(),EngineError>{
+        let stored=self.observation_store().get(to)?;
+        self.require_operator(control,&stored.app)?;self.interventions.validate(&stored.intervention)?;
+        let authority=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).visual.get(from).filter(|value|value.owner==control.session_id()&&value.created.elapsed()<Duration::from_secs(60)).cloned();
+        if let Some(authority)=authority {
+            if authority.capture.app.pid!=stored.app.pid||authority.capture.app.bundle_id!=stored.app.bundle_id{return Err(EngineError::StaleObservation);}
+            #[cfg(target_os="macos")] native::perception_validate_capture(&authority.capture,control)?;
+            self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).visual.insert(to.into(),authority);
+        }
+        Ok(())
     }
     pub(crate) fn resolve_capture_point(&self,observation_id:&str,x:f64,y:f64,control:&RequestControl)->Result<Option<([f64;2],ObservedWindow)>,EngineError>{
         let authority={self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).visual.get(observation_id).filter(|value|value.owner==control.session_id()).cloned()};
