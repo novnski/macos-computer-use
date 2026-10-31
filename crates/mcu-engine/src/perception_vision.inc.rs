@@ -66,13 +66,13 @@ fn stable_text_id(text:&str,frame:ElementFrame,window:ElementFrame)->String{
 pub(crate) fn recognize(capture:&ScreenCapture,options:&TextReadOptions,returned_width:u32,returned_height:u32,control:&RequestControl)->Result<OcrResult,EngineError>{
     let started=Instant::now();let cold=options.level=="accurate"&&!ACCURATE_READY.load(Ordering::Acquire);
     let crop=crate::perception_state::pixel_crop(capture.frame,capture.pixel_width,capture.pixel_height,options.region,options.image_region,returned_width,returned_height)?;
-    let capture=capture.clone();let options=options.clone();
+    let capture=capture.clone();let options=options.clone();let worker_control=control.clone();
     let result=vision_job(control,options.timeout_ms,cold,move|slot|{
         let image=crop_image(&image(&capture.png,capture.pixel_width,capture.pixel_height)?,crop)?;
-        let result=recognize_image(&capture,&image,crop,&options,&slot,&options.level);
+        let result=recognize_image(&capture,&image,crop,&options,&slot,&options.level,&worker_control);
         let mut result=match result {
             Ok(value)=>value,
-            Err(ref failure) if options.level=="accurate"&&failure.code()=="ocr_failed"=>{let mut value=recognize_image(&capture,&image,crop,&options,&slot,"fast")?;value.fallback=Some("Accurate recognition failed on this Mac; fast recognition was used".into());value},
+            Err(ref failure) if options.level=="accurate"&&failure.code()=="ocr_failed"=>{let mut value=recognize_image(&capture,&image,crop,&options,&slot,"fast",&worker_control)?;value.fallback=Some("Accurate recognition failed on this Mac; fast recognition was used".into());value},
             Err(error)=>return Err(error),
         };
         result.capture.pixel_width=returned_width;result.capture.pixel_height=returned_height;
@@ -81,7 +81,7 @@ pub(crate) fn recognize(capture:&ScreenCapture,options:&TextReadOptions,returned
     })?;
     Ok(result)
 }
-fn recognize_image(capture:&ScreenCapture,image:&CGImage,crop:ElementFrame,options:&TextReadOptions,slot:&CancelSlot,level:&str)->Result<OcrResult,EngineError>{
+fn recognize_image(capture:&ScreenCapture,image:&CGImage,crop:ElementFrame,options:&TextReadOptions,slot:&CancelSlot,level:&str,control:&RequestControl)->Result<OcrResult,EngineError>{
     let request=object(c"VNRecognizeTextRequest")?;
     // Keep cancel and request deallocation mutually exclusive, including the error path.
     struct RequestSlot<'a>(&'a CancelSlot);
@@ -121,7 +121,7 @@ fn recognize_image(capture:&ScreenCapture,image:&CGImage,crop:ElementFrame,optio
         let mut id=stable_text_id(&text,bounds,capture.frame);let base=id.clone();let mut suffix=2;
         while lines.iter().any(|line:&OcrLine|line.id==id){id=format!("{base}-{suffix}");suffix+=1;}
         let mut words=Vec::new();
-        if options.include_words {
+        if options.include_words||options.structure {
             let mut utf16_offset=0;let mut start=None;
             for character in text.chars().chain(std::iter::once(' ')) {
                 if character.is_whitespace(){if let Some((offset,byte))=start.take(){
@@ -139,6 +139,9 @@ fn recognize_image(capture:&ScreenCapture,image:&CGImage,crop:ElementFrame,optio
     lines.sort_by(|a,b|{let delta=(a.bounds.y+a.bounds.height/2.0)-(b.bounds.y+b.bounds.height/2.0);if delta.abs()<a.bounds.height.min(b.bounds.height)/2.0{a.bounds.x.total_cmp(&b.bounds.x)}else{a.bounds.y.total_cmp(&b.bounds.y)}});
     let mut chars=0;let mut truncated=false;let mut retained=Vec::new();
     for line in lines{if retained.len()>=options.max_lines||chars+line.text.chars().count()>options.max_chars{truncated=true;break;}chars+=line.text.chars().count();retained.push(line);}
+    let mut structure=if options.structure{Some(document_layout(image,capture,crop,&retained,control)?)}else{None};
+    if truncated{if let Some(structure)=&mut structure{structure["truncated"]=serde_json::json!(true);}}
+    if !options.include_words{for line in &mut retained{line.words.clear();}}
     let bytes=image.data();let data=bytes.bytes();let blank=data.chunks_exact(4).all(|pixel|pixel==&data[..4]);
-    Ok(OcrResult{capture:crate::perception::OcrCaptureGeometry{window_id:capture.window_id,bounds:capture.frame,pixel_width:capture.pixel_width,pixel_height:capture.pixel_height,source_pixel_width:capture.pixel_width,source_pixel_height:capture.pixel_height,pixels_per_point:f64::from(capture.pixel_width)/capture.frame.width,pixels_per_point_y:f64::from(capture.pixel_height)/capture.frame.height},engine:"VNRecognizeTextRequest".into(),level:level.into(),lines:retained,truncated,blank_capture:blank,fallback:None,structure:options.structure.then(||serde_json::json!({"available":false,"reason":"RecognizeDocumentsRequest requires the Swift-only Vision document API; native flat lines and words are available"})),elapsed_ms:0.0})
+    Ok(OcrResult{capture:crate::perception::OcrCaptureGeometry{window_id:capture.window_id,bounds:capture.frame,pixel_width:capture.pixel_width,pixel_height:capture.pixel_height,source_pixel_width:capture.pixel_width,source_pixel_height:capture.pixel_height,pixels_per_point:f64::from(capture.pixel_width)/capture.frame.width,pixels_per_point_y:f64::from(capture.pixel_height)/capture.frame.height},engine:"VNRecognizeTextRequest".into(),level:level.into(),lines:retained,truncated,blank_capture:blank,fallback:None,structure,elapsed_ms:0.0})
 }

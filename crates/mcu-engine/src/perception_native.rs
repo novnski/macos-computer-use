@@ -295,6 +295,8 @@ fn annotate(
 
 include!("perception_vision.inc.rs");
 include!("perception_marks.inc.rs");
+include!("perception_document_grid.inc.rs");
+include!("perception_document.inc.rs");
 
 pub(crate) fn has_jobs() -> bool {
     VISION_JOBS.load(Ordering::Acquire) > 0

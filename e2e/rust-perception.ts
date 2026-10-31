@@ -9,6 +9,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { buildCaptureFixture } from "./rust-capture-fixture.js";
 import { type CaptureFixture, eventually } from "./rust-capture-readiness.js";
+import { documentLayoutEvidence } from "./rust-document-layout.js";
 import { verifyPerceptionPrivacy } from "./rust-perception-privacy.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run via vm-e2e");
@@ -364,6 +365,15 @@ try {
     "Screenshot-pixel authority did not reach native canvas",
   );
   assert.equal((await readState()).clicks.at(-1)?.target, "approve");
+  receipts.push({
+    documentLayout: await documentLayoutEvidence(
+      client,
+      root,
+      privateDirectory,
+      artifact,
+      fixtures,
+    ),
+  });
   assertUserFocusKept(focus, "Rust native perception");
   outcome = "passed";
 } finally {

@@ -23,6 +23,7 @@ pub(crate) struct VisualAuthority {
     pub window: ObservedWindow,
     pub capture_space: Option<(u32, u32)>,
     pub targets: HashMap<String, ElementFrame>,
+    pub intents: HashMap<String, serde_json::Value>,
 }
 #[derive(Clone)]
 pub(crate) struct RetainedDisplay {
