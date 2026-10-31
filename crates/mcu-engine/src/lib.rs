@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 mod action_contract;
 mod action_lock;
+mod capabilities;
 mod action_lock_health;
 mod exception_boundary;
 mod health;

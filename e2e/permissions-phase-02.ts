@@ -88,6 +88,15 @@ export async function phase2(suiteContext: {
     capabilities.entries["NSPasteboard.accessBehavior"].available ===
       pasteboard.available,
   );
+  check(
+    "pasteboard availability agrees with independent selector metadata",
+    pasteboard.available ===
+      (atLeast("15.4") && launched.selectors["NSPasteboard.accessBehavior"]),
+    {
+      available: pasteboard.available,
+      selectorPresent: launched.selectors["NSPasteboard.accessBehavior"],
+    },
+  );
 
   // Passive screen access.
   const screen = first.screenAccess as {

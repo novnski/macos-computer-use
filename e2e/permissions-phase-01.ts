@@ -231,6 +231,11 @@ export async function phase1(suiteContext: {
       "CGVirtualDisplayMode",
     ].every((name) => launched.classes[name]),
     SCRecordingOutput: launched.classes.SCRecordingOutput,
+    RecognizeDocumentsRequest:
+      atLeast("26.0") &&
+      launched.symbols.$s6Vision25RecognizeDocumentsRequestVMn,
+    "NSPasteboard.accessBehavior":
+      atLeast("15.4") && launched.selectors["NSPasteboard.accessBehavior"],
   };
   const mismatches = Object.entries(independent).filter(
     ([id, present]) =>
@@ -241,6 +246,20 @@ export async function phase1(suiteContext: {
     "worker presence matches an independent probe",
     mismatches.length === 0,
     { mismatches, independent },
+  );
+  check(
+    "public API probes use actual runtime symbol and selector evidence",
+    capabilities.entries.RecognizeDocumentsRequest.resolution === "dlsym" &&
+      capabilities.entries["NSPasteboard.accessBehavior"].resolution ===
+        "objc_selector" &&
+      typeof launched.symbols.$s6Vision25RecognizeDocumentsRequestVMn ===
+        "boolean" &&
+      typeof launched.selectors["NSPasteboard.accessBehavior"] === "boolean",
+    {
+      document: capabilities.entries.RecognizeDocumentsRequest,
+      pasteboard: capabilities.entries["NSPasteboard.accessBehavior"],
+      selectors: launched.selectors,
+    },
   );
 
   // R1 premise and fix, observed: a direct spawn is charged to its spawner; LaunchServices is not.
