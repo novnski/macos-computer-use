@@ -45,12 +45,19 @@ final class DesktopFixture: NSObject, NSApplicationDelegate {
             command = value
             if value == "window" { makeWindow() }
             if value == "activate" { NSApp.activate(ignoringOtherApps: true) }
+            if value == "fullscreen-escape" {
+                makeWindow()
+                if let escape = windows.last { escape.collectionBehavior.insert(.fullScreenPrimary); escape.toggleFullScreen(nil) }
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            if value == "exit-fullscreen" { for window in windows where window.styleMask.contains(.fullScreen) { window.toggleFullScreen(nil) } }
+            if value == "close-escape" { windows.last?.close() }
             if value == "quit" { NSApp.terminate(nil) }
         }
         let top = CGDisplayBounds(CGMainDisplayID()).height
         let rows: [[String: Any]] = windows.filter(\.isVisible).map { window in
             let frame = window.frame
-            return ["windowId": window.windowNumber, "frame": ["x": frame.minX, "y": top - frame.maxY, "width": frame.width, "height": frame.height], "screen": (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0]
+            return ["windowId": window.windowNumber, "frame": ["x": frame.minX, "y": top - frame.maxY, "width": frame.width, "height": frame.height], "fullScreen": window.styleMask.contains(.fullScreen), "screen": (window.screen?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value ?? 0]
         }
         let state: [String: Any] = ["pid": Int(getpid()), "windows": rows, "invocations": invocations, "command": command, "active": NSApp.isActive]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }

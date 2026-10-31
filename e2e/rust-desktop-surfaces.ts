@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { desktopLab, type Rect } from "./rust-desktop-lab.js";
+import { verifyDesktopSpaceGuard } from "./rust-desktop-space.js";
 import { data, eventually } from "./rust-system-lifecycle-helpers.js";
 
 type Desk = {
@@ -174,6 +175,10 @@ try {
   );
   const original = (await lab.readState()).windows[0];
   assert(original);
+  const companion =
+    process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND === "1"
+      ? await lab.launchCompanion()
+      : undefined;
   const external = lab.probe();
   const enabled = await desk("enable", { width: 1280, height: 800 });
   assert(enabled.enabled && enabled.display?.displayId);
@@ -205,6 +210,16 @@ try {
   );
   assert.equal(capture.captureEngine, "screen_capture_kit");
   evidence.capture = { ...capture, png: "desk-window.png", pixels };
+  if (companion) {
+    evidence.spaceGuard = await verifyDesktopSpaceGuard(lab, companion);
+    pass(
+      "foreground Space escape restores exact prior companion Space and pixels",
+    );
+  } else
+    evidence.spaceGuard = {
+      exercised: false,
+      reason: "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 required",
+    };
   await lab.command("window");
   await eventually(
     lab.readState,
@@ -275,6 +290,27 @@ try {
   pass("SIGKILL recovery restores journaled windows with process identity");
   await desk("enable", { width: 1280, height: 800 });
   await desk("move", { target });
+  await lab.operatorCommand({
+    action: "stop_target",
+    key: lab.bundleId,
+    name: "Rust Desktop Fixture",
+  });
+  await eventually(
+    () => desk("status"),
+    (status) =>
+      status.enabled &&
+      status.targets.every((target) => target.pid !== fixturePid),
+    "per-app Stop restores target windows and retains enabled display",
+  );
+  await eventually(
+    lab.readState,
+    (state) =>
+      Boolean(state.windows[0] && near(state.windows[0].frame, original.frame)),
+    "per-app Stop restores original frame",
+  );
+  pass("per-app Stop restores only its owned windows");
+  await desk("enable", {}, "desktop-c");
+  await desk("move", { target }, "desktop-c");
   await lab.operatorCommand({ action: "pause" });
   await eventually(
     () => desk("status"),

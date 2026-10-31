@@ -7,6 +7,7 @@ export const explicitSuites = new Set([
   "rust-capture-perf",
   "rust-capture-perf-contract",
   "rust-capture-displays",
+  "rust-desktop-space-guard",
 ]);
 
 export const allSuites: Record<string, string> = {
@@ -70,6 +71,8 @@ export const allSuites: Record<string, string> = {
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-system-lifecycle": "bun e2e/rust-system-lifecycle.ts",
   "rust-desktop-surfaces": "bun e2e/rust-desktop-surfaces.ts",
+  "rust-desktop-space-guard":
+    "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
   "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",

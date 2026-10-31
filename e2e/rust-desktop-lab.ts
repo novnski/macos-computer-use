@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
 import {
@@ -16,13 +16,18 @@ import { signForTests } from "./sign.js";
 export type Rect = { x: number; y: number; width: number; height: number };
 export type FixtureState = {
   pid: number;
-  windows: { windowId: number; frame: Rect; screen: number }[];
+  windows: {
+    windowId: number;
+    frame: Rect;
+    screen: number;
+    fullScreen: boolean;
+  }[];
   invocations: number;
   command: string;
   active: boolean;
 };
 export type Probe = {
-  displays: { id: number; bounds: Rect }[];
+  displays: { id: number; bounds: Rect; vendor: number; model: number }[];
   windows: { id: number; pid: number; layer: number; bounds: Rect }[];
   pointer: { x: number; y: number };
   frontmost: { pid: number };
@@ -91,6 +96,7 @@ export async function desktopLab() {
   let host: ReturnType<typeof spawn> | undefined;
   let hostError = "";
   let fixturePid: number | undefined;
+  const companions: { pid: number; statePath: string }[] = [];
   const exited = () => host?.exitCode !== null || host?.signalCode !== null;
   async function startHost() {
     await rm(ready, { force: true });
@@ -216,6 +222,39 @@ export async function desktopLab() {
       `fixture applied ${value}`,
     );
   }
+  async function launchCompanion() {
+    assert.equal(process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND, "1");
+    const companionBundle = resolve(artifact, "Rust Desktop Companion.app");
+    const companionState = resolve(privateDirectory, "companion.json");
+    await cp(bundle, companionBundle, { recursive: true });
+    const info = resolve(companionBundle, "Contents/Info.plist");
+    await writeFile(
+      info,
+      (await readFile(info, "utf8")).replace(bundleId, `${bundleId}.companion`),
+    );
+    await writeFile(
+      resolve(companionBundle, "Contents/Resources/state-path.txt"),
+      companionState,
+    );
+    signForTests(companionBundle);
+    execFileSync("/usr/bin/open", ["-g", "-n", companionBundle]);
+    const readCompanion = async () =>
+      JSON.parse(await readFile(companionState, "utf8")) as FixtureState;
+    const ready = await eventually(
+      async () => (existsSync(companionState) ? readCompanion() : undefined),
+      (state) => Boolean(state && state.windows.length > 0),
+      "Space companion window ready",
+    );
+    assert(ready);
+    companions.push({ pid: ready.pid, statePath: companionState });
+    await writeFile(`${companionState}.cmd`, "activate");
+    await eventually(
+      readCompanion,
+      (state) => state.active,
+      "Space companion deliberately frontmost",
+    );
+    return ready;
+  }
   async function operatorCommand(value: Record<string, unknown>) {
     await writeFile(operator, JSON.stringify(value));
     await eventually(
@@ -260,6 +299,21 @@ export async function desktopLab() {
         "owned desktop fixture exited",
       );
     }
+    for (const companion of companions) {
+      await writeFile(`${companion.statePath}.cmd`, "quit");
+      await eventually(
+        async () => {
+          try {
+            process.kill(companion.pid, 0);
+            return false;
+          } catch {
+            return true;
+          }
+        },
+        Boolean,
+        "owned Space companion exited",
+      );
+    }
     await writeFile(
       resolve(privateDirectory, "receipts.json"),
       JSON.stringify(receipts, null, 2),
@@ -279,6 +333,7 @@ export async function desktopLab() {
     readState,
     probe,
     launchFixture,
+    launchCompanion,
     command,
     operatorCommand,
     startHost,

@@ -52,3 +52,9 @@ Static checks do not establish native acceptance.
 `LocalEngine::desktop_has_active_ownership()` participates in owner liveness;
 `cleanup_desktop_for_shutdown()` synchronously acknowledges restoration and keeps
 failed entries in the journal. Session end/disconnect waits for its cleanup result.
+
+The explicit `rust-desktop-space-guard` VM suite enables the foreground gate. It
+creates a real fullscreen escape window on a user display, captures an exact companion
+window before/after, and requires a confirmed `space_switch_reverted` event plus equal
+physical-display Space IDs. It is excluded from the ordinary suite matrix. A private
+Agent Desk Space is excluded from user-Space baseline checks.
