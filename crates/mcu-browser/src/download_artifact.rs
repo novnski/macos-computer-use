@@ -32,7 +32,9 @@ impl BrowserSession {
             .map(|(id, _)| id.clone())
             .ok_or(BrowserError::Cancelled)?;
         if state.artifacts.len() >= 128 {
-            return Err(BrowserError::Busy);
+            return Err(BrowserError::Uncertain(
+                "download was saved but its object capacity is exhausted".into(),
+            ));
         }
         let id = uuid::Uuid::new_v4().to_string();
         state.artifacts.insert(
