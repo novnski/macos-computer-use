@@ -77,6 +77,21 @@ pub(crate) fn desktop_space_changed(baseline: &DesktopSpaceBaseline) -> bool {
 pub(crate) fn desktop_focus_baseline_pid(baseline: &DesktopSpaceBaseline) -> i32 {
     baseline.identity.app.pid
 }
+/// A foreground lease may account for its own delivered input only after its original
+/// intervention/ownership checkpoint succeeds. Recording before verify closes the race where
+/// a real input could otherwise be acknowledged between validation and generation capture.
+pub(crate) fn desktop_focus_after_owned_input(
+    baseline: &DesktopSpaceBaseline,
+    verify: impl Fn() -> bool,
+) -> Option<DesktopSpaceBaseline> {
+    let generation = desktop_hardware_generation();
+    if !verify() || desktop_hardware_generation() != generation {
+        return None;
+    }
+    let mut scoped = baseline.clone();
+    scoped.hardware_generation = generation;
+    Some(scoped)
+}
 pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) -> bool {
     // The shared focus guard supplies causal target/user-intent gates. This helper adds an
     // exact hardware generation and exact process/window check before a raise-only revert.
