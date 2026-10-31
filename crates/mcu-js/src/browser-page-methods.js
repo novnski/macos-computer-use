@@ -20,3 +20,28 @@ function addBrowserPageMethods(object,request,scope,helpers){
   object.$$eval=(selector,source,arg)=>query('css',selector).evaluateAll(source,arg);
   return object;
 }
+
+function installBrowserPageWaits(object,request,scope,helpers){
+  const {options,pump,sleep,ensure,matches}=helpers;
+  const deadline=config=>Date.now()+(config.timeoutMs??config.timeout??helpers.timeout());
+  object.waitForLoadState=async(state='load',input)=>{
+    const config=typeof state==='object'&&state!==null?options(state,['state','timeout','timeoutMs']):options(input,['timeout','timeoutMs']);
+    state=typeof state==='object'&&state!==null?config.state??'load':state;
+    if(!['load','domcontentloaded','networkidle','commit'].includes(state))throw new TypeError('invalid load state');
+    const end=deadline(config);ensure();
+    do{await pump();const readiness=request('frame_tree',{frame:scope}).readyState;if(state==='commit'||(state==='domcontentloaded'?readiness!=='loading':readiness==='complete')&&(state!=='networkidle'||helpers.networkIdle()))return;await sleep(25);}while(Date.now()<end);
+    throw new Error('wait_timeout');
+  };
+  object.waitForURL=async(matcher,input)=>{const config=options(input,['timeout','timeoutMs','waitUntil']),end=deadline(config);ensure();do{await pump();if(matches({url:()=>request('frame_tree',{frame:scope}).frame.url},matcher)){await object.waitForLoadState(config.waitUntil??'load',{timeout:Math.max(1,end-Date.now())});return;}await sleep(25);}while(Date.now()<end);throw new Error('wait_timeout');};
+  const navigate=async(operation,url,input)=>{
+    const config=options(input,['timeout','timeoutMs','waitUntil','referer']),before=request('frame_tree',{frame:scope}).frame,end=deadline(config);ensure();
+    if(config.referer!==undefined)throw new Error('navigation_referer_requires_context_headers');
+    const result=request(operation,{...(url!==undefined?{url}:{}),...(scope.length?{frame:scope}:{})});
+    if(result.delivery==='not_delivered')return null;
+    do{await sleep(25);await pump();const current=request('frame_tree',{frame:scope}).frame;if(current.loaderId!==before.loaderId||current.url!==before.url||result.loaderId===null){await object.waitForLoadState(config.waitUntil??'domcontentloaded',{timeout:Math.max(1,end-Date.now())});return helpers.navigationResponse?.(current.url)??null;}}while(Date.now()<end);
+    throw new Error('navigation_timeout: observe before continuing; do not replay');
+  };
+  object.goto=(url,input)=>{if(typeof url!=='string')throw new TypeError('goto expects URL');return navigate('goto',url,input);};
+  if(!scope.length){object.goBack=input=>navigate('back',undefined,input);object.goForward=input=>navigate('forward',undefined,input);object.reload=input=>navigate('reload',undefined,input);}
+  object.expectNavigation=async(action,input)=>{if(typeof action!=='function')throw new TypeError('expectNavigation requires action');const config=options(input,['timeout','timeoutMs','url','waitUntil']);const waiting=config.url?object.waitForURL(config.url,config):object.waitForNavigation(config);try{const [result]=await Promise.all([action(),waiting]);return result;}catch(error){void waiting.catch(()=>{});throw error;}};
+}

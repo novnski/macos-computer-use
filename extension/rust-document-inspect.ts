@@ -10,6 +10,11 @@ export function rustDocumentInspect(input: Input, node: Element) {
   const disabled =
     node.matches(":disabled") || node.getAttribute("aria-disabled") === "true";
   const methods: Record<string, () => unknown> = {
+    fileInput: () => {
+      if (!(node instanceof HTMLInputElement) || node.type !== "file")
+        throw new Error("not_file_input");
+      return { multiple: node.multiple, disabled: node.disabled };
+    },
     textContent: () => node.textContent,
     innerText: () => (node as HTMLElement).innerText,
     innerHTML: () => {

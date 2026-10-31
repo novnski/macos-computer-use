@@ -1,3 +1,8 @@
+import {
+  browserFileMarkup,
+  browserFileResponse,
+  verifyBrowserFileScenarios,
+} from "./rust-browser-file-scenarios";
 // Failure inventory written before the compatibility implementation. This helper runs only in
 // the VM's real Chrome/Rust API suite, whose repeatable JSON artifact retains every cell.
 // 1. Chaining escapes its parent; nth/filter order, regex, has/hasNot or shadow roots drift.
@@ -9,7 +14,11 @@ export type BrowserCompatCell = (
   code: string,
   error?: RegExp,
 ) => Promise<unknown>;
-export function browserCompatResponse(request: Request): Response | undefined {
+export function browserCompatResponse(
+  request: Request,
+): Response | Promise<Response> | undefined {
+  const upload = browserFileResponse(request);
+  if (upload) return upload;
   const url = new URL(request.url);
   if (url.pathname === "/compat-api")
     return Response.json({ source: "network", url: url.pathname });
@@ -28,13 +37,14 @@ export function browserCompatResponse(request: Request): Response | undefined {
 <style>body{font:18px system-ui;padding:20px}button,input,select{font:inherit;margin:8px}#drag{position:absolute;left:40px;top:500px;background:green;width:100px;height:60px}iframe{display:block;width:550px;height:150px}</style>
 <section><article data-testid="row"><h2>Alpha</h2><button onclick="window.count++;document.querySelector('#count').textContent=window.count">Add Alpha</button></article><article data-testid="row"><h2>Beta</h2><button>Add Beta</button></article></section>
 <label>Note <input id="note" aria-label="Note"></label><select multiple aria-label="Choices"><option value="one">One</option><option value="two">Two</option></select><input id="check" type="checkbox" aria-label="Enabled"><div id="editor" contenteditable="true" aria-label="Editor"></div>
-<button id="event" onclick="console.log('compat-event');fetch('/compat-api').then(r=>r.json()).then(v=>document.querySelector('#response').textContent=v.source)">Fetch data</button><span id="response"></span><span id="count">0</span><div id="host"></div>
+<button id="event" onclick="console.log('compat-event');fetch('/compat-api').then(r=>r.json()).then(v=>document.querySelector('#response').textContent=v.source)">Fetch data</button><span id="response"></span><span id="count">0</span><div id="host"></div>${browserFileMarkup}
 <iframe title="Child" name="child" src="/compat-frame"></iframe><div id="drag" role="button" aria-label="Drag item">Drag item</div>
 <script>window.count=0;document.querySelector('#host').attachShadow({mode:'open'}).innerHTML='<button>Shadow action</button>';let drag;const box=document.querySelector('#drag');box.onmousedown=e=>drag={x:e.clientX-box.offsetLeft,y:e.clientY-box.offsetTop};onmousemove=e=>{if(drag){box.style.left=(e.clientX-drag.x)+'px';box.style.top=(e.clientY-drag.y)+'px'}};onmouseup=()=>drag=null;</script>`);
 }
 export async function browserCompatScenarios(
   cell: BrowserCompatCell,
   rootUrl: string,
+  artifact: string,
 ) {
   await cell(
     `var pw=tab.playwright; if(await pw.locator('label').filter({has:pw.locator('#name')}).count()!==1)throw new Error('has scope'); if(await pw.locator('label').filter({hasNot:pw.locator('#name')}).count()!==1)throw new Error('hasNot scope'); if(await pw.getByRole('button',{name:/Increm/}).count()!==1)throw new Error('regex'); if(await pw.locator('body').locator('button').first().textContent()!=='Increment')throw new Error('chain');`,
@@ -75,5 +85,6 @@ export async function browserCompatScenarios(
     `var oldFrame=cpw.frameLocator('iframe[title=Child]').getByRole('button');await cpw.locator('iframe[title=Child]').evaluate(e=>e.remove());await oldFrame.click()`,
     /frame_not_found/,
   );
+  await verifyBrowserFileScenarios(cell, url, artifact);
   await cell(`await compatTab.close();`);
 }
