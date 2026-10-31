@@ -148,7 +148,19 @@ pub fn read() -> Result<Value, String> {
     let activity = crate::activity_settings::read()?;
     if let Some(values) = activity.as_object() {
         for (key, value) in values {
-            result[key] = value.clone();
+            if [
+                "enabled",
+                "maxAgeDays",
+                "maxEntries",
+                "notices",
+                "noticePosition",
+                "thumbnails",
+                "displayAwakeAllowed",
+            ]
+            .contains(&key.as_str())
+            {
+                result[key] = value.clone();
+            }
         }
     }
     result["rustHistoryDays"] = result["maxAgeDays"].clone();

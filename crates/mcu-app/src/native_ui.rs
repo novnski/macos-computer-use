@@ -6,12 +6,10 @@ use futures::{
 use gpui::{App, AppContext, Global};
 use mcu_engine::{EngineSnapshot, LocalEngine, OperatorCommand, Permissions};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::ProtocolObject};
-use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSScrollView, NSView, NSWindow, NSWindowStyleMask,
-};
-use objc2_foundation::{NSPoint, NSString};
+use objc2_app_kit::{NSBackingStoreType, NSScrollView, NSWindow, NSWindowStyleMask};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+mod layout;
 mod pages;
 mod timeline;
 pub(crate) mod widgets;
@@ -30,6 +28,8 @@ pub enum Page {
 #[derive(Clone)]
 pub enum Action {
     Page(Page),
+    PickPage,
+    Occlusion,
     Closed,
     Refresh,
     Status(Result<crate::status::Status, String>, Permissions),
@@ -66,6 +66,7 @@ pub struct NativeUi {
     page: Page,
     snapshot: EngineSnapshot,
     permissions: Permissions,
+    stored_screen_grant: Option<bool>,
     browsers: Vec<crate::status::BrowserStatus>,
     settings: Value,
     error: Option<String>,
@@ -90,6 +91,7 @@ pub fn install(
         table: None,
         page: Page::Status,
         permissions: snapshot.permissions,
+        stored_screen_grant: None,
         snapshot,
         browsers: Vec::new(),
         settings: crate::preferences::read().unwrap_or_default(),
@@ -111,11 +113,18 @@ pub fn install(
     sender
 }
 impl NativeUi {
+    pub fn setup_visible(&self) -> bool {
+        self.page == Page::Status && self.visible()
+    }
     pub fn sender(&self) -> UnboundedSender<Action> {
         self.sender.clone()
     }
     pub fn visible(&self) -> bool {
-        self.window.as_ref().is_some_and(|w| w.isVisible())
+        self.window.as_ref().is_some_and(|w| {
+            w.isVisible()
+                && w.occlusionState()
+                    .contains(objc2_app_kit::NSWindowOcclusionState::Visible)
+        })
     }
     pub fn refresh_presentation(&mut self) {
         if self.visible() && self.page == Page::Activity {
@@ -133,12 +142,16 @@ impl NativeUi {
                 rect(0., 0., 840., 660.),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
+                    | NSWindowStyleMask::Resizable
                     | NSWindowStyleMask::Miniaturizable,
                 NSBackingStoreType::Buffered,
                 false,
             );
-            window.setReleasedWhenClosed(false);
+            unsafe {
+                window.setReleasedWhenClosed(false);
+            }
             window.center();
+            window.setContentMinSize(objc2_foundation::NSSize::new(760., 600.));
             let target = Target::new(self.sender.clone(), Action::Closed, mtm);
             window.setDelegate(Some(ProtocolObject::from_ref(&*target)));
             self.window = Some(window);
@@ -166,11 +179,18 @@ impl NativeUi {
                 self.show(page, cx);
                 return;
             }
+            Action::PickPage => return,
+            Action::Occlusion => {
+                self.rebuild();
+                self.engine.refresh_presentation();
+                return;
+            }
             Action::Closed => {
                 self.window = None;
                 self.delegate = None;
                 self.targets.clear();
                 self.table = None;
+                self.engine.refresh_presentation();
                 return;
             }
             Action::Refresh => {
@@ -178,6 +198,19 @@ impl NativeUi {
                     return;
                 }
                 self.checking = true;
+                match crate::preferences::read() {
+                    Ok(value) => {
+                        self.settings = value;
+                        self.publish(cx);
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+                let journal = self.journal.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = journal.reload();
+                    })
+                    .detach();
                 match self.worker.request() {
                     Ok(receiver) => {
                         let engine = self.engine.clone();
@@ -206,6 +239,10 @@ impl NativeUi {
                     Ok(status) => {
                         self.snapshot = status.native;
                         self.browsers = status.browsers;
+                        self.stored_screen_grant = status.stored_screen_grant;
+                        if let Some(granted) = self.stored_screen_grant {
+                            self.engine.operator_note_screen_access_probe(granted);
+                        }
                         self.error = None;
                     }
                     Err(e) => self.error = Some(e),
@@ -254,6 +291,7 @@ impl NativeUi {
                                 .map(|native| crate::status::Status {
                                     native,
                                     browsers: Vec::new(),
+                                    stored_screen_grant: crate::status::probe_screen_access().ok(),
                                 })
                                 .map_err(|e| e.to_string())
                         });
@@ -347,7 +385,10 @@ impl NativeUi {
             }
             Action::Quit => {
                 if self.safe_to_exit() {
-                    cx.quit();
+                    match self.engine.operator_prepare_capture_restart() {
+                        Ok(()) => cx.quit(),
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
                 } else {
                     self.error=Some("Computer use is still active or a capture confirmation is unresolved. Stop computer use and finish the macOS prompt before quitting.".into());
                 }
@@ -366,6 +407,8 @@ impl NativeUi {
         }
     }
     fn publish(&self, cx: &mut App) {
+        self.engine
+            .operator_set_display_awake_allowed(self.settings["displayAwakeAllowed"] == true);
         cx.update_global::<crate::presentation::SharedUi, _>(|s, _| {
             s.settings = self.settings.clone()
         });
@@ -417,55 +460,5 @@ impl NativeUi {
                 self.error = Some(format!("Could not restart: {e}"));
             }
         }
-    }
-    fn rebuild(&mut self) {
-        let Some(mtm) = MainThreadMarker::new() else {
-            return;
-        };
-        let Some(window) = &self.window else {
-            return;
-        };
-        let root = NSView::initWithFrame(NSView::alloc(mtm), rect(0., 0., 840., 660.));
-        let mut sidebar = Form::new(self.sender.clone(), mtm);
-        sidebar.title("Computer Use");
-        for (page, title) in [
-            (Page::Status, "Setup & control"),
-            (Page::General, "General"),
-            (Page::Appearance, "Appearance"),
-            (Page::Blocked, "Blocked"),
-            (Page::Activity, "Activity Timeline"),
-            (Page::Advanced, "Advanced"),
-            (Page::CapturePrivacy, "Capture Privacy"),
-        ] {
-            sidebar.page(page, title);
-        }
-        for view in sidebar.view.subviews().iter() {
-            let frame = view.frame();
-            view.setFrame(rect(12., frame.origin.y - 1160., 164., frame.size.height));
-        }
-        sidebar.view.setFrame(rect(0., 0., 184., 660.));
-        root.addSubview(&sidebar.view);
-        let mut form = Form::new(self.sender.clone(), mtm);
-        self.fill(&mut form);
-        if let Some(error) = &self.error {
-            form.section("Status");
-            form.note(error);
-        }
-        let height = form.finish();
-        let scroll =
-            NSScrollView::initWithFrame(NSScrollView::alloc(mtm), rect(184., 0., 656., 660.));
-        scroll.setHasVerticalScroller(true);
-        scroll.setDocumentView(Some(&form.view));
-        root.addSubview(&scroll);
-        form.view.scrollPoint(NSPoint::new(0., height));
-        self.targets = sidebar.targets;
-        self.targets.extend(form.targets);
-        window.setTitle(&NSString::from_str(match self.page {
-            Page::Status => "Computer Use",
-            Page::Activity => "Activity Timeline",
-            Page::CapturePrivacy => "Capture Privacy",
-            _ => "Computer Use Settings",
-        }));
-        window.setContentView(Some(&root));
     }
 }

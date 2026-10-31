@@ -50,12 +50,14 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
             let tasks = engine.operator_activity_tasks();
             let operator = engine.operator_overview();
             let result = cx.update(|cx| {
+                if engine.operator_take_setup_request(){let _=sender.unbounded_send(crate::native_ui::Action::Page(crate::native_ui::Page::Status));}
                 let settings = cx.global::<SharedUi>().settings.clone();
                 let allowed = settings["displayAwakeAllowed"] == true;
                 engine.operator_set_display_awake_allowed(allowed);
                 journal.configure(
                     settings["enabled"].as_bool().unwrap_or(true),
                     settings["maxAgeDays"].as_u64().unwrap_or(30),
+                    settings["maxEntries"].as_u64().unwrap_or(5000) as usize,
                 );
                 active = cursors.update(&entries, &settings, operator.paused);
                 let status = power.update(&tasks, allowed, operator.paused);
@@ -67,8 +69,10 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                 });
                 if let Some(system) = &mut system {
                     system.update(&entries, &settings, operator.paused, tasks.len());
+                    active|=system.menu_open();
                 }
                 if changed {
+                    if engine.lifecycle_exit_ready(){cx.quit();return;}
                     journal.update(&entries);
                     if settings["thumbnails"] == true && settings["enabled"] != false {
                         for row in entries.iter().filter(|r| {
@@ -105,6 +109,12 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                     });
                     cx.update_global::<SharedUi, _>(|s, _| s.revision = s.revision.wrapping_add(1));
                 }
+                let mut feedback=system.as_ref().map(|s|s.snapshot()).unwrap_or_else(||serde_json::json!({"statusItemVisible":false,"abortHotkey":{"registered":false},"menu":[]}));
+                feedback["cursors"]=cursors.snapshot(&settings);feedback["settings"]=settings.clone();feedback["presence"]=presence.snapshot(settings["notices"]==true);
+                feedback["setupWindowShown"]=serde_json::json!(cx.global::<crate::native_ui::NativeUi>().setup_visible());
+                feedback["activity"]=serde_json::json!({"enabled":settings["enabled"],"count":journal.rows().len(),"storageError":journal.error(),"thumbnails":settings["thumbnails"],"maxEntries":settings["maxEntries"],"maxAgeDays":settings["maxAgeDays"]});
+                feedback["reduceMotion"]=serde_json::json!({"enabled":crate::cursors::reduce_motion(),"source":"system"});
+                engine.operator_update_feedback(feedback);
             });
             if result.is_err() {
                 break;

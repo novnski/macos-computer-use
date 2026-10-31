@@ -1,9 +1,8 @@
-//! Activity preferences retain the existing worker's settings.json contract.
+//! Existing settings.json format is retained, including nested notices and unknown fields.
 use serde_json::{Value, json};
 use std::{
-    fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    fs,
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
     path::PathBuf,
 };
 pub fn directory() -> PathBuf {
@@ -36,8 +35,7 @@ pub fn secure_directory() -> Result<PathBuf, String> {
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     Ok(root)
 }
-pub fn read() -> Result<Value, String> {
-    let mut value = json!({"thumbnails":false,"displayAwakeAllowed":false,"notices":false,"noticePosition":"top-center","maxEntries":5000,"maxAgeDays":30,"enabled":true});
+fn raw() -> Result<Value, String> {
     let root = directory();
     if root
         .symlink_metadata()
@@ -45,32 +43,23 @@ pub fn read() -> Result<Value, String> {
     {
         return Err("Activity directory cannot be a symlink".into());
     }
-    let mut file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(root.join("settings.json"))
-    {
-        Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(value),
-        Err(e) => return Err(e.to_string()),
+    let Some(data) = crate::journal::storage::bytes(&root, "settings.json", 65536)? else {
+        return Ok(json!({}));
     };
-    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("Activity settings must be a regular file".into());
-    }
-    let mut data = Vec::new();
-    (&mut file)
-        .take(65537)
-        .read_to_end(&mut data)
-        .map_err(|e| e.to_string())?;
-    if data.len() > 65536 {
-        return Err("Activity settings exceed their bound".into());
-    }
-    let raw: Value = serde_json::from_slice(&data)
+    let value: Value = serde_json::from_slice(&data)
         .map_err(|_| "Activity settings are corrupt; existing data was preserved".to_owned())?;
-    let raw = raw
-        .as_object()
-        .ok_or("Activity settings must be an object")?;
-    for (key, item) in raw {
+    if !value.is_object() {
+        return Err("Activity settings must be an object".into());
+    }
+    Ok(value)
+}
+pub fn read() -> Result<Value, String> {
+    let raw = raw()?;
+    let mut value = json!({"thumbnails":false,"displayAwakeAllowed":false,"notices":false,"noticePosition":"top-center","maxEntries":5000,"maxAgeDays":30,"enabled":true});
+    for (key, item) in raw.as_object().expect("validated object") {
+        if key == "notices" {
+            continue;
+        }
         if let Some(default) = value.get(key)
             && (default.is_boolean() != item.is_boolean()
                 || default.is_number() != item.is_number()
@@ -80,7 +69,19 @@ pub fn read() -> Result<Value, String> {
         }
         value[key] = item.clone();
     }
-    value["maxAgeDays"] = json!(value["maxAgeDays"].as_u64().unwrap_or(30).clamp(1, 365));
+    if raw["notices"].is_object() {
+        value["notices"] = json!(raw["notices"]["enabled"].as_bool().unwrap_or(false));
+        value["noticePosition"] = raw["notices"]["position"].clone();
+    } else if raw["notices"].is_boolean() {
+        value["notices"] = raw["notices"].clone();
+    }
+    value["maxAgeDays"] = json!(
+        (value["maxAgeDays"]
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .unwrap_or(30.) as u64)
+            .clamp(1, 365)
+    );
     value["maxEntries"] = json!(value["maxEntries"].as_u64().unwrap_or(5000).clamp(1, 5000));
     if !["top-center", "top-right", "bottom-center", "bottom-right"]
         .contains(&value["noticePosition"].as_str().unwrap_or(""))
@@ -99,27 +100,28 @@ pub fn update(key: &str, item: Value) -> Result<Value, String> {
         "maxEntries" if item.as_u64().is_some_and(|n| (1..=5000).contains(&n)) => {}
         _ => return Err("Invalid activity setting".into()),
     }
-    let mut value = read()?;
-    value[key] = item.clone();
     let root = secure_directory()?;
-    let path = root.join(format!(".settings-{}.partial", std::process::id()));
-    let result = (|| {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&path)
-            .map_err(|e| e.to_string())?;
-        f.write_all(&serde_json::to_vec(&value).map_err(|e| e.to_string())?)
-            .and_then(|()| f.sync_all())
-            .map_err(|e| e.to_string())?;
-        fs::rename(&path, root.join("settings.json")).map_err(|e| e.to_string())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(path);
+    {
+        let _lock = crate::journal::storage::Lock::acquire(&root)?;
+        let mut value = raw()?;
+        if key == "notices" || key == "noticePosition" {
+            if !value["notices"].is_object() {
+                let old = value["notices"].as_bool().unwrap_or(false);
+                value["notices"] = json!({"enabled":old,"position":"top-center"});
+            }
+            value["notices"][if key == "notices" {
+                "enabled"
+            } else {
+                "position"
+            }] = item.clone();
+        } else {
+            value[key] = item.clone();
+        }
+        crate::journal::storage::atomic(
+            &root.join("settings.json"),
+            &serde_json::to_vec(&value).map_err(|e| e.to_string())?,
+        )?;
     }
-    result?;
     let actual = read()?;
     if actual[key] != item {
         return Err("Activity settings readback did not match".into());

@@ -124,6 +124,9 @@ fn image(mtm: MainThreadMarker, color: &NSColor) -> Retained<NSImage> {
     image
 }
 impl Cursors {
+    pub fn snapshot(&self, settings: &Value) -> Value {
+        serde_json::json!(self.panels.iter().map(|(session,c)|serde_json::json!({"session":session,"shown":c.panel.isVisible(),"windowId":c.panel.windowNumber(),"targetWindowId":c.window,"scale":settings["cursorScale"],"shadowVisible":c.shadow.as_ref().is_some_and(|s|s.isVisible())})).collect::<Vec<_>>())
+    }
     pub fn hide(&mut self) {
         for (_, cursor) in self.panels.drain() {
             cursor.hide();
@@ -155,7 +158,7 @@ impl Cursors {
                     && now >= row.started_ms
                     && now.saturating_sub(row.started_ms) < 300_000
                     && (matches!(row.state.as_str(), "waiting" | "acting")
-                        || now.saturating_sub(row.started_ms + row.duration_ms) < 1500)
+                        || now.saturating_sub(row.started_ms + row.duration_ms) < 30_000)
             })
             .take(16)
             .copied()
@@ -172,13 +175,7 @@ impl Cursors {
         if entries.is_empty() {
             return false;
         }
-        let reduced = std::env::var("MACOS_COMPUTER_USE_E2E_REDUCE_MOTION").as_deref() == Ok("1")
-            || unsafe {
-                objc2::msg_send![
-                    &*NSWorkspace::sharedWorkspace(),
-                    accessibilityDisplayShouldReduceMotion
-                ]
-            };
+        let reduced = reduce_motion();
         let current = windows();
         let primary_height = NSScreen::screens(mtm)
             .firstObject()
@@ -191,25 +188,35 @@ impl Cursors {
             .clamp(0.75, 1.75);
         for row in entries {
             let rect = row.target.expect("target filtered");
-            let x = rect.x + rect.width / 2.;
-            let y = rect.y + rect.height / 2.;
+            let original = row.window_bounds.expect("window bounds filtered");
+            let known = self.panels.get(&row.session).map(|c| c.window);
             let Some(window) = current.iter().find(|w| {
-                row.window_bounds.is_some_and(|b| {
-                    [b.x, b.y, b.width, b.height]
-                        .iter()
-                        .zip(w.bounds)
-                        .all(|(expected, actual)| (*expected - actual).abs() < 2.0)
-                }) && w.pid == row.app_pid.unwrap_or(0)
-                    && x >= w.bounds[0]
-                    && y >= w.bounds[1]
-                    && x < w.bounds[0] + w.bounds[2]
-                    && y < w.bounds[1] + w.bounds[3]
+                (known == Some(w.id)
+                    || row.window_bounds.is_some_and(|b| {
+                        [b.x, b.y, b.width, b.height]
+                            .iter()
+                            .zip(w.bounds)
+                            .all(|(expected, actual)| (*expected - actual).abs() < 2.0)
+                    }))
+                    && w.pid == row.app_pid.unwrap_or(0)
             }) else {
                 if let Some(cursor) = self.panels.remove(&row.session) {
                     cursor.hide();
                 }
                 continue;
             };
+            let x = rect.x + rect.width / 2. + window.bounds[0] - original.x;
+            let y = rect.y + rect.height / 2. + window.bounds[1] - original.y;
+            if x < window.bounds[0]
+                || y < window.bounds[1]
+                || x >= window.bounds[0] + window.bounds[2]
+                || y >= window.bounds[1] + window.bounds[3]
+            {
+                if let Some(cursor) = self.panels.remove(&row.session) {
+                    cursor.hide();
+                }
+                continue;
+            }
             let style = format!(
                 "{}:{}:{}:{}:{}:{}:{}:{}",
                 row.state,
@@ -225,10 +232,13 @@ impl Cursors {
                 if cursor.id == row.id {
                     if cursor.window != window.id || cursor.bounds != window.bounds {
                         cursor.invalid = true;
+                        cursor.bounds = window.bounds;
+                        cursor.style.clear();
                         cursor.hide();
+                        continue;
                     }
                     if cursor.invalid {
-                        continue;
+                        cursor.invalid = false;
                     }
                     if cursor.style == style {
                         cursor.panel.orderWindow_relativeTo(
@@ -262,14 +272,13 @@ impl Cursors {
                 String::new()
             } else {
                 format!(
-                    "Agent {:04x}{} · {}",
-                    hash(&row.session) & 0xffff,
+                    "{}{}",
+                    row.client.chars().take(24).collect::<String>(),
                     if settings["cursorLabel"] == "client_app" {
                         format!(" · {}", row.app_name.as_deref().unwrap_or("App"))
                     } else {
                         String::new()
                     },
-                    row.state
                 )
             };
             let width = if label.is_empty() {
@@ -423,4 +432,14 @@ impl Drop for Cursors {
     fn drop(&mut self) {
         self.hide();
     }
+}
+pub fn reduce_motion() -> bool {
+    (std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
+        && std::env::var("MACOS_COMPUTER_USE_E2E_REDUCE_MOTION").as_deref() == Ok("1"))
+        || unsafe {
+            objc2::msg_send![
+                &*NSWorkspace::sharedWorkspace(),
+                accessibilityDisplayShouldReduceMotion
+            ]
+        }
 }

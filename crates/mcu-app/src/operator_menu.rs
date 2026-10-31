@@ -8,11 +8,17 @@ use objc2::{
 };
 use objc2_app_kit::{NSMenu, NSMenuDelegate, NSMenuItem};
 use objc2_foundation::{NSObject, NSObjectProtocol, NSString};
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    time::{Duration, Instant},
+};
 pub struct MenuState {
     engine: LocalEngine,
     sender: UnboundedSender<Action>,
     targets: RefCell<Vec<Retained<Target>>>,
+    open: Cell<bool>,
+    updated: Cell<Instant>,
+    menu: RefCell<Option<Retained<NSMenu>>>,
 }
 define_class!(
     #[unsafe(super(NSObject))]
@@ -26,7 +32,13 @@ define_class!(
             self.rebuild(menu);
         }
         #[unsafe(method(menuDidClose:))]
-        fn closed(&self, _menu: &NSMenu) {}
+        fn closed(&self, _menu: &NSMenu) {
+            self.ivars().open.set(false);
+        }
+        #[unsafe(method(menuWillOpen:))]
+        fn opened(&self, _menu: &NSMenu) {
+            self.ivars().open.set(true);
+        }
     }
 );
 impl MenuDelegate {
@@ -40,7 +52,10 @@ impl MenuDelegate {
                 Self::alloc(mtm).set_ivars(MenuState {
                     engine,
                     sender,
-                    targets: RefCell::new(Vec::new())
+                    targets: RefCell::new(Vec::new()),
+                    open: Cell::new(false),
+                    updated: Cell::new(Instant::now()),
+                    menu: RefCell::new(None),
                 }),
                 init
             ]
@@ -50,7 +65,19 @@ impl MenuDelegate {
         let menu = NSMenu::new(MainThreadMarker::new().expect("main thread"));
         menu.setDelegate(Some(ProtocolObject::from_ref(self)));
         self.rebuild(&menu);
+        *self.ivars().menu.borrow_mut() = Some(menu.clone());
         menu
+    }
+    pub fn is_open(&self) -> bool {
+        self.ivars().open.get()
+    }
+    pub fn refresh_open(&self) {
+        if self.is_open() && self.ivars().updated.get().elapsed() >= Duration::from_secs(1) {
+            self.ivars().updated.set(Instant::now());
+            if let Some(menu) = self.ivars().menu.borrow().as_ref() {
+                self.rebuild(menu);
+            }
+        }
     }
     fn item(&self, menu: &NSMenu, title: &str, key: &str, action: Action) {
         let mtm = MainThreadMarker::new().expect("main thread");

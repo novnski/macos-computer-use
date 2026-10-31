@@ -25,10 +25,8 @@ impl EngineService for LocalEngine {
             };
             self.presentation_acting(activity.as_deref());
             match request {
-                EngineRequest::KeepAwake{display}=>self.keep_awake_request(control.session_id(),display).map(EngineResponse::KeepAwake),
+                request @ (EngineRequest::Feedback|EngineRequest::RequestPermissions|EngineRequest::Consent{..}|EngineRequest::Activity{..}|EngineRequest::KeepAwake{..}|EngineRequest::BrowserActivity{..})=>self.presentation_request(request,&control),
                 EngineRequest::BrowserClipboard{browser_pid,text,authority}=>self.browser_clipboard(browser_pid,text,&authority,&control).map(|text|EngineResponse::BrowserClipboard{text}),
-                EngineRequest::Activity{limit}=>Ok(EngineResponse::Activity(self.session_activity(control.session_id(),limit))),
-                EngineRequest::BrowserActivity{browser_pid,operation,delivery}=>self.record_browser_activity(browser_pid,operation,delivery,control.session_id()).map(|()|EngineResponse::BrowserActivity),
                 EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
                 EngineRequest::Permissions => {
                     Ok(EngineResponse::Permissions(

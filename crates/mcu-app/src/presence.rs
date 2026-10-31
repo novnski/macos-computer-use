@@ -14,6 +14,7 @@ use std::{
 struct Notice {
     panel: Retained<NSPanel>,
     expires: Instant,
+    text: String,
 }
 impl Drop for Notice {
     fn drop(&mut self) {
@@ -27,6 +28,9 @@ pub struct Presence {
     tasks: HashMap<String, ActivityTask>,
 }
 impl Presence {
+    pub fn snapshot(&self, enabled: bool) -> Value {
+        serde_json::json!({"enabled":enabled,"visible":self.panels.iter().filter(|p|p.panel.isVisible()).map(|p|serde_json::json!({"text":p.text,"windowId":p.panel.windowNumber()})).collect::<Vec<_>>()})
+    }
     pub fn update(
         &mut self,
         tasks: &[ActivityTask],
@@ -90,7 +94,8 @@ impl Presence {
             if self.announced.insert(key) {
                 self.show(
                     &format!(
-                        "An agent is using {}. Stop from the menu bar.",
+                        "{} is using {}. Stop from the menu bar.",
+                        task.client,
                         task.app_name.as_deref().unwrap_or("an app")
                     ),
                     Some(pid),
@@ -158,7 +163,9 @@ impl Presence {
             NSBackingStoreType::Buffered,
             false,
         );
-        panel.setReleasedWhenClosed(false);
+        unsafe {
+            panel.setReleasedWhenClosed(false);
+        }
         panel.setHidesOnDeactivate(false);
         panel.setIgnoresMouseEvents(true);
         panel.setSharingType(NSWindowSharingType::None);
@@ -180,6 +187,7 @@ impl Presence {
         self.panels.push(Notice {
             panel,
             expires: Instant::now() + Duration::from_secs(4),
+            text: text.into(),
         });
     }
 }

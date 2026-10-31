@@ -23,7 +23,8 @@ define_class!(
     impl Target {
         #[unsafe(method(invoke:))]
         fn invoke(&self, _sender: &AnyObject) {
-            let _ = self.ivars().sender.unbounded_send(self.ivars().action.clone());
+            let action=if matches!(self.ivars().action,Action::PickPage){let index:isize=unsafe{msg_send![_sender,selectedSegment]};let Some(page)=[Page::General,Page::Appearance,Page::Blocked,Page::Activity,Page::Advanced].get(index as usize)else{return;};Action::Page(*page)}else{self.ivars().action.clone()};
+            let _ = self.ivars().sender.unbounded_send(action);
         }
     }
     unsafe impl NSObjectProtocol for Target {}
@@ -36,6 +37,10 @@ define_class!(
         fn became_key(&self, _notification: &NSNotification) {
             let _ = self.ivars().sender.unbounded_send(Action::Refresh);
         }
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn occlusion(&self,_notification:&NSNotification){let _=self.ivars().sender.unbounded_send(Action::Occlusion);}
+        #[unsafe(method(windowDidResize:))]
+        fn resized(&self,_notification:&NSNotification){let _=self.ivars().sender.unbounded_send(Action::Occlusion);}
     }
 );
 impl Target {

@@ -43,67 +43,7 @@ fn monotonic_nanos() -> Option<u64> {
     )
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-enum EngineMessage {
-    Call {
-        id: Uuid,
-        trace: Box<TraceContext>,
-        timeout_ms: u64,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        deadline_monotonic_ns: Option<u64>,
-        session_id: String,
-        #[serde(default)]
-        input_wait_ms: u64,
-        request: Box<EngineRequest>,
-    },
-    Cancel {
-        id: Uuid,
-    },
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EngineFailure {
-    code: String,
-    message: String,
-    outcome: Outcome,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EngineReply {
-    id: Uuid,
-    ok: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<EngineResponse>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<EngineFailure>,
-}
-
-impl EngineReply {
-    fn success(id: Uuid, data: EngineResponse) -> Self {
-        Self {
-            id,
-            ok: true,
-            data: Some(data),
-            error: None,
-        }
-    }
-
-    fn failure(id: Uuid, code: &str, message: String, outcome: Outcome) -> Self {
-        Self {
-            id,
-            ok: false,
-            data: None,
-            error: Some(EngineFailure {
-                code: code.to_string(),
-                message,
-                outcome,
-            }),
-        }
-    }
-}
+include!("transport_types.inc.rs");
 
 #[derive(Clone)]
 pub struct EngineSocketClient {
@@ -273,6 +213,8 @@ impl EngineSocketClient {
                     ),
                 session_id: control.session_id().to_string(),
                 input_wait_ms: control.input_wait().as_millis() as u64,
+                activity_client: control.activity_client().map(str::to_owned),
+                activity_summary: control.activity_summary().map(str::to_owned),
                 request: Box::new(request),
             },
         )

@@ -3,7 +3,7 @@ use objc2::{AnyThread, DefinedClass, define_class, msg_send, runtime::AnyObject}
 use objc2_app_kit::{
     NSAccessibility, NSSavePanel, NSTableColumn, NSTableView, NSTableViewDataSource,
 };
-use objc2_foundation::{NSInteger, NSObject, NSObjectProtocol};
+use objc2_foundation::{NSInteger, NSObject, NSObjectProtocol, NSString};
 
 pub struct Rows {
     rows: Vec<Vec<String>>,
@@ -128,7 +128,9 @@ impl NativeUi {
             column.setWidth(width);
             table.addTableColumn(&column);
         }
-        table.setDataSource(Some(ProtocolObject::from_ref(&*source)));
+        unsafe {
+            table.setDataSource(Some(ProtocolObject::from_ref(&*source)));
+        }
         table.setAccessibilityIdentifier(Some(&NSString::from_str("activity.table")));
         table.setRowHeight(28.);
         table.reloadData();
@@ -178,9 +180,14 @@ impl NativeUi {
         }
         self.engine.clear_activity();
         let journal = self.journal.clone();
+        let sender = self.sender.clone();
         cx.background_executor()
             .spawn(async move {
                 journal.clear();
+                let result = journal
+                    .error()
+                    .map_or_else(|| Ok("Activity history cleared".into()), Err);
+                let _ = sender.unbounded_send(Action::Notice(result));
             })
             .detach();
     }
