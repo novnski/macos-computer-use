@@ -24,6 +24,8 @@ Failure cases to prevent:
     behavior is represented as successful Node compatibility.
 11. Rich clipboard items within their retained binary budgets fail the generic 1 MiB JSON limit;
     increasing that narrow transfer budget accidentally permits oversized unrelated bridge calls.
+12. Disconnect emits session cleanup before the JavaScript actor has finished active/queued work
+    and destroyed its isolate; an idle barrier blocks indefinitely on a full queue or idle actor.
 
 Acceptance uses the real Rust MCP process in the VM-only `rust-js` and `rust-js-images` suites.
 Utility E2Es retain round-trip binary files, JSON/CommonJS fixtures, cancellation markers and
