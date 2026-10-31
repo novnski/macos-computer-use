@@ -5,7 +5,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { legacyPublicCatalog } from "./public-catalog-source.js";
+import { publicCatalogBaseline } from "./public-catalog-baseline.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import { resultText } from "./rust-js-connection.js";
 
@@ -23,7 +23,7 @@ export async function verifyProductionCatalog(
   );
   const clients: Client[] = [];
   const records: unknown[] = [];
-  const expected = await legacyPublicCatalog(root);
+  const expected = await publicCatalogBaseline(root);
   const open = async (
     name: string,
     profile = "full",

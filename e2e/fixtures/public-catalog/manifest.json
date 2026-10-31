@@ -1,0 +1,96 @@
+{
+  "format": 1,
+  "sourceCommit": "d8fe0c541244b411ac20efe93672d0248421c57f",
+  "captureProgramCommit": "596ff29ed554b02a9ca9a59c4b7d687f0d16d1f5",
+  "captureProgramPath": "e2e/public-catalog-source.ts",
+  "protocolVersion": "2025-11-25",
+  "sourceProfile": "full",
+  "sourceClient": "catalog-source",
+  "structuredContent": "on",
+  "imageOutput": "inline",
+  "tools": 42,
+  "catalogSha256": "f9d78325c549586aefc1535409bccda2ff4fa9f3e58e7b6218acac1050e5ae1f",
+  "sourceLockSha256": "6cff2a75bfce607b7bfea54376326c4eacc2c6ac2730baf77638b0d71b2feed2",
+  "sourceModules": {
+    "src/server.ts": "1771afa3636695e890e1cec5fca7baafad8b44b5d75b40d81e1526b047ce9c1c",
+    "src/activity.ts": "42af750d6f092c9fcc9706fdb0ed54a00f54e24d0b8edfa124870a1663f1f97e",
+    "src/agent-desk.ts": "a78ad32c704cc1816cfcbf479ad99d6dc78f586411d7ccaa18d90e47715b47a4",
+    "src/ax-actions.ts": "bf001d710211defb90d4df5e46968f553274deb5842bc39259ce0a556260b72c",
+    "src/batch.ts": "3b9c4703f579cf8b63d9bbea4b82dce0e2ac78a91fe955bafe427fc6464da208",
+    "src/blockers.ts": "f1766530a4f92631e3ed7b4123c1e0d3c6f6758340a642bc44ed6425cb22457c",
+    "src/consent.ts": "210526cbf2fdd247646326e6582954e0f901813e9c50660de48f345b699d1b4d",
+    "src/lease-video.ts": "8a2fc75f8152966c1a8695aac90b91d64868cad91c8c485197cac3bb61d408f3",
+    "src/marks.ts": "c1f4d54e5973202b7d413a3c3343b715d379d289317826263913906aad300016",
+    "src/native-actions.ts": "d3d9b04a76496ca2de8155f4750e960274b8ee4d78a44842b29bbf9534a01f92",
+    "src/ocr.ts": "365a09c494e4df6c209e7b27b1913c8e906e1fdda7950269038966e1875fedba",
+    "src/perception.ts": "aac022ef07aa6bafc94c4754270d38ed0b59f91b54f96acf09824aba1e6febbb",
+    "src/structured-actions.ts": "ee748b702e9e415f7c5a7c82d69b20aa5d614e09636f6023654ba267f8493f4c",
+    "src/system-ui.ts": "e5d4a7257a13528ba81e7f5f5ab557756cdeeb574f07a9acaa13952bff1e50bb",
+    "src/teach.ts": "ce3411bb6a694da4b25f2913ddb9e909d810394d700773f486728d05811746d5",
+    "src/topology-tools.ts": "02615b6bccf4551c5af4a15f73cb314823c828793131d1219dda9ae77624ce1f",
+    "src/waits.ts": "297961e69eed84f3edbc723fcd1729d9b902ca5556b700df64326c2d68f654af",
+    "src/workflows.ts": "df20fef2708c502c0c13b7d2f3f33141a6efd64230c077ffb2deba024aa51644",
+    "src/untrusted.ts": "27f80a7c157ca9efea5d59659b16df2fe324f5b0ec84367c073c320c6c4bdcb1"
+  },
+  "profiles": {
+    "core": [
+      "js",
+      "js_reset",
+      "turn_ended",
+      "macos_list_apps",
+      "macos_start_app",
+      "macos_activate_app",
+      "macos_observe",
+      "macos_find",
+      "macos_screenshot",
+      "macos_zoom",
+      "macos_click",
+      "macos_type_text",
+      "macos_press_key",
+      "macos_scroll",
+      "macos_drag",
+      "macos_menu",
+      "macos_wait",
+      "macos_batch"
+    ],
+    "full": null,
+    "js-only": ["js", "js_reset", "turn_ended"]
+  },
+  "chunks": [
+    {
+      "name": "legacy-1.jsonl",
+      "sha256": "979d2bf23e5bcd4af4e6a87aaab5ea653e537f04dca1dc79b51e05e3ccd42ba8",
+      "tools": 12
+    },
+    {
+      "name": "legacy-2.jsonl",
+      "sha256": "f0172f7ad107766a3c1aea2b0a6992f4cc49ecabfc5370899e166bd555ec9d73",
+      "tools": 6
+    },
+    {
+      "name": "legacy-3.jsonl",
+      "sha256": "d7cab9e5b8dcf6e972a95adee14a1b7616c5046f28ee4d7a11ad58998c57f9e0",
+      "tools": 6
+    },
+    {
+      "name": "legacy-4.jsonl",
+      "sha256": "04ada3883f27aa732302f0c9a9d13a512a70aef70526db6bf3f548043d4d7a8e",
+      "tools": 4
+    },
+    {
+      "name": "legacy-5.jsonl",
+      "sha256": "99d425bc16b82a0c9a2f2db62048e87d8b8e242fa41206116648a0b2ac93cec9",
+      "tools": 4
+    },
+    {
+      "name": "legacy-6.jsonl",
+      "sha256": "4039367ed0c6c126e9cec12c555f8e425f20152d9bc507105fb7dcaae9185b8a",
+      "tools": 7
+    },
+    {
+      "name": "legacy-7.jsonl",
+      "sha256": "e3ca2ed54b23de76a66bb3f837ddf849532485bf3f6fbd78087e46f28dffa5c4",
+      "tools": 3
+    }
+  ]
+}
