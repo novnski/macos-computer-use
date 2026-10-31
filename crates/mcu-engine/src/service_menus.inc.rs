@@ -121,6 +121,8 @@ impl LocalEngine {
         self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
+        self.structured
+            .require_fresh_observation(control.session_id(), app.pid)?;
         let intervention = self
             .interventions
             .finish(self.interventions.begin(app.pid), true);
@@ -144,6 +146,8 @@ impl LocalEngine {
         let _focus = self.focus_guard.begin(control.session_id(), &app);
         let mut result = native::press_prepared_menu_command(prepared, || {
             self.menu_checkpoint(&app, control, &intervention)?;
+            self.structured
+                .require_fresh_observation(control.session_id(), app.pid)?;
             if Instant::now() >= deadline {
                 return Err(EngineError::MenuSearchIncomplete);
             }
