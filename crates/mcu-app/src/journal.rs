@@ -1,21 +1,21 @@
-//! One coalescing writer owns the bounded metadata journal. No disk access on the action path.
+//! One bounded, coalescing writer. No filesystem work on the input path.
 use mcu_engine::{ActivityEntry, now_ms};
-use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     fs::{self, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    path::PathBuf,
+    io::Write,
+    os::unix::fs::OpenOptionsExt,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
 };
-
+pub(crate) mod storage;
 struct State {
     rows: Vec<ActivityEntry>,
     error: Option<String>,
     enabled: bool,
     days: u64,
+    max: usize,
     writable: bool,
+    cleared: u64,
 }
 pub struct Journal {
     root: PathBuf,
@@ -23,152 +23,58 @@ pub struct Journal {
     wake: mpsc::SyncSender<()>,
     gate: Arc<Mutex<()>>,
 }
-fn envelope(rows: &[ActivityEntry]) -> Value {
-    json!({"schema":1,"application":"macos-computer-use","version":env!("CARGO_PKG_VERSION"),"exportedAtMs":now_ms(),"content":"metadata-only","entries":rows})
-}
-fn write(root: &std::path::Path, name: &str, rows: &[ActivityEntry]) -> Result<(), String> {
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(root)
-        .map_err(|e| e.to_string())?;
-    let metadata = root.symlink_metadata().map_err(|e| e.to_string())?;
-    if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
-        return Err("Activity directory must be private and cannot be a symlink".into());
-    }
-    let temporary = root.join(format!(".{}.partial", uuid_name()));
-    let path = root.join(name);
-    let result = (|| {
-        let data = serde_json::to_vec(&envelope(rows)).map_err(|e| e.to_string())?;
-        if data.len() > 8 * 1024 * 1024 {
-            return Err("Activity journal exceeds its bound".into());
-        }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&temporary)
-            .map_err(|e| e.to_string())?;
-        file.write_all(&data)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| e.to_string())?;
-        if name == "history.json" {
-            fs::rename(&temporary, &path).map_err(|e| e.to_string())
-        } else {
-            fs::hard_link(&temporary, &path)
-                .and_then(|()| fs::remove_file(&temporary))
-                .map_err(|e| e.to_string())
-        }
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temporary);
-    }
-    result
-}
-fn uuid_name() -> String {
-    format!(
-        "{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()
-    )
-}
 impl Journal {
     pub fn new() -> Arc<Self> {
         let root = crate::activity_settings::directory();
-        let mut rows = Vec::new();
-        let mut error = None;
         let loaded = (|| {
-            let mut file = match OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(root.join("history.json"))
-            {
-                Ok(f) => f,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-                Err(e) => return Err(e.to_string()),
-            };
-            let meta = file.metadata().map_err(|e| e.to_string())?;
-            if !meta.is_file() || meta.len() > 8 * 1024 * 1024 {
-                return Err("Activity journal is not a bounded regular file".into());
-            }
-            let mut bytes = Vec::new();
-            (&mut file)
-                .take(8 * 1024 * 1024 + 1)
-                .read_to_end(&mut bytes)
-                .map_err(|e| e.to_string())?;
-            let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-            if value["schema"] != 1 {
-                return Err("Unknown activity schema".into());
-            }
-            let rows: Vec<ActivityEntry> =
-                serde_json::from_value(value["entries"].clone()).map_err(|e| e.to_string())?;
-            if rows.len() > 5000 {
-                return Err("Too many activity entries".into());
-            }
-            Ok(Some(rows))
+            let _lock = storage::Lock::acquire(&root)?;
+            let rows = storage::load(&root)?;
+            let cleared = storage::epoch(&root)?;
+            storage::prune(&root, &rows);
+            Ok::<_, String>((rows, cleared))
         })();
-        match loaded {
-            Ok(Some(value)) => rows = value,
-            Ok(None) => {}
-            Err(e) => error = Some(e),
+        let (rows, cleared, error) = match loaded {
+            Ok((rows, epoch)) => (rows, epoch, None),
+            Err(e) => (Vec::new(), 0, Some(e)),
         };
-        for row in &mut rows {
-            row.target = None;
-            row.window_bounds = None;
-            if matches!(row.state.as_str(), "waiting" | "acting") {
-                row.state = "interrupted".into();
-                row.delivery = "unknown".into();
-            }
-        }
         let state = Arc::new(Mutex::new(State {
             rows,
-            writable: error.is_none(),
-            error,
+            error: error.clone(),
             enabled: true,
             days: 30,
+            max: 5000,
+            writable: error.is_none(),
+            cleared,
         }));
         let (wake, receiver) = mpsc::sync_channel(1);
-        let worker_state = state.clone();
-        let worker_root = root.clone();
         let gate = Arc::new(Mutex::new(()));
+        let worker_state = state.clone();
         let worker_gate = gate.clone();
-        let worker = std::thread::Builder::new()
+        let worker_root = root.clone();
+        let result = std::thread::Builder::new()
             .name("mcu-activity-journal".into())
             .spawn(move || {
                 while receiver.recv().is_ok() {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    while receiver.try_recv().is_ok() {}
                     let _gate = worker_gate
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let rows = {
+                    if let Err(e) = persist(&worker_root, &worker_state) {
                         let mut state = worker_state
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        if !state.writable {
-                            continue;
-                        }
-                        let cutoff = now_ms().saturating_sub(state.days * 86_400_000);
-                        state.rows.retain(|row| row.started_ms >= cutoff);
-                        state.rows.clone()
-                    };
-                    let error = write(&worker_root, "history.json", &rows).err();
-                    if error.is_none() {
-                        prune_thumbnails(&worker_root, &rows);
+                        state.error = Some(e);
+                        state.writable = false;
                     }
-                    worker_state
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .error = error;
                 }
             });
-        if worker.is_err() {
-            state
+        if result.is_err() {
+            let mut state = state
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .error = Some("Activity writer could not start".into());
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.error = Some("Activity writer could not start".into());
+            state.writable = false;
         }
         Arc::new(Self {
             root,
@@ -185,40 +91,27 @@ impl Journal {
         if !state.enabled {
             return;
         }
-        let mut rows: BTreeMap<String, ActivityEntry> = state
-            .rows
-            .drain(..)
-            .map(|row| (row.id.clone(), row))
-            .collect();
-        for row in live {
-            let mut row = row.clone();
-            row.target = None;
-            row.window_bounds = None;
-            row.thumbnail = rows.get(&row.id).and_then(|old| old.thumbnail.clone());
-            rows.insert(row.id.clone(), row);
-        }
-        let mut rows: Vec<_> = rows.into_values().collect();
-        rows.sort_by_key(|row| row.started_ms);
-        if rows.len() > 5000 {
-            rows.drain(..rows.len() - 5000);
-        }
-        let cutoff = now_ms().saturating_sub(state.days * 86_400_000);
-        rows.retain(|row| row.started_ms >= cutoff);
-        state.rows = rows;
+        let cutoff = now_ms()
+            .saturating_sub(state.days * 86_400_000)
+            .max(state.cleared);
+        let max = state.max;
+        state.rows = storage::merge(std::mem::take(&mut state.rows), live.to_vec(), cutoff, max);
         drop(state);
         let _ = self.wake.try_send(());
     }
-    pub fn configure(&self, enabled: bool, days: u64) {
+    pub fn configure(&self, enabled: bool, days: u64, max: usize) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let days = days.clamp(1, 365);
-        if state.enabled == enabled && state.days == days {
+        let max = max.clamp(1, 5000);
+        if state.enabled == enabled && state.days == days && state.max == max {
             return;
         }
         state.enabled = enabled;
         state.days = days;
+        state.max = max;
         drop(state);
         let _ = self.wake.try_send(());
     }
@@ -227,21 +120,27 @@ impl Journal {
             .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        {
-            let state = self
-                .state
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !state.writable {
-                return Err(state
-                    .error
-                    .clone()
-                    .unwrap_or("Activity history is read-only".into()));
-            }
-            let rows = state.rows.clone();
-            drop(state);
-            write(&self.root, "history.json", &rows)
-        }
+        persist(&self.root, &self.state)
+    }
+    pub fn reload(&self) -> Result<(), String> {
+        let _gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _lock = storage::Lock::acquire(&self.root)?;
+        let disk = storage::load(&self.root)?;
+        let cleared = storage::epoch(&self.root)?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cutoff = now_ms()
+            .saturating_sub(state.days * 86_400_000)
+            .max(cleared);
+        let current = std::mem::take(&mut state.rows);
+        state.rows = storage::merge(disk, current, cutoff, state.max);
+        state.cleared = cleared;
+        Ok(())
     }
     pub fn rows(&self) -> Vec<ActivityEntry> {
         self.state
@@ -262,31 +161,38 @@ impl Journal {
             .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        {
+        let result = (|| {
+            let _lock = storage::Lock::acquire(&self.root)?;
+            let now = now_ms();
+            storage::atomic(&self.root.join("clear-before"), now.to_string().as_bytes())?;
+            storage::save(&self.root, &[])?;
+            storage::atomic(&self.root.join("timeline.jsonl"), b"")?;
+            let legacy = self.root.join("thumbnails");
+            if let Ok(metadata) = legacy.symlink_metadata() {
+                if metadata.file_type().is_symlink() {
+                    return Err("Legacy thumbnail directory is a symlink".into());
+                }
+                if metadata.is_dir() {
+                    for file in fs::read_dir(&legacy).map_err(|e| e.to_string())?.flatten() {
+                        if file.file_name().to_string_lossy().ends_with(".jpg") {
+                            fs::remove_file(file.path()).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+            }
             let mut state = self
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.rows.clear();
+            state.cleared = now;
             state.writable = true;
-        }
-        let error = write(&self.root, "history.json", &[]).err();
-        if error.is_none() {
-            prune_thumbnails(&self.root, &[]);
-        }
+            Ok::<_, String>(())
+        })();
         self.state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .error = error;
-    }
-    pub fn export(&self) -> Result<PathBuf, String> {
-        let path = format!("activity-{}.json", uuid_name());
-        let rows = self.rows();
-        if self.root.join(&path).exists() {
-            return Err("Export already exists; try again".into());
-        }
-        write(&self.root, &path, &rows)?;
-        Ok(self.root.join(path))
+            .error = result.err();
     }
     pub fn storage_bytes(&self) -> u64 {
         fs::read_dir(&self.root)
@@ -298,43 +204,25 @@ impl Journal {
             .map(|m| m.len())
             .sum()
     }
-    pub fn export_to(&self, path: &std::path::Path) -> Result<(), String> {
-        let parent = path.parent().ok_or("Export needs a destination folder")?;
-        let temporary = parent.join(format!(".mcu-activity-{}.partial", uuid_name()));
-        let result = (|| {
-            let mut file = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&temporary)
-                .map_err(|e| e.to_string())?;
-            file.write_all(
-                &serde_json::to_vec(&envelope(&self.rows())).map_err(|e| e.to_string())?,
-            )
-            .and_then(|()| file.sync_all())
-            .map_err(|e| e.to_string())?;
-            fs::rename(&temporary, path).map_err(|e| e.to_string())
-        })();
-        if result.is_err() {
-            let _ = fs::remove_file(temporary);
-        }
-        result
+    pub fn export_to(&self, path: &Path) -> Result<(), String> {
+        storage::atomic(
+            path,
+            &serde_json::to_vec(&storage::envelope(&self.rows())).map_err(|e| e.to_string())?,
+        )
     }
     pub fn save_thumbnail(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() > 256 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
             return Err("Thumbnail is not a bounded JPEG".into());
         }
-        if id.is_empty()
-            || id.len() > 80
-            || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
+        let name = format!("thumb-{id}.jpg");
+        if !storage::safe_thumbnail(&name) {
             return Err("Invalid thumbnail identity".into());
         }
         let _gate = self
             .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _lock = storage::Lock::acquire(&self.root)?;
         let mut state = self
             .state
             .lock()
@@ -342,14 +230,12 @@ impl Journal {
         if !state.enabled || !state.writable || !state.rows.iter().any(|r| r.id == id) {
             return Ok(());
         }
-        let root = crate::activity_settings::secure_directory()?;
-        let name = format!("thumb-{id}.jpg");
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW)
-            .open(root.join(&name))
+            .open(self.root.join(&name))
             .map_err(|e| e.to_string())?;
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
@@ -362,19 +248,27 @@ impl Journal {
         Ok(())
     }
 }
-fn prune_thumbnails(root: &std::path::Path, rows: &[ActivityEntry]) {
-    let keep = rows
-        .iter()
-        .filter_map(|r| r.thumbnail.as_deref())
-        .collect::<std::collections::HashSet<_>>();
-    if let Ok(files) = fs::read_dir(root) {
-        for file in files.flatten() {
-            let name = file.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with("thumb-") && name.ends_with(".jpg") && !keep.contains(name.as_ref())
-            {
-                let _ = fs::remove_file(file.path());
-            }
-        }
+fn persist(root: &Path, state: &Mutex<State>) -> Result<(), String> {
+    let mut state = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !state.writable {
+        return Err(state
+            .error
+            .clone()
+            .unwrap_or_else(|| "Activity storage is read-only".into()));
     }
+    let _lock = storage::Lock::acquire(root)?;
+    let disk = storage::load(root)?;
+    let cleared = storage::epoch(root)?;
+    let cutoff = now_ms()
+        .saturating_sub(state.days * 86_400_000)
+        .max(cleared);
+    let incoming = state.rows.clone();
+    let rows = storage::merge(disk, incoming, cutoff, state.max);
+    storage::save(root, &rows)?;
+    state.rows = rows;
+    state.cleared = cleared;
+    state.error = None;
+    Ok(())
 }

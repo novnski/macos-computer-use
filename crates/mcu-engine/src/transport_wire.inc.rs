@@ -39,7 +39,7 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, request) =
+    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, activity_client, activity_summary, request) =
         match message {
             EngineMessage::Cancel { id } => {
                 // Hold the registration guard until the pending cancel is recorded. Otherwise a
@@ -66,7 +66,7 @@ fn handle_connection(
                 timeout_ms,
                 deadline_monotonic_ns,
                 session_id,
-                input_wait_ms,
+                input_wait_ms, activity_client, activity_summary,
                 request,
             } => (
                 id,
@@ -74,7 +74,7 @@ fn handle_connection(
                 timeout_ms,
                 deadline_monotonic_ns,
                 session_id,
-                input_wait_ms,
+                input_wait_ms, activity_client, activity_summary,
                 *request,
             ),
         };
@@ -108,7 +108,7 @@ fn handle_connection(
         return;
     }
     let control = RequestControl::with_timeout_for_session(timeout, session_id)
-        .with_input_wait(Duration::from_millis(input_wait_ms));
+        .with_input_wait(Duration::from_millis(input_wait_ms)).with_activity(activity_client.as_deref(),activity_summary.as_deref());
     // Refuse before admission if this host cannot carry the bounded lifecycle reply.
     // Substituting a frame-size error after accepting stop would strand a stopping engine.
     if matches!(&request, EngineRequest::Lifecycle(crate::LifecycleRequest::ShutdownIfIdle { .. }))

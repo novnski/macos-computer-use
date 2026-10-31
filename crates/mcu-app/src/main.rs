@@ -13,6 +13,8 @@ mod cursors;
 mod dialogs;
 mod journal;
 mod login;
+mod menu_art;
+mod native_panels;
 mod native_ui;
 mod operator_menu;
 mod power;
@@ -39,6 +41,20 @@ gpui::actions!(
     ]
 );
 fn main() -> ExitCode {
+    if std::env::args().any(|a| a == "--clipboard-child") {
+        std::process::exit(mcu_engine::clipboard_child());
+    }
+    if std::env::args().any(|a| a == "--screen-access-probe") {
+        println!(
+            "{}",
+            if status::screen_access_granted() {
+                "granted"
+            } else {
+                "denied"
+            }
+        );
+        return ExitCode::SUCCESS;
+    }
     if std::env::args().any(|a| a == "--pasteboard-lease-child") {
         std::process::exit(mcu_engine::clipboard_lease_child());
     }
@@ -100,6 +116,7 @@ fn main() -> ExitCode {
             .and_then(|s| s.parse::<u64>().ok());
         let start = Instant::now();
         while !stop.as_ref().is_some_and(|p| p.exists())
+            && !engine.lifecycle_exit_ready()
             && !exit.is_some_and(|ms| start.elapsed() >= Duration::from_millis(ms))
         {
             if let Some(path) = &operator
@@ -156,9 +173,7 @@ fn main() -> ExitCode {
     let app_host = host.clone();
     let app_telemetry = telemetry.clone();
     let show = arguments.iter().any(|a| a == "--show-setup")
-        || std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() == Ok("1")
-        || !snapshot.permissions.accessibility
-        || !snapshot.permissions.screen_recording;
+        || std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() == Ok("1");
     Application::new().run(move |cx: &mut App| {
         let quit_host = app_host.clone();
         let quit_telemetry = app_telemetry.clone();

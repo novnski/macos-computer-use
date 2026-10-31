@@ -82,6 +82,7 @@ pub fn refresh_interface_settings() -> Result<(), EngineError> {
 }
 mod presentation;
 mod activity_power;
+mod activity_feedback;
 pub use activity_power::KeepAwakeStatus;
 pub use presentation::{ActivityEntry, ActivityTask, now_ms};
 mod operator;

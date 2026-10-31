@@ -1,4 +1,9 @@
 impl LocalEngine {
+    pub fn operator_take_setup_request(&self) -> bool {
+        self.presentation
+            .setup_requested
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
     pub(crate) fn record_browser_activity(
         &self,
         pid: i32,
@@ -36,6 +41,7 @@ impl LocalEngine {
         let row = ActivityEntry {
             id: uuid::Uuid::new_v4().to_string(),
             session: session.into(),
+            client: "MCP client".into(),
             operation,
             state: if delivery == "unknown" {
                 "failed"
@@ -138,6 +144,10 @@ impl LocalEngine {
                 options.observation_id.as_str(),
                 Some(options.element_id.as_str()),
             )),
+            EngineRequest::CompatibilityAction(x) => Some((x.observation_id.as_str(), None)),
+            EngineRequest::Batch(x) | EngineRequest::Workflow(x) => {
+                Some((x.observation_id.as_str(), None))
+            }
             EngineRequest::Press(x) => {
                 Some((x.observation_id.as_str(), Some(x.element_id.as_str())))
             }
@@ -236,6 +246,7 @@ impl LocalEngine {
         let entry = ActivityEntry {
             id: uuid::Uuid::new_v4().to_string(),
             session: control.session_id().chars().take(160).collect(),
+            client: control.activity_client().unwrap_or("MCP client").to_owned(),
             operation: crate::engine_operation(request)
                 .trim_start_matches("engine.")
                 .into(),
@@ -249,7 +260,7 @@ impl LocalEngine {
             window_bounds,
             delivery: "pending".into(),
             error_code: None,
-            summary,
+            summary: summary.or_else(|| control.activity_summary().map(str::to_owned)),
             thumbnail: None,
         };
         Some(self.presentation.begin(entry))
@@ -269,3 +280,4 @@ impl LocalEngine {
         }
     }
 }
+

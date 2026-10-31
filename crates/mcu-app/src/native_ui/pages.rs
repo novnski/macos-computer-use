@@ -61,8 +61,12 @@ impl NativeUi {
             "setup.screenRecording",
             if self.permissions.screen_recording {
                 "System grant is on"
+            } else if self.stored_screen_grant == Some(true) {
+                "Grant is saved · restart required to apply it"
+            } else if self.stored_screen_grant == Some(false) {
+                "Needs access"
             } else {
-                "Grant off in this process · restart may be needed after enabling"
+                "Grant off in this process · saved grant could not be checked"
             },
             15.,
             false,
@@ -353,14 +357,27 @@ impl NativeUi {
         f.note("Per-app choices affect pixels independently of blocked-app and host approvals.");
         match self.engine.operator_capture_privacy() {
             Ok(choices) => {
-                for app in self
+                let apps = self
                     .snapshot
                     .applications
                     .running
                     .iter()
                     .filter(|a| a.pid != std::process::id() as i32)
                     .take(40)
-                {
+                    .collect::<Vec<_>>();
+                let ids = apps
+                    .iter()
+                    .map(|a| app_key(a))
+                    .filter(|k| !k.is_empty())
+                    .collect::<Vec<_>>();
+                let classified = match self.engine.operator_classify_apps(&ids) {
+                    Ok(rows) => rows,
+                    Err(e) => {
+                        f.note(&format!("Capture privacy readback unavailable: {e}"));
+                        return;
+                    }
+                };
+                for app in apps {
                     let key = app_key(app);
                     if key.is_empty() {
                         continue;
@@ -370,9 +387,10 @@ impl NativeUi {
                         .find(|c| c.key == key)
                         .map(|c| c.never_capture)
                         .unwrap_or_else(|| {
-                            key == "com.apple.keychainaccess"
-                                || key.contains("1password")
-                                || key.contains("bitwarden")
+                            classified
+                                .iter()
+                                .find(|r| r["query"] == key || r["key"] == key)
+                                .is_some_and(|r| r["neverCapture"] == true)
                         });
                     f.control(
                         &format!("capturePrivacy.{key}"),

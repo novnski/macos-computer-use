@@ -5,7 +5,7 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
-            EngineRequest::KeepAwake{display}=>self.keep_awake_request(control.session_id(),display).map(EngineResponse::KeepAwake),
+            request @ (EngineRequest::Feedback|EngineRequest::RequestPermissions|EngineRequest::Consent{..}|EngineRequest::Activity{..}|EngineRequest::KeepAwake{..}|EngineRequest::BrowserActivity{..})=>self.presentation_request(request,control),
             EngineRequest::Lifecycle(_) => unreachable!("lifecycle handled before admission"),
             EngineRequest::SessionConnected => { self.capture_admission.connect_session(control.session_id())?; Ok(EngineResponse::SessionConnected) },
             EngineRequest::FocusGuard(options) => self.focus_guard_request(options,control).map(EngineResponse::FocusGuard),
@@ -75,14 +75,6 @@ impl LocalEngine {
             } => self
                 .browser_clipboard(browser_pid, text, &authority, control)
                 .map(|text| EngineResponse::BrowserClipboard { text }),
-            EngineRequest::Activity { limit } => Ok(EngineResponse::Activity(self.session_activity(control.session_id(),limit))),
-            EngineRequest::BrowserActivity {
-                browser_pid,
-                operation,
-                delivery,
-            } => self
-                .record_browser_activity(browser_pid, operation, delivery, control.session_id())
-                .map(|()| EngineResponse::BrowserActivity),
             EngineRequest::Snapshot => native::snapshot().map(EngineResponse::Snapshot),
             EngineRequest::Permissions => Ok(EngineResponse::Permissions(
                 native::permissions_with_confirmation(),

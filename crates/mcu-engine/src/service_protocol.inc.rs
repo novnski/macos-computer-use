@@ -1,6 +1,9 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
+    Feedback,
+    RequestPermissions,
+    Consent {classify:Vec<String>},
     KeepAwake {display:Option<bool>},
     Lifecycle(LifecycleRequest),
     SessionConnected,
@@ -108,6 +111,9 @@ pub enum EngineRequest {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
+    Feedback(serde_json::Value),
+    RequestPermissions(serde_json::Value),
+    Consent(serde_json::Value),
     KeepAwake(KeepAwakeStatus),
     Lifecycle(LifecycleStatus),
     SessionConnected,

@@ -15,6 +15,8 @@ use std::{
 pub struct ActivityEntry {
     pub id: String,
     pub session: String,
+    #[serde(default)]
+    pub client: String,
     pub operation: String,
     pub state: String,
     pub started_ms: u64,
@@ -37,6 +39,7 @@ pub struct ActivityEntry {
 #[serde(rename_all = "camelCase")]
 pub struct ActivityTask {
     pub session: String,
+    pub client: String,
     pub started_ms: u64,
     pub last_request_ms: u64,
     pub in_flight: usize,
@@ -52,6 +55,7 @@ struct Pending {
 #[derive(Default)]
 struct State {
     entries: VecDeque<Pending>,
+    in_flight: HashMap<String, String>,
     tasks: HashMap<String, ActivityTask>,
     listeners: Vec<Sender<()>>,
 }
@@ -59,6 +63,8 @@ struct State {
 pub(crate) struct Presentation {
     state: Mutex<State>,
     pub(crate) power: crate::activity_power::PowerState,
+    pub(crate) feedback: Mutex<serde_json::Value>,
+    pub(crate) setup_requested: std::sync::atomic::AtomicBool,
 }
 pub fn now_ms() -> u64 {
     SystemTime::now()
@@ -101,11 +107,22 @@ impl Presentation {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.tasks.len() >= 256
+            && !state.tasks.contains_key(&entry.session)
+            && let Some(oldest) = state
+                .tasks
+                .values()
+                .min_by_key(|t| (t.in_flight > 0, t.last_request_ms))
+                .map(|t| t.session.clone())
+        {
+            state.tasks.remove(&oldest);
+        }
         let task = state
             .tasks
             .entry(entry.session.clone())
             .or_insert_with(|| ActivityTask {
                 session: entry.session.clone(),
+                client: entry.client.clone(),
                 started_ms: entry.started_ms,
                 last_request_ms: entry.started_ms,
                 in_flight: 0,
@@ -122,6 +139,9 @@ impl Presentation {
             task.app_pid = entry.app_pid;
             task.app_name = entry.app_name.clone();
             task.target_key = entry.target_key.clone();
+        }
+        if matches!(entry.state.as_str(), "waiting" | "acting") {
+            state.in_flight.insert(id.clone(), entry.session.clone());
         }
         while state.entries.len() >= 2048 {
             state.entries.pop_front();
@@ -150,13 +170,17 @@ impl Presentation {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut completed = None;
+        let mut completed = state
+            .in_flight
+            .remove(id)
+            .map(|session| (session, None, None, None));
         if let Some(row) = state.entries.iter_mut().find(|row| row.entry.id == id) {
             row.entry.duration_ms =
                 row.started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
             let (phase, delivery) = match result {
                 Ok(
                     EngineResponse::Press(r)
+                    | EngineResponse::CompatibilityAction(r)
                     | EngineResponse::PressKey(r)
                     | EngineResponse::MenuInvoke(r)
                     | EngineResponse::Click(r)

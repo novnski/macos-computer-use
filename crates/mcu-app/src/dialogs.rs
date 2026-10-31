@@ -29,7 +29,11 @@ pub fn confirm(title: &str, detail: &str) -> bool {
     let alert = NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str(title));
     alert.setInformativeText(&NSString::from_str(detail));
-    alert.addButtonWithTitle(&NSString::from_str("Clear History"));
+    alert.addButtonWithTitle(&NSString::from_str(if title.starts_with("Reset") {
+        "Reset Settings"
+    } else {
+        "Clear History"
+    }));
     alert.addButtonWithTitle(&NSString::from_str("Cancel"));
     alert.runModal() == 1000
 }

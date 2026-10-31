@@ -1,5 +1,8 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::Feedback => "engine.feedback",
+        EngineRequest::RequestPermissions => "engine.request_permissions",
+        EngineRequest::Consent { .. } => "engine.consent",
         EngineRequest::KeepAwake { .. } => "engine.keep_awake",
         EngineRequest::Lifecycle(_) => "engine.lifecycle",
         EngineRequest::SessionConnected => "engine.session_connected",

@@ -16,6 +16,7 @@ pub struct BrowserStatus {
 pub struct Status {
     pub native: EngineSnapshot,
     pub browsers: Vec<BrowserStatus>,
+    pub stored_screen_grant: Option<bool>,
 }
 type Reply = Result<Status, String>;
 
@@ -63,7 +64,19 @@ impl StatusWorker {
                                     && endpoint.policy_identity == authority,
                             })
                             .collect();
-                        Ok(Status { native, browsers })
+                        let stored_screen_grant = if native.permissions.screen_recording {
+                            Some(true)
+                        } else {
+                            probe_screen_access().ok()
+                        };
+                        if let Some(granted) = stored_screen_grant {
+                            engine.operator_note_screen_access_probe(granted);
+                        }
+                        Ok(Status {
+                            native,
+                            browsers,
+                            stored_screen_grant,
+                        })
                     })();
                     let _ = reply.send(result);
                 }
@@ -76,5 +89,60 @@ impl StatusWorker {
             .try_send(sender)
             .map_err(|_| "A status check is already running".to_owned())?;
         Ok(receiver)
+    }
+}
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+}
+pub fn screen_access_granted() -> bool {
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+/// A fresh same-bundle process observes grants made after this owner started. It never captures.
+pub fn probe_screen_access() -> Result<bool, String> {
+    use std::{
+        io::Read,
+        process::{Command, Stdio},
+        time::Instant,
+    };
+    let binary = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut child = Command::new(binary)
+        .arg("--screen-access-probe")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return Err("Fresh-process grant check failed".into());
+                }
+                break;
+            }
+            Ok(None) => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if start.elapsed() > Duration::from_secs(2) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Fresh-process grant check timed out".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut value = String::new();
+    child
+        .stdout
+        .take()
+        .ok_or("Grant probe had no output")?
+        .take(65)
+        .read_to_string(&mut value)
+        .map_err(|e| e.to_string())?;
+    match value.trim() {
+        "granted" => Ok(true),
+        "denied" => Ok(false),
+        _ => Err("Grant probe returned an invalid result".into()),
     }
 }
