@@ -8,9 +8,12 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-fn image_options(args: &Value) -> Value {
+fn image_options(args: &Value, flat_format: bool) -> Value {
     let mut image = args.get("image").cloned().unwrap_or_else(|| json!({}));
     for key in ["scale", "maxLongEdge", "maxPixels", "format", "quality"] {
+        if key == "format" && !flat_format {
+            continue;
+        }
         if let Some(value) = args.get(key) {
             image[key] = value.clone();
         }
@@ -41,7 +44,7 @@ impl MigrationServer {
         cancellation: CancellationToken,
     ) -> PublicResult<CallToolResult> {
         if name == "macos_zoom" {
-            let response = self.public_request("zoom",json!({"region":args["region"],"imageRegion":args["imageRegion"],"windowId":args["windowId"],"image":image_options(&args)}),cancellation).await?;
+            let response = self.public_request("zoom",json!({"region":args["region"],"imageRegion":args["imageRegion"],"windowId":args["windowId"],"image":image_options(&args,true)}),cancellation).await?;
             return match response {
                 EngineResponse::Image(image) => Ok(image_result(image)),
                 _ => Err(PublicError::invalid("mismatched image response")),
@@ -51,7 +54,7 @@ impl MigrationServer {
             if args.get("app").is_some() {
                 return Err(PublicError::invalid("supply exactly one app or displayId"));
             }
-            let response = self.public_request("perceive_display",json!({"capture":{"displayId":args["displayId"],"apps":args["apps"]},"image":image_options(&args)}),cancellation).await?;
+            let response = self.public_request("perceive_display",json!({"capture":{"displayId":args["displayId"],"apps":args["apps"]},"image":image_options(&args,true)}),cancellation).await?;
             return match response {
                 EngineResponse::Image(image) => Ok(image_result(image)),
                 _ => Err(PublicError::invalid("mismatched display image response")),
@@ -82,7 +85,7 @@ impl MigrationServer {
             .and_then(|value| u32::try_from(value).ok());
         let ocr = if name == "macos_read_text" {
             let mut options = args.clone();
-            for key in ["app", "windowId"] {
+            for key in ["app", "windowId", "includeElements"] {
                 options.as_object_mut().unwrap().remove(key);
             }
             options
@@ -98,7 +101,7 @@ impl MigrationServer {
         };
         let with_image =
             name == "macos_screenshot" || args["includeScreenshot"] == true || !marks.is_null();
-        let response = self.public_request("perceive",json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot"}),cancellation).await?;
+        let response = self.public_request("perceive",json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args,name=="macos_screenshot"),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot"}),cancellation).await?;
         let EngineResponse::Perception(perception) = response else {
             return Err(PublicError::invalid("mismatched perception response"));
         };
@@ -161,6 +164,14 @@ impl MigrationServer {
                 ))];
             }
             result
+        } else if name == "macos_read_text" {
+            let mut data =
+                serde_json::to_value(super::PresentedObservation::from(perception.observation))
+                    .expect("observation serializes");
+            if args["includeElements"] != true {
+                data.as_object_mut().unwrap().remove("elements");
+            }
+            success(data)
         } else {
             super::present_observation(
                 perception.observation,
@@ -199,7 +210,22 @@ impl MigrationServer {
             data.extend(extras.as_object().unwrap().clone());
         }
         if !extras.as_object().unwrap().is_empty() {
-            result.content.push(ContentBlock::text(extras.to_string()));
+            let mut merged = false;
+            if let Some(first) = result.content.first_mut() {
+                let item = serde_json::to_value(&*first).unwrap_or_default();
+                if let Some(mut text) = item["text"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                    && let Some(data) = text["data"].as_object_mut()
+                {
+                    data.extend(extras.as_object().unwrap().clone());
+                    *first = ContentBlock::text(text.to_string());
+                    merged = true;
+                }
+            }
+            if !merged {
+                result.content.push(ContentBlock::text(extras.to_string()));
+            }
         }
         Ok(result)
     }
