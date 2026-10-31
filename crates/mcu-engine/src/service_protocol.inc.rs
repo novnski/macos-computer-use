@@ -3,6 +3,7 @@
 pub enum EngineRequest {
     Feedback,
     RequestPermissions,
+    ActivityControl {input:serde_json::Value},
     Consent {classify:Vec<String>},
     KeepAwake {display:Option<bool>},
     Lifecycle(LifecycleRequest),
@@ -113,6 +114,7 @@ pub enum EngineRequest {
 pub enum EngineResponse {
     Feedback(serde_json::Value),
     RequestPermissions(serde_json::Value),
+    ActivityControl(serde_json::Value),
     Consent(serde_json::Value),
     KeepAwake(KeepAwakeStatus),
     Lifecycle(LifecycleStatus),

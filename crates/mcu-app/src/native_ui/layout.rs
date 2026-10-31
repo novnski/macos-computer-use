@@ -10,6 +10,10 @@ impl NativeUi {
         let Some(window) = self.window.clone() else {
             return;
         };
+        if self.page != Page::Activity {
+            self.table = None;
+            self.table_view = None;
+        }
         let size = window
             .contentView()
             .map(|v| v.bounds().size)
@@ -85,6 +89,10 @@ impl NativeUi {
         self.fill(&mut form);
         if let Some(error) = &self.error {
             form.section("Status");
+            form.note(error);
+        }
+        if let Some(error) = &self.status_error {
+            form.section("Status check");
             form.note(error);
         }
         let height = form.finish();

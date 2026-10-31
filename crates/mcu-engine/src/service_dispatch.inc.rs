@@ -5,7 +5,7 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
-            request @ (EngineRequest::Feedback|EngineRequest::RequestPermissions|EngineRequest::Consent{..}|EngineRequest::Activity{..}|EngineRequest::KeepAwake{..}|EngineRequest::BrowserActivity{..})=>self.presentation_request(request,control),
+            request @ (EngineRequest::Feedback|EngineRequest::RequestPermissions|EngineRequest::Consent{..}|EngineRequest::ActivityControl{..}|EngineRequest::Activity{..}|EngineRequest::KeepAwake{..}|EngineRequest::BrowserActivity{..})=>self.presentation_request(request,control),
             EngineRequest::Lifecycle(_) => unreachable!("lifecycle handled before admission"),
             EngineRequest::SessionConnected => { self.capture_admission.connect_session(control.session_id())?; Ok(EngineResponse::SessionConnected) },
             EngineRequest::FocusGuard(options) => self.focus_guard_request(options,control).map(EngineResponse::FocusGuard),

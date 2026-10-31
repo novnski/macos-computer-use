@@ -9,8 +9,10 @@ use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::ProtocolObj
 use objc2_app_kit::{NSBackingStoreType, NSScrollView, NSWindow, NSWindowStyleMask};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+mod actions;
 mod layout;
 mod pages;
+mod test_control;
 mod timeline;
 pub(crate) mod widgets;
 use widgets::{Form, Target, rect};
@@ -29,19 +31,27 @@ pub enum Page {
 pub enum Action {
     Page(Page),
     PickPage,
+    PickSetting(String),
+    SettingsLoaded(u64, Result<Value, String>),
     Occlusion,
-    Closed,
+    Closed(u64),
     Refresh,
-    Status(Result<crate::status::Status, String>, Permissions),
+    Status(u64, Box<Result<crate::status::Status, String>>, Permissions),
     Setting(String, Value),
     Pause,
     Stop,
     StopTarget(String, String),
     Privacy(&'static str),
     ScreenRequest,
+    ScreenVerify,
     Restart,
     Login(bool),
     Sites,
+    ChooseApp(bool),
+    AppChosen(String, String, bool, crate::dialogs::ModalPermit),
+    TextEdited(crate::dialogs::Edit, String, crate::dialogs::ModalPermit),
+    Confirmed(crate::dialogs::Confirmation, crate::dialogs::ModalPermit),
+    ExportTo(std::path::PathBuf, crate::dialogs::ModalPermit),
     BlockApp(String, String, bool),
     NeverCapture(String, bool),
     Foreground(mcu_engine::ForegroundMode),
@@ -50,6 +60,8 @@ pub enum Action {
     Clear,
     Reset,
     Filter,
+    SessionFilter(Option<String>),
+    AppFilter(Option<String>),
     Quit,
     Notice(Result<String, String>),
     TeachAnswer(String, String, String),
@@ -70,14 +82,23 @@ pub struct NativeUi {
     browsers: Vec<crate::status::BrowserStatus>,
     settings: Value,
     error: Option<String>,
+    status_error: Option<String>,
+    status_revision: u64,
     checking: bool,
     failed_only: bool,
+    activity_session: Option<String>,
+    activity_app: Option<String>,
+    window_generation: u64,
+    table_view: Option<Retained<objc2_app_kit::NSTableView>>,
+    test_mode: bool,
+    settings_revision: u64,
 }
 impl Global for NativeUi {}
 pub fn install(
     cx: &mut App,
     engine: LocalEngine,
     snapshot: EngineSnapshot,
+    test_mode: bool,
 ) -> UnboundedSender<Action> {
     let (sender, mut receiver) = mpsc::unbounded();
     cx.set_global(NativeUi {
@@ -96,8 +117,16 @@ pub fn install(
         browsers: Vec::new(),
         settings: crate::preferences::read().unwrap_or_default(),
         error: None,
+        status_error: None,
+        status_revision: 0,
         checking: false,
         failed_only: false,
+        activity_session: None,
+        activity_app: None,
+        window_generation: 0,
+        table_view: None,
+        test_mode,
+        settings_revision: 0,
     });
     cx.spawn(async move |cx| {
         while let Some(action) = receiver.next().await {
@@ -113,6 +142,12 @@ pub fn install(
     sender
 }
 impl NativeUi {
+    pub fn settings_revision(&self) -> u64 {
+        self.settings_revision
+    }
+    pub fn private_test_mode(&self) -> bool {
+        self.test_mode
+    }
     pub fn setup_visible(&self) -> bool {
         self.page == Page::Status && self.visible()
     }
@@ -131,9 +166,10 @@ impl NativeUi {
             self.rebuild();
         }
     }
-    fn show(&mut self, page: Page, cx: &mut App) {
+    fn show(&mut self, page: Page, activate: bool, cx: &mut App) {
         self.page = page;
         if self.window.is_none() {
+            self.window_generation = self.window_generation.wrapping_add(1);
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
@@ -154,20 +190,31 @@ impl NativeUi {
             }
             window.center();
             window.setContentMinSize(objc2_foundation::NSSize::new(760., 600.));
-            let target = Target::new(self.sender.clone(), Action::Closed, mtm);
+            let target = Target::new(
+                self.sender.clone(),
+                Action::Closed(self.window_generation),
+                mtm,
+            );
             window.setDelegate(Some(ProtocolObject::from_ref(&*target)));
             self.window = Some(window);
             self.delegate = Some(target);
         }
+        self.settings_revision = self.settings_revision.wrapping_add(1);
         self.settings = crate::preferences::read().unwrap_or_else(|e| {
             self.error = Some(e);
             self.settings.clone()
         });
         self.rebuild();
         if let Some(window) = &self.window {
-            window.makeKeyAndOrderFront(None);
+            if activate {
+                window.makeKeyAndOrderFront(None);
+            } else {
+                window.orderBack(None);
+            }
         }
-        cx.activate(true);
+        if activate {
+            cx.activate(true);
+        }
         self.perform(Action::Refresh, cx);
         if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
             && let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_UI_STATE_FILE")
@@ -175,230 +222,8 @@ impl NativeUi {
             let _ = std::fs::write(path, format!("{page:?}"));
         }
     }
-    pub fn perform(&mut self, action: Action, cx: &mut App) {
-        match action {
-            Action::Page(page) => {
-                self.show(page, cx);
-                return;
-            }
-            Action::PickPage => return,
-            Action::Occlusion => {
-                self.rebuild();
-                self.engine.refresh_presentation();
-                return;
-            }
-            Action::Closed => {
-                self.window = None;
-                self.delegate = None;
-                self.targets.clear();
-                self.table = None;
-                self.engine.refresh_presentation();
-                return;
-            }
-            Action::Refresh => {
-                if self.checking || !self.visible() {
-                    return;
-                }
-                self.checking = true;
-                match crate::preferences::read() {
-                    Ok(value) => {
-                        self.settings = value;
-                        self.publish(cx);
-                    }
-                    Err(e) => self.error = Some(e),
-                }
-                let journal = self.journal.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let _ = journal.reload();
-                    })
-                    .detach();
-                match self.worker.request() {
-                    Ok(receiver) => {
-                        let engine = self.engine.clone();
-                        let sender = self.sender.clone();
-                        cx.background_executor()
-                            .spawn(async move {
-                                let status = receiver
-                                    .recv_timeout(Duration::from_secs(5))
-                                    .map_err(|_| "Status check timed out".to_owned())
-                                    .and_then(|s| s);
-                                let permissions = engine.operator_permissions();
-                                let _ = sender.unbounded_send(Action::Status(status, permissions));
-                            })
-                            .detach();
-                    }
-                    Err(e) => {
-                        self.checking = false;
-                        self.error = Some(e);
-                    }
-                }
-            }
-            Action::Status(result, permissions) => {
-                self.checking = false;
-                self.permissions = permissions;
-                match result {
-                    Ok(status) => {
-                        self.snapshot = status.native;
-                        self.browsers = status.browsers;
-                        self.stored_screen_grant = status.stored_screen_grant;
-                        if let Some(granted) = self.stored_screen_grant {
-                            self.engine.operator_note_screen_access_probe(granted);
-                        }
-                        self.error = None;
-                    }
-                    Err(e) => self.error = Some(e),
-                }
-            }
-            Action::Notice(result) => {
-                self.error = Some(match result {
-                    Ok(text) => text,
-                    Err(error) => error,
-                })
-            }
-            Action::TeachAnswer(id, session, choice) => cx
-                .update_global::<crate::teach_panels::TeachPanels, _>(|panels, _| {
-                    panels.answer(&self.engine, &id, &session, &choice)
-                }),
-            Action::Setting(key, value) => self.save(&key, value, cx),
-            Action::Pause => {
-                let paused = self.engine.operator_overview().paused;
-                self.engine.apply_operator_command(if paused {
-                    OperatorCommand::Resume
-                } else {
-                    OperatorCommand::Pause
-                });
-            }
-            Action::Stop => self.engine.apply_operator_command(OperatorCommand::StopAll),
-            Action::StopTarget(key, name) => self
-                .engine
-                .apply_operator_command(OperatorCommand::StopTarget { key, name }),
-            Action::Privacy(anchor) => cx.open_url(&format!(
-                "x-apple.systempreferences:com.apple.preference.security?{anchor}"
-            )),
-            Action::ScreenRequest => {
-                self.error = Some(
-                    "A permission request is opening. Its answer is verified by a new status read."
-                        .into(),
-                );
-                let engine = self.engine.clone();
-                let sender = self.sender.clone();
-                cx.background_executor()
-                    .spawn(async move {
-                        let result = engine.operator_request_screen_access();
-                        let permissions = engine.operator_permissions();
-                        let status = result.map_err(|e| e.to_string()).and_then(|_| {
-                            engine
-                                .snapshot(mcu_protocol::TraceContext::root())
-                                .map(|native| crate::status::Status {
-                                    native,
-                                    browsers: Vec::new(),
-                                    stored_screen_grant: crate::status::probe_screen_access().ok(),
-                                })
-                                .map_err(|e| e.to_string())
-                        });
-                        let _ = sender.unbounded_send(Action::Status(status, permissions));
-                    })
-                    .detach();
-            }
-            Action::Restart => self.restart(cx),
-            Action::Login(on) => self.error = crate::login::set(on).err(),
-            Action::Sites => {
-                let text = self.settings["blockedSites"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                    .unwrap_or_default();
-                if let Some(text) = crate::dialogs::text(
-                    "Blocked websites",
-                    "One pattern per line: example.com, *.example.com, example.com/path.",
-                    &text,
-                ) {
-                    self.save(
-                        "blockedSites",
-                        json!(
-                            text.split([',', '\n'])
-                                .map(str::trim)
-                                .filter(|s| !s.is_empty())
-                                .collect::<Vec<_>>()
-                        ),
-                        cx,
-                    );
-                }
-            }
-            Action::BlockApp(key, name, blocked) => {
-                let mut rows = self.settings["blockedApps"]
-                    .as_array()
-                    .cloned()
-                    .unwrap_or_default();
-                rows.retain(|r| r["key"] != key);
-                if blocked {
-                    rows.push(json!({"key":key,"name":name}));
-                }
-                self.save("blockedApps", json!(rows), cx);
-            }
-            Action::NeverCapture(key, on) => {
-                self.error = self
-                    .engine
-                    .operator_set_capture_excluded(&key, on)
-                    .err()
-                    .map(|e| e.to_string())
-            }
-            Action::Foreground(mode) => {
-                self.engine
-                    .apply_operator_command(OperatorCommand::SetForegroundPolicy {
-                        mode,
-                        idle_seconds: 30,
-                    })
-            }
-            Action::Retention => {
-                if let Some(value) = crate::dialogs::text(
-                    "Activity retention",
-                    "Keep activity for 1 to 365 days.",
-                    &self.settings["maxAgeDays"].to_string(),
-                ) {
-                    match value.trim().parse::<u64>() {
-                        Ok(days) => self.save("maxAgeDays", json!(days), cx),
-                        Err(_) => self.error = Some("Enter a whole number from 1 to 365".into()),
-                    }
-                }
-            }
-            Action::Filter => self.failed_only = !self.failed_only,
-            Action::Export => self.export(cx),
-            Action::Clear => self.clear(cx),
-            Action::Reset => {
-                if crate::dialogs::confirm(
-                    "Reset all settings?",
-                    "Activity history is kept. Interface, activity and foreground preferences return to their defaults.",
-                ) {
-                    self.error = crate::preferences::reset().err();
-                    self.settings = crate::preferences::read().unwrap_or_default();
-                    self.engine
-                        .apply_operator_command(OperatorCommand::SetForegroundPolicy {
-                            mode: mcu_engine::ForegroundMode::WhenIdle,
-                            idle_seconds: 30,
-                        });
-                    self.publish(cx);
-                }
-            }
-            Action::Quit => {
-                if self.safe_to_exit() {
-                    match self.engine.operator_prepare_capture_restart() {
-                        Ok(()) => cx.quit(),
-                        Err(e) => self.error = Some(e.to_string()),
-                    }
-                } else {
-                    self.error=Some("Computer use is still active or a capture confirmation is unresolved. Stop computer use and finish the macOS prompt before quitting.".into());
-                }
-            }
-        }
-        self.rebuild();
-    }
     fn save(&mut self, key: &str, value: Value, cx: &mut App) {
+        self.settings_revision = self.settings_revision.wrapping_add(1);
         match crate::preferences::update(key, value) {
             Ok(value) => {
                 self.settings = value;
@@ -409,6 +234,12 @@ impl NativeUi {
         }
     }
     fn publish(&self, cx: &mut App) {
+        self.journal.configure(
+            self.settings["enabled"].as_bool().unwrap_or(false),
+            self.settings["maxAgeDays"].as_u64().unwrap_or(30),
+            self.settings["maxEntries"].as_u64().unwrap_or(5000) as usize,
+            self.settings["thumbnails"] == true,
+        );
         self.engine
             .operator_set_display_awake_allowed(self.settings["displayAwakeAllowed"] == true);
         cx.update_global::<crate::presentation::SharedUi, _>(|s, _| {
@@ -416,50 +247,80 @@ impl NativeUi {
         });
         self.engine.refresh_presentation();
     }
-    fn safe_to_exit(&self) -> bool {
-        !self.permissions.screen_capture.unresolved
-            && !self
-                .engine
-                .operator_activity_tasks()
-                .iter()
-                .any(|t| t.in_flight > 0)
+    fn exit_block_reason(&self) -> Option<String> {
+        if self
+            .window
+            .as_ref()
+            .is_some_and(|w| w.attachedSheet().is_some())
+        {
+            return Some("Finish or cancel the open dialog first.".into());
+        }
+        match self.engine.lifecycle_status(){
+            Err(error)=>Some(format!("Engine ownership could not be checked: {error}")),
+            Ok(status) if status.pending_capture_confirmation=>Some("A macOS capture confirmation is unresolved. Answer it before restarting or quitting.".into()),
+            Ok(status) if status.active_requests>0=>Some(format!("{} request(s) are still running. Wait for them to finish or stop computer use.",status.active_requests)),
+            Ok(status) if status.active_sessions>0=>Some(format!("{} connected agent session(s) still own this engine. Close the MCP connection or end the gateway session, then restart to apply Screen Recording. Ending a turn does not disconnect it.",status.active_sessions)),
+            Ok(status) if status.busy=>Some("Recording or capture cleanup is still running. Wait for it to finish.".into()),
+            _=>None,
+        }
     }
     fn restart(&mut self, cx: &mut App) {
-        if !self.safe_to_exit() {
-            self.error = Some(
-                "Wait for active work and the macOS capture confirmation before restarting.".into(),
-            );
-            return;
-        }
-        if let Err(e) = self.engine.operator_prepare_capture_restart() {
-            self.error = Some(e.to_string());
+        if let Some(reason) = self.exit_block_reason() {
+            self.error = Some(reason);
             return;
         }
         let bundle = objc2_foundation::NSBundle::mainBundle()
             .bundlePath()
             .to_string();
         if !bundle.ends_with(".app") {
-            self.engine.operator_cancel_capture_restart();
             self.error = Some("Restart is available from the installed application.".into());
             return;
         }
-        match std::process::Command::new("/usr/bin/open")
-            .args([
-                "-g",
-                "-n",
-                "-a",
-                &bundle,
-                "--args",
-                "--wait-for-engine-owner",
-                &std::process::id().to_string(),
-                "--show-setup",
-            ])
-            .spawn()
-        {
+        if let Err(error) = self.engine.operator_prepare_capture_restart() {
+            self.error = Some(error.to_string());
+            return;
+        }
+        let mut command = std::process::Command::new("/usr/bin/open");
+        command.args(["-g", "-n"]);
+        for key in [
+            "MACOS_COMPUTER_USE_ENGINE_SOCKET",
+            "MACOS_COMPUTER_USE_ACTIVITY_DIR",
+            "MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN",
+            "MACOS_COMPUTER_USE_PRIVATE_ENGINE",
+            "MACOS_COMPUTER_USE_PRIVATE_ENGINE_MODE",
+            "MACOS_COMPUTER_USE_RUST_APP_PREVIEW",
+            "MACOS_COMPUTER_USE_E2E_VM",
+            "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
+            "MACOS_COMPUTER_USE_E2E_SIMULATE_MISSING_GRANTS",
+            "MACOS_COMPUTER_USE_E2E_REDUCE_MOTION",
+            "MACOS_COMPUTER_USE_E2E_KEEP_AWAKE_IDLE_S",
+            "MACOS_COMPUTER_USE_TRACE_FILE",
+            "MACOS_COMPUTER_USE_LOG_STDERR",
+            "MACOS_COMPUTER_USE_RUN_ID",
+            "MACOS_COMPUTER_USE_SUITE",
+            "MACOS_COMPUTER_USE_TASK_ID",
+            "MACOS_COMPUTER_USE_EPISODE_ID",
+        ] {
+            if let Some(value) = std::env::var_os(key) {
+                let mut pair = std::ffi::OsString::from(key);
+                pair.push("=");
+                pair.push(value);
+                command.arg("--env").arg(pair);
+            }
+        }
+        command.args([
+            "-a",
+            &bundle,
+            "--args",
+            "--wait-for-engine-owner",
+            &std::process::id().to_string(),
+            "--show-setup",
+        ]);
+        match command.spawn() {
             Ok(_) => cx.quit(),
-            Err(e) => {
+            Err(error) => {
                 self.engine.operator_cancel_capture_restart();
-                self.error = Some(format!("Could not restart: {e}"));
+                self.error = Some(format!("Could not restart: {error}"));
             }
         }
     }

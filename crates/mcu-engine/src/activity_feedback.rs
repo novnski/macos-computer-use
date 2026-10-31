@@ -11,6 +11,7 @@ impl LocalEngine {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
     }
     pub fn feedback_status(&self, session: &str) -> Value {
+        self.refresh_presentation();
         let mut value = self
             .presentation
             .feedback
@@ -61,16 +62,20 @@ impl LocalEngine {
         }
         let feedback = self.feedback_status(session);
         let operator = self.operator_overview();
-        #[cfg(target_os = "macos")]
-        let (choices, classified) = (
+        let (choices, mut classified) = (
             self.operator_capture_privacy()?,
             self.operator_classify_apps(classify)?,
         );
-        #[cfg(not(target_os = "macos"))]
-        let (choices, classified): (Vec<crate::CapturePrivacySetting>, Vec<Value>) =
-            return Err(EngineError::UnsupportedPlatform);
+        for row in &mut classified {
+            row["blockedByUser"] = row["blocked"].clone();
+            if !row["captureExclusionReason"].is_null() {
+                row["neverCaptureReason"] = row["captureExclusionReason"].clone();
+            }
+            row["categorySource"] = json!("app_identity_rules");
+        }
+        let test_mode = crate::private_engine_configuration()?.is_some();
         Ok(
-            json!({"approvalAuthority":"harness","harnessMode":"unknown","legacyAppRulesIgnored":true,"alwaysAllowed":[],"denied":[],"changed":[],"pending":[],"session":{"id":session,"grants":[],"denials":[]},"settings":{"enforced":false,"acceptElicitation":false,"domain":crate::interface_settings_domain()},"blocklists":feedback["settings"],"abortHotkey":feedback["abortHotkey"],"neverCapture":{"defaults":["password_manager","keychain"],"apps":choices.iter().filter(|c|c.never_capture).map(|c|&c.key).collect::<Vec<_>>(),"removedDefaults":choices.iter().filter(|c|!c.never_capture).map(|c|&c.key).collect::<Vec<_>>()},"classified":classified,"paused":operator.paused,"stoppedTargets":operator.stopped_targets,"changeableBy":"Tool approvals belong to the MCP host. Only the user changes blocklists and capture privacy in Settings; callers can only read."}),
+            json!({"testMode":test_mode,"approvalAuthority":"harness","harnessMode":"unknown","legacyAppRulesIgnored":true,"alwaysAllowed":[],"denied":[],"changed":[],"pending":[],"session":{"id":session,"grants":[],"denials":[]},"settings":{"enforced":false,"acceptElicitation":false,"domain":crate::interface_settings_domain()},"blocklists":feedback["settings"],"abortHotkey":feedback["abortHotkey"],"neverCapture":{"defaults":["password_manager","keychain"],"apps":choices.iter().filter(|c|c.never_capture).map(|c|&c.key).collect::<Vec<_>>(),"removedDefaults":choices.iter().filter(|c|!c.never_capture).map(|c|&c.key).collect::<Vec<_>>()},"classified":classified,"paused":operator.paused,"stoppedTargets":operator.stopped_targets,"changeableBy":"Tool approvals belong to the MCP host. Only the user changes blocklists and capture privacy in Settings; callers can only read."}),
         )
     }
     pub(crate) fn presentation_request(
@@ -79,6 +84,9 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::ActivityControl { input } => self
+                .activity_control(input, control)
+                .map(EngineResponse::ActivityControl),
             EngineRequest::RequestPermissions => {
                 self.presentation
                     .setup_requested
@@ -109,7 +117,7 @@ impl LocalEngine {
                 operation,
                 delivery,
             } => self
-                .record_browser_activity(browser_pid, operation, delivery, control.session_id())
+                .record_browser_activity(browser_pid, operation, delivery, control)
                 .map(|()| EngineResponse::BrowserActivity),
             _ => Err(EngineError::InvalidInput(
                 "Unsupported presentation request".into(),

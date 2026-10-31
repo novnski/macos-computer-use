@@ -21,8 +21,9 @@ impl LocalEngine {
         pid: i32,
         operation: String,
         delivery: String,
-        session: &str,
+        control: &RequestControl,
     ) -> Result<(), EngineError> {
+        let session=control.session_id();
         if ![
             "browser.new_tab",
             "browser.close",
@@ -53,7 +54,7 @@ impl LocalEngine {
         let row = ActivityEntry {
             id: uuid::Uuid::new_v4().to_string(),
             session: session.into(),
-            client: "MCP client".into(),
+            client: control.activity_client().unwrap_or("MCP client").into(),
             operation,
             state: if delivery == "unknown" {
                 "failed"
@@ -72,8 +73,10 @@ impl LocalEngine {
             window_bounds: None,
             delivery,
             error_code: None,
-            summary: None,
+            summary: control.activity_summary().map(str::to_owned),
             thumbnail: None,
+            effect:None,
+            window_id:None,
         };
         self.presentation.begin(row);
         Ok(())
@@ -156,7 +159,7 @@ impl LocalEngine {
                 options.observation_id.as_str(),
                 Some(options.element_id.as_str()),
             )),
-            EngineRequest::CompatibilityAction(x) => Some((x.observation_id.as_str(), None)),
+            EngineRequest::CompatibilityAction(x) => Some((x.observation_id.as_str(),match &x.target{crate::InputTarget::Element{element_id}=>Some(element_id.as_str()),_=>None})),
             EngineRequest::Batch(x) | EngineRequest::Workflow(x) => {
                 Some((x.observation_id.as_str(), None))
             }
@@ -189,7 +192,7 @@ impl LocalEngine {
             EngineRequest::Drag(x) => Some((x.observation_id.as_str(), None)),
             _ => None,
         };
-        let (mut pid, mut name, mut key, bounds, window_bounds) = target
+        let (mut pid, mut name, mut key, bounds, window_bounds,window_id) = target
             .and_then(|(id, element_id)| {
                 let store = self.observation_store();
                 let stored = store
@@ -225,12 +228,13 @@ impl LocalEngine {
                             .take(120)
                             .collect(),
                     ),
-                    stored.app.bundle_id.clone(),
+                    presentation_app_key(&stored.app),
                     element.and_then(|e| e.frame),
                     window_bounds,
+                    window_bounds.and_then(|bounds|{let mut candidates=stored.windows.iter().filter(|w|(w.bounds.x-bounds.x).abs()<2.&&(w.bounds.y-bounds.y).abs()<2.&&(w.bounds.width-bounds.width).abs()<2.&&(w.bounds.height-bounds.height).abs()<2.);let first=candidates.next()?;(candidates.next().is_none()).then_some(first.window_id)}),
                 ))
             })
-            .unwrap_or((None, None, None, None, None));
+            .unwrap_or((None, None, None, None, None,None));
         if let EngineRequest::Structured(options) = request {
             if options.action == "script_run" {
                 if let Some((app, _, _)) = options.args["app"]
@@ -259,9 +263,7 @@ impl LocalEngine {
             id: uuid::Uuid::new_v4().to_string(),
             session: control.session_id().chars().take(160).collect(),
             client: control.activity_client().unwrap_or("MCP client").to_owned(),
-            operation: crate::engine_operation(request)
-                .trim_start_matches("engine.")
-                .into(),
+            operation:match request{EngineRequest::CompatibilityAction(options)=>options.operation.activity_label(),_=>crate::engine_operation(request).trim_start_matches("engine.")}.into(),
             state: "waiting".into(),
             started_ms: now_ms(),
             duration_ms: 0,
@@ -274,6 +276,8 @@ impl LocalEngine {
             error_code: None,
             summary: summary.or_else(|| control.activity_summary().map(str::to_owned)),
             thumbnail: None,
+            effect:None,
+            window_id,
         };
         Some(self.presentation.begin(entry))
     }
@@ -293,3 +297,7 @@ impl LocalEngine {
     }
 }
 
+fn presentation_app_key(app:&crate::RunningApplication)->Option<String>{
+    #[cfg(target_os="macos")] { crate::native::target_key(app) }
+    #[cfg(not(target_os="macos"))] { app.bundle_id.clone() }
+}

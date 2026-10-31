@@ -99,10 +99,16 @@ fn cf_value(value: &Value) -> Result<CFType, String> {
 pub fn read() -> Result<Value, String> {
     let dict = dictionary()?;
     let mut result = json!({"cursorScale":1.0,"cursorColor":"wallpaper","cursorLabel":"client","cursorThinking":true,"clickRipples":true,"windowShadow":true,"menuBarAlways":false,"soundsEnabled":false,"soundName":"Tink","soundEvents":["finished","blocked","stopped"],"blockedApps":[],"blockedSites":[],"blockPasswordManagers":false,"blockFinance":false,"blockDeveloperTools":false,"rustHistoryDays":30,"rustHistoryEnabled":true,"rustCursorEnabled":true});
-    let raw = json_value(&dict.as_CFType(), 0);
-    if let Some(raw) = raw.as_object() {
-        for (key, value) in raw {
-            if let Some(default) = result.get(key)
+    let keys = result
+        .as_object()
+        .expect("settings defaults")
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    for key in keys {
+        if let Some(raw) = dict.find(CFString::new(&key)) {
+            let value = json_value(&raw, 0);
+            if let Some(default) = result.get(&key)
                 && (default.is_boolean() && !value.is_boolean()
                     || default.is_number() && !value.is_number()
                     || default.is_array() && !value.is_array()
@@ -110,7 +116,7 @@ pub fn read() -> Result<Value, String> {
             {
                 continue;
             }
-            result[key] = value.clone();
+            result[&key] = value;
         }
     }
     let scale = result["cursorScale"]
@@ -165,6 +171,7 @@ pub fn read() -> Result<Value, String> {
     }
     result["rustHistoryDays"] = result["maxAgeDays"].clone();
     result["rustHistoryEnabled"] = result["enabled"].clone();
+    result["domain"] = json!(mcu_engine::interface_settings_domain());
     Ok(result)
 }
 pub fn update(key: &str, mut value: Value) -> Result<Value, String> {

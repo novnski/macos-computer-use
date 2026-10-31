@@ -1,7 +1,9 @@
 //! One bounded, coalescing writer. No filesystem work on the input path.
 use mcu_engine::{ActivityEntry, now_ms};
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
+    hash::{Hash, Hasher},
     io::Write,
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
@@ -16,6 +18,10 @@ struct State {
     max: usize,
     writable: bool,
     cleared: u64,
+    thumbnails: bool,
+    seen: BTreeMap<String, u64>,
+    initialized: bool,
+    record_since: u64,
 }
 pub struct Journal {
     root: PathBuf,
@@ -24,7 +30,7 @@ pub struct Journal {
     gate: Arc<Mutex<()>>,
 }
 impl Journal {
-    pub fn new() -> Arc<Self> {
+    pub fn new(engine: mcu_engine::LocalEngine) -> Arc<Self> {
         let root = crate::activity_settings::directory();
         let loaded = (|| {
             let _lock = storage::Lock::acquire(&root)?;
@@ -45,6 +51,10 @@ impl Journal {
             max: 5000,
             writable: error.is_none(),
             cleared,
+            thumbnails: false,
+            seen: BTreeMap::new(),
+            initialized: false,
+            record_since: 0,
         }));
         let (wake, receiver) = mpsc::sync_channel(1);
         let gate = Arc::new(Mutex::new(()));
@@ -60,6 +70,13 @@ impl Journal {
                     let _gate = worker_gate
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if !worker_state
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .writable
+                    {
+                        continue;
+                    }
                     if let Err(e) = persist(&worker_root, &worker_state) {
                         let mut state = worker_state
                             .lock()
@@ -67,6 +84,7 @@ impl Journal {
                         state.error = Some(e);
                         state.writable = false;
                     }
+                    engine.refresh_presentation();
                 }
             });
         if result.is_err() {
@@ -88,30 +106,56 @@ impl Journal {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !state.enabled {
+        let mut changed = !state.initialized;
+        state.initialized = true;
+        for row in live {
+            let signature = signature(row);
+            if state.seen.insert(row.id.clone(), signature) != Some(signature) {
+                changed = true;
+            }
+        }
+        let keep = live
+            .iter()
+            .map(|r| r.id.as_str())
+            .collect::<std::collections::HashSet<_>>();
+        state.seen.retain(|id, _| keep.contains(id.as_str()));
+        if !state.enabled || !changed {
             return;
         }
         let cutoff = now_ms()
             .saturating_sub(state.days * 86_400_000)
             .max(state.cleared);
         let max = state.max;
-        state.rows = storage::merge(std::mem::take(&mut state.rows), live.to_vec(), cutoff, max);
+        let incoming = live
+            .iter()
+            .filter(|r| r.started_ms >= state.record_since)
+            .cloned()
+            .collect();
+        state.rows = storage::merge(std::mem::take(&mut state.rows), incoming, cutoff, max);
         drop(state);
         let _ = self.wake.try_send(());
     }
-    pub fn configure(&self, enabled: bool, days: u64, max: usize) {
+    pub fn configure(&self, enabled: bool, days: u64, max: usize, thumbnails: bool) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let days = days.clamp(1, 365);
         let max = max.clamp(1, 5000);
-        if state.enabled == enabled && state.days == days && state.max == max {
+        if state.enabled == enabled
+            && state.days == days
+            && state.max == max
+            && state.thumbnails == thumbnails
+        {
             return;
+        }
+        if !state.enabled && enabled {
+            state.record_since = now_ms();
         }
         state.enabled = enabled;
         state.days = days;
         state.max = max;
+        state.thumbnails = thumbnails;
         drop(state);
         let _ = self.wake.try_send(());
     }
@@ -148,6 +192,13 @@ impl Journal {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .rows
             .clone()
+    }
+    pub fn count(&self) -> usize {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .rows
+            .len()
     }
     pub fn error(&self) -> Option<String> {
         self.state
@@ -204,17 +255,23 @@ impl Journal {
             .map(|m| m.len())
             .sum()
     }
-    pub fn export_to(&self, path: &Path) -> Result<(), String> {
+    pub fn export_rows(&self, path: &Path, rows: &[ActivityEntry]) -> Result<(), String> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let document = serde_json::json!({"format":"macos-computer-use.activity/1","exportedAt":mcu_engine::activity_timestamp(now_ms()),"retention":{"maxEntries":state.max,"maxAgeDays":state.days},"entries":rows.iter().map(mcu_engine::activity_entry_json).collect::<Vec<_>>()});
+        drop(state);
         storage::atomic(
             path,
-            &serde_json::to_vec(&storage::envelope(&self.rows())).map_err(|e| e.to_string())?,
+            &serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?,
         )
     }
     pub fn save_thumbnail(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
         if bytes.len() > 256 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
             return Err("Thumbnail is not a bounded JPEG".into());
         }
-        let name = format!("thumb-{id}.jpg");
+        let name = format!("thumbnails/{id}.jpg");
         if !storage::safe_thumbnail(&name) {
             return Err("Invalid thumbnail identity".into());
         }
@@ -227,9 +284,14 @@ impl Journal {
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !state.enabled || !state.writable || !state.rows.iter().any(|r| r.id == id) {
+        if !state.enabled
+            || !state.thumbnails
+            || !state.writable
+            || !state.rows.iter().any(|r| r.id == id)
+        {
             return Ok(());
         }
+        storage::thumbnail_directory(&self.root)?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -243,9 +305,21 @@ impl Journal {
         if let Some(row) = state.rows.iter_mut().find(|r| r.id == id) {
             row.thumbnail = Some(name);
         }
-        drop(state);
-        let _ = self.wake.try_send(());
+        let disk = storage::load(&self.root)?;
+        let cutoff = now_ms()
+            .saturating_sub(state.days * 86_400_000)
+            .max(storage::epoch(&self.root)?);
+        let rows = storage::merge(disk, state.rows.clone(), cutoff, state.max);
+        storage::save(&self.root, &rows)?;
+        state.rows = rows;
         Ok(())
+    }
+    pub fn thumbnail_allowed(&self) -> bool {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.enabled && state.thumbnails && state.writable
     }
 }
 fn persist(root: &Path, state: &Mutex<State>) -> Result<(), String> {
@@ -271,4 +345,28 @@ fn persist(root: &Path, state: &Mutex<State>) -> Result<(), String> {
     state.cleared = cleared;
     state.error = None;
     Ok(())
+}
+fn signature(row: &ActivityEntry) -> u64 {
+    let mut hash = std::hash::DefaultHasher::new();
+    let duration = if row.operation == "recording"
+        && matches!(row.state.as_str(), "starting" | "recording" | "finishing")
+    {
+        row.duration_ms / 1000
+    } else {
+        row.duration_ms
+    };
+    (
+        &row.state,
+        duration,
+        &row.delivery,
+        &row.error_code,
+        &row.app_pid,
+        &row.app_name,
+        &row.target_key,
+        &row.client,
+        &row.summary,
+        &row.effect,
+    )
+        .hash(&mut hash);
+    hash.finish()
 }
