@@ -162,7 +162,7 @@ try {
   }
   const copied: {
     path: string;
-    sha256: string;
+    sha256?: string;
     bytes: number;
     dependencies: string[];
   }[] = [];
@@ -202,7 +202,6 @@ try {
     );
     copied.push({
       path: path.slice(app.length + 1),
-      sha256: "",
       bytes: (await stat(path)).size,
       dependencies,
     });
@@ -298,7 +297,9 @@ try {
         `dev.novnski.macos-computer-use.${file}`,
       );
   await sign(helper, "dev.novnski.macos-computer-use.scripts", true);
-  for (const product of copied)
+  for (const product of copied.filter(
+    (product) => !product.path.endsWith("/macos-computer-use-worker"),
+  ))
     product.sha256 = createHash("sha256")
       .update(await readFile(resolve(app, product.path)))
       .digest("hex");
@@ -308,6 +309,10 @@ try {
   );
   await sign(app, "dev.novnski.macos-computer-use.worker");
   await run(["codesign", "--verify", "--deep", "--strict", app]);
+  for (const product of copied)
+    product.sha256 = createHash("sha256")
+      .update(await readFile(resolve(app, product.path)))
+      .digest("hex");
   assert.deepEqual(
     await source(),
     before,

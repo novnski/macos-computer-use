@@ -1,6 +1,7 @@
 mod arguments;
 mod browser;
 mod config;
+mod config_json;
 mod direct;
 mod installation;
 mod runtime;
@@ -71,7 +72,10 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
         }
         "install-client" => config::client(args).map(|value| (value, 0)),
         "install-skill" => config::skill(args).map(|value| (value, 0)),
-        "browsers" | "install-browser" => browser::run(args).map(|value| (value, 0)),
+        "browsers" | "install-browser" => browser::run(args).map(|value| {
+            let exit = if value["ok"] == false { 1 } else { 0 };
+            (value, exit)
+        }),
         "install" | "repair" | "rollback" | "uninstall" | "restart" => {
             installation::run(args).map(|value| (value, 0))
         }

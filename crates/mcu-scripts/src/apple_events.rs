@@ -174,6 +174,29 @@ impl Run {
     }
     fn permission_refused(&mut self, event: &str, status: i32) -> i16 {
         self.shared.refused.fetch_add(1, Ordering::AcqRel);
+        let prompt = format!(
+            "“macOS Computer Use Scripts” wants access to control “{}”. Allowing control will provide access to documents and data in “{}”, and to perform actions within that app.",
+            self.shared.target, self.shared.target
+        );
+        let data = match self.target_bundle.as_str() {
+            "com.apple.iCal" => Some(("Calendars", true)),
+            "com.apple.reminders" => Some(("Reminders", true)),
+            "com.apple.AddressBook" => Some(("Contacts", false)),
+            "com.apple.Photos" => Some(("Photos", false)),
+            "com.apple.Music" => Some(("Media & Apple Music", false)),
+            _ => None,
+        };
+        if self.permitted
+            && [-1743, -1744].contains(&status)
+            && let Some((permission, full)) = data
+        {
+            if self.refusal.is_none() {
+                self.refusal = Some(
+                    json!({"code":"privacy_permission_required","message":format!("macOS refused {}'s data to macOS Computer Use Scripts ({status}): Automation is allowed, but the app's data also requires the {permission} permission{} in System Settings > Privacy & Security. That command was not carried out.",self.shared.target,if full{" (Full Access)"}else{""}),"details":{"event":event,"status":status,"permission":permission,"prompt":prompt}}),
+                );
+            }
+            return status as i16;
+        }
         let code = if status == -1743 {
             "automation_denied"
         } else if status == -600 {
@@ -183,7 +206,7 @@ impl Run {
         };
         if self.refusal.is_none() {
             self.refusal = Some(
-                json!({"code":code,"message":format!("macOS Computer Use Scripts cannot control {} ({status}). No event was sent. The user can allow it in System Settings > Privacy & Security > Automation, or explicitly allowAutomationPrompt while at the Mac.",self.shared.target),"details":{"event":event,"status":status}}),
+                json!({"code":code,"message":format!("macOS Computer Use Scripts cannot control {} ({status}). No event was sent. The user can allow it in System Settings > Privacy & Security > Automation, or explicitly allowAutomationPrompt while at the Mac.",self.shared.target),"details":{"event":event,"status":status,"prompt":prompt}}),
             );
         }
         status as i16
