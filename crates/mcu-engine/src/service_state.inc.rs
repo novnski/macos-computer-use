@@ -4,7 +4,7 @@ pub struct LocalEngine {
     presentation: Arc<presentation::Presentation>,
     workflows: Arc<saved_workflow::WorkflowRegistry>,
     teach: Arc<teach::TeachState>,
-    launch_placements: Arc<Mutex<HashMap<(String, i32), lifecycle::LaunchPlacement>>>,
+    launch_placements: Arc<Mutex<HashMap<(String, i32), app_lifecycle::LaunchPlacement>>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -16,6 +16,7 @@ pub struct LocalEngine {
     perception: Arc<Mutex<perception_state::PerceptionState>>,
     capture_admission: Arc<capture_operator::CaptureAdmission>,
     desktop: Arc<desktop::DesktopRegistry>,
+    lifecycle: Arc<lifecycle::LifecycleState>,
     system_authorities: Arc<Mutex<HashMap<String, system::SystemAuthority>>>,
 }
 
@@ -55,6 +56,7 @@ impl LocalEngine {
             recordings: Arc::new(recording::RecordingRegistry::new()),
             perception: Arc::new(Mutex::new(perception_state::PerceptionState::default())),
             capture_admission: Arc::new(capture_operator::CaptureAdmission::default()),
+            lifecycle: Arc::new(lifecycle::LifecycleState::default()),
             system_authorities: Arc::new(Mutex::new(HashMap::new())),
         }
     }

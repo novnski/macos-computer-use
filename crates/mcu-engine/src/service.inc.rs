@@ -7,6 +7,9 @@ impl EngineService for LocalEngine {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
+        if let EngineRequest::Lifecycle(request) = request {
+            return self.handle_lifecycle(request, &control).map(EngineResponse::Lifecycle);
+        }
         let control = match &request {
             EngineRequest::ActionContract(options) => control.with_input_wait(
                 Duration::from_millis(options.options.wait_for_input_ms.unwrap_or(0)),

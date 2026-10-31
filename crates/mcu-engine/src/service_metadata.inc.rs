@@ -1,5 +1,7 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
+        EngineRequest::Lifecycle(_) => "engine.lifecycle",
+        EngineRequest::SessionConnected => "engine.session_connected",
         EngineRequest::FocusGuard(_) => "engine.focus_guard",
         EngineRequest::SecondaryAction(_) => "engine.secondary_action",
         EngineRequest::ScrollTo(_) => "engine.scroll_to",

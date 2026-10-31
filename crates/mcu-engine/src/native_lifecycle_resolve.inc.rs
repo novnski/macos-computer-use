@@ -135,7 +135,7 @@ fn lifecycle_documents(
 pub(super) fn prepare_start(
     options: &super::StartAppOptions,
     control: &RequestControl,
-) -> Result<super::lifecycle::StartPlan, EngineError> {
+) -> Result<super::app_lifecycle::StartPlan, EngineError> {
     control.check_before_dispatch()?;
     let launch = system_launch_identity(&lifecycle_installed_path(&options.app)?)?;
     let candidates = NSRunningApplication::runningApplicationsWithBundleIdentifier(
@@ -181,7 +181,7 @@ pub(super) fn prepare_start(
     } else {
         Vec::new()
     };
-    Ok(super::lifecycle::StartPlan {
+    Ok(super::app_lifecycle::StartPlan {
         launch,
         running,
         app,

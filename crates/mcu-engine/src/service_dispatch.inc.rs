@@ -5,6 +5,8 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
+            EngineRequest::Lifecycle(_) => unreachable!("lifecycle handled before admission"),
+            EngineRequest::SessionConnected => { self.lifecycle.connect(control.session_id())?; Ok(EngineResponse::SessionConnected) },
             EngineRequest::FocusGuard(options) => self.focus_guard_request(options,control).map(EngineResponse::FocusGuard),
             EngineRequest::SecondaryAction(options) => self
                 .secondary_action_request(options, control)
@@ -152,6 +154,8 @@ impl LocalEngine {
                 self.recordings.disconnect(control.session_id());
                 self.focus_guard.release_session(control.session_id());
                 self.distractions.forget(control.session_id());
+                self.operator.turn_ended(control.session_id());
+                self.lifecycle.disconnect(control.session_id());
                 Ok(EngineResponse::SessionDisconnected)
             }
             EngineRequest::Press(options) => self

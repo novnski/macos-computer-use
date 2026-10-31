@@ -49,11 +49,11 @@ mod native {
     pub(super) fn prepare_start(
         _options: &super::StartAppOptions,
         _control: &super::RequestControl,
-    ) -> Result<super::lifecycle::StartPlan, super::EngineError> {
+    ) -> Result<super::app_lifecycle::StartPlan, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     pub(super) fn start_application(
-        _plan: &super::lifecycle::StartPlan,
+        _plan: &super::app_lifecycle::StartPlan,
         _control: &super::RequestControl,
         _checkpoint: impl Fn() -> Result<(), super::EngineError>,
         _launched: impl Fn(&super::RunningApplication),

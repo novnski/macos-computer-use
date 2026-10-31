@@ -64,12 +64,19 @@ impl CaptureAdmission {
         state.active += 1;
         Ok(CaptureRequestGuard(self.clone()))
     }
-    fn prepare_restart(&self, idle: impl FnOnce() -> bool) -> Result<(), EngineError> {
+    pub(crate) fn inspect<T>(&self, read: impl FnOnce(usize, bool) -> T) -> T {
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(state.active, state.restarting)
+    }
+    pub(crate) fn prepare_restart(&self, idle: impl FnOnce() -> bool) -> Result<(), EngineError> {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.active != 0 || !idle() {
+        if state.restarting || state.active != 0 || !idle() {
             return Err(crate::perception::error(
                 "screen_access_restart_busy",
                 "An engine request is still in flight; restart was not admitted",
@@ -96,11 +103,7 @@ impl LocalEngine {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let background_work = self.recordings.has_active();
-        #[cfg(target_os = "macos")]
-        let background_work = background_work
-            || crate::perception_native::has_jobs()
-            || crate::native::pending_capture_jobs() > 0;
+        let background_work = !self.lifecycle_idle();
         CaptureLifecycleStatus {
             active_requests: state.active,
             stopping: state.restarting,
@@ -176,19 +179,8 @@ impl LocalEngine {
         }
     }
     pub fn operator_prepare_capture_restart(&self) -> Result<(), EngineError> {
-        self.capture_admission.prepare_restart(|| {
-            if self.recordings.has_active() {
-                return false;
-            }
-            #[cfg(target_os = "macos")]
-            if crate::perception_native::has_jobs()
-                || crate::native::pending_capture_jobs() > 0
-                || crate::native::pending_capture_confirmation()
-            {
-                return false;
-            }
-            true
-        })
+        self.capture_admission
+            .prepare_restart(|| self.lifecycle_idle())
     }
     #[cfg(target_os = "macos")]
     fn operator_capture_target_allowed(
@@ -211,11 +203,14 @@ impl LocalEngine {
     }
     /// Only an unlaunched/failed restart may clear intent. Call before accepting new work again.
     pub fn operator_cancel_capture_restart(&self) {
-        self.capture_admission
+        let mut state = self
+            .capture_admission
             .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .restarting = false;
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.lifecycle.accepted() {
+            state.restarting = false;
+        }
     }
     pub fn operator_activity_thumbnail(
         &self,

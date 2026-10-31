@@ -109,6 +109,16 @@ fn handle_connection(
     }
     let control = RequestControl::with_timeout_for_session(timeout, session_id)
         .with_input_wait(Duration::from_millis(input_wait_ms));
+    // Refuse before admission if this host cannot carry the bounded lifecycle reply.
+    // Substituting a frame-size error after accepting stop would strand a stopping engine.
+    if matches!(&request, EngineRequest::Lifecycle(crate::LifecycleRequest::ShutdownIfIdle { .. }))
+        && max_frame_bytes < 1024
+    {
+        let _ = write_reply(&mut stream, &EngineReply::failure(
+            id, "engine_reply_too_large", "Lifecycle shutdown requires a reply budget of at least 1024 bytes".into(), Outcome::Refused,
+        ), max_frame_bytes);
+        return;
+    }
     let mut registered = controls
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -181,7 +191,16 @@ fn handle_connection(
     if let Some(monitor) = monitor {
         let _ = monitor.join();
     }
+    let accepted_shutdown = match &reply.data {
+        Some(EngineResponse::Lifecycle(status)) if status.accepted => Some(status.instance_id),
+        _ => None,
+    };
     let _ = write_reply(&mut stream, &reply, max_frame_bytes);
+    // This includes a failed peer write: the attempt has completed and no request is
+    // orphaned. Never publish exit readiness before the accepted reply is attempted.
+    if let Some(instance_id) = accepted_shutdown {
+        engine.lifecycle_reply_drained(instance_id);
+    }
 }
 
 fn write_reply(

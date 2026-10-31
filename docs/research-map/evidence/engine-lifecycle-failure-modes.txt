@@ -1,0 +1,37 @@
+Engine lifecycle IPC failure inventory (written before implementation)
+
+Boundary: shipped app engine Unix socket, real process identity and live request/session
+ownership. VM-only E2E; no host app launch, permission prompt or unit tests.
+
+1. Status must stay readable after stopping is admitted and must never register the
+   installer/status reader as an agent session or request that makes idle impossible.
+2. The engine process gets one instance UUID and one SHA256 of streamed executable bytes.
+   Clones share identity. Missing/unreadable identity refuses shutdown, never invents a
+   build version or kills a process by PID alone.
+3. Shutdown requires expectedInstanceId. Missing/malformed identity is invalid input;
+   another process instance refuses without changing admission or killing anything.
+4. Admission of stopping and ordinary requests must use the same CaptureAdmission lock.
+   Concurrent shutdown/request arrival either refuses shutdown or refuses new work.
+5. Active native requests, recording finalization, Vision/SCK callbacks, pending capture
+   confirmation, teach/workflow waiters, AgentDesk ownership and isolated browser cleanup
+   all keep the engine busy. Pure cached liveness reads must not prompt, capture or IPC.
+6. An MCP server registers SessionConnected before creating resources. TurnEnded does not
+   release that connected-session lease. Only acknowledged cleanup then SessionDisconnected
+   releases it. Disconnect cannot silently orphan background work or a failed cleanup.
+7. Shutdown refusal leaves the engine available. Repeated shutdown after stopping never
+   produces another accepted response that could trigger exit before the first reply.
+8. A direct handler result cannot mark exit ready. Only the accepted reply's bounded socket
+   write/flush attempt may release exit readiness, including a failed/lost peer write.
+   The transport then refreshes presentation so an idle GPUI subscriber wakes.
+9. Status must report accepted=false; only a successful shutdown admission reports true.
+   The response reports actual counts, pending confirmation and stopping state.
+10. UI capture restart and IPC shutdown use the same additional idle ownership checks.
+    Failed/unlaunched operator restart may resume admission, but cannot cancel an accepted
+    lifecycle shutdown or clear another operation's stop intent.
+11. The default socket and single-owner socket protections are unchanged. Neither stale
+    instance identity nor a busy engine permits forced signals or unrelated-process exit.
+
+Repeatable artifacts: engine-lifecycle-evidence.json captures status/refusal/acceptance,
+streamed executable SHA256 comparison, connected-session retention and drain notification.
+Central runner must also run native recording/perception, teach/workflow, AgentDesk and
+isolated-browser cleanup suites to establish every background liveness dependency.

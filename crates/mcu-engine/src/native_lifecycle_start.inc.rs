@@ -1,5 +1,5 @@
 pub(super) fn start_application(
-    plan: &super::lifecycle::StartPlan,
+    plan: &super::app_lifecycle::StartPlan,
     control: &RequestControl,
     checkpoint: impl Fn() -> Result<(), EngineError>,
     launched: impl Fn(&RunningApplication),

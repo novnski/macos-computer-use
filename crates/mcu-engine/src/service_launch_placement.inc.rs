@@ -57,7 +57,7 @@ impl LocalEngine {
             return serde_json::json!({"policy":"agent_display","active":false,"reason":"single_display","decision":topology["placement"]});
         };
         let report = serde_json::json!({"policy":"agent_display","active":true,"pid":app.pid,"bundleId":app.bundle_id,"fresh":fresh,"preexistingWindows":baseline.len(),"agentDisplayId":display,"handledWindows":[],"decision":topology["placement"]});
-        let watch = lifecycle::LaunchPlacement {
+        let watch = app_lifecycle::LaunchPlacement {
             cancelled: Arc::new(AtomicBool::new(false)),
             report: Arc::new(Mutex::new(report.clone())),
         };
