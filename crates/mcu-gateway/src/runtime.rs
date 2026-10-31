@@ -40,7 +40,7 @@ impl SessionRuntime {
     pub fn load(executable: &Path) -> Result<Self, ConfigError> {
         let requested = match env::var("MACOS_COMPUTER_USE_GATEWAY_RUNTIME") {
             Ok(value) => value,
-            Err(env::VarError::NotPresent) => "legacy".to_owned(),
+            Err(env::VarError::NotPresent) => "rust".to_owned(),
             Err(_) => return Err(ConfigError::InvalidRuntime),
         };
         match requested.as_str() {

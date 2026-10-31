@@ -12,6 +12,7 @@ import {
   productRuntime,
 } from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
+import { verifyGatewayDefaultDirectory } from "./gateway-default-directory.js";
 import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -93,6 +94,10 @@ const openSession = async () => {
   };
 };
 try {
+  if (rustGateway)
+    records.push({
+      defaultDirectory: await verifyGatewayDefaultDirectory(root, env),
+    });
   const [a, b] = await Promise.all([openSession(), openSession()]);
   assert.equal(a.daemonPid, b.daemonPid, "concurrent startup uses one daemon");
   assert.notEqual(

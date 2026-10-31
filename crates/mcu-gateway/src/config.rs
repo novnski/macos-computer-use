@@ -2,7 +2,7 @@ use std::{
     env,
     fs::{self, OpenOptions},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 
@@ -18,6 +18,8 @@ pub enum ConfigError {
     Io(#[from] std::io::Error),
     #[error("gateway socket path is too long; use MACOS_COMPUTER_USE_GATEWAY_DIR")]
     SocketPathTooLong,
+    #[error("HOME must be an absolute user home or set MACOS_COMPUTER_USE_GATEWAY_DIR")]
+    MissingHome,
     #[error("gateway directory must be owned by the current user and mode 0700")]
     UnsafeDirectory,
     #[error("MACOS_COMPUTER_USE_GATEWAY_IDLE_MS must be an integer of at least 1000")]
@@ -50,16 +52,17 @@ impl Config {
         let current_exe = env::current_exe()?;
         let runtime = SessionRuntime::load(&current_exe)?;
         let runtime_identity = runtime.identity()?;
-        let directory = env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                let default = default_gateway_directory(&current_exe);
+        let directory = match env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR") {
+            Some(directory) => PathBuf::from(directory),
+            None => {
+                let default = default_gateway_directory()?;
                 if runtime.name() == "rust" {
                     default.with_file_name("gateway-rust")
                 } else {
                     default
                 }
-            });
+            }
+        };
         let socket_path = directory.join("ipc.sock");
         if socket_path.as_os_str().as_encoded_bytes().len() > 100 {
             return Err(ConfigError::SocketPathTooLong);
@@ -107,10 +110,10 @@ impl Config {
     }
 }
 
-fn default_gateway_directory(current_exe: &Path) -> PathBuf {
-    current_exe
-        .parent()
-        .and_then(Path::parent)
-        .map(|root| root.join("build/gateway"))
-        .unwrap_or_else(|| PathBuf::from("build/gateway"))
+fn default_gateway_directory() -> Result<PathBuf, ConfigError> {
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(ConfigError::MissingHome)?;
+    Ok(home.join("Library/Caches/macos-computer-use/gateway"))
 }
