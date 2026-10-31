@@ -12,12 +12,13 @@ export async function verifyPerceptionPrivacy(
   privateDirectory: string,
   secure: Box | undefined,
   window: Box,
+  imageBounds: Box,
 ) {
   assert.ok(secure, "Independent native secure-control receipt is absent");
   assert.ok(secure.x > window.x && secure.y > window.y);
   const region = {
-    x: secure.x - 2,
-    y: secure.y - 2,
+    x: secure.x - window.x + imageBounds.x - 2,
+    y: secure.y - window.y + imageBounds.y - 2,
     width: secure.width + 4,
     height: secure.height + 4,
   };

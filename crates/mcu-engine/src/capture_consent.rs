@@ -63,3 +63,12 @@ pub enum CaptureUserChoice {
     /// Public capture/AX APIs cannot establish which button the user chose.
     Unverified,
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureProbeResult {
+    pub capture_attempted: bool,
+    pub usable: bool,
+    pub outcome: String,
+    pub confirmation: CaptureConsentStatus,
+}

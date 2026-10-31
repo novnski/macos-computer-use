@@ -43,10 +43,16 @@ impl ImageOptions {
             .min((f64::from(self.max_pixels) / (f64::from(width) * f64::from(height))).sqrt())
             .min(1.0)
             * self.scale;
-        (
-            (f64::from(width) * factor).floor().max(1.0) as u32,
-            (f64::from(height) * factor).floor().max(1.0) as u32,
-        )
+        let mut width = (f64::from(width) * factor).floor().max(1.0) as u32;
+        let mut height = (f64::from(height) * factor).floor().max(1.0) as u32;
+        if u64::from(width) * u64::from(height) > u64::from(self.max_pixels) {
+            if width >= height {
+                width = (self.max_pixels / height).max(1);
+            } else {
+                height = (self.max_pixels / width).max(1);
+            }
+        }
+        (width, height)
     }
 }
 

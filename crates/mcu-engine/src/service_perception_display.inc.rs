@@ -1,10 +1,17 @@
 impl LocalEngine {
+    fn guarded_capture_probe(&self,control:&RequestControl)->Result<CaptureProbeResult,EngineError>{
+        self.operator.require_allowed(control.session_id(),None)?;
+        #[cfg(target_os="macos")] {let result=native::capture_probe(control)?;self.operator.require_allowed(control.session_id(),None)?;control.check_before_dispatch()?;Ok(result)}
+        #[cfg(not(target_os="macos"))] {Err(EngineError::UnsupportedPlatform)}
+    }
+
     #[cfg(not(target_os="macos"))]
     fn guarded_perceive_display(&self,_capture:DisplayCaptureOptions,_image:ImageOptions,_control:&RequestControl)->Result<PerceptionImage,EngineError>{Err(EngineError::UnsupportedPlatform)}
     #[cfg(target_os="macos")]
     fn guarded_perceive_display(&self,options:DisplayCaptureOptions,image:ImageOptions,control:&RequestControl)->Result<PerceptionImage,EngineError>{
         image.validate()?;
         let capture=Arc::new(self.guarded_display_capture(options,control)?);
+        if capture.png.len()>128*1024*1024{return Err(perception::error("capture_budget_exceeded","Full-density display source exceeds retained perception budget"));}
         let captured_at=chrono::Utc::now().to_rfc3339();let created=Instant::now();
         let (width,height)=image.size(capture.pixel_width,capture.pixel_height);
         let crop=ElementFrame{x:0.0,y:0.0,width:f64::from(capture.pixel_width),height:f64::from(capture.pixel_height)};
