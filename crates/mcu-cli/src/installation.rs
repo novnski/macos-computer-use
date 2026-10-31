@@ -160,6 +160,12 @@ fn stop() -> Result<bool> {
     Ok(running)
 }
 struct Lock(fs::File);
+struct StageCleanup(PathBuf);
+impl Drop for StageCleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 impl Lock {
     fn acquire(parent: &Path) -> Result<Self> {
         let file = fs::OpenOptions::new()
@@ -356,6 +362,8 @@ pub fn run(args: &Arguments) -> Result<Value> {
         ".macos-computer-use-stage-{}.app",
         uuid::Uuid::new_v4()
     ));
+    fs::create_dir(&stage)?;
+    let _stage_cleanup = StageCleanup(stage.clone());
     runtime::command("/usr/bin/ditto", &[str_path(&source)?, str_path(&stage)?])?;
     if let Err(error) = verify(&stage, true) {
         let _ = fs::remove_dir_all(&stage);
