@@ -1,8 +1,5 @@
 fn recording_active(value: &Arc<Entry>) -> bool {
-    matches!(
-        value.status.lock().unwrap().state.as_str(),
-        "starting" | "recording" | "finishing"
-    )
+    !value.settled.load(std::sync::atomic::Ordering::Acquire)
 }
 
 fn require_recording_start_capacity(
