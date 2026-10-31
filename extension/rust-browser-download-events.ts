@@ -1,4 +1,8 @@
-import { allowDownloadUrl, collectDownloadBody } from "./rust-browser-download";
+import {
+  allowDownloadUrl,
+  collectDownloadBody,
+  downloadFailure,
+} from "./rust-browser-download";
 import { Refusal } from "./rust-browser-policy";
 import type { BrowserContext, Reply } from "./rust-browser-types";
 import { armDownload, cancelDownload } from "./transfers";
@@ -65,7 +69,7 @@ export async function downloadEventOperation(
         timeout,
         (method, data) => {
           if (method.endsWith("downloadReady")) w.ready = data;
-          else w.error = "download_failed";
+          else w.error = downloadFailure(data.message).code;
         },
         async () => {
           await check();
@@ -82,7 +86,7 @@ export async function downloadEventOperation(
       waits.delete(id);
       clearTimeout(w.timer);
       await cancelDownload(tabId, context.client);
-      throw error;
+      throw downloadFailure(error);
     }
   }
   if (typeof params.id !== "string") throw new Refusal("invalid_input");

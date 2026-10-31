@@ -24,7 +24,7 @@ export async function collectRustDownload(
     try {
       context.active();
     } catch {
-      rejectReady(new Error("download_cancelled"));
+      rejectReady(new Refusal("download_cancelled"));
     }
   }, 100);
   // Register a handler before arming: cancellation may reject while the click is pending.
@@ -37,7 +37,7 @@ export async function collectRustDownload(
       typeof params.timeoutMs === "number" ? params.timeoutMs : 30000,
       (method, data) => {
         if (method.endsWith("downloadReady")) resolveReady(data);
-        else rejectReady(new Error("download_failed"));
+        else rejectReady(downloadFailure(data.message));
       },
       async () => {
         await check();
@@ -48,7 +48,9 @@ export async function collectRustDownload(
     const clicked = await run("click");
     if (!clicked.ok) return clicked;
     const info = await ready;
-    return collectDownloadBody(info, tabId, context, check, checkUrl);
+    return await collectDownloadBody(info, tabId, context, check, checkUrl);
+  } catch (error) {
+    throw downloadFailure(error);
   } finally {
     clearInterval(watcher);
     await cancelDownload(tabId, context.client);
@@ -113,11 +115,18 @@ export async function collectDownloadBody(
   let bytes = 0;
   for (let i = 0; i < 512; i++) {
     await check();
-    const part = (await readDownload(tabId, context.client, info.id)) as {
+    const part = (await readDownload(tabId, context.client, info.id).catch(
+      async (error) => {
+        await check();
+        context.active();
+        throw downloadFailure(error, "download_incomplete");
+      },
+    )) as {
       data?: string;
       base64Encoded?: boolean;
       eof?: boolean;
     };
+    context.active();
     if (typeof part.data !== "string")
       throw new Error("invalid download chunk");
     const binary = part.base64Encoded
@@ -125,7 +134,7 @@ export async function collectDownloadBody(
       : new TextEncoder().encode(part.data);
     const length = binary.length;
     bytes += length;
-    if (bytes > 64 * 1024 * 1024) throw new Error("download_too_large");
+    if (bytes > 64 * 1024 * 1024) throw new Refusal("download_too_large");
     let text = "";
     for (let at = 0; at < length; at += 8192)
       text +=
@@ -138,7 +147,7 @@ export async function collectDownloadBody(
         typeof info.expectedBytes === "number" &&
         info.expectedBytes !== bytes
       )
-        throw new Error("download_incomplete");
+        throw new Refusal("download_incomplete");
       return {
         ok: true,
         data: {
@@ -151,5 +160,39 @@ export async function collectDownloadBody(
       };
     }
   }
-  throw new Error("download_too_large");
+  throw new Refusal("download_too_large");
+}
+
+export function downloadFailure(
+  error: unknown,
+  fallback = "download_failed",
+): Refusal {
+  if (error instanceof Refusal) return error;
+  const message =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+  const code = /^(?:Error:\s*)?([a-z_]{1,64})(?::|$)/.exec(message)?.[1];
+  const known = [
+    "download_incomplete",
+    "download_too_large",
+    "download_timeout",
+    "download_timeout_invalid",
+    "download_route_conflict",
+    "download_response_failed",
+    "download_cancelled",
+    "download_interrupted",
+    "download_busy",
+    "download_stale",
+    "client_disconnected",
+    "task_stopped",
+    "browser_cancelled",
+    "operator_paused",
+    "app_stopped_by_user",
+    "site_blocked_by_user",
+    "browser_policy_unavailable",
+  ];
+  return new Refusal(code && known.includes(code) ? code : fallback);
 }
