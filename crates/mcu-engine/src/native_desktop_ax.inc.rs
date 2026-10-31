@@ -49,11 +49,23 @@ fn desktop_rect(frame: WindowBounds) -> DesktopValue {
     json!({"x":frame.x,"y":frame.y,"width":frame.width,"height":frame.height})
 }
 fn desktop_display_for(frame: WindowBounds) -> Option<u32> {
-    let point = CGPoint::new(frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
-    CGDisplay::active_displays()
-        .ok()?
-        .into_iter()
-        .find(|id| CGDisplay::new(*id).bounds().contains(&point))
+    let mut best = None;
+    for id in CGDisplay::active_displays().ok()? {
+        let display = CGDisplay::new(id);
+        if display.mirrors_display() != 0 {
+            continue;
+        }
+        let bounds = display.bounds();
+        let width = (frame.x + frame.width).min(bounds.origin.x + bounds.size.width)
+            - frame.x.max(bounds.origin.x);
+        let height = (frame.y + frame.height).min(bounds.origin.y + bounds.size.height)
+            - frame.y.max(bounds.origin.y);
+        let area = width.max(0.0) * height.max(0.0);
+        if area > 0.0 && best.is_none_or(|(_, best_area)| area > best_area) {
+            best = Some((id, area));
+        }
+    }
+    best.map(|(id, _)| id)
 }
 fn desktop_walk(
     root: AXUIElement,
@@ -64,7 +76,7 @@ fn desktop_walk(
 ) -> Result<(Vec<AXUIElement>, bool), EngineError> {
     let mut queue = std::collections::VecDeque::from([(root, 0)]);
     let mut found = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen: Vec<AXUIElement> = Vec::new();
     let mut truncated = false;
     while let Some((element, level)) = queue.pop_front() {
         control.check_before_dispatch()?;
@@ -72,10 +84,13 @@ fn desktop_walk(
             truncated = true;
             break;
         }
-        let identity = unsafe { CFHash(element.as_CFTypeRef()) };
-        if !seen.insert(identity) {
+        if seen
+            .iter()
+            .any(|prior| unsafe { CFEqual(prior.as_CFTypeRef(), element.as_CFTypeRef()) != 0 })
+        {
             continue;
         }
+        seen.push(element.clone());
         let children = command_menu_children(budget, &element)?;
         if level < depth {
             queue.extend(children.into_iter().map(|child| (child, level + 1)));
