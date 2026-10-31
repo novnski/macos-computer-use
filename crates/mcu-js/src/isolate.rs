@@ -98,19 +98,21 @@ impl Isolate {
                                     "invalid_input: binding method must be a nonempty string of at most 256 UTF-8 bytes",
                                 ));
                             }
-                            if args.len() > 1024 * 1024 {
+                            if args.len() > 16 * 1024 * 1024 {
                                 return Err(Exception::throw_message(
                                     &ctx,
-                                    "invalid_input: binding arguments exceed 1 MiB",
+                                    "invalid_input: binding arguments exceed 16 MiB",
                                 ));
                             }
-                            let args = serde_json::from_str(&args).map_err(|_| {
+                            let parsed = serde_json::from_str(&args).map_err(|_| {
                                 Exception::throw_message(
                                     &ctx,
                                     "invalid_input: binding arguments are not JSON",
                                 )
                             })?;
-                            let value = bridge.call(&method, args, &control)
+                            let limit=bridge_budget(&method,&parsed);
+                            if args.len()>limit {return Err(Exception::throw_message(&ctx,"invalid_input: binding arguments exceed this method's byte limit"));}
+                            let value = bridge.call(&method, parsed, &control)
                                 .map_err(|error| throw_bridge_error(&ctx, &error))?;
                             control.check().map_err(|error| {
                                 Exception::throw_message(
@@ -124,10 +126,10 @@ impl Isolate {
                                     "runtime_failure: binding result is not JSON",
                                 )
                             })?;
-                            if text.len() > 1024 * 1024 {
+                            if text.len() > limit {
                                 return Err(Exception::throw_message(
                                     &ctx,
-                                    "output_limit: binding result exceeds 1 MiB",
+                                    "output_limit: binding result exceeds this method's byte limit",
                                 ));
                             }
                             Ok(text)
@@ -385,4 +387,21 @@ fn settle_promise<'js>(
 
 fn runtime_error(error: rquickjs::Error) -> JsError {
     JsError::new("runtime_failure", format!("JavaScript engine: {error}"))
+}
+
+fn bridge_budget(method: &str, args: &serde_json::Value) -> usize {
+    let rich = match method {
+        "browser.request" => matches!(
+            args.get("operation").and_then(serde_json::Value::as_str),
+            Some("clipboard_read_items" | "clipboard_write_items")
+        ),
+        "native.clipboard" => matches!(
+            args.get("operation")
+                .and_then(|value| value.get("kind"))
+                .and_then(serde_json::Value::as_str),
+            Some("read" | "write")
+        ),
+        _ => false,
+    };
+    if rich { 16 * 1024 * 1024 } else { 1024 * 1024 }
 }

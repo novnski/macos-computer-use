@@ -1,6 +1,7 @@
 // Failure inventory was recorded before implementation in rust-javascript-utilities.md.
 // Invoked only by the VM-only, real Rust MCP runtime suite; fixtures are deliverable artifacts.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -12,6 +13,7 @@ export async function verifyJsUtilities(
   artifact: string,
   run: (code: string, timeout_ms?: number) => Promise<ToolResult>,
   ok: (code: string, expected: RegExp) => Promise<void>,
+  serverPid: number | undefined,
 ) {
   const directory = resolve(artifact, "utilities");
   await mkdir(resolve(directory, "node_modules/retained-fixture"), {
@@ -43,6 +45,32 @@ export async function verifyJsUtilities(
   await ok(
     "[typeof Buffer,typeof require,typeof process,typeof Bun].join(',')",
     /^function,function,object,undefined$/,
+  );
+  assert.ok(serverPid, "real server PID is available");
+  await ok(
+    `JSON.stringify({actual:process.pid===${serverPid},node:process.versions.node??null,executable:!['node','bun'].includes(require('path').basename(process.execPath).toLowerCase())})`,
+    /^\{"actual":true,"node":null,"executable":true\}$/,
+  );
+  const rows = execFileSync("/bin/ps", ["-axo", "pid=,ppid=,comm="], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
+    .filter((value): value is RegExpMatchArray => !!value);
+  const descendants = new Set([serverPid]);
+  for (let i = 0; i < rows.length; i++)
+    for (const row of rows)
+      if (descendants.has(Number(row[2]))) descendants.add(Number(row[1]));
+  const runtimeChildren = rows
+    .filter(
+      (row) => descendants.has(Number(row[1])) && Number(row[1]) !== serverPid,
+    )
+    .map((row) => ({ pid: Number(row[1]), executable: row[3] }));
+  assert.ok(
+    runtimeChildren.every(
+      (row) => !/(?:^|\/)(?:node|bun)(?:\s|$)/i.test(row.executable),
+    ),
+    "Rust runtime has no Node/Bun descendant evaluator",
   );
   await ok(
     "JSON.stringify({frozen:Object.isFrozen(nodeRepl)&&Object.isFrozen(nodeRepl.env),cwd:typeof nodeRepl.cwd,home:typeof nodeRepl.homeDir,tmp:typeof nodeRepl.tmpDir,meta:nodeRepl.requestMeta,safe:Object.keys(nodeRepl.env).every(key=>['HOME','LANG','PATH','TMPDIR'].includes(key)),same:nodeRepl.cwd===process.cwd()})",
@@ -138,6 +166,8 @@ export async function verifyJsUtilities(
         namedReplacement: true,
         commonJsCached: true,
         timerAfterFailedCell: false,
+        serverPid,
+        runtimeChildren,
       },
       null,
       2,
