@@ -60,6 +60,46 @@ struct PreciseMeasured {
     at: Instant,
 }
 static PRECISE_MEASURED: OnceLock<Mutex<HashMap<(i32, u64), PreciseMeasured>>> = OnceLock::new();
+fn precise_enclosing(
+    element: &AXUIElement,
+    reveal: bool,
+    checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
+) -> Result<AXUIElement, EngineError> {
+    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(700));
+    budget.per_read = Duration::from_millis(100);
+    let mut current = if reveal {
+        budget.read(element, || element.parent())
+    } else {
+        Some(element.clone())
+    };
+    for _ in 0..40 {
+        checkpoint()?;
+        if budget.exhausted() {
+            return Err(ax_primitive_error(
+                "scroll_geometry_unavailable",
+                "The scroll-area ancestor read did not complete within its budget.",
+                false,
+            ));
+        }
+        let Some(item) = current else { break };
+        if budget
+            .read(&item, || item.role())
+            .is_some_and(|role| role == kAXScrollAreaRole)
+        {
+            return Ok(item);
+        }
+        current = budget.read(&item, || item.parent());
+    }
+    Err(ax_primitive_error(
+        if reveal {
+            "not_in_scroll_area"
+        } else {
+            "not_scrollable"
+        },
+        "The target has no enclosing accessible scroll area.",
+        false,
+    ))
+}
 fn precise_legacy_scrollers(
     checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
 ) -> Result<bool, EngineError> {

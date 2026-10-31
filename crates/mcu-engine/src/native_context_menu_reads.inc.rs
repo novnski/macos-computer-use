@@ -40,6 +40,9 @@ fn context_find_menu(
             window.bounds.y + 12.0_f64.min(window.bounds.height / 2.0),
         );
         for root in [AXUIElement::application(pid), AXUIElement::system_wide()] {
+            if budget.exhausted() {
+                break;
+            }
             let _ = root.set_messaging_timeout(0.1);
             let mut raw: AXUIElementRef = std::ptr::null_mut();
             let code = unsafe {
