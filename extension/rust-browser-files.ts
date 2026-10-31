@@ -121,28 +121,72 @@ export async function rustSetInputFiles(
       dispatched();
       await runtime.send("DOM.setFileInputFiles", { backendNodeId, files });
     } else {
+      const metadata = files.map((value) =>
+        typeof value === "string" ? { path: value } : value,
+      ) as {
+        path: string;
+        name?: string;
+        mimeType?: string;
+        lastModified?: number;
+      }[];
       if (
-        files.some(
+        metadata.some(
           (value) =>
             !value ||
-            typeof value !== "object" ||
-            typeof value.name !== "string" ||
-            !value.name ||
-            /[/\\\0]/.test(value.name) ||
-            typeof value.base64 !== "string" ||
-            value.base64.length > 700000 ||
-            typeof value.mimeType !== "string",
+            typeof value.path !== "string" ||
+            !value.path.startsWith("/") ||
+            value.path.includes("\0") ||
+            value.path.length > 16384 ||
+            (value.name !== undefined &&
+              (typeof value.name !== "string" ||
+                !value.name ||
+                /[/\\\0]/.test(value.name))) ||
+            (value.mimeType !== undefined &&
+              typeof value.mimeType !== "string") ||
+            (value.lastModified !== undefined &&
+              !Number.isFinite(value.lastModified)),
         )
       )
         throw new Refusal("invalid_file_payload");
-      dispatched();
-      const result = await runtime.send("Runtime.callFunctionOn", {
-        objectId,
-        functionDeclaration: `function(files){if(!this.isConnected||this.type!=='file')throw new Error('stale_file_chooser');if(!this.multiple&&files.length>1)throw new Error('file_input_single');const data=new DataTransfer();for(const item of files){const binary=atob(item.base64),bytes=Uint8Array.from(binary,c=>c.charCodeAt(0));data.items.add(new File([bytes],item.name,{type:item.mimeType,lastModified:item.lastModified??Date.now()}));}this.files=data.files;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));}`,
-        arguments: [{ value: files }],
-        returnByValue: true,
-      });
-      if (result.exceptionDetails) throw new Refusal("file_upload_failed");
+      let stagingId: string | undefined;
+      try {
+        const staged = await runtime.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration:
+            "function(){const input=document.createElement('input');input.type='file';input.multiple=true;return input}",
+          returnByValue: false,
+        });
+        stagingId = (staged.result as { objectId?: string })?.objectId;
+        if (!stagingId) throw new Refusal("file_staging_failed");
+        const temporary = await runtime.send("DOM.describeNode", {
+          objectId: stagingId,
+        });
+        dispatched();
+        await runtime.send("DOM.setFileInputFiles", {
+          backendNodeId: (temporary.node as { backendNodeId: number })
+            .backendNodeId,
+          files: metadata.map((value) => value.path),
+        });
+        if (typeof ref === "string") {
+          const current = await runtime.run("inspect", {
+            ref,
+            method: "fileInput",
+          });
+          if (!current.ok) return current;
+        }
+        const result = await runtime.send("Runtime.callFunctionOn", {
+          objectId,
+          functionDeclaration: `function(staging,metadata){if(!this.isConnected||this.type!=='file'||this.disabled)throw new Error('stale_file_chooser');if(!this.multiple&&metadata.length>1)throw new Error('file_input_single');if(staging.files.length!==metadata.length)throw new Error('file_staging_incomplete');const data=new DataTransfer();for(let index=0;index<metadata.length;index++){const original=staging.files[index],item=metadata[index];data.items.add(item.name!==undefined||item.mimeType!==undefined||item.lastModified!==undefined?new File([original],item.name??original.name,{type:item.mimeType??original.type,lastModified:item.lastModified??original.lastModified}):original);}this.files=data.files;this.dispatchEvent(new Event('input',{bubbles:true}));this.dispatchEvent(new Event('change',{bubbles:true}));}`,
+          arguments: [{ objectId: stagingId }, { value: metadata }],
+          returnByValue: true,
+        });
+        if (result.exceptionDetails) throw new Refusal("file_upload_failed");
+      } finally {
+        if (stagingId)
+          await runtime
+            .send("Runtime.releaseObject", { objectId: stagingId })
+            .catch(() => {});
+      }
     }
     return {
       ok: true,

@@ -64,12 +64,13 @@ export function rustBrowserEvent(
 }
 export { browserActionChildAttached };
 export function forgetRustBrowser(tabId: number) {
-  void disposeRustBrowser({ tabId });
+  const cleanup = disposeRustBrowser({ tabId });
   forgetRustDocuments(tabId);
+  return cleanup;
 }
-export function setRustBrowserReady(value: unknown) {
+export function setRustBrowserReady(value: unknown, dispose = true) {
   enabled = value === true;
-  if (!enabled) void disposeRustBrowser();
+  if (!enabled && dispose) void disposeRustBrowser();
   currentRules = [];
   forgetRustDocuments();
 }

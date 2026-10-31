@@ -1,32 +1,25 @@
-import {
-  endTask,
-  forgetTab,
-  leaseTab,
-  refreshBadge,
-  settleFeedback,
-} from "./activity";
+import { endTask, leaseTab, settleFeedback } from "./activity";
 import { createCommandHandler, type Packet } from "./background-command";
+import { installBrowserDebugger } from "./background-debugger";
 import { createInputTracker } from "./background-input";
+import {
+  type CleanupResource,
+  createBrowserQuiescence,
+} from "./browser-quiescence";
 import {
   dropNativeChunks,
   type NativePacket,
   receiveNativePacket,
 } from "./native-transport";
 import {
-  browserActionChildAttached,
   disposeRustBrowser,
   forgetRustBrowser,
-  rustBrowserEvent,
   setRustBrowserPolicy,
   setRustBrowserReady,
 } from "./rust-browser";
 import { setBlockedSites, trackTabs } from "./site-policy";
-import { applyViewport, forgetSurface, recordEvent } from "./surfaces";
-import {
-  cancelClientDownloads,
-  cancelTabDownload,
-  downloadEvent,
-} from "./transfers";
+import { applyViewport } from "./surfaces";
+import { cancelClientDownloads } from "./transfers";
 
 let port: chrome.runtime.Port | undefined;
 let connecting = false;
@@ -38,18 +31,71 @@ const clients = new Set<string>();
 const scopes = new Map<string, Set<number>>();
 const tasks = new Map<string, string>();
 const stoppedTasks = new Set<string>();
+const endingTasks = new Set<string>();
+const scopeReady = new Map<string, Promise<void>>();
+const resources = new Map<
+  string,
+  { taskId: string; resource: CleanupResource }
+>();
+const clientCleanup = new Map<string, Promise<void>>();
+const clientOwners = new Map<string, string>();
+const clientTabs = new Map<string, Set<number>>();
+const quiescence = createBrowserQuiescence({
+  stop: (task) => stoppedTasks.add(task),
+  clients: (task) => [
+    ...new Set(
+      [...tasks]
+        .filter(([, owner]) => owner === task)
+        .map(([client]) => client)
+        .concat(
+          [...clientOwners]
+            .filter(([, owner]) => owner === task)
+            .map(([client]) => client),
+        )
+        .concat(
+          [...resources]
+            .filter(([, value]) => value.taskId === task)
+            .map(([client]) => client),
+        ),
+    ),
+  ],
+  tabs: (ids) => [
+    ...new Set(
+      ids.flatMap((client) => [
+        ...(scopes.get(client) ?? clientTabs.get(client) ?? []),
+      ]),
+    ),
+  ],
+  cleanup: async (task, ids) => {
+    await Promise.all(ids.map((client) => detachClient(client)));
+    await disposeRustBrowser({ task });
+    await endTask(task);
+  },
+  post: (packet) => port?.postMessage(packet),
+});
 function assertClientActive(clientId: string) {
   const taskId = tasks.get(clientId);
   if (!taskId)
     throw new Error("client_disconnected: Browser client is no longer active");
+  if (endingTasks.has(taskId))
+    throw new Error("task_ending: browser work is draining");
   if (stoppedTasks.has(taskId))
     throw new Error(
       "app_stopped_by_user: The user stopped this browser task; no command was sent.",
     );
 }
 
-const { sendTrackedCommand, releaseHeldInput } =
-  createInputTracker(assertClientActive);
+const inputTracker = createInputTracker(assertClientActive),
+  releaseHeldInput = inputTracker.releaseHeldInput;
+const sendTrackedCommand: typeof inputTracker.sendTrackedCommand = (
+  client,
+  debuggee,
+  method,
+  params,
+) =>
+  quiescence.cdp(client, debuggee.tabId, () =>
+    inputTracker.sendTrackedCommand(client, debuggee, method, params),
+  );
 const targetInfo = new Map<number, Record<string, unknown>>();
 const deliveredContexts = new Map<string, Map<number, string>>();
 let instanceId = "";
@@ -109,15 +155,12 @@ const detaching = new Map<number, Promise<void>>();
  * attach in that window would fail with "Another debugger is already attached", so attach waits.
  */
 function releaseDebugger(tabId: number, before?: () => Promise<unknown>) {
-  forgetRustBrowser(tabId);
+  const cleanup = forgetRustBrowser(tabId);
   const previous = detaching.get(tabId);
   const done: Promise<void> = (async () => {
     await previous;
-    if (before)
-      await Promise.race([
-        before().catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
-      ]);
+    await cleanup;
+    if (before) await before();
     await chrome.debugger.detach({ tabId }).catch(() => {});
   })().finally(() => {
     if (detaching.get(tabId) === done) detaching.delete(tabId);
@@ -130,6 +173,7 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   if (tab.id === undefined) throw new Error("Tab has no ID");
   if (!scopes.get(clientId)?.has(tab.id))
     throw new Error("Tab is outside this connection's selected scope");
+  clientTabs.set(clientId, new Set(scopes.get(clientId)));
   let owners = attached.get(tab.id);
   if (!owners) {
     const tabId = tab.id;
@@ -195,10 +239,62 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   }
   return `tab-${tab.id}`;
 }
-async function detachClient(clientId: string) {
-  dropNativeChunks(clientId);
+function detachClient(clientId: string, exclude?: string): Promise<void> {
+  const prior = clientCleanup.get(clientId);
+  if (prior) return prior;
   const taskId = tasks.get(clientId);
   tasks.delete(clientId);
+  dropNativeChunks(clientId);
+  const cleanup = (async () => {
+    await quiescence.drain([clientId], [], exclude);
+    await detachSettledClient(clientId, taskId);
+    await quiescence.drain(
+      [clientId],
+      [...(clientTabs.get(clientId) ?? [])],
+      exclude,
+    );
+  })();
+  clientCleanup.set(clientId, cleanup);
+  void cleanup.then(
+    () => {
+      if (clientCleanup.get(clientId) === cleanup) {
+        clientCleanup.delete(clientId);
+        clientOwners.delete(clientId);
+        clientTabs.delete(clientId);
+      }
+    },
+    () => {},
+  );
+  return cleanup;
+}
+async function quiesceTask(
+  task: string,
+  exclude?: string,
+): Promise<() => void> {
+  const ids = [...tasks]
+    .filter(([, owner]) => owner === task)
+    .map(([id]) => id);
+  endingTasks.add(task);
+  await quiescence.within(quiescence.drain(ids, [], exclude), 5000);
+  return () => endingTasks.delete(task);
+}
+async function finishLegacyTask(task: string) {
+  stoppedTasks.add(task);
+  const ids = [...tasks]
+    .filter(([, owner]) => owner === task)
+    .map(([id]) => id);
+  await quiescence.drain(ids, [
+    ...new Set(ids.flatMap((id) => [...(scopes.get(id) ?? [])])),
+  ]);
+  await Promise.all(ids.map((id) => detachClient(id)));
+  await disposeRustBrowser({ task });
+  await endTask(task);
+}
+async function detachSettledClient(
+  clientId: string,
+  taskId: string | undefined,
+) {
+  dropNativeChunks(clientId);
   await disposeRustBrowser({ client: clientId });
   await cancelClientDownloads(clientId);
   await releaseHeldInput(clientId);
@@ -206,6 +302,8 @@ async function detachClient(clientId: string) {
     if (key.startsWith(`${clientId}:`)) deliveredContexts.delete(key);
   clients.delete(clientId);
   scopes.delete(clientId);
+  resources.delete(clientId);
+  scopeReady.delete(clientId);
   if (taskId)
     setTimeout(() => {
       if (![...tasks.values()].includes(taskId)) void endTask(taskId);
@@ -237,6 +335,7 @@ const command = createCommandHandler({
   releaseDebugger,
   releaseHeldInput,
   detachClient,
+  quiesceTask,
   diagnostic: (message) => port?.postMessage({ type: "diagnostic", message }),
 });
 async function connect() {
@@ -274,21 +373,30 @@ async function connect() {
       if (port !== connection) return;
       if (packet.type === "client_stop") {
         for (const id of packet.clientIds ?? []) {
-          tasks.delete(id);
-          void detachClient(id);
+          void detachClient(id).catch(() => {});
         }
         return;
       }
       if (packet.type === "task_end") {
         const task = packet.taskId;
         if (task) {
-          const ids = [...tasks]
-            .filter(([, owner]) => owner === task)
-            .map(([id]) => id);
-          for (const id of ids) tasks.delete(id);
-          void Promise.all(ids.map((id) => detachClient(id))).then(() =>
-            endTask(task),
-          );
+          if (packet.cleanupId && packet.resource)
+            void quiescence
+              .finish({
+                cleanupId: packet.cleanupId,
+                taskId: task,
+                resource: packet.resource,
+              })
+              .catch(() =>
+                port?.postMessage({
+                  type: "task_cleanup_failed",
+                  cleanupId: packet.cleanupId,
+                  taskId: task,
+                  resource: packet.resource,
+                  code: "cleanup_storage_failed",
+                }),
+              );
+          else void finishLegacyTask(task).catch(() => {});
         }
         return;
       }
@@ -311,16 +419,11 @@ async function connect() {
           })();
           return;
         }
-        const pausedClients = [...tasks.keys()];
         const pausedTasks = [...new Set(tasks.values())];
-        // Refuse commands already awaiting preparation, before async release.
-        tasks.clear();
-        const released = Promise.all(pausedClients.map(releaseHeldInput)).then(
-          () => Promise.all(pausedTasks.map((task) => endTask(task))),
-        );
-        for (const id of attached.keys())
-          void releaseDebugger(id, () => released);
-        attached.clear();
+        for (const task of pausedTasks) stoppedTasks.add(task);
+        void Promise.all(
+          pausedTasks.map((task) => finishLegacyTask(task)),
+        ).catch(() => {});
         return;
       }
       if (packet.type === "policy") {
@@ -339,7 +442,22 @@ async function connect() {
           packet.clientId,
           new Set(packet.tabId === undefined ? [] : [packet.tabId]),
         );
-        tasks.set(packet.clientId, packet.taskId ?? packet.clientId);
+        const task = packet.taskId ?? packet.clientId;
+        if (quiescence.taskComplete(task)) stoppedTasks.delete(task);
+        tasks.set(packet.clientId, task);
+        clientOwners.set(packet.clientId, task);
+        clientTabs.set(packet.clientId, new Set(scopes.get(packet.clientId)));
+        if (packet.resource) {
+          resources.set(packet.clientId, {
+            taskId: task,
+            resource: packet.resource,
+          });
+          const ready = quiescence.register(task, packet.resource);
+          scopeReady.set(packet.clientId, ready);
+          void ready.catch(() => {
+            tasks.delete(packet.clientId);
+          });
+        }
         return;
       }
       if (packet.type === "disconnect") {
@@ -348,23 +466,28 @@ async function connect() {
       }
       if (packet.type !== "cdp" || !packet.message) return;
       const message = packet.message;
-      void command(packet.clientId, message).then(
-        (result) =>
-          emit(packet.clientId, {
-            id: message.id,
-            sessionId: message.sessionId,
-            result: result ?? {},
-          }),
-        (error) =>
-          emit(packet.clientId, {
-            id: message.id,
-            sessionId: message.sessionId,
-            error: { code: -32000, message: String(error) },
-          }),
-      );
+      void quiescence
+        .command(packet.clientId, message.id, async () => {
+          await scopeReady.get(packet.clientId);
+          return command(packet.clientId, message);
+        })
+        .then(
+          (result) =>
+            emit(packet.clientId, {
+              id: message.id,
+              sessionId: message.sessionId,
+              result: result ?? {},
+            }),
+          (error) =>
+            emit(packet.clientId, {
+              id: message.id,
+              sessionId: message.sessionId,
+              error: { code: -32000, message: String(error) },
+            }),
+        );
     });
     connection.onDisconnect.addListener(() => {
-      setRustBrowserReady(false);
+      setRustBrowserReady(false, false);
       dropNativeChunks();
       const error = chrome.runtime.lastError?.message;
       console.warn("Native host disconnected", error);
@@ -373,19 +496,26 @@ async function connect() {
         error: error ?? "Desktop helper disconnected",
       });
       if (port === connection) port = undefined;
-      const oldClients = [...tasks.keys()];
-      const oldTasks = [...new Set(tasks.values())];
-      const oldTabs = [...attached.keys()];
-      tasks.clear();
-      const released = Promise.all(oldClients.map(releaseHeldInput)).then(() =>
-        Promise.all(oldTasks.map(endTask)),
-      );
-      for (const tabId of oldTabs) void releaseDebugger(tabId, () => released);
-      stoppedTasks.clear();
-      attached.clear();
-      clients.clear();
-      nested.clear();
-      scopes.clear();
+      const owned = [...resources.values()],
+        oldTasks = [...new Set(tasks.values())];
+      for (const task of oldTasks) stoppedTasks.add(task);
+      const terminalResources = new Set<string>();
+      for (const value of owned) {
+        const encoded = JSON.stringify(value.resource);
+        if (terminalResources.has(encoded)) continue;
+        terminalResources.add(encoded);
+        void quiescence
+          .finish({
+            cleanupId: crypto.randomUUID(),
+            taskId: value.taskId,
+            resource: value.resource,
+          })
+          .catch(() => {});
+      }
+      for (const task of oldTasks)
+        if (!owned.some((value) => value.taskId === task))
+          void finishLegacyTask(task).catch(() => {});
+
       void chrome.action.setBadgeText({ text: "OFF" });
       // Reconnect automatically (with backoff) after the desktop helper exits or crashes.
       clearTimeout(retryTimer);
@@ -396,6 +526,8 @@ async function connect() {
       type: "hello",
       // 4: Rust content operations require app-owned policy and an isolated DOM world.
       protocolVersion: 4,
+      cleanupProtocolVersion: 1,
+      cleanupReceipts: await quiescence.receipts(),
       instanceId,
       name: "Chrome",
       userAgent: navigator.userAgent,
@@ -420,111 +552,19 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 });
 chrome.runtime.onStartup.addListener(() => void connect());
 chrome.runtime.onInstalled.addListener(() => void connect());
-chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (source.tabId === undefined) return;
-  rustBrowserEvent(
-    source.tabId,
-    method,
-    (params ?? {}) as Record<string, unknown>,
-    source.sessionId,
-  );
-  if (downloadEvent(source, method, (params ?? {}) as Record<string, unknown>))
-    return;
-  recordEvent(
-    source.tabId,
-    method,
-    params as Record<string, unknown>,
-    source.sessionId,
-  );
-  if (
-    method === "Target.attachedToTarget" &&
-    params &&
-    typeof (params as { sessionId?: string }).sessionId === "string"
-  ) {
-    const sessionId = (params as { sessionId: string }).sessionId;
-    nested.set(sessionId, source.tabId);
-    const child = { tabId: source.tabId, sessionId };
-    void (async () => {
-      await chrome.debugger
-        .sendCommand(child, "Runtime.enable")
-        .catch(() => {});
-      await chrome.debugger.sendCommand(child, "Page.enable").catch(() => {});
-      await browserActionChildAttached(source.tabId as number, sessionId);
-      await chrome.debugger
-        .sendCommand(child, "Target.setAutoAttach", {
-          autoAttach: true,
-          waitForDebuggerOnStart: false,
-          flatten: true,
-        })
-        .catch(() => {});
-    })();
-  }
-  if (
-    method === "Target.detachedFromTarget" &&
-    typeof (params as { sessionId?: unknown } | undefined)?.sessionId ===
-      "string"
-  )
-    nested.delete((params as { sessionId: string }).sessionId);
-  for (const clientId of attached.get(source.tabId) ?? [])
-    emit(clientId, {
-      method,
-      params: params as Record<string, unknown>,
-      sessionId: source.sessionId ?? `tab-${source.tabId}`,
-    });
-});
-chrome.debugger.onDetach.addListener((source, reason) => {
-  if (source.tabId === undefined) return;
-  forgetRustBrowser(source.tabId);
-  void cancelTabDownload(source.tabId);
-  for (const clientId of attached.get(source.tabId) ?? [])
-    emit(clientId, {
-      method: "Target.detachedFromTarget",
-      params: {
-        sessionId: `tab-${source.tabId}`,
-        targetId:
-          targetInfo.get(source.tabId)?.targetId ?? String(source.tabId),
-        reason,
-      },
-    });
-  attached.delete(source.tabId);
-  forgetSurface(source.tabId);
-});
-chrome.tabs.onUpdated.addListener((id, change, tab) => {
-  if (!eligible(tab)) return;
-  if (change.status === "complete") void refreshBadge(id);
-  for (const clientId of clients) {
-    if (!scopes.get(clientId)?.has(id)) continue;
-    emit(clientId, {
-      method: "Target.targetInfoChanged",
-      params: { targetInfo: target(tab) },
-    });
-    if (!attached.get(id)?.has(clientId))
-      void attach(tab, clientId).catch(() => {});
-  }
-});
-chrome.tabs.onRemoved.addListener((id) => {
-  forgetRustBrowser(id);
-  void cancelTabDownload(id);
-  forgetSurface(id);
-  forgetTab(id);
-  for (const clientId of clients)
-    if (scopes.get(clientId)?.has(id)) {
-      // tabs.onRemoved can arrive before debugger.onDetach. Playwright closes its Page
-      // from this event, and it needs the protocol target ID rather than Chrome's tab ID.
-      emit(clientId, {
-        method: "Target.detachedFromTarget",
-        params: {
-          sessionId: `tab-${id}`,
-          targetId: targetInfo.get(id)?.targetId ?? String(id),
-        },
-      });
-      emit(clientId, {
-        method: "Target.targetDestroyed",
-        params: { targetId: targetInfo.get(id)?.targetId ?? String(id) },
-      });
-    }
-  attached.delete(id);
-  targetInfo.delete(id);
+installBrowserDebugger({
+  attached,
+  nested,
+  clients,
+  scopes,
+  tasks,
+  stoppedTasks,
+  targetInfo,
+  emit,
+  target,
+  eligible,
+  attach,
+  trackTab: (tab, start) => quiescence.tab(tab, start),
 });
 trackTabs();
 void connect();

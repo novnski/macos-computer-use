@@ -39,7 +39,8 @@ type CommandContext = {
   attach: (tab: chrome.tabs.Tab, clientId: string) => Promise<string>;
   releaseDebugger: (tabId: number) => Promise<void>;
   releaseHeldInput: (client: string) => Promise<void>;
-  detachClient: (clientId: string) => Promise<void>;
+  detachClient: (clientId: string, exclude?: string) => Promise<void>;
+  quiesceTask: (task: string, exclude?: string) => Promise<() => void>;
   diagnostic: (message: string) => void;
 };
 export function createCommandHandler(context: CommandContext) {
@@ -60,6 +61,7 @@ export function createCommandHandler(context: CommandContext) {
     releaseDebugger,
     releaseHeldInput,
     detachClient,
+    quiesceTask,
     diagnostic,
   } = context;
   async function command(clientId: string, message: Packet): Promise<unknown> {
@@ -271,7 +273,10 @@ export function createCommandHandler(context: CommandContext) {
         return {};
       }
       case "Browser.close":
-        await detachClient(clientId);
+        await detachClient(
+          clientId,
+          `command:${clientId}:${message.id ?? "none"}`,
+        );
         return {};
       case "MacOSComputerUse.listTabs":
         return { tabs: await chrome.tabs.query({}) };
@@ -296,7 +301,11 @@ export function createCommandHandler(context: CommandContext) {
           (params.params ?? {}) as Record<string, unknown>,
         );
       }
-      case "MacOSComputerUse.endTask":
+      case "MacOSComputerUse.endTask": {
+        const resume = await quiesceTask(
+          taskId ?? clientId,
+          `command:${clientId}:${message.id ?? "none"}`,
+        );
         await Promise.all(
           [...tasks]
             .filter(([, owner]) => owner === (taskId ?? clientId))
@@ -306,7 +315,9 @@ export function createCommandHandler(context: CommandContext) {
         if (taskId) await cancelTaskDownloads(taskId);
         await endTask(tasks.get(clientId) ?? clientId);
         if (taskId) stoppedTasks.delete(taskId);
+        resume();
         return {};
+      }
       case "MacOSComputerUse.downloadArm": {
         const tabId = Number(params.tabId);
         if (!scopes.get(clientId)?.has(tabId))
