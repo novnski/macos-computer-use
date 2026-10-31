@@ -15,16 +15,18 @@ pub const fn cc(value: &[u8; 4]) -> u32 {
 pub fn four(value: u32) -> String {
     String::from_utf8_lossy(&value.to_be_bytes()).into_owned()
 }
-#[repr(C)]
+#[repr(C, packed(2))]
 pub struct Descriptor {
     pub kind: u32,
-    pub data: *mut c_void,
+    pub _data: *mut c_void,
 }
+const _: () =
+    assert!(std::mem::size_of::<Descriptor>() == 12 && std::mem::align_of::<Descriptor>() == 2);
 impl Descriptor {
     pub fn empty() -> Self {
         Self {
             kind: 0,
-            data: std::ptr::null_mut(),
+            _data: std::ptr::null_mut(),
         }
     }
 }
