@@ -54,6 +54,9 @@
   delete globalThis.FinalizationRegistry;
   const prepare = hoistDeclarations;
   const timers = new Map();
+  const imageTasks = new Map();
+  let nextImageTask = 0;
+  let pendingImages = 0;
   let nextTimer = 0;
   let active = false;
   let epoch = 0;
@@ -199,6 +202,22 @@
     }
     binaryImage(value, mime);
   };
+  const trackImage = value => {
+    if (!active) throw new ErrorType("background_work_refused: cell has ended");
+    const promise=then(settlePrivate(value),item=>emitImage(item));
+    const task={observed:false,failed:false,error:undefined};
+    mapSet(imageTasks,++nextImageTask,task);pendingImages++;
+    then(promise,()=>{pendingImages--;},error=>{pendingImages--;task.failed=true;task.error=error;});
+    return {
+      then(fulfilled,rejected) {task.observed=true;return then(promise,fulfilled,rejected);},
+      catch(rejected) {task.observed=true;return then(promise,undefined,rejected);},
+      finally(callback) {
+        task.observed=true;
+        if(typeof callback!=="function")return then(promise);
+        return then(promise,value=>then(settlePrivate(callback()),()=>value),error=>then(settlePrivate(callback()),()=>{throw error;}));
+      },
+    };
+  };
   const runtimeBytes = makeRuntimeBuffer(utility);
   const modules = makeRuntimeModules(utility,runtimeInfo,runtimeBytes,guardCallback,format);
   Object.assign(globalThis,runtimeBytes,{require:modules.require,process:modules.process,URL:modules.URL,URLSearchParams:modules.URLSearchParams});
@@ -230,7 +249,7 @@
       if (id === undefined) emit(format(value));
       else emit(format(value),id);
     },
-    emitImage: value => then(settlePrivate(value),value=>emitImage(value)),
+    emitImage: trackImage,
   });
   globalThis.console = Object.freeze(Object.fromEntries(
     ["log", "info", "warn", "error", "debug", "dir", "table", "trace"].map(key => [key, write]),
@@ -255,6 +274,14 @@
     prepare, format, error, settle,
     resolveModule:modules.resolveModule,moduleSource:modules.moduleSource,requireModule:modules.require,
     begin() { epoch++; active = true; backgroundErrors = 0; },
+    outputsPending() {return pendingImages;},
+    finishOutputs() {
+      const iterator=mapEntries(imageTasks);
+      for(let entry=mapNext(iterator);!entry.done;entry=mapNext(iterator)) {
+        const task=entry.value[1];if(task.failed&&!task.observed)background(task.error);
+      }
+      mapClear(imageTasks);
+    },
     failures() { return backgroundErrors; },
     end() { active = false; mapClear(timers); },
     poll() {

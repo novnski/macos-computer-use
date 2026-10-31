@@ -234,6 +234,31 @@ impl Isolate {
                     runtime_error(error)
                 }
             });
+            // Issued output belongs to this cell even when the cell's own code throws.
+            // Retained emitImage inputs may resolve on a timer; await only tracked output,
+            // never arbitrary detached continuations, under the original cancellation control.
+            loop {
+                while ctx.execute_pending_job() {
+                    control.check()?;
+                }
+                let pending: usize = helpers
+                    .get::<_, Function>("outputsPending")
+                    .and_then(|function| function.call(()))
+                    .map_err(runtime_error)?;
+                if pending == 0 {
+                    break;
+                }
+                control.check()?;
+                helpers
+                    .get::<_, Function>("poll")
+                    .and_then(|function| function.call::<_, ()>(()))
+                    .map_err(runtime_error)?;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            helpers
+                .get::<_, Function>("finishOutputs")
+                .and_then(|function| function.call::<_, ()>(()))
+                .map_err(runtime_error)?;
             // A failed cell also drains its microtasks before returning. A nonterminating chain
             // is interrupted and resets the epoch; none can spill into a subsequent cell.
             let mut unhandled = false;

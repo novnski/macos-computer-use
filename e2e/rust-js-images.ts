@@ -97,6 +97,19 @@ try {
   );
   await cell("nodeRepl.emitImage(Promise.resolve(png)); 'issued-image'", 1);
   await cell(
+    "nodeRepl.emitImage(new Promise(r=>setTimeout(()=>r(png),20))); 'deferred-issued-image'",
+    1,
+  );
+  await cell(
+    "nodeRepl.emitImage(new Promise(r=>setTimeout(()=>r(png),20))); throw new Error('after-deferred-image')",
+    1,
+    /after-deferred-image/,
+  );
+  await cell(
+    "try { await nodeRepl.emitImage(Promise.resolve(Buffer.from('not image'))); } catch {} 'caught-image-error'",
+    0,
+  );
+  await cell(
     "nodeRepl.emitImage(Promise.resolve(png)); throw new Error('after-issued-image')",
     1,
     /after-issued-image/,
