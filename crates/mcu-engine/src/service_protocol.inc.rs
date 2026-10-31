@@ -15,6 +15,7 @@ pub enum EngineRequest {
     Capture(CaptureOptions),
     Perceive(PerceptionOptions),
     Zoom(ZoomOptions),
+    PerceiveDisplay {capture:DisplayCaptureOptions,image:ImageOptions},
     CaptureDisplay(DisplayCaptureOptions),
     RecordingStart(RecordingOptions),
     RecordingStatus {

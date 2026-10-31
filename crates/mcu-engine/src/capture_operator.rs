@@ -9,6 +9,13 @@ pub struct CapturePrivacySetting {
     pub key: String,
     pub never_capture: bool,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureLifecycleStatus {
+    pub active_requests: usize,
+    pub stopping: bool,
+    pub background_work: bool,
+}
 #[derive(Default)]
 struct Admission {
     active: usize,
@@ -57,6 +64,21 @@ impl CaptureAdmission {
     }
 }
 impl LocalEngine {
+    pub fn operator_capture_lifecycle(&self) -> CaptureLifecycleStatus {
+        let state = self
+            .capture_admission
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let background_work = self.recordings.has_active();
+        #[cfg(target_os = "macos")]
+        let background_work = background_work || crate::perception_native::has_jobs();
+        CaptureLifecycleStatus {
+            active_requests: state.active,
+            stopping: state.restarting,
+            background_work,
+        }
+    }
     pub fn operator_permissions(&self) -> Permissions {
         crate::native::permissions_with_confirmation()
     }
@@ -99,6 +121,7 @@ impl LocalEngine {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state.generation = state.generation.wrapping_add(1);
             state.retained.clear();
+            state.retained_display.clear();
             state.visual.clear();
             Ok(())
         }

@@ -44,6 +44,7 @@ impl LocalEngine {
             let mut state=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.generation=state.generation.wrapping_add(1);
             state.retained.clear();
+            state.retained_display.clear();
             state.visual.clear();
         }
         match &command {OperatorCommand::Pause|OperatorCommand::StopAll=>self.presentation.stop(None,None),OperatorCommand::StopTarget{key,..}=>self.presentation.stop(None,Some(key)),_=>{}}

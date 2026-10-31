@@ -5,7 +5,7 @@ impl LocalEngine {
         match request {
             EngineRequest::SessionDisconnected=>state.clear_session(control.session_id()),
             EngineRequest::TurnEnded{session_id}=>state.clear_session(session_id),
-            request if is_native_mutation(request)=>{state.generation=state.generation.wrapping_add(1);if let Some(value)=state.retained.get_mut(control.session_id()){value.acted=true;}},
+            request if is_native_mutation(request)=>{state.generation=state.generation.wrapping_add(1);if let Some(value)=state.retained.get_mut(control.session_id()){value.acted=true;}if let Some(value)=state.retained_display.get_mut(control.session_id()){value.acted=true;}},
             _=>{},
         }
     }
@@ -57,7 +57,7 @@ impl LocalEngine {
             let window=after.windows.iter().find(|window|window.window_id==capture.window_id).cloned()
                 .ok_or_else(||perception::error("capture_mismatch","Captured window was absent from the paired observation"))?;
             let now=Instant::now();
-            let retained=Retained{capture:capture.clone(),id:Uuid::new_v4().to_string(),captured_at,created,returned_width:width,returned_height:height,acted:false};
+            let retained=Retained{capture:capture.clone(),id:if options.capture_authority{after_id.clone()}else{Uuid::new_v4().to_string()},captured_at,created,returned_width:width,returned_height:height,acted:false};
             let mut targets=HashMap::new();
             if let Some(ocr)=&ocr {for line in &ocr.lines {targets.insert(line.id.clone(),line.bounds);for word in &line.words{targets.insert(word.id.clone(),word.bounds);}}}
             if let Some(marks)=&marks{for mark in &marks.marks {targets.insert(mark.id.clone(),mark.bounds);}}
@@ -66,8 +66,8 @@ impl LocalEngine {
             let mut state=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.generation!=generation{return Err(perception::error("observation_changed","Input was admitted during image pairing; observe again"));}
             state.visual.retain(|_,value|value.owner!=control.session_id()||value.capture.app.pid!=capture.app.pid);
-            state.visual.insert(after_id.clone(),VisualAuthority{owner:control.session_id().into(),created:now,capture: capture.clone(),window,targets});
-            if screenshot.is_some(){state.retained.insert(control.session_id().into(),retained);}
+            state.visual.insert(after_id.clone(),VisualAuthority{owner:control.session_id().into(),created:now,capture: capture.clone(),window,capture_space:options.capture_authority.then_some((width,height)),targets});
+            if screenshot.is_some(){state.retained_display.remove(control.session_id());state.retained.insert(control.session_id().into(),retained);}
             state.prune();
             Ok(PerceptionResult{observation:after,screenshot,ocr:ocr.take(),marks:marks.take()})
         })();
@@ -81,6 +81,8 @@ impl LocalEngine {
         if options.image_size.is_some_and(|size|size.width==0||size.height==0||size.width>16384||size.height>16384){return Err(perception::error("invalid_input","imageSize must contain bounded positive dimensions"));}
         self.operator.require_allowed(control.session_id(),None)?;
         control.check_before_dispatch()?;
+        #[cfg(target_os="macos")]
+        if self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retained_display.contains_key(control.session_id()) {return self.guarded_display_zoom(options,control);}
         let retained={self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).retained.get(control.session_id()).cloned()}
             .ok_or_else(||perception::error("no_capture","This session has no screenshot; zoom never captures"))?;
         if options.window_id.is_some_and(|id|id!=retained.capture.window_id){return Err(perception::error("capture_mismatch","The retained screenshot belongs to another window"));}
@@ -96,6 +98,19 @@ impl LocalEngine {
             control.check_before_dispatch()?;
             Ok(perception_image(&retained,crop,encoded))
         }
+    }
+    pub(crate) fn resolve_capture_point(&self,observation_id:&str,x:f64,y:f64,control:&RequestControl)->Result<Option<([f64;2],ObservedWindow)>,EngineError>{
+        let authority={self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).visual.get(observation_id).filter(|value|value.owner==control.session_id()).cloned()};
+        let Some(authority)=authority else{return Ok(None);};
+        let Some((width,height))=authority.capture_space else{return Ok(None);};
+        if !x.is_finite()||!y.is_finite()||x<0.0||y<0.0||x>=f64::from(width)||y>=f64::from(height){return Err(perception::error("outside_app_window","Point is outside the returned screenshot's pixel space"));}
+        let stored=self.observation_store().get(observation_id)?;
+        self.require_operator(control,&stored.app)?;self.interventions.validate(&stored.intervention)?;
+        #[cfg(target_os="macos")] native::perception_validate_capture(&authority.capture,control)?;
+        let frame=authority.capture.frame;
+        let point=[frame.x+x*frame.width/f64::from(width),frame.y+y*frame.height/f64::from(height)];
+        if authority.capture.redacted_regions.iter().any(|mask|point[0]>=mask.x&&point[0]<mask.x+mask.width&&point[1]>=mask.y&&point[1]<mask.y+mask.height){return Err(EngineError::SecureField);}
+        control.check_before_dispatch()?;Ok(Some((point,authority.window)))
     }
     pub(crate) fn resolve_visual_target(&self,observation_id:&str,visual_id:&str,control:&RequestControl)->Result<([f64;2],ObservedWindow),EngineError>{
         let stored=self.observation_store().get(observation_id)?;
@@ -114,5 +129,5 @@ impl LocalEngine {
 fn perception_image(retained:&perception_state::Retained,crop:ElementFrame,encoded:perception_native::Encoded)->PerceptionImage {
     let source=&retained.capture;
     let points=perception_state::screen_rect(source.frame,source.pixel_width,source.pixel_height,crop);
-    PerceptionImage{capture_id:retained.id.clone(),window_id:source.window_id,mime_type:encoded.mime_type,data:encoded.data,pixel_width:encoded.width,pixel_height:encoded.height,source_pixel_width:source.pixel_width,source_pixel_height:source.pixel_height,bounds:source.frame,pixels_per_point:f64::from(encoded.width)/points.width,pixels_per_point_y:f64::from(encoded.height)/points.height,captured_at:retained.captured_at.clone(),age_ms:retained.created.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,acted_since:retained.acted,redactions:source.redactions,redacted_regions:source.redacted_regions.clone(),source_region:crop,region:points,image_region:ElementFrame{x:crop.x*f64::from(retained.returned_width)/f64::from(source.pixel_width),y:crop.y*f64::from(retained.returned_height)/f64::from(source.pixel_height),width:crop.width*f64::from(retained.returned_width)/f64::from(source.pixel_width),height:crop.height*f64::from(retained.returned_height)/f64::from(source.pixel_height)}}
+    PerceptionImage{display_id:None,capture_id:retained.id.clone(),window_id:source.window_id,mime_type:encoded.mime_type,data:encoded.data,pixel_width:encoded.width,pixel_height:encoded.height,source_pixel_width:source.pixel_width,source_pixel_height:source.pixel_height,bounds:source.frame,pixels_per_point:f64::from(encoded.width)/points.width,pixels_per_point_y:f64::from(encoded.height)/points.height,captured_at:retained.captured_at.clone(),age_ms:retained.created.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,acted_since:retained.acted,redactions:source.redactions,redacted_regions:source.redacted_regions.clone(),source_region:crop,region:points,image_region:ElementFrame{x:crop.x*f64::from(retained.returned_width)/f64::from(source.pixel_width),y:crop.y*f64::from(retained.returned_height)/f64::from(source.pixel_height),width:crop.width*f64::from(retained.returned_width)/f64::from(source.pixel_width),height:crop.height*f64::from(retained.returned_height)/f64::from(source.pixel_height)}}
 }
