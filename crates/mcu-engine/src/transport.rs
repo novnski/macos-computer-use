@@ -107,6 +107,7 @@ impl EngineSocketHost {
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         let identity = file_identity(&path)?;
         engine.health.bind_endpoint(&path)?;
+        engine.session_socket_bound(&path);
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
         let active = Arc::new(AtomicUsize::new(0));

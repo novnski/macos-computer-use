@@ -1,12 +1,21 @@
+#[derive(Clone)]
+struct CleanupListener(Arc<dyn Fn(&str) + Send + Sync>);
+impl std::fmt::Debug for CleanupListener {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("CleanupListener")
+    }
+}
 #[derive(Clone, Debug)]
 pub struct RequestControl {
     cancelled: Arc<AtomicBool>,
     deadline: Option<Instant>,
     session_id: Arc<str>,
     input_wait: Duration,
-    received_at:Option<Instant>,
-    activity_client:Option<Arc<str>>,
-    activity_summary:Option<Arc<str>>,
+    received_at: Option<Instant>,
+    activity_client: Option<Arc<str>>,
+    activity_summary: Option<Arc<str>>,
+    peer_owner: Option<ProcessOwnerIdentity>,
+    cleanup_listener: Option<CleanupListener>,
 }
 
 impl RequestControl {
@@ -16,8 +25,11 @@ impl RequestControl {
             deadline: None,
             session_id: Arc::from("embedded"),
             input_wait: Duration::ZERO,
-            received_at:None,
-            activity_client:None,activity_summary:None,
+            received_at: None,
+            activity_client: None,
+            activity_summary: None,
+            peer_owner: None,
+            cleanup_listener: None,
         }
     }
 
@@ -27,8 +39,11 @@ impl RequestControl {
             deadline: None,
             session_id: Arc::from(session_id.into()),
             input_wait: Duration::ZERO,
-            received_at:None,
-            activity_client:None,activity_summary:None,
+            received_at: None,
+            activity_client: None,
+            activity_summary: None,
+            peer_owner: None,
+            cleanup_listener: None,
         }
     }
 
@@ -38,8 +53,11 @@ impl RequestControl {
             deadline: Some(Instant::now() + timeout),
             session_id: Arc::from("embedded"),
             input_wait: Duration::ZERO,
-            received_at:None,
-            activity_client:None,activity_summary:None,
+            received_at: None,
+            activity_client: None,
+            activity_summary: None,
+            peer_owner: None,
+            cleanup_listener: None,
         }
     }
 
@@ -49,8 +67,11 @@ impl RequestControl {
             deadline: Some(Instant::now() + timeout),
             session_id: Arc::from(session_id.into()),
             input_wait: Duration::ZERO,
-            received_at:None,
-            activity_client:None,activity_summary:None,
+            received_at: None,
+            activity_client: None,
+            activity_summary: None,
+            peer_owner: None,
+            cleanup_listener: None,
         }
     }
 
@@ -58,15 +79,69 @@ impl RequestControl {
         &self.session_id
     }
     /// Caller-provided presentation text; never an authorization claim. No input or errors are inferred.
-    pub fn with_activity(mut self,client:Option<&str>,summary:Option<&str>)->Self{
-        fn clean(text:Option<&str>,limit:usize)->Option<Arc<str>>{text.map(|s|s.chars().map(|c|if c.is_control(){' '}else{c}).take(limit).collect::<String>()).map(|s|s.trim().to_owned()).filter(|s|!s.is_empty()).map(Arc::from)}
-        self.activity_client=clean(client,80);self.activity_summary=clean(summary,200);self
+    pub fn with_activity(mut self, client: Option<&str>, summary: Option<&str>) -> Self {
+        fn clean(text: Option<&str>, limit: usize) -> Option<Arc<str>> {
+            text.map(|s| {
+                s.chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .take(limit)
+                    .collect::<String>()
+            })
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(Arc::from)
+        }
+        self.activity_client = clean(client, 80);
+        self.activity_summary = clean(summary, 200);
+        self
     }
-    pub fn activity_client(&self)->Option<&str>{self.activity_client.as_deref()}
-    pub fn activity_summary(&self)->Option<&str>{self.activity_summary.as_deref()}
+    pub fn activity_client(&self) -> Option<&str> {
+        self.activity_client.as_deref()
+    }
+    pub fn activity_summary(&self) -> Option<&str> {
+        self.activity_summary.as_deref()
+    }
+    pub fn notify_cleanup_changed(&self) {
+        if let Some(listener) = &self.cleanup_listener {
+            (listener.0)(self.session_id());
+        }
+    }
+    /// Background ownership keeps the same session and teardown notification while
+    /// acquiring its own cancellation lifetime and no caller deadline.
+    pub fn detached_for_session(&self) -> Self {
+        let mut control = self.clone();
+        control.cancelled = Arc::new(AtomicBool::new(false));
+        control.deadline = None;
+        control.input_wait = Duration::ZERO;
+        control.received_at = None;
+        control
+    }
+    pub(crate) fn with_peer_owner(mut self, owner: ProcessOwnerIdentity) -> Self {
+        self.peer_owner = Some(owner);
+        self
+    }
+    pub(crate) fn owner_identity(&self) -> Result<ProcessOwnerIdentity, EngineError> {
+        self.peer_owner
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(|| process_owner_identity(std::process::id() as i32))
+    }
+    pub(crate) fn with_cleanup_listener(
+        mut self,
+        listener: Arc<dyn Fn(&str) + Send + Sync>,
+    ) -> Self {
+        self.cleanup_listener = Some(CleanupListener(listener));
+        self
+    }
 
-    pub fn with_client_name(self,client:Option<&str>)->Self {let summary=self.activity_summary().map(str::to_owned);self.with_activity(client,summary.as_deref())}
-    fn with_received_at(mut self,received:Instant)->Self {self.received_at=Some(received);self}
+    pub fn with_client_name(self, client: Option<&str>) -> Self {
+        let summary = self.activity_summary().map(str::to_owned);
+        self.with_activity(client, summary.as_deref())
+    }
+    fn with_received_at(mut self, received: Instant) -> Self {
+        self.received_at = Some(received);
+        self
+    }
     /// Opt-in bounded contention waiting; existing callers keep immediate refusal.
     pub fn with_input_wait(mut self, timeout: Duration) -> Self {
         self.input_wait = timeout.min(Duration::from_secs(5));

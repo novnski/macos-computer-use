@@ -8,22 +8,32 @@ impl EngineService for LocalEngine {
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         if let EngineRequest::Lifecycle(request) = request {
-            return self.handle_lifecycle(request, &control).map(EngineResponse::Lifecycle);
+            return self
+                .handle_lifecycle(request, &control)
+                .map(EngineResponse::Lifecycle);
         }
-        if matches!(&request,EngineRequest::Health){return Ok(EngineResponse::Health(self.worker_health()));}
-        let active=self.health.begin(health_method(&request),&control);
-        let _request_scope=health::RequestScope::enter(active);
+        if matches!(&request, EngineRequest::Health) {
+            return Ok(EngineResponse::Health(self.worker_health()));
+        }
+        let active = self.health.begin(health_method(&request), &control);
+        let _request_scope = health::RequestScope::enter(active);
         let control = match &request {
             EngineRequest::ActionContract(options) => control.with_input_wait(
                 Duration::from_millis(options.options.wait_for_input_ms.unwrap_or(0)),
             ),
             _ => control,
         };
-        let _capture_request = if matches!(&request, EngineRequest::SessionConnected | EngineRequest::SessionDisconnected) {
-            self.capture_admission.enter_session()?
-        } else {
-            self.capture_admission.enter()?
-        };
+        let notify_engine = self.clone();
+        let control = control.with_cleanup_listener(Arc::new(move |session| {
+            notify_engine.session_cleanup_changed(session)
+        }));
+        let session_only = matches!(
+            &request,
+            EngineRequest::SessionConnected | EngineRequest::SessionDisconnected
+        ) || matches!(&request,EngineRequest::SessionResource(request) if !matches!(request,SessionResourceRequest::Reserve{..}));
+        let _capture_request = self
+            .capture_admission
+            .enter_controlled(&control, session_only)?;
         if matches!(&request, EngineRequest::SessionDisconnected) {
             self.presentation.stop(Some(control.session_id()), None);
         }
@@ -31,8 +41,16 @@ impl EngineService for LocalEngine {
             self.presentation.stop(Some(session_id), None);
         }
         control.check_before_dispatch()?;
-        #[cfg(target_os="macos")]
-        let _policy = native::policy_scope(&control, !is_native_mutation(&request), policy_request_consumer(&request), matches!(&request, EngineRequest::SessionDisconnected|EngineRequest::TurnEnded { .. }))?;
+        #[cfg(target_os = "macos")]
+        let _policy = native::policy_scope(
+            &control,
+            !is_native_mutation(&request),
+            policy_request_consumer(&request),
+            matches!(
+                &request,
+                EngineRequest::SessionDisconnected | EngineRequest::TurnEnded { .. }
+            ),
+        )?;
         self.perception_lifecycle(&request, &control);
         let activity = self.presentation_begin(&request, &control);
         let operation = engine_operation(&request);
@@ -48,7 +66,8 @@ impl EngineService for LocalEngine {
             let _action_lock = if is_native_mutation(&request)
                 && !matches!(
                     &request,
-                    EngineRequest::Diagnostic(_)|EngineRequest::Structured(_)
+                    EngineRequest::Diagnostic(_)
+                        | EngineRequest::Structured(_)
                         | EngineRequest::DesktopAction(_)
                         | EngineRequest::AgentDesk(_)
                 ) {
@@ -65,7 +84,9 @@ impl EngineService for LocalEngine {
             self.presentation_acting(activity.as_deref());
             self.dispatch_request(request.clone(), &control)
         });
-        if let Ok(response) = &mut result { self.annotate_focus_result(response, &control); }
+        if let Ok(response) = &mut result {
+            self.annotate_focus_result(response, &control);
+        }
         self.note_completed_native_read(&result, &control);
         finish_engine_span(span, &self.telemetry, &trace, &result);
         self.presentation_finish(activity.as_deref(), &result);

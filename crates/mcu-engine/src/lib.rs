@@ -40,6 +40,19 @@ mod lifecycle;
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
 pub use lifecycle::{LifecycleRequest, LifecycleStatus};
+mod process_owner;
+pub use process_owner::{
+    ProcessOwnerEvent, ProcessOwnerIdentity, ProcessOwnerWatch, process_owner_identity,
+};
+mod session_resources;
+pub use session_resources::{
+    SessionResourceKind, SessionResourcePhase, SessionResourceRecovery, SessionResourceRequest,
+    SessionResourceStatus,
+};
+mod service_session_owner;
+mod service_session_resources;
+mod session_leases;
+mod session_resource_state;
 mod structured;
 pub use structured::StructuredOptions;
 mod private_engine;

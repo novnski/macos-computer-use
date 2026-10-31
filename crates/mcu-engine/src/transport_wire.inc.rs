@@ -5,7 +5,7 @@ fn handle_connection(
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
 ) {
-    let received=std::time::Instant::now();
+    let received = std::time::Instant::now();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(35)));
     let frame = match read_frame(&mut stream, max_frame_bytes) {
@@ -40,46 +40,78 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, input_wait_ms, activity_client, activity_summary, request) =
-        match message {
-            EngineMessage::Cancel { id } => {
-                // Hold the registration guard until the pending cancel is recorded. Otherwise a
-                // call can register and check pending between these two operations, losing Stop.
-                let registered = controls
+    let (
+        id,
+        trace,
+        timeout_ms,
+        deadline_monotonic_ns,
+        session_id,
+        input_wait_ms,
+        activity_client,
+        activity_summary,
+        request,
+    ) = match message {
+        EngineMessage::Cancel { id } => {
+            // Hold the registration guard until the pending cancel is recorded. Otherwise a
+            // call can register and check pending between these two operations, losing Stop.
+            let registered = controls
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(control) = registered.get(&id) {
+                control.cancel();
+            } else {
+                let mut pending = pending_cancels
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(control) = registered.get(&id) {
-                    control.cancel();
-                } else {
-                    let mut pending = pending_cancels
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    if pending.len() >= 256 {
-                        pending.clear();
-                    }
-                    pending.insert(id);
+                if pending.len() >= 256 {
+                    pending.clear();
                 }
+                pending.insert(id);
+            }
+            return;
+        }
+        EngineMessage::Call {
+            id,
+            trace,
+            timeout_ms,
+            deadline_monotonic_ns,
+            session_id,
+            input_wait_ms,
+            activity_client,
+            activity_summary,
+            request,
+        } => (
+            id,
+            *trace,
+            timeout_ms,
+            deadline_monotonic_ns,
+            session_id,
+            input_wait_ms,
+            activity_client,
+            activity_summary,
+            *request,
+        ),
+    };
+    let _work = if matches!(&request, EngineRequest::Health) {
+        None
+    } else {
+        match WorkPermit::acquire() {
+            Some(permit) => Some(permit),
+            None => {
+                let _ = write_reply(
+                    &mut stream,
+                    &EngineReply::failure(
+                        id,
+                        "engine_busy",
+                        "engine work limit reached".into(),
+                        Outcome::Refused,
+                    ),
+                    max_frame_bytes,
+                );
                 return;
             }
-            EngineMessage::Call {
-                id,
-                trace,
-                timeout_ms,
-                deadline_monotonic_ns,
-                session_id,
-                input_wait_ms, activity_client, activity_summary,
-                request,
-            } => (
-                id,
-                *trace,
-                timeout_ms,
-                deadline_monotonic_ns,
-                session_id,
-                input_wait_ms, activity_client, activity_summary,
-                *request,
-            ),
-        };
-    let _work=if matches!(&request,EngineRequest::Health){None}else{match WorkPermit::acquire(){Some(permit)=>Some(permit),None=>{let _=write_reply(&mut stream,&EngineReply::failure(id,"engine_busy","engine work limit reached".into(),Outcome::Refused),max_frame_bytes);return;}}};
+        }
+    };
     let ceiling = if matches!(&request,EngineRequest::Structured(options) if options.action=="shortcut_run")
     {
         305_000
@@ -109,17 +141,44 @@ fn handle_connection(
         );
         return;
     }
-    if deadline_monotonic_ns.is_none(){timeout=timeout.saturating_sub(received.elapsed());}
+    if deadline_monotonic_ns.is_none() {
+        timeout = timeout.saturating_sub(received.elapsed());
+    }
+    let owner_started = std::time::Instant::now();
+    let peer = match crate::process_owner::socket_peer_owner(&stream) {
+        Ok(peer) => peer,
+        Err(error) => {
+            let _ = write_reply(
+                &mut stream,
+                &EngineReply::failure(id, error.code(), error.to_string(), error.outcome()),
+                max_frame_bytes,
+            );
+            return;
+        }
+    };
+    timeout = timeout.saturating_sub(owner_started.elapsed());
     let control = RequestControl::with_timeout_for_session(timeout, session_id)
-        .with_input_wait(Duration::from_millis(input_wait_ms)).with_activity(activity_client.as_deref(),activity_summary.as_deref()).with_received_at(received);
+        .with_input_wait(Duration::from_millis(input_wait_ms))
+        .with_activity(activity_client.as_deref(), activity_summary.as_deref())
+        .with_received_at(received)
+        .with_peer_owner(peer);
     // Refuse before admission if this host cannot carry the bounded lifecycle reply.
     // Substituting a frame-size error after accepting stop would strand a stopping engine.
-    if matches!(&request, EngineRequest::Lifecycle(crate::LifecycleRequest::ShutdownIfIdle { .. }))
-        && max_frame_bytes < 1024
+    if matches!(
+        &request,
+        EngineRequest::Lifecycle(crate::LifecycleRequest::ShutdownIfIdle { .. })
+    ) && max_frame_bytes < 1024
     {
-        let _ = write_reply(&mut stream, &EngineReply::failure(
-            id, "engine_reply_too_large", "Lifecycle shutdown requires a reply budget of at least 1024 bytes".into(), Outcome::Refused,
-        ), max_frame_bytes);
+        let _ = write_reply(
+            &mut stream,
+            &EngineReply::failure(
+                id,
+                "engine_reply_too_large",
+                "Lifecycle shutdown requires a reply budget of at least 1024 bytes".into(),
+                Outcome::Refused,
+            ),
+            max_frame_bytes,
+        );
         return;
     }
     let mut registered = controls

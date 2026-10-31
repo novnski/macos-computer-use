@@ -5,12 +5,27 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         match request {
-            EngineRequest::Health=>Ok(EngineResponse::Health(self.worker_health())),
-            EngineRequest::Diagnostic(operation)=>self.diagnostic(operation,control).map(EngineResponse::Diagnostic),
-            request @ (EngineRequest::Feedback|EngineRequest::RequestPermissions|EngineRequest::Consent{..}|EngineRequest::Activity{..}|EngineRequest::KeepAwake{..}|EngineRequest::BrowserActivity{..})=>self.presentation_request(request,control),
+            EngineRequest::Health => Ok(EngineResponse::Health(self.worker_health())),
+            EngineRequest::Diagnostic(operation) => self
+                .diagnostic(operation, control)
+                .map(EngineResponse::Diagnostic),
+            request @ (EngineRequest::Feedback
+            | EngineRequest::RequestPermissions
+            | EngineRequest::Consent { .. }
+            | EngineRequest::Activity { .. }
+            | EngineRequest::KeepAwake { .. }
+            | EngineRequest::BrowserActivity { .. }) => self.presentation_request(request, control),
             EngineRequest::Lifecycle(_) => unreachable!("lifecycle handled before admission"),
-            EngineRequest::SessionConnected => { self.capture_admission.connect_session(control.session_id())?; Ok(EngineResponse::SessionConnected) },
-            EngineRequest::FocusGuard(options) => self.focus_guard_request(options,control).map(EngineResponse::FocusGuard),
+            EngineRequest::SessionConnected => {
+                self.connect_owned_session(control)?;
+                Ok(EngineResponse::SessionConnected)
+            }
+            EngineRequest::SessionResource(request) => self
+                .handle_session_resource(request, control)
+                .map(EngineResponse::SessionResource),
+            EngineRequest::FocusGuard(options) => self
+                .focus_guard_request(options, control)
+                .map(EngineResponse::FocusGuard),
             EngineRequest::SecondaryAction(options) => self
                 .secondary_action_request(options, control)
                 .map(EngineResponse::SecondaryAction),
@@ -131,14 +146,7 @@ impl LocalEngine {
                 .stop(&recording_id, control)
                 .map(EngineResponse::Recording),
             EngineRequest::SessionDisconnected => {
-                self.workflow_disconnect(control.session_id());
-                self.stop_start_placements(control.session_id());
-                self.desktop.release_session(control.session_id())?;
-                self.recordings.disconnect(control.session_id());
-                self.focus_guard.release_session(control.session_id());
-                self.distractions.forget(control.session_id());
-                self.operator.turn_ended(control.session_id());
-                self.capture_admission.disconnect_session(control.session_id());
+                self.disconnect_owned_session(control)?;
                 Ok(EngineResponse::SessionDisconnected)
             }
             EngineRequest::Press(options) => self
