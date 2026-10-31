@@ -200,7 +200,8 @@ try {
     else await cp(resolve(slices[0] as string, name), path);
     await chmod(path, 0o755);
     if (universal)
-      await run(["xcrun", "lipo", path, "-verify_arch", "arm64", "x86_64"]);
+      for (const arch of ["arm64", "x86_64"])
+        await run(["xcrun", "lipo", path, "-verify_arch", arch]);
     const dependencies = (await run(["otool", "-L", path])).stdout
       .split("\n")
       .slice(1)

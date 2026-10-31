@@ -91,26 +91,19 @@ try {
       MACOS_COMPUTER_USE_RELEASE_TIMESTAMP: notarize ? "1" : "0",
     });
   await cp(candidate, app, { recursive: true });
+  const verifyUniversal = async (binary: string) => {
+    // This Xcode lipo accepts one architecture per verification invocation.
+    for (const arch of ["arm64", "x86_64"])
+      await run(["xcrun", "lipo", binary, "-verify_arch", arch]);
+  };
   for (const binary of await readdir(resolve(app, "Contents/MacOS")))
-    await run([
-      "xcrun",
-      "lipo",
-      resolve(app, "Contents/MacOS", binary),
-      "-verify_arch",
-      "arm64",
-      "x86_64",
-    ]);
-  await run([
-    "xcrun",
-    "lipo",
+    await verifyUniversal(resolve(app, "Contents/MacOS", binary));
+  await verifyUniversal(
     resolve(
       app,
       "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
     ),
-    "-verify_arch",
-    "arm64",
-    "x86_64",
-  ]);
+  );
   await run(["codesign", "--verify", "--deep", "--strict", app]);
   const manifest = JSON.parse(
     await readFile(
