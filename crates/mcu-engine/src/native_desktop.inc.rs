@@ -183,7 +183,11 @@ fn desktop_target_key(app: &RunningApplication) -> String {
     target_key(app).unwrap_or_else(|| format!("pid:{}", app.pid))
 }
 fn desktop_error(code: &str) -> EngineError {
-    EngineError::InvalidInput(code.to_string())
+    EngineError::Remote {
+        code: code.to_string(),
+        message: format!("Desktop operation refused: {}", code.replace('_', " ")),
+        outcome: super::Outcome::Refused,
+    }
 }
 
 fn desktop_process_identity(

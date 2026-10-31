@@ -142,7 +142,7 @@ fn desktop_space_api() -> Option<&'static DesktopSpaceAPI> {
 }
 fn desktop_cf(dictionary: &CFDictionary, key: &str) -> Option<CFType> {
     dictionary
-        .find(&CFString::new(key))
+        .find(CFString::new(key).as_CFTypeRef())
         .map(|value| unsafe { CFType::wrap_under_get_rule(*value) })
 }
 fn desktop_space_row(value: CFType) -> Option<DesktopValue> {

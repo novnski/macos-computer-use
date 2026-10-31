@@ -221,7 +221,7 @@ impl DesktopOwner {
             core_foundation_sys::runloop::CFRunLoopRunInMode(
                 core_foundation_sys::runloop::kCFRunLoopDefaultMode,
                 0.001,
-                true,
+                1,
             );
         }
         let lost = self.desk.display.as_ref().is_some_and(|display| {
