@@ -1,6 +1,7 @@
 //! The installed app and transactional installer share one permanent parent lock.
 //! Pin the main mapped executable before waiting; a replaced pathname is not loaded identity.
 use crate::EngineError;
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::Read;
@@ -14,6 +15,51 @@ struct PinnedExecutable {
     _file: File,
     identity: FileIdentity,
     sha256: String,
+    mapped: Option<StartupMappedImageEvidence>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupMappedImageEvidence {
+    pub device: u64,
+    pub inode: u64,
+    pub kernel_reply_bytes: usize,
+    pub expected_struct_bytes: usize,
+    pub region_info_bytes: usize,
+    pub vnode_info_bytes: usize,
+    pub vnode_info_path_bytes: usize,
+    pub vnode_stat_bytes: usize,
+    pub vnode_offset: usize,
+    pub vnode_path_offset: usize,
+    pub region_contains_header: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupPinnedImageEvidence {
+    pub device: u64,
+    pub inode: u64,
+    pub sha256: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupInstallLockEvidence {
+    pub path: PathBuf,
+    pub device: u64,
+    pub inode: u64,
+    pub uid: u32,
+    pub mode: u32,
+    pub links: u64,
+    pub held_shared: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartupAdmissionEvidence {
+    pub mapped: Option<StartupMappedImageEvidence>,
+    pub pinned: StartupPinnedImageEvidence,
+    pub install_lock: Option<StartupInstallLockEvidence>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,7 +133,7 @@ fn hash_executable(file: &mut File) -> Result<String, EngineError> {
 }
 
 #[cfg(target_os = "macos")]
-fn mapped_executable_vnode() -> Result<(u64, u64), EngineError> {
+fn mapped_executable_vnode() -> Result<StartupMappedImageEvidence, EngineError> {
     // Public ABI: <sys/proc_info.h> proc_regioninfo/proc_regionwithpathinfo and
     // PROC_PIDREGIONPATHINFO (8); <mach-o/dyld.h> image zero is the loaded executable.
     // libc already owns vnode_info_path/vinfo_stat, including platform field widths.
@@ -121,6 +167,12 @@ fn mapped_executable_vnode() -> Result<(u64, u64), EngineError> {
         vnode: libc::vnode_info_path,
     }
     const _: () = assert!(size_of::<RegionInfo>() == 96);
+    const _: () = assert!(size_of::<libc::vinfo_stat>() == 136);
+    const _: () = assert!(size_of::<libc::vnode_info>() == 152);
+    const _: () = assert!(size_of::<libc::vnode_info_path>() == 1176);
+    const _: () = assert!(size_of::<RegionWithPath>() == 1272);
+    const _: () = assert!(std::mem::offset_of!(RegionWithPath, vnode) == 96);
+    const _: () = assert!(std::mem::offset_of!(libc::vnode_info_path, vip_path) == 152);
     // SAFETY: dyld owns image zero's header for the lifetime of this process. We use only
     // its address, never dereference arbitrary process memory or an untrusted file pointer.
     let header = unsafe { libc::_dyld_get_image_header(0) };
@@ -160,10 +212,19 @@ fn mapped_executable_vnode() -> Result<(u64, u64), EngineError> {
             "The mapped executable region has no verified backing vnode",
         ));
     }
-    Ok((
-        u64::from(info.vnode.vip_vi.vi_stat.vst_dev),
-        info.vnode.vip_vi.vi_stat.vst_ino,
-    ))
+    Ok(StartupMappedImageEvidence {
+        device: u64::from(info.vnode.vip_vi.vi_stat.vst_dev),
+        inode: info.vnode.vip_vi.vi_stat.vst_ino,
+        kernel_reply_bytes: count as usize,
+        expected_struct_bytes: size_of::<RegionWithPath>(),
+        region_info_bytes: size_of::<RegionInfo>(),
+        vnode_info_bytes: size_of::<libc::vnode_info>(),
+        vnode_info_path_bytes: size_of::<libc::vnode_info_path>(),
+        vnode_stat_bytes: size_of::<libc::vinfo_stat>(),
+        vnode_offset: std::mem::offset_of!(RegionWithPath, vnode),
+        vnode_path_offset: std::mem::offset_of!(libc::vnode_info_path, vip_path),
+        region_contains_header: true,
+    })
 }
 
 fn pinned_executable() -> Result<&'static PinnedExecutable, EngineError> {
@@ -172,17 +233,18 @@ fn pinned_executable() -> Result<&'static PinnedExecutable, EngineError> {
         let pin = || -> Result<PinnedExecutable, EngineError> {
             // Get mapped identity BEFORE resolving/opening any possibly replaced pathname.
             #[cfg(target_os = "macos")]
-            let mapped = mapped_executable_vnode()?;
+            let mapped = Some(mapped_executable_vnode()?);
+            #[cfg(not(target_os = "macos"))]
+            let mapped: Option<StartupMappedImageEvidence> = None;
             let path = std::env::current_exe().map_err(|_| failure("startup_identity_unavailable", "Cannot resolve the executable path"))?;
             let mut file = open_executable(&path)?;
             let identity = file_identity(&file)?;
-            #[cfg(target_os = "macos")]
-            if (identity.device & u64::from(u32::MAX), identity.inode) != mapped {
+            if mapped.as_ref().is_some_and(|mapped| (identity.device & u64::from(u32::MAX), identity.inode) != (mapped.device, mapped.inode)) {
                 return Err(failure("startup_executable_replaced", "The executable pathname no longer identifies this process's loaded image; start the installed app again"));
             }
             let sha256 = hash_executable(&mut file)?;
             if file_identity(&file)? != identity { return Err(failure("startup_executable_replaced", "The executable changed while its loaded identity was being pinned")); }
-            Ok(PinnedExecutable { path, _file: file, identity, sha256 })
+            Ok(PinnedExecutable { path, _file: file, identity, sha256, mapped })
         };
         pin().map_err(|error| (error.code().to_owned(), error.to_string()))
     }).as_ref().map_err(|(code, message)| failure(code, message))
@@ -212,6 +274,26 @@ fn bundle_install_lock(executable: &Path) -> Option<PathBuf> {
 pub struct EngineStartupAdmission {
     _lock: Option<File>,
 }
+impl EngineStartupAdmission {
+    /// Passive diagnostics for a VM receipt; callers record this while socket ownership
+    /// is established and this shared admission guard is still alive.
+    pub fn evidence(&self) -> Result<StartupAdmissionEvidence, EngineError> {
+        let pinned = pinned_executable()?;
+        let install_lock = match (&self._lock, bundle_install_lock(&pinned.path)) {
+            (Some(lock), Some(path)) => Some(validate_install_lock(lock, &path)?),
+            _ => None,
+        };
+        Ok(StartupAdmissionEvidence {
+            mapped: pinned.mapped.clone(),
+            pinned: StartupPinnedImageEvidence {
+                device: pinned.identity.device,
+                inode: pinned.identity.inode,
+                sha256: pinned.sha256.clone(),
+            },
+            install_lock,
+        })
+    }
+}
 
 /// Pin loaded executable identity, wait for the transaction lock, then refuse a stale
 /// loaded process if the installer replaced its bundle while it waited. Raw development
@@ -240,7 +322,7 @@ pub fn acquire_engine_startup_admission(
 #[cfg(unix)]
 fn acquire_shared_install_lock(path: &Path, timeout: Duration) -> Result<File, EngineError> {
     use std::os::fd::AsRawFd;
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::fs::OpenOptionsExt;
     use std::time::Instant;
     let lock = std::fs::OpenOptions::new()
         .read(true)
@@ -256,34 +338,7 @@ fn acquire_shared_install_lock(path: &Path, timeout: Duration) -> Result<File, E
                 "Cannot open the permanent install admission lock",
             )
         })?;
-    let validate = || -> Result<(), EngineError> {
-        let opened = lock.metadata().map_err(|_| {
-            failure(
-                "startup_install_lock_unavailable",
-                "Cannot read install admission lock identity",
-            )
-        })?;
-        let current = std::fs::symlink_metadata(path).map_err(|_| {
-            failure(
-                "startup_install_lock_unavailable",
-                "Cannot read the install admission lock path",
-            )
-        })?;
-        // SAFETY: geteuid has no pointers or side effects and returns this process's uid.
-        if !opened.is_file()
-            || opened.uid() != unsafe { libc::geteuid() }
-            || opened.mode() & 0o077 != 0
-            || !current.is_file()
-            || (opened.dev(), opened.ino()) != (current.dev(), current.ino())
-        {
-            return Err(failure(
-                "startup_install_lock_unsafe",
-                "Install admission requires the same private owned regular lock file",
-            ));
-        }
-        Ok(())
-    };
-    validate()?;
+    validate_install_lock(&lock, path)?;
     let started = Instant::now();
     loop {
         // SAFETY: lock owns this live descriptor. A nonblocking shared flock never changes
@@ -309,6 +364,48 @@ fn acquire_shared_install_lock(path: &Path, timeout: Duration) -> Result<File, E
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    validate()?;
+    validate_install_lock(&lock, path)?;
     Ok(lock)
+}
+
+#[cfg(unix)]
+fn validate_install_lock(
+    lock: &File,
+    path: &Path,
+) -> Result<StartupInstallLockEvidence, EngineError> {
+    use std::os::unix::fs::MetadataExt;
+    let opened = lock.metadata().map_err(|_| {
+        failure(
+            "startup_install_lock_unavailable",
+            "Cannot read install admission lock identity",
+        )
+    })?;
+    let current = std::fs::symlink_metadata(path).map_err(|_| {
+        failure(
+            "startup_install_lock_unavailable",
+            "Cannot read the install admission lock path",
+        )
+    })?;
+    // SAFETY: geteuid has no pointers or side effects and returns this process's uid.
+    if !opened.is_file()
+        || opened.uid() != unsafe { libc::geteuid() }
+        || opened.mode() & 0o7777 != 0o600
+        || opened.nlink() != 1
+        || !current.is_file()
+        || (opened.dev(), opened.ino()) != (current.dev(), current.ino())
+    {
+        return Err(failure(
+            "startup_install_lock_unsafe",
+            "Install admission requires the same owned regular 0600 lock file with one link",
+        ));
+    }
+    Ok(StartupInstallLockEvidence {
+        path: path.to_owned(),
+        device: opened.dev(),
+        inode: opened.ino(),
+        uid: opened.uid(),
+        mode: opened.mode() & 0o7777,
+        links: opened.nlink(),
+        held_shared: true,
+    })
 }

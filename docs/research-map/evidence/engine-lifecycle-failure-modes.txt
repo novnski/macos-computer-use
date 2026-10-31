@@ -56,6 +56,11 @@ Startup/install race extension (failure cases before implementation)
     Releasing it immediately after hashing would reintroduce a stop-before-bind race.
 18. Lifecycle buildId must reuse the pinned descriptor's digest. Lazy hashing of a replaced
     pathname after startup lock waiting could misreport an old loaded process as new.
+19. The lock must have exactly mode 0600 and one link, not merely lack group/other bits.
+    Reject hard-linked lock aliases so another pathname cannot acquire the same admission.
+20. Compile-time ABI expectations and exact kernel result size must agree with an independent
+    C helper built against the guest's public SDK. The returned region must contain the actual
+    loaded image header; its vnode device/inode must equal the pinned executable descriptor.
 
 Additional repeatable artifact: startup-install-admission-evidence.json must establish old
 loaded-image rejection after swap, new-image admission after lock release, lock validation,
