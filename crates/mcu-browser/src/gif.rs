@@ -78,7 +78,7 @@ fn overlay(p: &mut Pixels, t: f64, duration: f64, actions: &[Value], scale: f64)
         }
     }
     for action in actions {
-        let when = action["t"].as_f64().unwrap_or(-1.0);
+        let when = (action["t"].as_f64().unwrap_or(-1.0) / 10.0).round() * 10.0;
         if t < when || t >= when + 1200.0 {
             continue;
         }
@@ -229,10 +229,10 @@ pub(crate) fn encode(
         let Some(t) = action["t"].as_f64().filter(|t| t.is_finite() && *t >= 0.0) else {
             continue;
         };
-        if frames
-            .iter()
-            .any(|f| f.captured >= t && f.captured < t + 1200.0)
-        {
+        if frames.iter().any(|f| {
+            (f.captured / 10.0).round() * 10.0 >= (t / 10.0).round() * 10.0
+                && (f.captured / 10.0).round() * 10.0 < (t / 10.0).round() * 10.0 + 1200.0
+        }) {
             continue;
         }
         let source = frames
@@ -251,12 +251,12 @@ pub(crate) fn encode(
     let mut starts = Vec::new();
     let mut previous = -20.0f64;
     for (captured, _, _) in &timeline {
-        let start = (*captured / 10.0).floor() * 10.0;
+        let start = (*captured / 10.0).round() * 10.0;
         let start = start.max(previous + 20.0);
         starts.push(start);
         previous = start;
     }
-    let end = ((duration / 10.0).ceil() * 10.0).max(previous + 20.0);
+    let end = ((duration / 10.0).round() * 10.0).max(previous + 20.0);
     let mut frame_files = Vec::new();
     let mut frame_bytes = 0usize;
     for (i, (captured, source, copied_from)) in timeline.into_iter().enumerate() {
@@ -338,6 +338,11 @@ pub(crate) fn encode(
     meta.insert("frames".into(), json!(times.len()));
     meta.insert("firstFrameMs".into(), json!(starts[0]));
     meta.insert("gifDurationMs".into(), json!(end - starts[0]));
+    meta.insert("format".into(), json!("gif"));
+    meta.insert(
+        "sources".into(),
+        json!({"screencast":0,"capture":times.len()}),
+    );
     meta.insert("width".into(), json!(width));
     meta.insert("height".into(), json!(height));
     crate::artifact::save_with_frames(
