@@ -30,6 +30,7 @@ impl LocalEngine {
         use perception_state::{Retained,VisualAuthority};
         let generation=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner).generation;
         let capture=Arc::new(self.guarded_capture(CaptureOptions{target:AppTarget::Pid{pid:before.app.pid},window_id:options.window_id},control)?);
+        if capture.png.len()>128*1024*1024{return Err(perception::error("capture_budget_exceeded","Full-density source exceeds retained perception budget"));}
         let captured_at=chrono::Utc::now().to_rfc3339();
         let created=Instant::now();
         let (width,height)=options.image.size(capture.pixel_width,capture.pixel_height);

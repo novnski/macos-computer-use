@@ -20,6 +20,7 @@ pub enum EngineRequest {
     },
     Snapshot,
     Permissions,
+    CaptureProbe,
     Applications,
     BrowserPolicy {
         browser_pid: i32,
@@ -87,6 +88,7 @@ pub enum EngineResponse {
     BrowserClipboard { text: Option<String> },
     Snapshot(EngineSnapshot),
     Permissions(Permissions),
+    CaptureProbe(CaptureProbeResult),
     Applications(ApplicationSnapshot),
     BrowserPolicy(BrowserPolicy),
     DesktopRead(serde_json::Value),

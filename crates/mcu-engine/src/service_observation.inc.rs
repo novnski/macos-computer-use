@@ -361,12 +361,14 @@ impl LocalEngine {
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
         let include_blockers = options.include_blockers;
+        let request_web_accessibility=options.request_web_accessibility;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },
             options.limit,
             options.max_depth,
         )
         .with_blockers(include_blockers);
+        let options=if request_web_accessibility{options}else{options.passive_only()};
         let intervention_read = self.interventions.begin(resolved.pid);
         let structured_generation = self.structured.generation();
         match native::observe(&options, observation_id, ttl, Some(control)) {

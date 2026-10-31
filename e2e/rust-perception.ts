@@ -233,8 +233,13 @@ try {
   );
   const item = initial.items.find((item) => item.key === "invoice");
   assert.ok(item);
+  const invoiceRegion = {
+    ...item.rect,
+    x: item.rect.x - initial.window.x + small.bounds.x,
+    y: item.rect.y - initial.window.y + small.bounds.y,
+  };
   const zoomReply = await call(client, "macos_zoom", {
-    region: item.rect,
+    region: invoiceRegion,
     maxLongEdge: 8192,
     maxPixels: 40_000_000,
   });
@@ -255,6 +260,7 @@ try {
     privateDirectory,
     initial.secureControls[0],
     initial.window,
+    small.bounds,
   );
   const ocrReply = await call(client, "macos_read_text", {
     app: fixture.bundle,
@@ -271,7 +277,7 @@ try {
   assert.match(texts, /4471.?B/);
   assert.match(texts, /9081.*Lighthouse/i);
   assert.doesNotMatch(texts, /7731|Secret.*visible/i);
-  assert.ok(ocr.ocr.lines.every((line) => inside(line.bounds, initial.window)));
+  assert.ok(ocr.ocr.lines.every((line) => inside(line.bounds, small.bounds)));
   assert.ok(ocr.ocr.lines.some((line) => (line.words?.length ?? 0) > 1));
   assert.equal(
     ocrReply.content.filter((item) => item.type === "image").length,
@@ -279,7 +285,7 @@ try {
     "Text-only OCR returned pixels",
   );
   const afterText = data<Metadata>(
-    await call(client, "macos_zoom", { region: item.rect }),
+    await call(client, "macos_zoom", { region: invoiceRegion }),
   );
   assert.equal(
     afterText.captureId,
@@ -326,7 +332,7 @@ try {
   assert.equal(marked.marks.annotated, true);
   assert.ok(marked.marks.marks.some((mark) => mark.source === "text"));
   assert.ok(
-    marked.marks.marks.every((mark) => inside(mark.bounds, initial.window)),
+    marked.marks.marks.every((mark) => inside(mark.bounds, small.bounds)),
   );
   const jpegReply = await call(client, "macos_screenshot", {
     app: fixture.bundle,
@@ -339,11 +345,11 @@ try {
   const approve = initial.items.find((item) => item.key === "approve");
   assert.ok(approve);
   const x =
-    ((approve.rect.x + approve.rect.width / 2 - shot.bounds.x) *
+    ((approve.rect.x + approve.rect.width / 2 - initial.window.x) *
       shot.pixelWidth) /
     shot.bounds.width;
   const y =
-    ((approve.rect.y + approve.rect.height / 2 - shot.bounds.y) *
+    ((approve.rect.y + approve.rect.height / 2 - initial.window.y) *
       shot.pixelHeight) /
     shot.bounds.height;
   const beforeClicks = (await readState()).clicks.length;

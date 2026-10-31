@@ -14,7 +14,7 @@ fn finish_engine_span(mut span:mcu_telemetry::Span,telemetry:&Telemetry,trace:&T
                 span.count("applications", applications.running.len() as u64);
                 span.finish(Outcome::Success, None);
             }
-            Ok(EngineResponse::Permissions(_)) => span.finish(Outcome::Success, None),
+            Ok(EngineResponse::Permissions(_) | EngineResponse::CaptureProbe(_)) => span.finish(Outcome::Success, None),
             Ok(EngineResponse::BrowserPolicy(policy)) => {
                 span.count("siteRules",policy.blocked_sites.len() as u64);
                 span.finish(Outcome::Success,None);

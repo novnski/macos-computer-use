@@ -17,6 +17,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::BrowserActivity { .. } => "engine.browser_activity",
         EngineRequest::BrowserClipboard { .. } => "engine.browser_clipboard",
         EngineRequest::Snapshot => "engine.snapshot",
+        EngineRequest::CaptureProbe=>"engine.capture_probe",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
         EngineRequest::BrowserPolicy { .. } => "engine.browser_policy",

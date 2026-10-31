@@ -117,6 +117,7 @@ pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
 pub use capture_consent::{
     AutomationPromptDefault, CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState, CaptureUserChoice, Permissions,
+    CaptureProbeResult,
 };
 pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
 
@@ -225,6 +226,7 @@ mod native {
     include!("native_capture_jobs.inc.rs");
     include!("native_sck_capture.inc.rs");
     include!("native_stream_capture.inc.rs");
+    include!("native_capture_probe.inc.rs");
     include!("native_capture_privacy.inc.rs");
     include!("native_perception_policy.inc.rs");
     include!("native_capture_consent.inc.rs");
