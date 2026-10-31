@@ -39,13 +39,13 @@ fn call(operation: i32, method: &str) -> Result<NativeResult, EngineError> {
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn applications() -> Result<
-    (
-        objc2::rc::Retained<objc2_foundation::NSArray<objc2_app_kit::NSRunningApplication>>,
-        Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>,
-    ),
-    EngineError,
-> {
+type NativeApplications = (
+    objc2::rc::Retained<objc2_foundation::NSArray<objc2_app_kit::NSRunningApplication>>,
+    Option<objc2::rc::Retained<objc2_app_kit::NSRunningApplication>>,
+);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn applications() -> Result<NativeApplications, EngineError> {
     let result = call(1, "applications")?;
     let applications = unsafe { objc2::rc::Retained::from_raw(result.applications.cast()) };
     let frontmost = unsafe { objc2::rc::Retained::from_raw(result.frontmost.cast()) };

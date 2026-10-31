@@ -7,9 +7,9 @@ fn cli() -> PathBuf {
         && let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
-        {
-            return path;
-        }
+    {
+        return path;
+    }
     "/usr/bin/shortcuts".into()
 }
 fn list(args: &[String], control: &RequestControl) -> Result<Vec<Value>, EngineError> {
