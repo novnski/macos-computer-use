@@ -38,6 +38,8 @@ impl LocalEngine {
         };
         let settings = self.operator_capture_privacy()?;
         let platform = native::snapshot()?.platform;
+        let mut capabilities=capabilities::report()?;
+        capabilities["platform"]=serde_json::to_value(platform).map_err(|error|EngineError::Transport(error.to_string()))?;
         control.check_before_dispatch()?;
         let mut result = serde_json::json!({
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
@@ -46,7 +48,7 @@ impl LocalEngine {
             "screenRecordingUsable":usable,"screenRecordingUsableKnown":usable.is_some(),
             "screenRecordingPendingRestart":pending,"screenRecordingPendingRestartKnown":pending.is_some(),
             "captureProbe":probe,"capturePrivacy":{"apps":settings,"passwordManagersExcludedByDefault":true,"keychainExcludedByDefault":true},
-            "capabilities":platform,"consentKeepAlive":{"available":false,"reason":"Tool approval is owned by the MCP host"},
+            "capabilities":capabilities,"consentKeepAlive":{"available":false,"reason":"Tool approval is owned by the MCP host"},
             "approvalAuthority":"harness","harnessMode":"unknown","pid":std::process::id()
         });
         #[cfg(target_os = "macos")]

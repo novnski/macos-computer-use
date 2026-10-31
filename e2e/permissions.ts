@@ -185,6 +185,7 @@ export type FixtureReport = {
   responsiblePid: number | null;
   symbols: Record<string, boolean>;
   classes: Record<string, boolean>;
+  selectors: Record<string, boolean>;
   screenAccess: Record<string, unknown>;
   pasteboard: Record<string, unknown>;
 };
