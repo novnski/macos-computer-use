@@ -38,8 +38,9 @@ impl LocalEngine {
         };
         let settings = self.operator_capture_privacy()?;
         let platform = native::snapshot()?.platform;
-        let mut capabilities=capabilities::report()?;
-        capabilities["platform"]=serde_json::to_value(platform).map_err(|error|EngineError::Transport(error.to_string()))?;
+        let mut capabilities = capabilities::report()?;
+        capabilities["platform"] = serde_json::to_value(platform)
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
         control.check_before_dispatch()?;
         let mut result = serde_json::json!({
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
