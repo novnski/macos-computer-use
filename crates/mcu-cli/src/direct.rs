@@ -150,9 +150,9 @@ fn selected<'a>(observation: &'a Observation, args: &Arguments) -> Result<&'a Ob
             ),
             1,
         );
-        error.details = Some(
+        error.details = Some(Box::new(
             json!({"candidates":found.iter().take(10).enumerate().map(|(i,e)|json!({"nth":i+1,"element":format!("{} {}",e.role.as_deref().unwrap_or(""),e.title.as_deref().unwrap_or("")),"bounds":e.frame})).collect::<Vec<_>>()}),
-        );
+        ));
         return Err(error);
     }
     found.first().copied().ok_or_else(|| {

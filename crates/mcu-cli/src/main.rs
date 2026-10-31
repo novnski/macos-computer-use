@@ -20,7 +20,7 @@ pub struct Failure {
     pub code: String,
     pub message: String,
     pub exit: u8,
-    pub details: Option<Value>,
+    pub details: Option<Box<Value>>,
 }
 pub type Result<T> = std::result::Result<T, Failure>;
 impl Failure {
