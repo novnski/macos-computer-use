@@ -1,5 +1,6 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn structured_pending_prompt(_target:&super::RunningApplication)->Option<serde_json::Value>{None}
     pub(super) fn structured_bundle_info(
         _path: &std::path::Path,
     ) -> Result<serde_json::Value, super::EngineError> {
