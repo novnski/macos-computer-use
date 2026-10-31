@@ -17,6 +17,7 @@ mod hash;
 pub mod host;
 mod image;
 mod isolated;
+mod lifecycle;
 pub mod native;
 pub mod policy;
 mod registry;

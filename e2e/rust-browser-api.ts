@@ -14,7 +14,7 @@ import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import {
   browserCompatResponse,
   browserCompatScenarios,
-} from "./rust-browser-compat-scenarios";
+} from "./rust-browser-compat-scenarios.js";
 import { verifyRustBrowserServices } from "./rust-browser-services";
 import { resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
