@@ -166,6 +166,9 @@ fn context_path(
             }
         }
         let item = found.ok_or(EngineError::MenuItemNotFound)?;
+        if !command_menu_read(budget, &item, || item.enabled())?.is_some_and(bool::from) {
+            return Err(EngineError::MenuItemDisabled(path[..=index].join(" > ")));
+        }
         if index + 1 < path.len() {
             level = command_menu_submenu(budget, &item)?.ok_or(EngineError::MenuItemNotFound)?;
         } else {

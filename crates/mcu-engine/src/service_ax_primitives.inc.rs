@@ -6,6 +6,8 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         control.check_before_dispatch()?;
         self.require_operator(control, &stored.app)?;
+        self.structured
+            .require_fresh_observation(control.session_id(), stored.app.pid)?;
         self.interventions.validate(&stored.intervention)?;
         let live = native::resolve_target(&AppTarget::Pid {
             pid: stored.app.pid,
@@ -22,7 +24,13 @@ impl LocalEngine {
     ) -> Result<ActionResult, EngineError> {
         let stored = self.observation_store().get(&options.observation_id)?;
         self.require_operator(control, &stored.app)?;
-        if options.action == "AXRaise" {
+        let opens_dock = options.action == "AXPress"
+            && stored
+                .elements
+                .iter()
+                .find(|row| row.id == options.element_id)
+                .is_some_and(|row| row.role.as_deref() == Some("AXDockItem"));
+        if options.action == "AXRaise" || opens_dock {
             self.foreground_policy.authorize("secondary_action_raise")?;
         }
         let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
