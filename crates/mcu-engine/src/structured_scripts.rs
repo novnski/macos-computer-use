@@ -255,7 +255,10 @@ pub(super) fn run(
     )?;
     if launch.status != 0 || launch.ended.is_some() {
         return Err(failure(
-            "script_runner_failed",
+            launch
+                .ended
+                .as_ref()
+                .map_or("script_runner_failed", EngineError::code),
             "LaunchServices could not complete the helper launch; inspect the target before deciding what to do.",
             if directory.0.join("delivered").exists() {
                 "unknown"
