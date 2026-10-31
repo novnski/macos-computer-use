@@ -257,6 +257,7 @@
             screen_recording: ScreenCaptureAccess.preflight(),
             passive: true,
             screen_capture: capture_consent_snapshot(),
+            automation_prompt: if structured_automation_prompt(){super::AutomationPromptDefault::Allow}else{super::AutomationPromptDefault::Never},
         }
     }
 

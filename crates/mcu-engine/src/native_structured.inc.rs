@@ -89,11 +89,18 @@ pub(super) fn structured_authorize_installed(app: &RunningApplication) -> Result
     ensure_target_allowed(app)
 }
 pub(super) fn structured_automation_prompt() -> bool {
+    use core_foundation_sys::preferences::{
+        CFPreferencesAppSynchronize, CFPreferencesCopyValue, kCFPreferencesAnyHost,
+        kCFPreferencesCurrentUser,
+    };
     let domain = CFString::new(&settings_domain());
     let value = unsafe {
-        CFPreferencesCopyAppValue(
+        CFPreferencesAppSynchronize(domain.as_concrete_TypeRef());
+        CFPreferencesCopyValue(
             CFString::new("AutomationPrompt").as_concrete_TypeRef(),
             domain.as_concrete_TypeRef(),
+            kCFPreferencesCurrentUser,
+            kCFPreferencesAnyHost,
         )
     };
     if value.is_null() {

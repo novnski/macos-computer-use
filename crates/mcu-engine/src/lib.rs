@@ -95,7 +95,7 @@ pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;
 pub use capture_consent::{
-    CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState, CaptureUserChoice, Permissions,
+    AutomationPromptDefault, CaptureConsentOutcome, CaptureConsentStatus, CapturePromptState, CaptureUserChoice, Permissions,
 };
 pub use display_capture::{DisplayCapture, DisplayCaptureOptions, DisplayCaptureWindow};
 

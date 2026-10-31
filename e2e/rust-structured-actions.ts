@@ -15,6 +15,24 @@ import {
 const h = await structuredHarness();
 let failure: unknown;
 try {
+  const permissionDefault = await h.permissions();
+  assert.equal(permissionDefault.ok, true);
+  assert.equal(permissionDefault.data?.data.automationPrompt, "never");
+  execFileSync("defaults", [
+    "write",
+    h.settings,
+    "AutomationPrompt",
+    "-string",
+    "allow",
+  ]);
+  assert.equal((await h.permissions()).data?.data.automationPrompt, "allow");
+  execFileSync("defaults", [
+    "write",
+    h.settings,
+    "AutomationPrompt",
+    "-string",
+    "never",
+  ]);
   const listed = data(await h.call("shortcuts").reply);
   assert.equal(listed.count, 5);
   assert.equal(listed.fixture, true);
@@ -190,6 +208,15 @@ try {
   );
   const jxa = data(await script("1 + 2", { language: "javascript" }));
   assert.equal((jxa.result as { value: number }).value, 3);
+  const activate = data(
+    await script(
+      'tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to activate',
+    ),
+  );
+  assert.ok(
+    activate.activationSkipped,
+    "script activation is suppressed without losing the remaining script",
+  );
   const event = await script(
     `tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to get name`,
   );

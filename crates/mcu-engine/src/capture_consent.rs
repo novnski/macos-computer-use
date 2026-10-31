@@ -10,6 +10,17 @@ pub struct Permissions {
     pub passive: bool,
     #[serde(default)]
     pub screen_capture: CaptureConsentStatus,
+    /// Operator's persistent scripts default; permission reads never request Automation.
+    #[serde(default)]
+    pub automation_prompt: AutomationPromptDefault,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutomationPromptDefault {
+    Allow,
+    #[default]
+    Never,
 }
 
 /// Passive evidence, never a claim that macOS recorded the user's Allow or Deny choice.
