@@ -30,6 +30,7 @@ pub struct BrowserSession {
     owner: String,
     authority: Option<String>,
     pub(crate) state: Mutex<State>,
+    pub(crate) uploads: Arc<crate::uploads::UploadStore>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +60,7 @@ impl BrowserSession {
         Self {
             owner,
             authority: socket.and_then(|path| mcu_engine::engine_socket_identity(path).ok()),
+            uploads: Arc::new(crate::uploads::UploadStore::default()),
             state: Mutex::new(State {
                 generation: 0,
                 task: String::new(),
@@ -81,6 +83,7 @@ impl BrowserSession {
         if generation < state.generation {
             return;
         }
+        self.uploads.clear(None);
         for (_, binding) in state.bindings.drain() {
             binding.client.close();
         }
@@ -116,7 +119,7 @@ impl BrowserSession {
         }
         Ok(state.task.clone())
     }
-    fn binding(&self, handle: &str, generation: u64) -> Result<Binding, BrowserError> {
+    pub(crate) fn binding(&self, handle: &str, generation: u64) -> Result<Binding, BrowserError> {
         let state = self.state.lock().expect("browser session");
         if state.generation != generation {
             return Err(BrowserError::Cancelled);
@@ -177,6 +180,7 @@ impl BrowserSession {
             return Err(BrowserError::Cancelled);
         }
         let handle = uuid::Uuid::new_v4().to_string();
+        self.uploads.watch(handle.clone(), &client);
         state.bindings.insert(
             handle.clone(),
             Binding {
@@ -455,7 +459,7 @@ impl BrowserSession {
             .ok_or_else(|| BrowserError::Scope("tab handle required".into()))?;
         if args.as_object().is_none_or(|args| {
             args.keys().any(|key| {
-                !["handle", "fullPage", "clip", "locator", "frame"].contains(&key.as_str())
+                !["handle", "fullPage", "clip", "locator", "ref", "frame"].contains(&key.as_str())
             })
         }) {
             return Err(BrowserError::Unsupported);

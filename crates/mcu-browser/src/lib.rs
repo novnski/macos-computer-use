@@ -28,6 +28,7 @@ mod registry;
 mod services;
 mod session;
 mod snapshot;
+mod uploads;
 pub use image::BrowserImage;
 pub use session::BrowserSession;
 

@@ -67,3 +67,13 @@ The production VM E2E entry point is `e2e/rust-browser-api.ts`, with focused ser
 owner-crash helpers. It writes `services-evidence.json`, native hashes, decoded GIF timing,
 redaction-pixel evidence and the exact cell receipts. These sources define repeatable tests;
 passing static checks alone does not establish VM acceptance.
+
+Binary upload payloads cross a dedicated bridge rather than the ordinary JSON argument path.
+Native staging accepts at most 60 MiB per file and 128 MiB per session, including pending
+writers. Each file has an opaque reservation, an owner-private directory and a verified hash.
+The extension associates it with the exact frame loader/session; navigation, frame removal,
+client loss and turn/session cleanup revoke its native ownership. Successful cells keep the
+file available to Chrome's lazy File readers. Lost lifecycle events clear all staged files
+for that exact handle. Staged uploads from a dead owner are reclaimed at the next staging
+admission; failed cleanup remains present in `resource_state()` and blocks a clean shutdown
+receipt. Payload names and MIME/lastModified metadata remain separate from host source paths.
