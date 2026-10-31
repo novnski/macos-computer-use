@@ -15,11 +15,15 @@
 // suite's own; the worker apps run with the user's session as usual.
 // Writes artifacts/doctor-<time>/result.json and each report.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { activityArgs } from "../src/activity.js";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
@@ -31,7 +35,7 @@ import {
 } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
-const cli = resolve(root, "dist/cli.js");
+const cli = productLaunch(root, "cli").command;
 assert.ok(existsSync(cli), "Run bun run build");
 const directory = resolve(
   root,
@@ -72,6 +76,7 @@ type Report = { status: string; exitCode: number; checks: Check[] };
 const testWorkerEnv = Object.fromEntries(
   [
     "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
+    "MACOS_COMPUTER_USE_E2E_VM",
     "MACOS_COMPUTER_USE_ACTIVITY_DIR",
   ].flatMap((key) =>
     process.env[key] ? [[key, process.env[key] as string]] : [],
@@ -82,18 +87,22 @@ async function doctor(
   args: string[],
   env: Record<string, string>,
 ): Promise<{ exit: number; report: Report }> {
-  const child = Bun.spawn(["node", cli, "doctor", "--json", ...args], {
-    cwd: root,
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: home,
-      MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
-      ...testWorkerEnv,
-      ...env,
-    },
-    stdout: "pipe",
-    stderr: "pipe",
+  const selected = productLaunch(root, "cli", {
+    PATH: process.env.PATH ?? "",
+    HOME: home,
+    MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+    ...testWorkerEnv,
+    ...env,
   });
+  const child = Bun.spawn(
+    [selected.command, ...selected.args, "doctor", "--json", ...args],
+    {
+      cwd: root,
+      env: selected.env,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
   const [out, err] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),
@@ -258,17 +267,40 @@ try {
   // The granted test worker, launched like NativeWorker launches it (LaunchServices, no
   // activation, test-only grants on a private socket) plus the simulation flag, which the worker
   // honors only in that test mode.
-  execFileSync("open", [
-    "-g",
-    "-n",
-    app,
-    "--args",
-    "--daemon",
-    simulatedSocket,
-    "--e2e-test-grants",
-    "--e2e-simulate-missing-grants",
-    ...activityArgs(),
-  ]);
+  if (productRuntime() === "rust") {
+    const simulated = productLaunch(root, "cli", {
+      ...process.env,
+      MACOS_COMPUTER_USE_APP_PATH: app,
+      MACOS_COMPUTER_USE_SOCKET_PATH: simulatedSocket,
+      MACOS_COMPUTER_USE_E2E_SIMULATE_MISSING_GRANTS: "1",
+    });
+    const daemon = spawn(
+      simulated.command,
+      ["worker-daemon", simulatedSocket],
+      {
+        env: simulated.env,
+        detached: true,
+        stdio: "ignore",
+      },
+    );
+    await new Promise<void>((resolve, reject) => {
+      daemon.once("spawn", resolve);
+      daemon.once("error", reject);
+    });
+    daemon.unref();
+  } else {
+    execFileSync("open", [
+      "-g",
+      "-n",
+      app,
+      "--args",
+      "--daemon",
+      simulatedSocket,
+      "--e2e-test-grants",
+      "--e2e-simulate-missing-grants",
+      ...activityArgs(),
+    ]);
+  }
   const deadline = Date.now() + 10000;
   while (
     Date.now() < deadline &&
@@ -309,17 +341,21 @@ try {
   );
 
   // ------------------------------------------------------------- human output
-  const text = Bun.spawnSync(["node", cli, "doctor", "--no-launch"], {
-    cwd: root,
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: home,
-      MACOS_COMPUTER_USE_APP_PATH: app,
-      MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
-      MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
-      ...testWorkerEnv,
-    },
+  const humanLaunch = productLaunch(root, "cli", {
+    PATH: process.env.PATH ?? "",
+    HOME: home,
+    MACOS_COMPUTER_USE_APP_PATH: app,
+    MACOS_COMPUTER_USE_SOCKET_PATH: healthySocket,
+    MACOS_COMPUTER_USE_GATEWAY_DIR: resolve(home, "gateway"),
+    ...testWorkerEnv,
   });
+  const text = Bun.spawnSync(
+    [humanLaunch.command, ...humanLaunch.args, "doctor", "--no-launch"],
+    {
+      cwd: root,
+      env: humanLaunch.env,
+    },
+  );
   const human = text.stdout.toString();
   await writeFile(resolve(directory, "healthy.txt"), human);
   check(

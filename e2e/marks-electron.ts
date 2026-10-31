@@ -5,6 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import { buildElectronFixture } from "./electron-fixture.js";
 import {
@@ -109,10 +110,8 @@ async function check(name: string, predicate: (s: State) => boolean) {
 try {
   await client.connect(
     new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve(root, "dist/server.js")],
+      ...productLaunch(root, "mcp", process.env as Record<string, string>),
       stderr: "pipe",
-      env: process.env as Record<string, string>,
     }),
   );
   const before = frontmostApp();

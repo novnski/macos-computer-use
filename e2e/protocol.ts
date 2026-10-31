@@ -8,6 +8,7 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import {
   assertUserFocusKept,
@@ -88,10 +89,12 @@ async function connect(
   const client = new Client({ name, version: "1" });
   await client.connect(
     new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve(root, server)],
+      ...productLaunch(
+        root,
+        server.endsWith("gateway.js") ? "gateway" : "mcp",
+        { ...env, ...extra },
+      ),
       stderr: "pipe",
-      env: { ...env, ...extra },
     }),
   );
   clients.push(client);
@@ -405,7 +408,11 @@ try {
       }
       check("the file is removed when the session's server exits", gone);
     }
-    execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], { env });
+    execFileSync(
+      productLaunch(root, "gateway", env).command,
+      [...productLaunch(root, "gateway", env).args, "--stop"],
+      { env },
+    );
   });
 
   await step("OCR reports its phase in progress", async () => {
@@ -448,10 +455,14 @@ try {
 } finally {
   await Promise.allSettled(clients.map((client) => client.close()));
   try {
-    execFileSync("node", [resolve(root, "dist/gateway.js"), "--stop"], {
-      env,
-      stdio: "pipe",
-    });
+    execFileSync(
+      productLaunch(root, "gateway", env).command,
+      [...productLaunch(root, "gateway", env).args, "--stop"],
+      {
+        env,
+        stdio: "pipe",
+      },
+    );
   } catch {}
   await queryWorker("shutdown_if_idle", socket).catch(() => {});
   await removeStoppedSocket(

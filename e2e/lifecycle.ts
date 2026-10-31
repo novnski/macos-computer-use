@@ -8,6 +8,7 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { bundleBuildId, NativeWorker, queryWorker } from "../src/native.js";
 import { buildFixture } from "./native-fixture.js";
 
@@ -30,14 +31,11 @@ try {
     clients.map((client) =>
       client.connect(
         new StdioClientTransport({
-          command: "node",
-          args: [resolve(root, "dist/server.js")],
-          stderr: "pipe",
-          // The suite calls tools outside the default core profile.
-          env: {
+          ...productLaunch(root, "mcp", {
             ...getDefaultEnvironment(),
             MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
-          },
+          }),
+          stderr: "pipe",
         }),
       ),
     ),

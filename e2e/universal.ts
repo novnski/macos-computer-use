@@ -1,35 +1,28 @@
-// Repeat: lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/universal.ts
-// Builds with MACOS_COMPUTER_USE_UNIVERSAL=1, checks both slices of the worker and clipboard bridge and
-// that every slice carries the same signing identity, stages the signed bundle at the stable test
-// worker path and smoke-runs each slice there through the harmless `--version` path (x86_64 only
-// when Rosetta is installed; otherwise blocked), then rebuilds the default native-only build and
-// checks that it stayed single-architecture with the same designated requirement. No UI.
-// Writes artifacts/universal-<timestamp>/result.json.
+// Inspect the prebuilt development-signed Rust universal candidate in the VM. Builds belong to
+// preparation, so this suite never substitutes a freshly rebuilt legacy worker for the candidate.
+import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { stageTestWorker } from "./test-worker.js";
+import {
+  productAppPath,
+  productRuntime,
+  rustBuildManifest,
+} from "../scripts/product-entrypoints.js";
 
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only E2E");
+assert.equal(
+  productRuntime(),
+  "rust",
+  "Universal acceptance uses the Rust product",
+);
 const root = resolve(import.meta.dir, "..");
-const dir = resolve(
-  root,
-  `artifacts/universal-${new Date().toISOString().replace(/[:.]/g, "-")}`,
-);
-await mkdir(dir, { recursive: true });
-const worker = resolve(
-  root,
-  "build/macOS Computer Use Worker.app/Contents/MacOS/macos-computer-use-worker",
-);
-const bundle = resolve(root, "build/macOS Computer Use Worker.app");
-const bridge = resolve(root, "dist/clipboard-bridge");
-const scriptsBundle = resolve(
-  bundle,
-  "Contents/Helpers/macOS Computer Use Scripts.app",
-);
-const scriptsBinary = resolve(
-  scriptsBundle,
-  "Contents/MacOS/macos-computer-use-scripts",
-);
+const directory = resolve(root, `artifacts/universal-${Date.now()}`);
+await mkdir(directory, { recursive: true });
+const app = process.env.MACOS_COMPUTER_USE_UNIVERSAL_APP_PATH
+  ? resolve(process.env.MACOS_COMPUTER_USE_UNIVERSAL_APP_PATH)
+  : productAppPath(root);
 type Check = {
   name: string;
   status: "passed" | "failed" | "blocked";
@@ -38,183 +31,159 @@ type Check = {
 const checks: Check[] = [];
 const check = (name: string, ok: boolean, detail?: unknown) =>
   checks.push({ name, status: ok ? "passed" : "failed", detail });
-function run(
-  command: string,
-  args: string[],
-  env: Record<string, string> = {},
-) {
+function run(command: string, args: string[]) {
   const result = spawnSync(command, args, {
     cwd: root,
     encoding: "utf8",
-    env: { ...process.env, ...env },
-    input: "",
+    env: { ...process.env, MACOS_COMPUTER_USE_TOOL_PROFILE: "full" },
+    timeout: 30000,
+    maxBuffer: 1_000_000,
   });
   return {
-    status: result.status,
+    exit: result.status,
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
   };
 }
-async function build(label: string, env: Record<string, string>) {
-  const result = run(process.execPath, ["scripts/build.ts"], env);
-  await writeFile(
-    resolve(dir, `build-${label}.log`),
-    result.stdout + result.stderr,
-  );
-  check(`${label} build succeeds`, result.status === 0, {
-    log: resolve(dir, `build-${label}.log`),
-  });
-  return result.status === 0;
-}
-const archs = (file: string) =>
-  run("xcrun", ["lipo", "-archs", file]).stdout.trim().split(/\s+/).sort();
-const requirement = (file: string) =>
-  `${run("codesign", ["-d", "-r-", file]).stdout}`.trim();
-let universalRequirement = "";
-
-if (await build("universal", { MACOS_COMPUTER_USE_UNIVERSAL: "1" })) {
-  for (const [name, file] of [
-    ["worker", worker],
-    ["clipboard bridge", bridge],
-    ["Scripts helper", scriptsBinary],
-  ] as const) {
-    const info = run("xcrun", ["lipo", "-info", file]).stdout.trim();
-    // This lipo accepts one architecture per -verify_arch.
-    const verified = ["arm64", "x86_64"].every(
-      (arch) => run("xcrun", ["lipo", file, "-verify_arch", arch]).status === 0,
-    );
-    check(
-      `${name} contains arm64 and x86_64`,
-      verified && archs(file).join(",") === "arm64,x86_64",
-      { lipo: info, file: run("file", [file]).stdout.trim() },
-    );
-    const minimum = run("otool", ["-l", "-arch", "x86_64", file]).stdout;
-    check(
-      `${name} x86_64 slice targets macOS 14.2`,
-      /minos 14\.2/.test(minimum),
-      minimum.match(/minos [0-9.]+/)?.[0],
-    );
-  }
-  const signature = run("codesign", [
-    "--verify",
-    "--strict",
-    "--verbose=2",
-    bundle,
-  ]);
-  check(
-    "universal worker bundle signature verifies",
-    signature.status === 0,
-    signature.stderr.trim(),
-  );
-  const bridgeSignature = run("codesign", ["--verify", "--strict", bridge]);
-  check(
-    "universal clipboard bridge signature verifies",
-    bridgeSignature.status === 0,
-    bridgeSignature.stderr.trim(),
-  );
-  const identity = (arch: string, file: string) =>
-    run("codesign", ["-dv", "--verbose=4", "--arch", arch, file])
-      .stderr.split("\n")
-      .filter((line) => /^(Authority|TeamIdentifier|Identifier)=/.test(line));
-  for (const [name, file] of [
-    ["worker", bundle],
-    ["clipboard bridge", bridge],
-    ["Scripts helper", scriptsBundle],
-  ] as const) {
-    const arm = identity("arm64", file);
-    const intel = identity("x86_64", file);
-    check(
-      `${name} slices are signed with the same identity (not ad hoc)`,
-      arm.length >= 2 &&
-        JSON.stringify(arm) === JSON.stringify(intel) &&
-        !arm.some((line) => line.includes("adhoc")),
-      { arm64: arm, x86_64: intel },
-    );
-  }
-  universalRequirement = requirement(bundle);
-  // Launch only from the stable test-worker path (one Screen Recording approval for all suites).
-  const staged = await stageTestWorker(root);
-  const stagedWorker = resolve(
-    staged,
-    "Contents/MacOS/macos-computer-use-worker",
-  );
-  check(
-    "staged test worker is the signed universal build",
-    archs(stagedWorker).join(",") === "arm64,x86_64" &&
-      run("codesign", ["--verify", "--strict", staged]).status === 0 &&
-      requirement(staged) === universalRequirement,
-    { staged, requirement: requirement(staged) },
-  );
-  const native = run("arch", ["-arm64", stagedWorker, "--version"]);
-  const nativeInfo = JSON.parse(native.stdout || "{}");
-  check(
-    "arm64 slice runs --version natively",
-    native.status === 0 &&
-      nativeInfo.architecture === "arm64" &&
-      nativeInfo.translated === 0,
-    nativeInfo,
-  );
-  const bridgeRun = run("arch", ["-arm64", bridge]);
-  check(
-    "arm64 clipboard bridge slice starts (rejects empty input)",
-    bridgeRun.status !== null && bridgeRun.stdout.includes('"ok"'),
-    bridgeRun.stdout.trim().slice(0, 200),
-  );
-  // Rosetta: the system's own universal /usr/bin/true needs it for its x86_64 slice too.
-  const rosetta = run("arch", ["-x86_64", "/usr/bin/true"]);
-  if (rosetta.status !== 0) {
+let manifest: ReturnType<typeof rustBuildManifest> | undefined;
+try {
+  manifest = rustBuildManifest(app);
+  if (!manifest.universal) {
     checks.push({
-      name: "x86_64 slice runs --version under Rosetta",
+      name: "Prepared universal Rust bundle",
       status: "blocked",
-      detail: `Rosetta is not installed on this Mac (arch -x86_64 /usr/bin/true: ${rosetta.stderr.trim()}). Installing it is a system change, so it was not attempted; Intel hardware E2E is unavailable.`,
+      detail:
+        "Prepare with MACOS_COMPUTER_USE_UNIVERSAL=1, or supply MACOS_COMPUTER_USE_UNIVERSAL_APP_PATH. The native-only build cannot prove universal acceptance.",
     });
   } else {
-    const translated = run("arch", ["-x86_64", stagedWorker, "--version"]);
-    const info = JSON.parse(translated.stdout || "{}");
+    const expected = [
+      "Contents/MacOS/macos-computer-use-worker",
+      "Contents/MacOS/mcu",
+      "Contents/MacOS/mcu-server",
+      "Contents/MacOS/mcu-gateway",
+      "Contents/MacOS/mcu-browser-host",
+      "Contents/MacOS/mcu-substitution-guard",
+      "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
+    ];
+    const signature = run("codesign", ["--verify", "--deep", "--strict", app]);
     check(
-      "x86_64 slice runs --version under Rosetta",
-      translated.status === 0 &&
-        info.architecture === "x86_64" &&
-        info.translated === 1,
-      info,
+      "Signed Rust bundle verifies",
+      signature.exit === 0,
+      signature.stderr,
     );
+    for (const relative of expected) {
+      const binary = resolve(app, relative);
+      const product = manifest.products.find(
+        (entry) => entry.path === relative,
+      );
+      const bytes = await readFile(binary);
+      check(
+        `${relative}: matches its build receipt`,
+        product?.sha256 === createHash("sha256").update(bytes).digest("hex"),
+      );
+      const slices = run("xcrun", ["lipo", "-archs", binary]);
+      check(
+        `${relative}: exactly arm64 and x86_64`,
+        slices.exit === 0 &&
+          slices.stdout.trim().split(/\s+/).sort().join(",") === "arm64,x86_64",
+        slices.stdout.trim(),
+      );
+      const identities: string[][] = [];
+      for (const arch of ["arm64", "x86_64"]) {
+        const minimum = run("otool", ["-l", "-arch", arch, binary]);
+        check(
+          `${relative}: ${arch} targets macOS 14.2`,
+          minimum.exit === 0 && /minos 14\.2\b/.test(minimum.stdout),
+        );
+        const identity = run("codesign", [
+          "-dv",
+          "--verbose=4",
+          "--arch",
+          arch,
+          binary,
+        ]);
+        identities.push(
+          identity.stderr
+            .split("\n")
+            .filter((line) =>
+              /^(Authority|TeamIdentifier|Identifier)=/.test(line),
+            ),
+        );
+      }
+      check(
+        `${relative}: both slices have the same development identity`,
+        identities[0].length >= 2 &&
+          JSON.stringify(identities[0]) === JSON.stringify(identities[1]) &&
+          identities[0].some((line) => line.startsWith("Authority=")),
+        identities,
+      );
+    }
+    for (const arch of ["arm64", "x86_64"]) {
+      const prerequisite = run("arch", [`-${arch}`, "/usr/bin/true"]);
+      if (prerequisite.exit !== 0) {
+        checks.push({
+          name: `${arch}: runtime prerequisite`,
+          status: "blocked",
+          detail: {
+            reason:
+              arch === "x86_64"
+                ? "Rosetta is unavailable; no installation was attempted"
+                : "This VM cannot execute arm64",
+            stderr: prerequisite.stderr,
+          },
+        });
+        continue;
+      }
+      const version = run("arch", [
+        `-${arch}`,
+        resolve(app, "Contents/MacOS/mcu"),
+        "version",
+        "--json",
+      ]);
+      const info = JSON.parse(version.stdout || "{}");
+      check(
+        `${arch}: real Rust CLI starts`,
+        version.exit === 0 && info.ok === true && info.data?.runtime === "rust",
+        info,
+      );
+      const catalog = run("arch", [
+        `-${arch}`,
+        resolve(app, "Contents/MacOS/mcu-server"),
+        "--catalog",
+      ]);
+      const tools = JSON.parse(catalog.stdout || "{}").tools;
+      check(
+        `${arch}: real production MCP catalog starts`,
+        catalog.exit === 0 &&
+          Array.isArray(tools) &&
+          tools.length === 42 &&
+          tools.every(
+            (tool: { name: string }) => !tool.name.startsWith("mcu_rust_"),
+          ),
+      );
+    }
   }
-}
-// Restore the default build and prove it is still native-only.
-if (await build("default", {})) {
-  const expected = process.arch === "arm64" ? "arm64" : "x86_64";
-  check(
-    "default worker stays native-only",
-    archs(worker).join(",") === expected,
-    archs(worker),
-  );
-  check(
-    "default clipboard bridge stays native-only",
-    archs(bridge).join(",") === expected,
-    archs(bridge),
-  );
-  check(
-    "default Scripts helper stays native-only",
-    archs(scriptsBinary).join(",") === expected,
-    archs(scriptsBinary),
-  );
-  check(
-    "default build keeps the universal build's designated requirement",
-    universalRequirement !== "" && requirement(bundle) === universalRequirement,
-    requirement(bundle),
-  );
+} catch (error) {
+  checks.push({
+    name: "Universal candidate verification",
+    status: "failed",
+    detail: String(error),
+  });
 }
 const counts = {
   passed: checks.filter((row) => row.status === "passed").length,
   failed: checks.filter((row) => row.status === "failed").length,
   blocked: checks.filter((row) => row.status === "blocked").length,
 };
-const passed = counts.failed === 0;
+const outcome = counts.failed
+  ? "failed"
+  : counts.blocked
+    ? "blocked"
+    : "passed";
+const artifact = resolve(directory, "result.json");
 await writeFile(
-  resolve(dir, "result.json"),
-  JSON.stringify({ passed, counts, checks }, null, 2),
+  artifact,
+  `${JSON.stringify({ outcome, runtime: "rust", app, buildId: manifest?.buildId, counts, checks, displayScope: "VM only; physical rotation and mixed density excluded", notarizationScope: "Development-signed local release" }, null, 2)}\n`,
 );
-console.log(
-  JSON.stringify({ passed, counts, artifact: resolve(dir, "result.json") }),
-);
-process.exit(passed ? 0 : 1);
+console.log(JSON.stringify({ outcome, counts, artifact }));
+process.exitCode = outcome === "passed" ? 0 : outcome === "blocked" ? 2 : 1;

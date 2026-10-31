@@ -7,6 +7,10 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
@@ -25,12 +29,11 @@ const env = {
   MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
   MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
 } as Record<string, string>;
-const rustGateway = process.argv.includes("--rust");
-// The migration gateway must run the legacy server and its persistent Node REPL on the same
-// self-contained Node selected and staged by vm-e2e.ts.
-if (rustGateway) env.MACOS_COMPUTER_USE_NODE_PATH = "node";
-const gatewayCommand = rustGateway ? resolve(root, "dist/mcu-gateway") : "node";
-const gatewayArgs = rustGateway ? [] : [resolve(root, "dist/gateway.js")];
+const rustGateway = productRuntime() === "rust";
+const selectedGateway = productLaunch(root, "gateway", env);
+const gatewayCommand = selectedGateway.command;
+const gatewayArgs = selectedGateway.args;
+Object.assign(env, selectedGateway.env);
 const stopGateway = () =>
   execFileSync(gatewayCommand, [...gatewayArgs, "--stop"], { env });
 const records: unknown[] = [];

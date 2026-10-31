@@ -13,6 +13,7 @@ import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import { buildElectronFixture } from "./electron-fixture.js";
 import { type BackgroundApp, frontmostApp } from "./focus-guard.js";
@@ -187,10 +188,8 @@ process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 export const client = new Client({ name: "marks-e2e", version: "1" });
 await client.connect(
   new StdioClientTransport({
-    command: process.execPath,
-    args: [resolve(root, "dist/server.js")],
+    ...productLaunch(root, "mcp", process.env as Record<string, string>),
     stderr: "pipe",
-    env: process.env as Record<string, string>,
   }),
 );
 
