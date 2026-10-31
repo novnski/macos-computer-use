@@ -86,14 +86,38 @@ pub fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32), JsError> {
 #[derive(Default)]
 pub(crate) struct Output {
     items: Vec<JsOutput>,
+    kinds: Vec<OutputKind>,
     text_bytes: usize,
+    state_bytes: usize,
+    state_count: usize,
+    state_truncated: bool,
     image_bytes: usize,
     images: usize,
     truncated: bool,
     named: std::collections::HashMap<String, usize>,
 }
+#[derive(Clone, Copy, PartialEq)]
+enum OutputKind {
+    User,
+    State,
+    Guide,
+    Diagnostic,
+}
 
 impl Output {
+    pub fn has_explicit_output(&self) -> bool {
+        self.kinds
+            .iter()
+            .any(|kind| *kind != OutputKind::Diagnostic)
+    }
+
+    pub fn diagnostic(&mut self, text: String) {
+        let before = self.items.len();
+        self.write(text);
+        if self.items.len() > before {
+            self.kinds[before] = OutputKind::Diagnostic;
+        }
+    }
     pub fn write(&mut self, text: String) {
         self.write_named(text, None);
     }
@@ -118,12 +142,73 @@ impl Output {
                     self.named.insert(id, self.items.len());
                 }
                 self.items.push(value);
+                self.kinds.push(OutputKind::User);
             }
             self.text_bytes += end;
         } else if let Some(index) = previous {
             self.items[index] = JsOutput::Text(String::new());
         }
         self.truncated |= end < text.len();
+    }
+
+    pub fn state(&mut self, text: String) {
+        self.state_count += 1;
+        let mut end = text.len().min(TEXT_LIMIT.saturating_sub(self.state_bytes));
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        if end > 0 {
+            self.items.push(JsOutput::Text(text[..end].to_owned()));
+            self.kinds.push(OutputKind::State);
+            self.state_bytes += end;
+        }
+        self.state_truncated |= end < text.len();
+    }
+
+    pub fn guide(&mut self, text: String) {
+        // The static guide is exempt from user text accounting, but repeated copies cannot
+        // create an unbounded native allocation in an otherwise bounded JavaScript cell.
+        if self.kinds.contains(&OutputKind::Guide) {
+            return;
+        }
+        let mut end = text.len().min(64 * 1024);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        self.items.push(JsOutput::Text(text[..end].to_owned()));
+        self.kinds.push(OutputKind::Guide);
+    }
+
+    pub fn finish(&mut self, failed: bool) {
+        if !failed {
+            return;
+        }
+        let guide = self.kinds.contains(&OutputKind::Guide);
+        let items = std::mem::take(&mut self.items);
+        let kinds = std::mem::take(&mut self.kinds);
+        for (item, kind) in items.into_iter().zip(kinds) {
+            if matches!(kind, OutputKind::User | OutputKind::Diagnostic) {
+                self.items.push(item);
+                self.kinds.push(kind);
+            }
+        }
+        if self.state_count > 0 {
+            let count = self.state_count;
+            let notice = if count == 1 {
+                "[The app state this cell read is left out of the failed result; read it again with app.getAXState() or macos_observe.]".to_owned()
+            } else {
+                format!(
+                    "[{count} app states this cell read are left out of the failed result; read them again with app.getAXState() or macos_observe.]"
+                )
+            };
+            self.items.insert(0, JsOutput::Text(notice));
+            self.kinds.insert(0, OutputKind::User);
+        }
+        self.state_truncated = false;
+        if guide {
+            self.items.push(JsOutput::Text("[The cua API guide is withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(), or call cua.rewriteDocumentation().]".to_owned()));
+            self.kinds.push(OutputKind::User);
+        }
     }
 
     pub fn image(&mut self, image: JsImage) -> Result<(), JsError> {
@@ -138,16 +223,40 @@ impl Output {
         self.image_bytes += image.bytes.len();
         self.images += 1;
         self.items.push(JsOutput::Image(image));
+        self.kinds.push(OutputKind::User);
         Ok(())
     }
 
     pub fn take(&mut self) -> Vec<JsOutput> {
-        if self.truncated {
-            self.items.push(JsOutput::Text(
+        let mut left = TEXT_LIMIT;
+        let mut items = Vec::new();
+        let mut truncated = self.truncated || self.state_truncated;
+        for (item, kind) in std::mem::take(&mut self.items)
+            .into_iter()
+            .zip(std::mem::take(&mut self.kinds))
+        {
+            match item {
+                JsOutput::Text(text) if kind != OutputKind::Guide => {
+                    let mut end = text.len().min(left);
+                    while !text.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                    if end > 0 {
+                        items.push(JsOutput::Text(text[..end].to_owned()));
+                        left -= end;
+                    }
+                    truncated |= end < text.len();
+                }
+                item => items.push(item),
+            }
+        }
+        if truncated {
+            items.push(JsOutput::Text(
                 "[output truncated: first 24,576 bytes shown; write a summary or a slice]"
                     .to_owned(),
             ));
         }
-        std::mem::take(self).items
+        *self = Self::default();
+        items
     }
 }

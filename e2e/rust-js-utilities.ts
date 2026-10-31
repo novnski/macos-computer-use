@@ -140,6 +140,7 @@ export async function verifyJsUtilities(
     "nodeRepl.write('old named output','one'); nodeRepl.write('replacement output','one'); nodeRepl.write('final output')",
     /^replacement output\nfinal output$/,
   );
+  await ok("console.log('explicit-only'); 42", /^explicit-only$/);
   const invalidId = await run("nodeRepl.write('bad','')");
   assert.equal(invalidId.isError, true);
   assert.match(resultText(invalidId), /nonempty string/);
@@ -156,6 +157,33 @@ export async function verifyJsUtilities(
   await ok(
     `await new Promise(r=>setTimeout(r,30)); fs.existsSync(${forbidden})`,
     /^false$/,
+  );
+  const failedGuide = await run(
+    "await cua.rewriteDocumentation(); throw new Error('guide-failure')",
+  );
+  assert.equal(failedGuide.isError, true);
+  assert.match(resultText(failedGuide), /withheld/);
+  assert.doesNotMatch(
+    resultText(failedGuide),
+    /Computer Use: persistent JavaScript/,
+  );
+  await ok(
+    "nodeRepl.write('plain-after-guide-failure')",
+    /^plain-after-guide-failure$/,
+  );
+  const owedGuide = await run(
+    "await cua.getState({emit:false}); nodeRepl.write('owed-guide-entry')",
+  );
+  assert.notEqual(owedGuide.isError, true, resultText(owedGuide));
+  assert.match(resultText(owedGuide), /Computer Use: persistent JavaScript/);
+  assert.match(resultText(owedGuide), /owed-guide-entry/);
+  const exemptGuide = await run(
+    "await cua.rewriteDocumentation(); nodeRepl.write('g'.repeat(24000))",
+  );
+  assert.notEqual(exemptGuide.isError, true, resultText(exemptGuide));
+  assert.ok(
+    resultText(exemptGuide).includes("g".repeat(24000)),
+    "static guide does not consume ordinary text budget",
   );
   await writeFile(
     resolve(directory, "receipt.json"),

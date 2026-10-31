@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 mod effects;
 mod isolate;
+mod isolate_setup;
 pub use effects::JsEffect;
 mod media;
 mod module_loader;

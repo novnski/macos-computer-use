@@ -96,9 +96,14 @@ try {
     1,
   );
   await cell("nodeRepl.emitImage(Promise.resolve(png)); 'issued-image'", 1);
-  await cell(
+  const deferred = await cell(
     "nodeRepl.emitImage(new Promise(r=>setTimeout(()=>r(png),20))); 'deferred-issued-image'",
     1,
+  );
+  assert.doesNotMatch(
+    resultText(deferred),
+    /deferred-issued-image/,
+    "issued images settle before the evaluator decides whether to print a completion value",
   );
   await cell(
     "nodeRepl.emitImage(new Promise(r=>setTimeout(()=>r(png),20))); throw new Error('after-deferred-image')",
