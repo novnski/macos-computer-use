@@ -22,7 +22,11 @@ use uuid::Uuid;
 mod action_lock;
 mod structured;
 pub use structured::StructuredOptions;
+mod private_engine;
 mod transport;
+pub use private_engine::{
+    PrivateEngineConfiguration, PrivateEngineMode, private_engine_configuration,
+};
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 pub fn default_engine_socket() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
