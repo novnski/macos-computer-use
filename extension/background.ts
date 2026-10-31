@@ -150,6 +150,11 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
           await chrome.debugger.detach({ tabId }).catch(() => {});
           throw error;
         }
+        await chrome.debugger.sendCommand({ tabId }, "Target.setAutoAttach", {
+          autoAttach: true,
+          waitForDebuggerOnStart: false,
+          flatten: true,
+        });
         const created = new Set<string>();
         attached.set(tabId, created);
         const info = (await chrome.debugger.sendCommand(
@@ -432,8 +437,30 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
     method === "Target.attachedToTarget" &&
     params &&
     typeof (params as { sessionId?: string }).sessionId === "string"
+  ) {
+    const sessionId = (params as { sessionId: string }).sessionId;
+    nested.set(sessionId, source.tabId);
+    const child = { tabId: source.tabId, sessionId };
+    void (async () => {
+      await chrome.debugger
+        .sendCommand(child, "Runtime.enable")
+        .catch(() => {});
+      await chrome.debugger.sendCommand(child, "Page.enable").catch(() => {});
+      await chrome.debugger
+        .sendCommand(child, "Target.setAutoAttach", {
+          autoAttach: true,
+          waitForDebuggerOnStart: false,
+          flatten: true,
+        })
+        .catch(() => {});
+    })();
+  }
+  if (
+    method === "Target.detachedFromTarget" &&
+    typeof (params as { sessionId?: unknown } | undefined)?.sessionId ===
+      "string"
   )
-    nested.set((params as { sessionId: string }).sessionId, source.tabId);
+    nested.delete((params as { sessionId: string }).sessionId);
   for (const clientId of attached.get(source.tabId) ?? [])
     emit(clientId, {
       method,

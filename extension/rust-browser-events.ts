@@ -1,6 +1,6 @@
 import { Refusal } from "./rust-browser-policy";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
-import { surfaceCommand } from "./surfaces";
+import { runtimeContexts, surfaceCommand } from "./surfaces";
 import { routingCommand } from "./transfers";
 
 type Route = {
@@ -139,6 +139,21 @@ export async function rustBrowserEvents(
       context.selected,
     );
     context.active();
+    const reply = data as {
+      events?: { method: string; params?: Record<string, unknown> }[];
+    };
+    for (const event of reply.events ?? [])
+      if (event.method === "Runtime.bindingCalled" && event.params) {
+        const source = runtimeContexts(tabId).find(
+          (value) =>
+            (value.context as { id?: number })?.id ===
+            event.params?.executionContextId,
+        );
+        const frameId = (
+          source?.context as { auxData?: { frameId?: string } } | undefined
+        )?.auxData?.frameId;
+        if (frameId) event.params = { ...event.params, frameId };
+      }
     return { ok: true, data: data as Record<string, unknown> };
   }
   const action = params.action;

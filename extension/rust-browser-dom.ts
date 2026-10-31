@@ -34,6 +34,22 @@ export async function rustDocumentRuntime(
   policy: Rule[],
 ) {
   const tree = (await send("Page.getFrameTree")).frameTree as Tree;
+  for (const session of context.sessions?.(tabId) ?? []) {
+    const child = await context
+      .send(tabId, "Page.getFrameTree", {}, session)
+      .catch(() => undefined);
+    const subtree = child?.frameTree as Tree | undefined;
+    if (!subtree) continue;
+    const queue = [tree];
+    while (queue.length) {
+      const current = queue.pop();
+      if (current?.frame.id === subtree.frame.id) {
+        current.childFrames = subtree.childFrames;
+        break;
+      }
+      queue.push(...(current?.childFrames ?? []));
+    }
+  }
   if (!tree?.frame?.id) throw new Refusal("frame_unavailable");
   const scopedSend = (session?: string): Send =>
     session
@@ -335,4 +351,27 @@ export async function rustLocatorOperation(
     return result;
   }
   return runtime.run("inspect", { ref, method, args });
+}
+
+export async function mainRustDocument(
+  runtime: Awaited<ReturnType<typeof rustDocumentRuntime>>,
+): Promise<string> {
+  const remote = await runtime.send("Runtime.evaluate", {
+    expression: "document",
+    contextId: runtime.world.context,
+  });
+  const objectId = (remote.result as { objectId?: string })?.objectId;
+  if (!objectId) throw new Refusal("frame_unavailable");
+  try {
+    const described = await runtime.send("DOM.describeNode", { objectId });
+    const resolved = await runtime.send("DOM.resolveNode", {
+      backendNodeId: (described.node as { backendNodeId: number })
+        .backendNodeId,
+    });
+    const id = (resolved.object as { objectId?: string })?.objectId;
+    if (!id) throw new Refusal("frame_unavailable");
+    return id;
+  } finally {
+    await runtime.send("Runtime.releaseObject", { objectId }).catch(() => {});
+  }
 }

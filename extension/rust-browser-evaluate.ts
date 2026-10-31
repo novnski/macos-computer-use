@@ -1,4 +1,4 @@
-import type { rustDocumentRuntime } from "./rust-browser-dom";
+import { mainRustDocument, type rustDocumentRuntime } from "./rust-browser-dom";
 import { Refusal } from "./rust-browser-policy";
 import type { BrowserContext, Reply } from "./rust-browser-types";
 import { rustLocatorNodes } from "./rust-document-locators";
@@ -14,11 +14,31 @@ type Handle = {
   send: Awaited<ReturnType<typeof rustDocumentRuntime>>["send"];
 };
 const handles = new Map<string, Handle>();
+type Job = {
+  client: string;
+  task: string;
+  tab: number;
+  frame: string;
+  loader: string;
+  result?: Reply;
+  error?: string;
+  timer: ReturnType<typeof setTimeout>;
+};
+const jobs = new Map<string, Job>();
 export async function disposeRustHandles(filter: {
   client?: string;
   task?: string;
   tabId?: number;
 }) {
+  for (const [id, job] of jobs)
+    if (
+      (filter.client === undefined || filter.client === job.client) &&
+      (filter.task === undefined || filter.task === job.task) &&
+      (filter.tabId === undefined || filter.tabId === job.tab)
+    ) {
+      clearTimeout(job.timer);
+      jobs.delete(id);
+    }
   for (const [id, handle] of handles)
     if (
       (filter.client === undefined || filter.client === handle.client) &&
@@ -42,6 +62,27 @@ export async function rustBrowserEvaluate(
 ): Promise<Reply> {
   const method = params.method ?? "evaluate";
   const source = params.source;
+  if (method === "poll") {
+    const job = jobs.get(String(params.jobId));
+    if (
+      !job ||
+      job.client !== context.client ||
+      job.task !== context.task ||
+      job.tab !== tabId ||
+      job.frame !== runtime.frame.id ||
+      job.loader !== runtime.frame.loaderId
+    )
+      throw new Refusal("stale_evaluation");
+    if (job.error) {
+      jobs.delete(String(params.jobId));
+      clearTimeout(job.timer);
+      return { ok: false, error: { code: job.error, delivery: "unknown" } };
+    }
+    if (!job.result) return { ok: true, data: { pending: true } };
+    jobs.delete(String(params.jobId));
+    clearTimeout(job.timer);
+    return job.result;
+  }
   if (
     method !== "dispose" &&
     method !== "jsonValue" &&
@@ -99,7 +140,7 @@ export async function rustBrowserEvaluate(
         result[property.name] = store(property.value);
     return { ok: true, data: { properties: result } };
   }
-  const object = handle?.objectId ?? (await mainDocument());
+  const object = handle?.objectId ?? (await mainRustDocument(runtime));
   const args: Record<string, unknown>[] = [
     { value: source ?? "" },
     { value: params.arg },
@@ -117,50 +158,51 @@ export async function rustBrowserEvaluate(
     return typeof callback==='function'?(plan||method==='handleEvaluate'?callback(target,arg):callback(arg)):callback;
   }`;
   dispatched();
-  const reply = await runtime.send("Runtime.callFunctionOn", {
-    objectId: object,
-    functionDeclaration: declaration,
-    arguments: args,
-    awaitPromise: true,
-    returnByValue: params.asHandle !== true,
-    objectGroup: `mcu:${context.client}`,
-    userGesture: true,
-  });
-  if (!handle)
-    await runtime
-      .send("Runtime.releaseObject", { objectId: object })
-      .catch(() => {});
-  if (reply.exceptionDetails) throw new Refusal("evaluation_failed");
-  const result = reply.result as Record<string, unknown>;
-  if (params.asHandle === true)
-    return { ok: true, data: { handle: store(result) } };
-  return {
-    ok: true,
-    data: {
-      value: result.value,
-      unserializableValue: result.unserializableValue,
-    },
+  if (jobs.size >= 100) throw new Refusal("evaluation_limit");
+  const id = crypto.randomUUID();
+  const job: Job = {
+    client: context.client,
+    task: context.task,
+    tab: tabId,
+    frame: runtime.frame.id,
+    loader: runtime.frame.loaderId,
+    timer: setTimeout(() => jobs.delete(id), 30000),
   };
-  async function mainDocument() {
-    const remote = await runtime.send("Runtime.evaluate", {
-      expression: "document",
-      contextId: runtime.world.context,
+  jobs.set(id, job);
+  void (async (): Promise<Reply> => {
+    const reply = await runtime.send("Runtime.callFunctionOn", {
+      objectId: object,
+      functionDeclaration: declaration,
+      arguments: args,
+      awaitPromise: true,
+      returnByValue: params.asHandle !== true,
+      objectGroup: `mcu:${context.client}`,
+      userGesture: true,
     });
-    const objectId = (remote.result as { objectId?: string })?.objectId;
-    if (!objectId) throw new Refusal("frame_unavailable");
-    try {
-      const described = await runtime.send("DOM.describeNode", { objectId });
-      const resolved = await runtime.send("DOM.resolveNode", {
-        backendNodeId: (described.node as { backendNodeId: number })
-          .backendNodeId,
-      });
-      const id = (resolved.object as { objectId?: string })?.objectId;
-      if (!id) throw new Refusal("frame_unavailable");
-      return id;
-    } finally {
-      await runtime.send("Runtime.releaseObject", { objectId }).catch(() => {});
-    }
-  }
+    if (!handle)
+      await runtime
+        .send("Runtime.releaseObject", { objectId: object })
+        .catch(() => {});
+    if (reply.exceptionDetails) throw new Refusal("evaluation_failed");
+    const result = reply.result as Record<string, unknown>;
+    if (params.asHandle === true)
+      return { ok: true, data: { handle: store(result) } };
+    return {
+      ok: true,
+      data: {
+        value: result.value,
+        unserializableValue: result.unserializableValue,
+      },
+    };
+  })().then(
+    (result) => {
+      job.result = result;
+    },
+    () => {
+      job.error = "evaluation_failed";
+    },
+  );
+  return { ok: true, data: { jobId: id } };
   function store(value: Record<string, unknown>) {
     if (!value.objectId)
       return {

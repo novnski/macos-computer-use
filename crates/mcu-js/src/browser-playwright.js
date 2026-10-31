@@ -1,6 +1,6 @@
 function makeBrowserPlaywright(request,tab,helpers){
   const {options,freeze,guardCallback,plans,screenshot,downloadMedia}=helpers;
-  const listeners=new Map(),waiters=new Set(),routes=[],seenRoutes=new Set(),requests=new Map();
+  const bindings=new Map(),listeners=new Map(),waiters=new Set(),routes=[],seenRoutes=new Set(),requests=new Map();
   let cursor,enabled=false,pumping=false,page,defaultTimeout=10000,defaultNavigationTimeout=10000;
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const pattern=value=>typeof value==='string'?{text:value}:value instanceof RegExp?{source:value.source,flags:value.flags.replace(/[gy]/g,'')}:undefined;
@@ -46,7 +46,11 @@ function makeBrowserPlaywright(request,tab,helpers){
       }
       if(enabled){const batch=request('events',{afterSequence:cursor,limit:500});cursor=batch.cursor;if(batch.truncated)throw new Error('browser_event_loss: observe again');
         for(const event of batch.events){const data=event.params??{},id=data.requestId;
-          if(event.method==='Network.requestWillBeSent'){const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId});await emit('request',req);}
+          if(event.method==='Runtime.bindingCalled'){
+            const binding=bindings.get(data.name);if(!binding)continue;let payload;try{payload=JSON.parse(data.payload);}catch{throw new Error('invalid_binding_payload');}
+            try{const result=await binding.callback(...(binding.functionOnly?payload.args:[{page,frame:frame([{id:data.frameId,deep:true}]),context:null},...payload.args]));request('binding',{action:'resolve',id:binding.id,contextId:data.executionContextId,sequence:payload.sequence,value:result??null});}catch(error){request('binding',{action:'resolve',id:binding.id,contextId:data.executionContextId,sequence:payload.sequence,error:String(error)});}
+          }
+          else if(event.method==='Network.requestWillBeSent'){const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId});await emit('request',req);}
           else if(event.method==='Network.responseReceived'){const req=requestObject(id,{url:data.response.url,resourceType:data.type,frameId:data.frameId});const response=responseObject(id,data.response,req);req._data.response=response;await emit('response',response);}
           else if(event.method==='Network.loadingFinished')await emit('requestfinished',requestObject(id));
           else if(event.method==='Network.loadingFailed'){const req=requestObject(id);req._data.failure={errorText:data.errorText};await emit('requestfailed',req);}
@@ -70,16 +74,17 @@ function makeBrowserPlaywright(request,tab,helpers){
     const deadline=Date.now()+timeout;
     try{while(!finished&&Date.now()<=deadline){await sleep(25);await pump();}if(!finished)throw new Error('wait_timeout');return value;}finally{waiters.delete(waiter);}
   };
+  const complete=async(result,scope=[])=>{if(!result.jobId)return result;const id=result.jobId,deadline=Date.now()+30000;do{await sleep(10);await pump();result=request('evaluate',{method:'poll',jobId:id,frame:scope});if(!result.pending)return result;}while(Date.now()<deadline);throw new Error('evaluation_timeout');};
   const evaluate=async(source,arg,extra={})=>{
     if(typeof source!=='function'&&typeof source!=='string')throw new TypeError('evaluate expects function or source');
-    const result=request('evaluate',{source:typeof source==='function'?Function.prototype.toString.call(source):source,arg,...extra});await pump();
+    const result=await complete(request('evaluate',{source:typeof source==='function'?Function.prototype.toString.call(source):source,arg,...extra}),extra.frame??[]);await pump();
     return extra.asHandle?handle(result.handle,extra.frame??[]):decode(result);
   };
   const decode=result=>result.unserializableValue==='NaN'?NaN:result.unserializableValue==='Infinity'?Infinity:result.unserializableValue==='-Infinity'?-Infinity:result.unserializableValue==='-0'?-0:result.value;
   const handle=(info,scope)=>{
     if(!info?.id)return freeze({jsonValue:async()=>decode(info??{}),dispose:async()=>{}});
     const call=(method,extra={})=>request('evaluate',{method,handleId:info.id,frame:scope,...extra});
-    return freeze({jsonValue:async()=>decode(call('jsonValue')),dispose:async()=>call('dispose'),evaluate:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope,asHandle:true}),getProperty:async name=>handle(call('getProperty',{arg:name,asHandle:true}).handle,scope),getProperties:async()=>new Map(Object.entries(call('getProperties').properties).map(([name,value])=>[name,handle(value,scope)])),asElement:()=>info.subtype==='node'?handle(info,scope):null,toString:()=>info.description??'JSHandle'});
+    return freeze({jsonValue:async()=>decode(await complete(call('jsonValue'),scope)),dispose:async()=>call('dispose'),evaluate:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope,asHandle:true}),getProperty:async name=>handle((await complete(call('getProperty',{arg:name,asHandle:true}),scope)).handle,scope),getProperties:async()=>new Map(Object.entries(call('getProperties').properties).map(([name,value])=>[name,handle(value,scope)])),asElement:()=>info.subtype==='node'?handle(info,scope):null,toString:()=>info.description??'JSHandle'});
   };
   const input=async(kind,params)=>{const result=request('input',{kind,...params});await pump();return result;};
   const keyboard=freeze({press:(key,inputOptions)=>input('keypress',{key,...options(inputOptions,['delay'])}),insertText:text=>input('insertText',{text}),type:async(text,inputOptions)=>{const config=options(inputOptions,['delay']);if(!config.delay)return input('insertText',{text});for(const key of text){await input('keypress',{key});await sleep(config.delay);}},down:key=>input('down',{key}),up:key=>input('up',{key})});
@@ -101,6 +106,8 @@ function makeBrowserPlaywright(request,tab,helpers){
   page=frame([]);
   Object.assign(page,{keyboard,mouse,title:tab.title,url:tab.url,goto:async(url)=>{const result=await tab.goto(url);await pump();return result;},goBack:tab.back,goForward:tab.forward,reload:tab.reload,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
     frame:selector=>frame([{...(typeof selector==='string'?{name:selector}:{...selector,url:selector.url instanceof RegExp?pattern(selector.url):selector.url}),deep:true}]),mainFrame:()=>page,frames:()=>{const tree=request('frame_tree').tree,all=[page];const walk=node=>{for(const child of node.childFrames??[]){all.push(frame([{id:child.frame.id,deep:true}]));walk(child);}};walk(tree);return all;},
+    exposeBinding:async(name,callback,input)=>{options(input,['handle']);if(input?.handle)throw new Error('binding_handle_arguments_unavailable');if(typeof callback!=='function')throw new TypeError('exposeBinding expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:false});},
+    exposeFunction:async(name,callback)=>{if(typeof callback!=='function')throw new TypeError('exposeFunction expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:true});},
     on:(name,callback)=>on(name,callback),once:(name,callback)=>on(name,callback,true),addListener:(name,callback)=>on(name,callback),off:remove,removeListener:remove,removeAllListeners:async(name)=>{if(name===undefined)listeners.clear();else listeners.delete(name);},waitForEvent,
     waitForRequest:(matcher,input)=>waitForEvent('request',{...input,predicate:request=>matches(request,matcher)}),waitForResponse:(matcher,input)=>waitForEvent('response',{...input,predicate:response=>matches(response,matcher)}),
     waitForTimeout:async ms=>{if(!Number.isFinite(ms)||ms<0||ms>30000)throw new TypeError('invalid timeout');const end=Date.now()+ms;do{await sleep(Math.min(50,Math.max(0,end-Date.now())));await pump();}while(Date.now()<end);},

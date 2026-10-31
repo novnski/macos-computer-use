@@ -6,6 +6,16 @@ export function validateRustBrowserParams(
   const operation = params.operation;
   if (typeof operation !== "string") throw new Refusal("invalid_input");
   const fields: Record<string, string[]> = {
+    binding: [
+      "action",
+      "name",
+      "id",
+      "contextId",
+      "sequence",
+      "value",
+      "error",
+      "frame",
+    ],
     browser_surface: ["kind", "width", "height", "reset", "visible"],
     locator: ["plan", "method", "args", "frame", "ref", "options", "focused"],
     evaluate: [
@@ -16,6 +26,7 @@ export function validateRustBrowserParams(
       "frame",
       "asHandle",
       "handleId",
+      "jobId",
       "method",
     ],
     input: [
