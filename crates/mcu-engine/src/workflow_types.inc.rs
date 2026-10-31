@@ -30,6 +30,11 @@ pub struct WaitResult {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum SequenceStep {
+    Native {
+        request: Box<EngineRequest>,
+        #[serde(default)]
+        identifier: Option<String>,
+    },
     Press {
         identifier: String,
     },

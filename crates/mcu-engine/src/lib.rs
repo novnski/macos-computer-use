@@ -20,6 +20,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 mod action_lock;
+mod saved_workflow;
+mod teach;
+pub use saved_workflow::SavedWorkflowRequest;
+pub use teach::{TeachPanelRequest, TeachRequest};
 mod transport;
 pub use transport::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketClient, EngineSocketHost};
 pub fn default_engine_socket() -> std::path::PathBuf {
@@ -510,6 +514,7 @@ include!("service_system.inc.rs");
 include!("service.inc.rs");
 include!("service_type_text.inc.rs");
 include!("service_telemetry.inc.rs");
+include!("service_outcome.inc.rs");
 include!("service_metadata.inc.rs");
 include!("service_observation.inc.rs");
 include!("service_display_capture.inc.rs");
@@ -521,6 +526,7 @@ include!("service_menus.inc.rs");
 include!("service_pointer.inc.rs");
 include!("service_waits.inc.rs");
 include!("service_workflows.inc.rs");
+include!("service_native_batch.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

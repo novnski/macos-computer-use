@@ -1,8 +1,8 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
-        EngineRequest::Activity{..} => "engine.activity",
-        EngineRequest::BrowserActivity{..} => "engine.browser_activity",
-        EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
+        EngineRequest::Activity { .. } => "engine.activity",
+        EngineRequest::BrowserActivity { .. } => "engine.browser_activity",
+        EngineRequest::BrowserClipboard { .. } => "engine.browser_clipboard",
         EngineRequest::Snapshot => "engine.snapshot",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
@@ -33,6 +33,9 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Wait(_) => "engine.wait",
         EngineRequest::Batch(_) => "engine.batch",
         EngineRequest::Workflow(_) => "engine.workflow",
+        EngineRequest::SavedWorkflow(_) => "engine.saved_workflow",
+        EngineRequest::NativeBatch(_) => "engine.native_batch",
+        EngineRequest::Teach(_) => "engine.teach",
         EngineRequest::OperatorStatus { .. } => "engine.operator_status",
         EngineRequest::TurnEnded { .. } => "engine.turn_ended",
         EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",
@@ -42,7 +45,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(
         request,
-        EngineRequest::BrowserClipboard{text:Some(_),..}
+        EngineRequest::BrowserClipboard { text: Some(_), .. }
             | EngineRequest::Press(_)
             | EngineRequest::PressKey(_)
             | EngineRequest::MenuInvoke(_)
@@ -58,5 +61,6 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
             | EngineRequest::TypeText(_)
             | EngineRequest::Batch(_)
             | EngineRequest::Workflow(_)
+            | EngineRequest::NativeBatch(_)
     )
 }

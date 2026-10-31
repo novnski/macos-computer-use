@@ -1,13 +1,25 @@
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
-    Activity { limit:usize },
-    BrowserActivity {browser_pid:i32,operation:String,delivery:String},
-    BrowserClipboard{browser_pid:i32,text:Option<String>,authority:String},
+    Activity {
+        limit: usize,
+    },
+    BrowserActivity {
+        browser_pid: i32,
+        operation: String,
+        delivery: String,
+    },
+    BrowserClipboard {
+        browser_pid: i32,
+        text: Option<String>,
+        authority: String,
+    },
     Snapshot,
     Permissions,
     Applications,
-    BrowserPolicy { browser_pid: i32 },
+    BrowserPolicy {
+        browser_pid: i32,
+    },
     SystemRead(SystemReadOptions),
     SystemAction(SystemActionOptions),
     Observe(ObserveOptions),
@@ -38,6 +50,9 @@ pub enum EngineRequest {
     Wait(WaitOptions),
     Batch(SequenceOptions),
     Workflow(SequenceOptions),
+    SavedWorkflow(SavedWorkflowRequest),
+    NativeBatch(serde_json::Value),
+    Teach(TeachRequest),
     OperatorStatus {
         session_id: String,
         target_key: Option<String>,
@@ -56,7 +71,7 @@ pub enum EngineRequest {
 pub enum EngineResponse {
     Activity(Vec<ActivityEntry>),
     BrowserActivity,
-    BrowserClipboard{ text:Option<String> },
+    BrowserClipboard { text: Option<String> },
     Snapshot(EngineSnapshot),
     Permissions(Permissions),
     Applications(ApplicationSnapshot),
@@ -85,6 +100,9 @@ pub enum EngineResponse {
     Wait(WaitResult),
     Batch(SequenceResult),
     Workflow(SequenceResult),
+    SavedWorkflow(serde_json::Value),
+    NativeBatch(serde_json::Value),
+    Teach(serde_json::Value),
     OperatorStatus(OperatorStatus),
     TurnEnded(OperatorStatus),
     ForegroundAuthorization(ForegroundPolicyStatus),
