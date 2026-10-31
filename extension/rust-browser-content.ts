@@ -63,17 +63,23 @@ export async function contentOperation(
   const frame = (tree.frameTree as { frame: { id: string; url: string } })
     .frame;
   let frameId = frame.id;
+  let resourceSend = send;
+  let resourceSession: string | undefined;
+  const debuggee = () => ({
+    tabId,
+    ...(resourceSession ? { sessionId: resourceSession } : {}),
+  });
   let contextId: unknown;
   const evaluate = async (expression: string) => {
     if (contextId === undefined) {
-      const created = await send("Page.createIsolatedWorld", {
+      const created = await resourceSend("Page.createIsolatedWorld", {
         frameId,
         worldName: "macos-computer-use-rust-services-v1",
         grantUniveralAccess: false,
       });
       contextId = created.executionContextId;
     }
-    const reply = await send("Runtime.evaluate", {
+    const reply = await resourceSend("Runtime.evaluate", {
       expression,
       contextId,
       returnByValue: true,
@@ -88,6 +94,14 @@ export async function contentOperation(
     if (!resolveMedia) throw new Refusal("media_source_unavailable");
     const reply = await resolveMedia();
     if (!reply.ok) return reply;
+    const scoped = reply as Reply & {
+      resourceSend?: Send;
+      resourceSession?: string;
+    };
+    if (typeof scoped.resourceSend === "function")
+      resourceSend = scoped.resourceSend;
+    if (typeof scoped.resourceSession === "string")
+      resourceSession = scoped.resourceSession;
     if (typeof reply.data?.url !== "string")
       throw new Refusal("media_source_unavailable");
     url = reply.data.url;
@@ -149,7 +163,7 @@ export async function contentOperation(
     bytes = 0;
   // Already loaded media uses the exact browser resource, preserving cookies and one-fetch semantics.
   try {
-    const result = await send("Page.getResourceContent", {
+    const result = await resourceSend("Page.getResourceContent", {
       frameId,
       url,
     });
@@ -162,12 +176,12 @@ export async function contentOperation(
     const collected = await withBrowserFetchPolicy(
       tabId,
       context,
-      send,
+      resourceSend,
       checkUrl,
       async () => {
         markDispatched();
         if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          const loaded = await send("Network.loadNetworkResource", {
+          const loaded = await resourceSend("Network.loadNetworkResource", {
             frameId,
             url,
             options: { disableCache: false, includeCredentials: true },
@@ -185,17 +199,21 @@ export async function contentOperation(
           ) {
             if (typeof resource?.stream === "string")
               await chrome.debugger
-                .sendCommand({ tabId }, "IO.close", { handle: resource.stream })
+                .sendCommand(debuggee(), "IO.close", {
+                  handle: resource.stream,
+                })
                 .catch(() => {});
             throw new Error("resource_fetch_failed");
           }
           const result = await collectBrowserStream(
             (method, p) =>
               method === "IO.close"
-                ? (chrome.debugger.sendCommand({ tabId }, method, p) as Promise<
-                    Record<string, unknown>
-                  >)
-                : send(method, p),
+                ? (chrome.debugger.sendCommand(
+                    debuggee(),
+                    method,
+                    p,
+                  ) as Promise<Record<string, unknown>>)
+                : resourceSend(method, p),
             resource.stream,
             64 * 1024 * 1024,
             context.active,
@@ -226,6 +244,7 @@ export async function contentOperation(
           throw new Error("resource_body_invalid");
         return { chunks: result.chunks as string[], bytes: result.bytes };
       },
+      resourceSession,
     );
     chunks = collected.chunks;
     bytes = collected.bytes;
