@@ -45,6 +45,7 @@ pub(super) enum Event {
 }
 pub(super) struct Monitor {
     pub(super) receiver: mpsc::Receiver<Event>,
+    pub(super) registrations: usize,
     stop: Arc<AtomicBool>,
     join: Option<std::thread::JoinHandle<()>>,
 }
@@ -266,7 +267,7 @@ pub(super) fn start(pid: i32) -> Result<Monitor, EngineError> {
             let info = (&mut *context as *mut Context).cast();
             let mut observer: AXObserverRef = ptr::null_mut();
             if AXObserverCreate(pid, notification, &mut observer) != 0 || observer.is_null() {
-                let _ = ready_tx.send(false);
+                let _ = ready_tx.send(0usize);
                 return;
             }
             let app = AXUIElementCreateApplication(pid);
@@ -305,7 +306,7 @@ pub(super) fn start(pid: i32) -> Result<Monitor, EngineError> {
                 }
                 CFRelease(app.cast());
                 CFRelease(observer.cast());
-                let _ = ready_tx.send(false);
+                let _ = ready_tx.send(0usize);
                 return;
             }
             let source = CFMachPortCreateRunLoopSource(ptr::null(), tap, 0);
@@ -314,14 +315,14 @@ pub(super) fn start(pid: i32) -> Result<Monitor, EngineError> {
                 CFRelease(tap.cast());
                 CFRelease(app.cast());
                 CFRelease(observer.cast());
-                let _ = ready_tx.send(false);
+                let _ = ready_tx.send(0usize);
                 return;
             }
             let runloop = CFRunLoopGetCurrent();
             let ax_source = AXObserverGetRunLoopSource(observer);
             CFRunLoopAddSource(runloop, source, kCFRunLoopDefaultMode);
             CFRunLoopAddSource(runloop, ax_source, kCFRunLoopDefaultMode);
-            let _ = ready_tx.send(true);
+            let _ = ready_tx.send(registrations);
             let mut tick = 0;
             while !stopped.load(Ordering::Acquire) {
                 CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.03, 1);
@@ -355,12 +356,14 @@ pub(super) fn start(pid: i32) -> Result<Monitor, EngineError> {
                 "Cannot start the native demonstration observer",
             )
         })?;
+    let registrations = ready_rx.recv_timeout(Duration::from_secs(3)).unwrap_or(0);
     let monitor = Monitor {
+        registrations,
         receiver,
         stop,
         join: Some(join),
     };
-    if ready_rx.recv_timeout(Duration::from_secs(3)).ok() != Some(true) {
+    if registrations == 0 {
         return Err(fail(
             "demonstration_unavailable",
             "AX notifications and a process-scoped mouse tap are both required; nothing was recorded",

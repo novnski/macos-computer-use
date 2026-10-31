@@ -13,7 +13,8 @@ fn finish_engine_span(
             EngineResponse::SavedWorkflow(_)
             | EngineResponse::NativeBatch(_)
             | EngineResponse::Teach(_)
-            | EngineResponse::TeachControl(_),
+            | EngineResponse::TeachControl(_)
+            | EngineResponse::DemonstrationControl(_),
         ) => span.finish(Outcome::Success, None),
         Ok(EngineResponse::Snapshot(snapshot)) => {
             span.count("applications", snapshot.applications.running.len() as u64);

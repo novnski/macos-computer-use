@@ -298,7 +298,10 @@ impl LocalEngine {
                 }
             }
         } else if crate::is_native_mutation(request)
-            && !matches!(request, EngineRequest::SavedWorkflow(_))
+            && !matches!(
+                request,
+                EngineRequest::SavedWorkflow(_) | EngineRequest::NativeBatch(_)
+            )
         {
             if recording.notes.len() < 50 {
                 recording.notes.push(format!(
@@ -306,6 +309,16 @@ impl LocalEngine {
                     crate::engine_operation(request)
                 ));
             }
+        }
+        if matches!(request, EngineRequest::BrowserActivity { .. })
+            && !recording
+                .notes
+                .iter()
+                .any(|note| note == "Browser actions were not recorded")
+        {
+            recording
+                .notes
+                .push("Browser actions were not recorded".into());
         }
     }
 }

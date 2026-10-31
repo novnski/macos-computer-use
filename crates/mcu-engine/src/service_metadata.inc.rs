@@ -37,6 +37,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::NativeBatch(_) => "engine.native_batch",
         EngineRequest::Teach(_) => "engine.teach",
         EngineRequest::TeachControl(_) => "engine.teach_control",
+        EngineRequest::DemonstrationControl(_) => "engine.demonstration_control",
         EngineRequest::OperatorStatus { .. } => "engine.operator_status",
         EngineRequest::TurnEnded { .. } => "engine.turn_ended",
         EngineRequest::AuthorizeForeground { .. } => "engine.authorize_foreground",

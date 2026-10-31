@@ -527,6 +527,7 @@ include!("service_pointer.inc.rs");
 include!("service_waits.inc.rs");
 include!("service_workflows.inc.rs");
 include!("service_native_batch.inc.rs");
+include!("service_native_batch_helpers.inc.rs");
 
 #[cfg(target_os = "macos")]
 mod intervention {

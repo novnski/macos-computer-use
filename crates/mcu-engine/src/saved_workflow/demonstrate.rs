@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 #[path = "demonstrate_native.rs"]
 mod native_demo;
 #[cfg(target_os = "macos")]
+mod support;
+#[cfg(target_os = "macos")]
+use support::{flush_edits, push_edit, record_window_changes, stamp_steps, sweep_inputs};
+#[cfg(target_os = "macos")]
 struct Edit {
     step: Value,
     value: String,
@@ -41,6 +45,7 @@ impl LocalEngine {
             let (observation, anchor, window_id, _, _) =
                 self.teach_anchor(app, &Value::Null, control)?;
             self.require_operator(control, &observation.app)?;
+            let started = Instant::now();
             let monitor = native_demo::start(observation.app.pid)?; // Both sources before any panel.
             let id = Uuid::new_v4().to_string();
             let shown = self.show_teach_panel(
@@ -63,6 +68,16 @@ impl LocalEngine {
                 },
                 control,
             )?;
+            let demonstration_id = text(args, "_demonstrationId");
+            if !demonstration_id.is_empty() {
+                self.demo_started(
+                    demonstration_id,
+                    control,
+                    &shown,
+                    &observation.app,
+                    monitor.registrations,
+                );
+            }
             let cleanup = crate::teach::PanelCleanup {
                 engine: self,
                 id: &id,
@@ -81,9 +96,9 @@ impl LocalEngine {
                     .and_then(|()| self.require_operator(control, &previous.app))
                 {
                     break if error.code() == "operator_paused" {
-                        "paused"
+                        "operator_paused"
                     } else if error.code() == "app_stopped_by_user" {
-                        "stopped"
+                        "app_stopped_by_user"
                     } else {
                         "cancelled"
                     };
@@ -115,10 +130,11 @@ impl LocalEngine {
                     control,
                 ) {
                     Ok(o) => o,
-                    Err(error) if error.code() == "app_not_found" => break "app_terminated",
+                    Err(error) if error.code() == "application_not_found" => break "app_terminated",
                     Err(error) => return Err(error),
                 };
                 last_read = Instant::now();
+                sweep_inputs(&previous, &current, &events, app, &mut edits, &mut order);
                 for event in events {
                     match event {
                         native_demo::Event::Gap => {
@@ -170,19 +186,6 @@ impl LocalEngine {
                                         steps.push(json!({"do":"menu","app":app,"menuPath":path}));
                                     }
                                 }
-                            }
-                            if name == "AXValueChanged"
-                                && current
-                                    .elements
-                                    .iter()
-                                    .any(|r| r.identity_hash == identity && r.secure)
-                            {
-                                let row = current
-                                    .elements
-                                    .iter()
-                                    .find(|r| r.identity_hash == identity)
-                                    .expect("found");
-                                edits.entry(identity).or_insert_with(||{order+=1;Edit{step:json!({"do":"set_value","app":app,"target":recorder::target(&current.elements,row),"secret":true}),value:String::new(),last:Instant::now(),order}}).last=Instant::now();
                             }
                         }
                         native_demo::Event::Click {
@@ -242,6 +245,7 @@ impl LocalEngine {
                         }
                     }
                 }
+                record_window_changes(&previous, &current, &mut steps, last_click);
                 for row in &current.elements {
                     if row.secure {
                         continue;
@@ -261,9 +265,7 @@ impl LocalEngine {
                         row.role.as_deref(),
                         Some("AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField")
                     ) {
-                        let edit=edits.entry(row.identity_hash).or_insert_with(||{order+=1;Edit{step:json!({"do":"set_value","app":app,"target":recorder::target(&current.elements,row)}),value:value.clone(),last:Instant::now(),order}});
-                        edit.value = value;
-                        edit.last = Instant::now();
+                        continue;
                     } else if let Some((index, at)) =
                         last_click.filter(|(_, at)| at.elapsed() < Duration::from_millis(1500))
                     {
@@ -299,6 +301,10 @@ impl LocalEngine {
                         push_edit(edit, &mut steps);
                     }
                 }
+                stamp_steps(&mut steps, started);
+                if !demonstration_id.is_empty() {
+                    self.demo_progress(demonstration_id, control.session_id(), steps.len());
+                }
                 self.observation_store().retire(&previous.observation_id);
                 previous = current;
                 if steps.len() >= 500 {
@@ -318,11 +324,20 @@ impl LocalEngine {
             self.observation_store().retire(&previous.observation_id);
             drop(monitor);
             drop(cleanup);
-            if !["completed", "app_terminated", "event_limit"].contains(&status) {
+            if status == "cancelled" {
                 return Ok(
                     json!({"status":status,"discarded":true,"name":name,"steps":0,"shown":shown}),
                 );
             }
+            stamp_steps(&mut steps, started);
+            let events = if demonstration_id.is_empty() {
+                None
+            } else {
+                Some(super::demonstration_control::legacy_events(
+                    &steps,
+                    &previous.app,
+                ))
+            };
             let workflow = recorder::finalize(name, steps, args, "demonstration", notes)?;
             let save = flag(args, "save", true)
                 && status == "completed"
@@ -336,33 +351,10 @@ impl LocalEngine {
             output["status"] = json!(status);
             output["saved"] = json!(save);
             output["shown"] = shown;
+            if let Some(events) = events {
+                output["demonstrationEvents"] = json!(events);
+            }
             Ok(output)
         }
-    }
-}
-#[cfg(target_os = "macos")]
-fn push_edit(mut edit: Edit, steps: &mut Vec<Value>) {
-    if steps.len() >= 500 {
-        return;
-    }
-    if !flag(&edit.step, "secret", false) {
-        edit.step["value"] = json!(edit.value);
-    }
-    steps.push(edit.step);
-}
-#[cfg(target_os = "macos")]
-fn flush_edits(edits: &mut HashMap<u64, Edit>, steps: &mut Vec<Value>, keep: Option<u64>) {
-    let ids = edits
-        .keys()
-        .copied()
-        .filter(|id| Some(*id) != keep)
-        .collect::<Vec<_>>();
-    let mut ready = ids
-        .into_iter()
-        .filter_map(|id| edits.remove(&id))
-        .collect::<Vec<_>>();
-    ready.sort_by_key(|e| e.order);
-    for edit in ready {
-        push_edit(edit, steps);
     }
 }

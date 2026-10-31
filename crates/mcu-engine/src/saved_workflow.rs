@@ -8,6 +8,7 @@ mod actions;
 mod compatibility;
 mod compiler;
 mod demonstrate;
+mod demonstration_control;
 mod digest;
 mod recorder;
 pub(crate) mod replay;
@@ -25,6 +26,7 @@ pub struct SavedWorkflowRequest {
 #[derive(Default)]
 pub(crate) struct WorkflowRegistry {
     recordings: Mutex<HashMap<String, recorder::Recording>>,
+    demonstrations: Mutex<HashMap<String, demonstration_control::DemoRun>>,
 }
 pub(crate) fn fail(code: &str, message: &str) -> EngineError {
     EngineError::Remote {
@@ -51,6 +53,7 @@ impl LocalEngine {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_empty()
             || self.teach.has_ownership()
+            || self.demo_has_ownership()
     }
     pub(crate) fn saved_workflow(
         &self,
@@ -127,6 +130,7 @@ impl LocalEngine {
         Ok(())
     }
     pub(crate) fn workflow_disconnect(&self, session: &str) {
+        self.demo_disconnect(session);
         self.workflows
             .recordings
             .lock()

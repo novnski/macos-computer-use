@@ -21,6 +21,7 @@ pub(super) fn finalize(
     let mut params = serde_json::Map::new();
     let mut replacements = Vec::new();
     for (index, step) in steps.iter_mut().enumerate() {
+        let _ = step.as_object_mut().map(|s| s.remove("_t"));
         step["id"] = json!(index + 1);
         let kind = text(step, "do").to_owned();
         if ["set_value", "type_text", "paste"].contains(&kind) {

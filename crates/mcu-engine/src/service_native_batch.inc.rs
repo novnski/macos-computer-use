@@ -68,7 +68,7 @@ impl LocalEngine {
                     "Batch wait ms must be 0-60000",
                 ));
             }
-            let selector = step["elementId"]
+            let mut selector = step["elementId"]
                 .as_str()
                 .map(|id| {
                     initial
@@ -79,13 +79,38 @@ impl LocalEngine {
                         .ok_or(EngineError::ElementNotObserved)
                 })
                 .transpose()?;
+            let visual_id = step["textId"].as_str().map(str::to_owned).or_else(|| {
+                step.get("markId").map(|id| {
+                    id.as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| id.to_string())
+                })
+            });
+            let visual = if let Some(id) = visual_id {
+                let intent = match self.describe_visual_intent(public, &id, control) {
+                    Ok(intent) => intent,
+                    Err(error) if error.code() == "visual_intent_unavailable" => {
+                        json!({"kind":"initial_only","visualId":id})
+                    }
+                    Err(error) => return Err(error),
+                };
+                if intent["kind"] == "element" {
+                    selector = intent["elementId"]
+                        .as_str()
+                        .and_then(|id| initial.elements.iter().find(|r| r.id == id))
+                        .cloned();
+                }
+                Some(intent)
+            } else {
+                None
+            };
             if !["wait", "capture"].contains(&kind) {
                 let wire = self.batch_action_wire(step, &args, public, &initial)?;
                 let _: EngineRequest = serde_json::from_value(wire).map_err(|_| {
                     saved_workflow::fail("invalid_step", "Invalid batch action declaration")
                 })?;
             }
-            normalized.push((step.clone(), selector));
+            normalized.push((step.clone(), selector, visual));
         }
         let started = Instant::now();
         let mut bounded = control.clone();
@@ -111,10 +136,17 @@ impl LocalEngine {
         let deadline = started + Duration::from_millis(budget);
         bounded.deadline = Some(control.deadline.map_or(deadline, |d| d.min(deadline)));
         let mut authority = self.observation_store().begin_sequence(public)?;
+        if normalized
+            .iter()
+            .any(|(_, _, visual)| visual.as_ref().is_some_and(|v| v["kind"] == "initial_only"))
+        {
+            self.alias_visual_authority(public, &authority, control)?;
+        }
+        let initial_authority = authority.clone();
         let mut rows = Vec::new();
         let mut failed = None;
         let mut completed = 0;
-        for (index, (mut step, selector)) in normalized.into_iter().enumerate() {
+        for (index, (mut step, selector, visual)) in normalized.into_iter().enumerate() {
             if failed.is_some() {
                 rows.push(json!({"index":index,"type":step["type"],"status":"not_executed"}));
                 continue;
@@ -127,6 +159,16 @@ impl LocalEngine {
                 let stored = self.observation_store().get(&authority)?;
                 self.require_operator(&bounded, &stored.app)?;
                 self.interventions.validate(&stored.intervention)?;
+                if let Some(intent) = visual {
+                    self.batch_visual_target(
+                        &intent,
+                        &mut authority,
+                        &initial_authority,
+                        &mut step,
+                        &stored,
+                        &bounded,
+                    )?;
+                }
                 if let Some(selector) = selector {
                     let candidates = stored
                         .elements
@@ -282,131 +324,5 @@ impl LocalEngine {
             }
         }
         Ok(output)
-    }
-    fn batch_capture(
-        &self,
-        args: &serde_json::Value,
-        app: &RunningApplication,
-        control: &RequestControl,
-    ) -> Result<serde_json::Value, EngineError> {
-        use serde_json::json;
-        let observation = self.guarded_observe(
-            ObserveOptions::bounded(
-                AppTarget::Pid { pid: app.pid },
-                saved_workflow::number(args, "limit", 1000) as usize,
-                saved_workflow::number(args, "depth", 32) as usize,
-            ),
-            control,
-        )?;
-        if observation.truncated || observation.truncated_by_time {
-            self.observation_store().retire(&observation.observation_id);
-            return Err(saved_workflow::fail(
-                "successor_read_incomplete",
-                "Batch capture observation is incomplete",
-            ));
-        }
-        let capture = self.guarded_capture(
-            CaptureOptions {
-                target: AppTarget::Pid { pid: app.pid },
-                window_id: args["windowId"]
-                    .as_u64()
-                    .and_then(|n| u32::try_from(n).ok()),
-            },
-            control,
-        )?;
-        self.interventions.validate(&observation.intervention)?;
-        let mut result = serde_json::to_value(&observation).map_err(|_| {
-            saved_workflow::fail("capture_failed", "Cannot encode batch observation")
-        })?;
-        result["screenshot"] = serde_json::to_value(capture).map_err(|_| {
-            saved_workflow::fail("capture_failed", "Cannot encode batch screenshot")
-        })?;
-        result["screenshot"]["mimeType"] = json!("image/png");
-        Ok(result)
-    }
-    fn batch_action_wire(
-        &self,
-        step: &serde_json::Value,
-        args: &serde_json::Value,
-        authority: &str,
-        _stored: &StoredObservation,
-    ) -> Result<serde_json::Value, EngineError> {
-        // The native compatibility adapter owns the exact operation and target normalization.
-        use serde_json::json;
-        let kind = saved_workflow::text(step, "type");
-        if kind == "set_value" {
-            return Ok(
-                json!({"method":"set_value","observationId":authority,"elementId":step["elementId"],"text":step["text"]}),
-            );
-        }
-        if kind == "drag" {
-            let points = step.get("points").cloned().unwrap_or_else(
-                || json!([{"x":step["x"],"y":step["y"]},{"x":step["to_x"],"y":step["to_y"]}]),
-            );
-            return Ok(
-                json!({"method":"drag","observationId":authority,"points":points,"delivery":"background","pointerRoute":step["pointerRoute"].as_str().unwrap_or("auto")}),
-            );
-        }
-        let target = if let Some(id) = step["elementId"].as_str() {
-            json!({"kind":"element","elementId":id})
-        } else if let Some(id) = step["textId"].as_str() {
-            json!({"kind":"visual","visualId":id})
-        } else if step.get("x").is_some() {
-            json!({"kind":"point","x":step["x"],"y":step["y"],"windowId":step.get("windowId").or(args.get("windowId"))})
-        } else {
-            json!({"kind":"focused"})
-        };
-        let mut operation = step.clone();
-        let _ = operation.as_object_mut().map(|o| {
-            for key in [
-                "type",
-                "elementId",
-                "textId",
-                "markId",
-                "x",
-                "y",
-                "windowId",
-                "target",
-            ] {
-                o.remove(key);
-            }
-        });
-        operation["kind"] = json!(match kind {
-            "move" => "hover",
-            "press_key" => "key",
-            other => other,
-        });
-        let _ = operation.as_object_mut().map(|o| {
-            for key in ["expect", "settleMs", "effect", "summary"] {
-                o.remove(key);
-            }
-        });
-        for key in ["delivery"] {
-            if operation.get(key).is_none() {
-                if let Some(value) = args.get(key) {
-                    operation[key] = value.clone();
-                }
-            }
-        }
-        if operation["delivery"] == "foreground" {
-            operation["delivery"] = json!("foreground_lease");
-        }
-        if kind == "click" {
-            if operation.get("button").is_none() {
-                operation["button"] = json!("left");
-            }
-            if operation.get("count").is_none() {
-                operation["count"] = json!(1);
-            }
-            if operation.get("durationMs").is_none() {
-                operation["durationMs"] = json!(0);
-            }
-        }
-        if ["move", "press_key"].contains(&kind) && operation.get("durationMs").is_none() {
-            operation["durationMs"] = json!(0);
-        }
-        Ok(
-            json!({"method":"compatibility_action","observationId":authority,"target":target,"operation":operation}),
-        )
     }
 }

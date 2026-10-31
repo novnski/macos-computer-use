@@ -179,6 +179,9 @@ impl EngineService for LocalEngine {
                 EngineRequest::TeachControl(options) => self
                     .teach_control(options, &control)
                     .map(EngineResponse::TeachControl),
+                EngineRequest::DemonstrationControl(options) => self
+                    .demonstration_control(options, &control)
+                    .map(EngineResponse::DemonstrationControl),
                 EngineRequest::OperatorStatus {
                     session_id,
                     target_key,
