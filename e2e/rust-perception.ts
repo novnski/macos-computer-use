@@ -6,11 +6,14 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { buildCaptureFixture } from "./rust-capture-fixture.js";
+import { nativeMaskPixels } from "./rust-capture-mask-oracle.js";
 import { type CaptureFixture, eventually } from "./rust-capture-readiness.js";
 import { documentLayoutEvidence } from "./rust-document-layout.js";
 import { verifyPerceptionPrivacy } from "./rust-perception-privacy.js";
+import { publicRecordingEvidence } from "./rust-recording-public.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run via vm-e2e");
 assert.equal(
@@ -84,17 +87,18 @@ function data<T>(reply: ToolReply): T {
 async function session() {
   const client = new Client({ name: "rust-perception-e2e", version: "1" });
   const transport = new StdioClientTransport({
-    command: resolve(root, "dist/mcu-server"),
-    env: {
+    ...productLaunch(root, "mcp", {
       ...Object.fromEntries(
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => entry[1] !== undefined,
         ),
       ),
+      MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+      MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
       MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {
@@ -348,11 +352,11 @@ try {
   const x =
     ((approve.rect.x + approve.rect.width / 2 - initial.window.x) *
       shot.pixelWidth) /
-    shot.bounds.width;
+    initial.window.width;
   const y =
     ((approve.rect.y + approve.rect.height / 2 - initial.window.y) *
       shot.pixelHeight) /
-    shot.bounds.height;
+    initial.window.height;
   const beforeClicks = (await readState()).clicks.length;
   await call(client, "macos_click", {
     app: fixture.bundle,
@@ -365,6 +369,44 @@ try {
     "Screenshot-pixel authority did not reach native canvas",
   );
   assert.equal((await readState()).clicks.at(-1)?.target, "approve");
+  const videoProbe = resolve(privateDirectory, "video-probe");
+  execFileSync(
+    "xcrun",
+    [
+      "swiftc",
+      "-swift-version",
+      "5",
+      "e2e/RustRecordingProbe.swift",
+      "-o",
+      videoProbe,
+    ],
+    { cwd: root },
+  );
+  const nativeSecure = initial.secureControls[0];
+  assert.ok(nativeSecure);
+  const videoMask = nativeMaskPixels(
+    {
+      x: nativeSecure.x - 2,
+      y: nativeSecure.y - 2,
+      width: nativeSecure.width + 4,
+      height: nativeSecure.height + 4,
+    },
+    initial.window,
+    small.sourcePixelWidth,
+    small.sourcePixelHeight,
+  );
+  const videoQuery = resolve(privateDirectory, "video-mask.json");
+  await writeFile(videoQuery, JSON.stringify(videoMask));
+  receipts.push({
+    publicRecording: await publicRecordingEvidence(
+      client,
+      fixture.bundle,
+      windowId,
+      videoProbe,
+      videoQuery,
+      artifact,
+    ),
+  });
   receipts.push({
     documentLayout: await documentLayoutEvidence(
       client,
