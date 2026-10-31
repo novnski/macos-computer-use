@@ -212,6 +212,7 @@ impl LocalEngine {
             EngineRequest::NativeBatch(options)=>self.native_batch(options,control).map(EngineResponse::NativeBatch),
             EngineRequest::Teach(options)=>self.run_teach(options,control).map(EngineResponse::Teach),
             EngineRequest::TeachControl(options)=>self.teach_control(options,control).map(EngineResponse::TeachControl),
+            EngineRequest::DemonstrationControl(options)=>self.demonstration_control(options,control).map(EngineResponse::DemonstrationControl),
             EngineRequest::OperatorStatus {
                 session_id,
                 target_key,

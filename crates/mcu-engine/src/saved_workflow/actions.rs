@@ -289,7 +289,7 @@ impl LocalEngine {
                     json!(step["selection"]["selection"].as_str().unwrap_or("text"));
                 "select_text"
             }
-            "scroll" | "scroll_to" => {
+            "scroll" => {
                 let scroll = &step["scroll"];
                 wire["direction"] = json!(scroll["direction"].as_str().unwrap_or("down"));
                 wire["amount"] = json!(number(scroll, "amount", 500));
@@ -316,8 +316,13 @@ impl LocalEngine {
         let action = match response {
             Ok(response) => response_action(response)?,
             Err(error)
-                if ["stale_observation", "element_changed", "unknown_element"]
-                    .contains(&error.code())
+                if [
+                    "stale_observation",
+                    "element_changed",
+                    "unknown_element",
+                    "element_not_observed",
+                ]
+                .contains(&error.code())
                     && flag(options, "retrySafeRefusal", true) =>
             {
                 // One new resolution is allowed only for refusals guaranteeing no input was sent.

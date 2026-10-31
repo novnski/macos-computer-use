@@ -171,6 +171,38 @@ impl LocalEngine {
                     // Never run an observation after cancellation, user Stop, or an uncertain
                     // dispatch: the agent must make that fresh decision explicitly.
                     report["observed"] = Value::Null;
+                    if status == "diverged"
+                        && [
+                            "target_not_found",
+                            "target_ambiguous",
+                            "window_not_found",
+                            "focus_mismatch",
+                            "expectation_failed",
+                            "wait_timeout",
+                        ]
+                        .contains(&error.code())
+                    {
+                        match self.guarded_observe(
+                            ObserveOptions::bounded(
+                                AppTarget::Query {
+                                    query: text(step, "app").into(),
+                                },
+                                2000,
+                                32,
+                            ),
+                            control,
+                        ) {
+                            Ok(observation) => {
+                                let role = step["target"]["role"].as_str();
+                                report["observed"] = json!({"windows":observation.windows.iter().map(|w|&w.title).collect::<Vec<_>>(),"elements":observation.elements.iter().filter(|r|role.is_none_or(|role|r.role.as_deref()==Some(role))||r.role.as_deref()==Some("AXStaticText")).take(20).map(|r|json!({"role":r.role,"title":r.title,"value":if r.secure{Value::Null}else{json!(r.value)},"identifier":r.identifier})).collect::<Vec<_>>()});
+                                self.observation_store().retire(&observation.observation_id);
+                            }
+                            Err(observation_error) => {
+                                report["observationError"] =
+                                    json!({"code":observation_error.code()})
+                            }
+                        }
+                    }
                     report["handoff"] = json!(format!(
                         "Replay stopped at step {} ({}). Observe the app and continue yourself; do not replay uncertain input.",
                         step["id"],

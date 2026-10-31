@@ -5,7 +5,7 @@ fn finish_engine_span(
     result: &Result<EngineResponse, EngineError>,
 ) {
     match result {
-        Ok(EngineResponse::SavedWorkflow(_)|EngineResponse::NativeBatch(_)|EngineResponse::Teach(_)|EngineResponse::TeachControl(_))=>span.finish(Outcome::Success,None),
+        Ok(EngineResponse::SavedWorkflow(_)|EngineResponse::NativeBatch(_)|EngineResponse::Teach(_)|EngineResponse::TeachControl(_)|EngineResponse::DemonstrationControl(_))=>span.finish(Outcome::Success,None),
         Ok(EngineResponse::SecondaryAction(result)|EngineResponse::ScrollTo(result)|EngineResponse::ContextMenu(result))=>finish_action_span(span,telemetry,trace,result),
         Ok(
             EngineResponse::ActionContract(_)
