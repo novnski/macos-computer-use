@@ -35,7 +35,10 @@ import {
 } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
-const cli = productLaunch(root, "cli").command;
+const cli =
+  productRuntime() === "rust"
+    ? productLaunch(root, "cli").command
+    : resolve(root, "dist/cli.js");
 assert.ok(existsSync(cli), "Run bun run build");
 const directory = resolve(
   root,

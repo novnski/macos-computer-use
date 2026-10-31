@@ -16,7 +16,10 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
-import { productLaunch } from "../scripts/product-entrypoints.js";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { phase1 } from "./cli-phase-01.js";
 import { phase2 } from "./cli-phase-02.js";
 import { phase3 } from "./cli-phase-03.js";
@@ -35,7 +38,10 @@ import {
 } from "./test-worker.js";
 
 export const root = resolve(import.meta.dir, "..");
-export const cli = productLaunch(root, "cli").command;
+export const cli =
+  productRuntime() === "rust"
+    ? productLaunch(root, "cli").command
+    : resolve(root, "dist/cli.js");
 assert.ok(existsSync(cli), "Run bun run build");
 export const directory = resolve(
   root,
@@ -298,6 +304,14 @@ try {
     blocked,
   });
   await phase3({
+    root,
+    fixtureBundle,
+    statePath,
+    socket,
+    accessible,
+    blocked,
+    fixtureState,
+    eventually,
     get fakeActs() {
       return fakeActs;
     },

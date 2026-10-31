@@ -1,3 +1,7 @@
+import {
+  legacyBaselineSuites,
+  productionAliases,
+} from "./retained-suite-coverage.js";
 // These lanes require explicit compiler shares, paired builds or a native display topology.
 export const explicitSuites = new Set([
   "bench",
@@ -11,6 +15,8 @@ export const explicitSuites = new Set([
 ]);
 
 export const allSuites: Record<string, string> = {
+  universal: "bun run e2e:universal",
+  "retained-contracts": "bun e2e/retained-contracts.ts",
   "build-accounting": "python3 e2e/build-accounting.py",
   "marks-electron": "bun e2e/marks-electron.ts",
   "workflow-maintenance": "bun e2e/workflow-maintenance.ts",
@@ -22,7 +28,7 @@ export const allSuites: Record<string, string> = {
   // The manually approved call benchmark is excluded from ordinary coverage. Writes artifacts/bench-vm/result.json.
   // The folder is cleared first: a previous run's fixture-state.json named a dead fixture pid.
   bench:
-    "rm -rf artifacts/bench-vm && bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
+    "rm -rf artifacts/bench-vm && MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
   native: "bun run e2e",
   "native-daemon": "bun run e2e:native",
   paste: "bun e2e/paste.ts",
@@ -42,14 +48,15 @@ export const allSuites: Record<string, string> = {
   "recording-idle-duration": "bun e2e/recording-idle-duration.ts",
   "lease-video": "bun e2e/lease-video.ts",
   "chromium-input": "bun e2e/chromium-input.ts",
-  "setup-ui-preview": "bun e2e/setup-ui.ts preview",
+  "setup-ui-preview": "bun e2e/rust-operator-ui.ts",
   runtime: "bun run e2e:runtime",
   cancellation: "bun run e2e:cancellation --native",
-  "browser-host": "bun run e2e:browser-host",
+  "browser-host": "bun e2e/rust-browser-transport.ts",
   gateway: "bun e2e/gateway.ts --native",
   "gateway-rust": "bun e2e/gateway.ts --native --rust",
   "rust-app": "bun e2e/rust-app.ts",
   "rust-distribution": "bun e2e/rust-distribution.ts",
+  "rust-operator-ui": "bun e2e/rust-operator-ui.ts",
   "rust-distribution-installers": "bun e2e/rust-distribution-installers.ts",
   "rust-browser-extension": "bun e2e/rust-browser-extension.ts",
   "rust-browser-transport": "bun e2e/rust-browser-transport.ts",
@@ -76,6 +83,8 @@ export const allSuites: Record<string, string> = {
   "rust-desktop-surfaces": "bun e2e/rust-desktop-surfaces.ts",
   "rust-desktop-space-guard":
     "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
+  "rust-engine-lifecycle": "bun e2e/rust-engine-lifecycle.ts",
+  "rust-startup-install-admission": "bun e2e/rust-startup-install-admission.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
   "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",
@@ -118,10 +127,13 @@ export const allSuites: Record<string, string> = {
   "rust-scroll-routing": "bun e2e/rust-scroll-routing.ts",
   "rust-pointer-cleanup": "bun e2e/rust-pointer-cleanup.ts",
   "rust-pointer-foreground": "bun e2e/rust-pointer-foreground.ts",
-  surfaces: "bun run e2e:surfaces",
+  surfaces:
+    "bun e2e/retained-contracts.ts --only surfaces && bun e2e/rust-browser-api.ts",
   transfers: "bun run e2e:transfers",
-  browser: "bun run e2e:browser",
-  "target-stop": "bun run e2e:target-stop",
+  browser:
+    "bun e2e/retained-contracts.ts --only browser && bun e2e/rust-browser-api.ts",
+  "target-stop":
+    "bun e2e/retained-contracts.ts --only target-stop && bun e2e/rust-browser-api.ts",
   batch: "bun run e2e:batch",
   perception: "bun run e2e:perception",
   "native-actions": "bun run e2e:native-actions",
@@ -134,12 +146,25 @@ export const allSuites: Record<string, string> = {
   protocol: "bun run e2e:protocol",
   "structured-actions": "bun run e2e:structured-actions",
   marks: "bun run e2e:marks",
-  "browser-features": "bun run e2e:browser-features",
+  "browser-features":
+    "bun e2e/retained-contracts.ts --only browser-features && bun e2e/rust-browser-api.ts",
   cli: "bun run e2e:cli",
-  installers: "bun run e2e:installers",
+  installers: "bun e2e/rust-distribution-installers.ts",
   doctor: "bun run e2e:doctor",
   lifecycle: "bun scripts/install.ts && bun run e2e:lifecycle",
 };
+
+for (const [name, command] of Object.entries({
+  "browser-host": "bun e2e/browser-host.ts",
+  browser: "bun e2e/browser.ts",
+  "browser-features": "bun e2e/browser-features.ts",
+  surfaces: "bun e2e/surfaces.ts",
+  "target-stop": "bun e2e/target-stop.ts",
+  "setup-ui-preview": "bun e2e/setup-ui.ts preview",
+  installers: "bun e2e/installers.ts",
+}))
+  allSuites[`legacy-baseline-${name}`] =
+    `MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline ${command}`;
 
 export const performanceSuites = new Set([
   "bench",
@@ -149,7 +174,12 @@ export const performanceSuites = new Set([
   "rust-capture-perf-contract",
 ]);
 export function ordinarySuites() {
-  return Object.keys(allSuites).filter((name) => !explicitSuites.has(name));
+  return Object.keys(allSuites).filter(
+    (name) =>
+      !explicitSuites.has(name) &&
+      !legacyBaselineSuites.has(name) &&
+      !productionAliases.has(name),
+  );
 }
 
 export const suiteDependencies: Record<string, string[]> = {

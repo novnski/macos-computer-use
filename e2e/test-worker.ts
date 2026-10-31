@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  productAppPath,
   productRuntime,
   rustBuildManifest,
 } from "../scripts/product-entrypoints.js";
@@ -55,9 +56,11 @@ export async function stageTestWorker(root: string): Promise<string> {
   if (process.env.MACOS_COMPUTER_USE_APP_PATH) {
     if (productRuntime() === "rust")
       rustBuildManifest(process.env.MACOS_COMPUTER_USE_APP_PATH);
+    process.env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH ??=
+      process.env.MACOS_COMPUTER_USE_APP_PATH;
     return process.env.MACOS_COMPUTER_USE_APP_PATH;
   }
-  const source = resolve(root, "build/macOS Computer Use Worker.app");
+  const source = productAppPath(root);
   if (!existsSync(source))
     throw new Error(`Run bun run build first. Missing ${source}`);
   if (productRuntime() === "rust") rustBuildManifest(source);
@@ -90,6 +93,7 @@ export async function stageTestWorker(root: string): Promise<string> {
   }
   await rm(previous, { recursive: true, force: true });
   process.env.MACOS_COMPUTER_USE_APP_PATH = destination;
+  process.env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH = destination;
   return destination;
 }
 

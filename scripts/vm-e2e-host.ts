@@ -313,6 +313,20 @@ export function sync() {
     ),
   );
   if (
+    rest.some((name) => name.startsWith("legacy-baseline-") || name === "bench")
+  ) {
+    const baseline = resolve(
+      root,
+      "build/legacy/macOS Computer Use Worker.app",
+    );
+    if (!existsSync(baseline))
+      throw new Error(`Explicit legacy baseline requires ${baseline}`);
+    guest('mkdir -p "$HOME/macos-computer-use/build/legacy"');
+    timedSync("legacy-baseline-sync", () =>
+      copy([baseline], `${destination}/build/legacy/`),
+    );
+  }
+  if (
     rest.some(
       (name) =>
         name === "rust-capture-perf" || name === "rust-capture-perf-contract",

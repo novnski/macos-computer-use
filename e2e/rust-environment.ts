@@ -41,6 +41,9 @@ export function privateEngineEnvironment(
   }
   return {
     ...env,
+    MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
+      env.MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN ??
+      "dev.novnski.macos-computer-use.worker.e2e",
     MACOS_COMPUTER_USE_PRIVATE_ENGINE: "1",
     MACOS_COMPUTER_USE_PRIVATE_ENGINE_MODE: mode,
     MACOS_COMPUTER_USE_E2E_TEST_GRANTS: "1",

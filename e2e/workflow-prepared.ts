@@ -107,6 +107,8 @@ try {
       name: "prepared-workflow-fixture",
       scripts: {
         check: "bun fixture.mjs check",
+        "check:source": "bun fixture.mjs check",
+        "check:catalog": "bun fixture.mjs catalog-check",
         "check:rust": "bun fixture.mjs rust-check",
         build: "bun fixture.mjs build",
       },
@@ -156,7 +158,7 @@ if (action === "build") {
   assert.equal(result.coverage, "not-applicable");
   assert.deepEqual(
     result.steps.map((s: { name: string }) => s.name),
-    ["check", "rust-check", "eval-check", "build"],
+    ["check", "rust-check", "eval-check", "build", "catalog-check"],
   );
   const receipt = result.preparation as string;
   const before = await counters();
@@ -202,6 +204,18 @@ if (action === "build") {
     JSON.stringify({ ...original, checkout: "/unrelated" }),
   );
   await cli(["prepare", "--prepared", edited], /another checkout/);
+  await writeFile(edited, JSON.stringify({ ...original, version: 1 }));
+  await cli(["prepare", "--prepared", edited], /invalid/);
+  await writeFile(
+    edited,
+    JSON.stringify({
+      ...original,
+      checks: original.checks.filter(
+        (step: { name: string }) => step.name !== "catalog-check",
+      ),
+    }),
+  );
+  await cli(["prepare", "--prepared", edited], /invalid/);
   await writeFile(edited, JSON.stringify({ ...original, checks: [] }));
   await cli(["prepare", "--prepared", edited], /invalid/);
   await writeFile(
