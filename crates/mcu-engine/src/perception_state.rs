@@ -21,18 +21,32 @@ pub(crate) struct VisualAuthority {
     pub created: Instant,
     pub capture: Arc<ScreenCapture>,
     pub window: ObservedWindow,
+    pub capture_space: Option<(u32, u32)>,
     pub targets: HashMap<String, ElementFrame>,
+}
+#[derive(Clone)]
+pub(crate) struct RetainedDisplay {
+    pub capture: Arc<crate::DisplayCapture>,
+    pub id: String,
+    pub captured_at: String,
+    pub created: Instant,
+    pub returned_width: u32,
+    pub returned_height: u32,
+    pub acted: bool,
 }
 #[derive(Default)]
 pub(crate) struct PerceptionState {
     pub generation: u64,
     pub retained: HashMap<String, Retained>,
+    pub retained_display: HashMap<String, RetainedDisplay>,
     pub visual: HashMap<String, VisualAuthority>,
 }
 impl PerceptionState {
     pub fn prune(&mut self) {
         self.visual
             .retain(|_, value| value.created.elapsed() < Duration::from_secs(60));
+        self.retained_display
+            .retain(|_, value| value.created.elapsed() < Duration::from_secs(120));
         self.retained
             .retain(|_, value| value.created.elapsed() < Duration::from_secs(120));
         while self.visual.len() > 64
@@ -52,28 +66,50 @@ impl PerceptionState {
                 self.visual.remove(&key);
             }
         }
-        while self.retained.len() > 16
+        while self.retained.len() + self.retained_display.len() > 16
             || self
                 .retained
                 .values()
                 .map(|value| value.capture.png.len())
                 .sum::<usize>()
+                + self
+                    .retained_display
+                    .values()
+                    .map(|value| value.capture.png.len())
+                    .sum::<usize>()
                 > 128 * 1024 * 1024
         {
-            if let Some(key) = self
+            let window = self
                 .retained
                 .iter()
                 .min_by_key(|(_, value)| value.created)
-                .map(|(key, _)| key.clone())
-            {
-                self.retained.remove(&key);
-            } else {
-                break;
+                .map(|(key, value)| (key.clone(), value.created));
+            let display = self
+                .retained_display
+                .iter()
+                .min_by_key(|(_, value)| value.created)
+                .map(|(key, value)| (key.clone(), value.created));
+            match (window, display) {
+                (Some((key, time)), Some((display_key, display_time))) => {
+                    if time <= display_time {
+                        self.retained.remove(&key);
+                    } else {
+                        self.retained_display.remove(&display_key);
+                    }
+                }
+                (Some((key, _)), None) => {
+                    self.retained.remove(&key);
+                }
+                (None, Some((key, _))) => {
+                    self.retained_display.remove(&key);
+                }
+                _ => break,
             }
         }
     }
     pub fn clear_session(&mut self, session: &str) {
         self.retained.remove(session);
+        self.retained_display.remove(session);
         self.visual.retain(|_, value| value.owner != session);
     }
 }

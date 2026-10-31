@@ -53,6 +53,7 @@ impl EngineService for LocalEngine {
                     .guarded_blockers(options, &control)
                     .map(EngineResponse::Blockers),
                 EngineRequest::Perceive(options) => self.guarded_perceive(options, &control).map(EngineResponse::Perception),
+                EngineRequest::PerceiveDisplay {capture,image}=>self.guarded_perceive_display(capture,image,&control).map(EngineResponse::Image),
                 EngineRequest::Zoom(options) => self.guarded_zoom(options, &control).map(EngineResponse::Image),
                 EngineRequest::Capture(options) => self
                     .guarded_capture(options, &control)

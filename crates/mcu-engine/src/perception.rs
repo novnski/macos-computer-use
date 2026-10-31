@@ -170,6 +170,9 @@ pub struct PerceptionOptions {
     pub marks: Option<MarkOptions>,
     #[serde(default)]
     pub include_screenshot: bool,
+    /// Standalone screenshot authority uses returned-image pixels. Paired AX reads keep points.
+    #[serde(default)]
+    pub capture_authority: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -195,6 +198,8 @@ pub struct ImageSize {
 #[serde(rename_all = "camelCase")]
 pub struct PerceptionImage {
     pub capture_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_id: Option<u32>,
     pub window_id: u32,
     pub mime_type: String,
     pub data: Vec<u8>,
