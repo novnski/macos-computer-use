@@ -67,11 +67,12 @@ impl LocalEngine {
             };
             checkpoint()?;
             clipboard.check_active()?;
-            let result = native::press_key(
+            let result = native::press_key_for_target(
                 &stored,
                 "cmd+v",
                 0,
                 KeyDelivery::ForegroundLease,
+                Some(element_id),
                 || Ok(()),
                 checkpoint,
             )

@@ -55,8 +55,9 @@
             ));
         }
         let foreground = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        let mut scroll_state=state.clone();scroll_state.structural_scroll_target=Some(options.element_id.clone());
         let mut prepared = prepare_pointer_target(
-            state,
+            &scroll_state,
             &options.element_id,
             options.pointer_route,
             options.delivery,

@@ -1,8 +1,10 @@
-    pub fn press_key(
+    pub fn press_key(state:&StoredObservation,key:&str,duration_ms:u64,delivery:KeyDelivery,consume:impl FnOnce()->Result<(),EngineError>,checkpoint:impl FnMut()->Result<(),EngineError>)->Result<ActionResult,EngineError>{press_key_for_target(state,key,duration_ms,delivery,None,consume,checkpoint)}
+    pub(super) fn press_key_for_target(
         state: &StoredObservation,
         key: &str,
         duration_ms: u64,
         delivery: KeyDelivery,
+        expected_element_id:Option<&str>,
         consume: impl FnOnce() -> Result<(), EngineError>,
         mut checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
@@ -16,7 +18,7 @@
         let focused = state
             .elements
             .iter()
-            .find(|element| element.focused == Some(true))
+            .find(|element| element.focused == Some(true) && expected_element_id.is_none_or(|id|element.id==id))
             .ok_or(EngineError::NoFocusedElement)?;
         let target = validated_target(state, &focused.id)?;
         if target.observed.focused != Some(true) {

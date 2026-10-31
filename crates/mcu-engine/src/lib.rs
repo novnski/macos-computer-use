@@ -238,6 +238,7 @@ include!("service_ax_primitives.inc.rs");
 include!("service_pointer.inc.rs");
 include!("service_compatibility_input.inc.rs");
 include!("service_accessible_click.inc.rs");
+include!("service_compatibility_keys.inc.rs");
 include!("service_rich_paste.inc.rs");
 include!("service_compatibility_wait.inc.rs");
 include!("service_waits.inc.rs");
@@ -310,6 +311,8 @@ mod native {
     include!("native_context_menu.inc.rs");
     include!("native_context_menu_reads.inc.rs");
 
+    include!("native_structural_identity.inc.rs");
+    include!("native_select_all.inc.rs");
     include!("native_type_text.inc.rs");
     include!("native_rich_paste.inc.rs");
     include!("native_markdown_paste.inc.rs");
