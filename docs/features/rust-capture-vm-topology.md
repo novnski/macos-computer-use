@@ -33,11 +33,17 @@ Its `inventory.json`, final inventory, build receipt and preflight refusal are t
 the topology actually observed. A blocked preflight is an acceptance gap, not a passing matrix
 or a product failure. Neither changing the oracle nor synthesizing rotated metadata closes it.
 
-No demonstrated recipe in the existing VM tools satisfies the complete topology. Closing it
+The user has approved VM-only display coverage for this release. Physical rotated/mixed-density
+hardware acceptance is excluded by that release decision; it is neither tested nor passed and
+is not a release blocker. Feasible VM geometry, scaling, multiwindow composition and Agent Desk
+coverage remain required.
+
+No demonstrated recipe in the existing VM tools satisfies the complete strict topology. A future
+separately scoped completion of that matrix
 requires either a separately verified VM backend/configuration that actually reports the required
 outputs/rotation, or a dedicated macOS hardware acceptance target with two adjacent displays of
 different backing densities and an output reporting native 90/270-degree rotation. A literal
 hardware run also needs an explicitly approved test-harness exception: current repository policy
 and the existing suite require a hypervisor and prohibit host GUI/capture. It must not run on the
-user's daily desktop by inference. These are precise remaining acceptance requirements; they
+user's daily desktop by inference. These describe a future separately scoped acceptance lane; they
 are not evidence that every possible virtualization backend is incapable of rotation.
