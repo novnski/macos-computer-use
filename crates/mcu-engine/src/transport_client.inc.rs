@@ -19,6 +19,15 @@ impl EngineSocketClient {
         }
     }
 
+    /// Retain the verified endpoint and frame bound while selecting a method's request budget.
+    pub fn with_request_timeout(&self, timeout: Duration) -> Self {
+        Self {
+            path: self.path.clone(),
+            timeout,
+            max_frame_bytes: self.max_frame_bytes,
+        }
+    }
+
     pub fn handle_with_id(
         &self,
         id: Uuid,
