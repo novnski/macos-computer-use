@@ -1,4 +1,4 @@
-// Builds a separate Rust product candidate. Build-time Bun is never copied into the app.
+// Builds the production Rust app. Build-time Bun is never copied into the app.
 // bun scripts/build-rust-app.ts [--source-checkout PATH] [--out PATH] [--skip-build]
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -30,7 +30,7 @@ const root = await realpath(
   resolve(option("--source-checkout") ?? resolve(import.meta.dir, "..")),
 );
 const destination = resolve(
-  option("--out") ?? resolve(root, "build/rust/macOS Computer Use Worker.app"),
+  option("--out") ?? resolve(root, "build/macOS Computer Use Worker.app"),
 );
 const run = async (command: string[], env: Record<string, string> = {}) => {
   const child = Bun.spawn(command, {

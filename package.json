@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Standalone macOS computer use over MCP",
   "bin": {
-    "mcu": "dist/cli.js"
+    "mcu": "build/macOS Computer Use Worker.app/Contents/MacOS/mcu"
   },
   "scripts": {
     "vm": "bun scripts/vm.ts",
@@ -18,7 +18,7 @@
     "check:staged-size": "bun scripts/check-staged-file-size.ts",
     "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
     "e2e": "bun e2e/run.ts",
-    "start": "node dist/server.js",
+    "start": "\"./build/macOS Computer Use Worker.app/Contents/MacOS/mcu\" mcp",
     "e2e:browser": "bun e2e/retained-contracts.ts --only browser && bun e2e/rust-browser-api.ts",
     "e2e:browser-features": "bun e2e/retained-contracts.ts --only browser-features && bun e2e/rust-browser-api.ts",
     "install:browser": "bun scripts/install-browser.ts",
