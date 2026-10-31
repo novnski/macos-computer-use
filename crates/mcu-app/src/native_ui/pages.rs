@@ -118,6 +118,22 @@ impl NativeUi {
                     "Connected"
                 }
             ));
+            if let Some(app) = self
+                .snapshot
+                .applications
+                .running
+                .iter()
+                .find(|app| u32::try_from(app.pid) == Ok(browser.pid))
+            {
+                let key = app_key(app);
+                if !key.is_empty() {
+                    f.button(
+                        &format!("setup.browser.stop.{}", browser.pid),
+                        &format!("Stop using {}", browser.name),
+                        Action::StopTarget(key, browser.name.clone()),
+                    );
+                }
+            }
         }
         f.button(
             "setup.refresh",
