@@ -111,7 +111,7 @@ impl EngineService for LocalEngine {
                     .stop(&recording_id, &control)
                     .map(EngineResponse::Recording),
                 EngineRequest::SessionDisconnected => {
-                    self.desktop.release_session(control.session_id());
+                    self.desktop.release_session(control.session_id())?;
                     self.recordings.disconnect(control.session_id());
                     Ok(EngineResponse::SessionDisconnected)
                 }
@@ -188,7 +188,7 @@ impl EngineService for LocalEngine {
                     Ok(EngineResponse::OperatorStatus(status))
                 }
                 EngineRequest::TurnEnded { session_id } => {
-                    self.desktop.release_session(&session_id);
+                    self.desktop.release_session(&session_id)?;
                     self.focus_guard.release_session(&session_id);
                     self.distractions.forget(&session_id);
                     let mut status = self.operator.turn_ended(&session_id);

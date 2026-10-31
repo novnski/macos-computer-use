@@ -30,6 +30,15 @@ struct NativeDeskWindow {
     reapplied: bool,
 }
 impl NativeAgentDesk {
+    fn has_active(&self) -> bool {
+        self.display.is_some()
+            || !self.owners.is_empty()
+            || !self.recovery_pending.is_empty()
+            || self
+                .targets
+                .values()
+                .any(|target| !target.windows.is_empty() || !target.sessions.is_empty())
+    }
     fn display_id(&self) -> Option<u32> {
         self.display.as_ref().map(|display| display.id)
     }
@@ -52,6 +61,9 @@ impl DesktopOwner {
     ) -> Result<DesktopValue, EngineError> {
         if matches!(options.action, AgentDeskAction::Status) {
             return Ok(self.desk.status());
+        }
+        if options.force && !matches!(options.action, AgentDeskAction::Disable) {
+            return Err(desktop_error("force_requires_disable"));
         }
         self.allowed(control, None)?;
         desktop_require_ax()?;
@@ -76,6 +88,13 @@ impl DesktopOwner {
                     .transpose()?
                     .map(|app| app.pid);
                 let session = (!options.force).then(|| control.session_id());
+                if matches!(options.action, AgentDeskAction::Disable) {
+                    if options.force {
+                        self.desk.owners.clear();
+                    } else {
+                        self.desk.owners.remove(control.session_id());
+                    }
+                }
                 let released = self.release_desk(session, pid, options.window_id);
                 if matches!(options.action, AgentDeskAction::Disable) {
                     if options.force {
@@ -201,7 +220,7 @@ impl DesktopOwner {
             modes.push(json!({"displayId":id,"restored":restored}));
         }
         let moved=before.iter().filter_map(|(id,bounds,_)|{let after=CGDisplay::new(*id).bounds();(!system_bounds_equal(desktop_cg_rect(*bounds),desktop_cg_rect(after))).then(||json!({"displayId":id,"before":desktop_rect(desktop_cg_rect(*bounds)),"after":desktop_rect(desktop_cg_rect(after))}))}).collect::<Vec<_>>();
-        self.desk.placement = json!({"userDisplaysMoved":moved,"userModesRestored":modes,"sckListsDisplay":null,"sckListsDisplayReason":"window capture is verified separately","requested":{"width":width,"height":height,"hiDPI":options.hi_dpi.unwrap_or(false)},"actual":desktop_display_json(display.id)});
+        self.desk.placement = json!({"userDisplaysMoved":moved,"userModesRestored":modes,"sckListsDisplay":desk_sck_lists_display(display.id,control),"requested":{"width":width,"height":height,"hiDPI":options.hi_dpi.unwrap_or(false)},"actual":desktop_display_json(display.id)});
         self.desk.display = Some(display);
         self.desk.owners.insert(control.session_id().into());
         self.desk.last_creation_error = None;
@@ -237,12 +256,15 @@ impl DesktopOwner {
             } else if window_id.is_none() {
                 target.sessions.clear();
             }
-            let same = desktop_same_process(&target.identity).is_ok();
+            let identity_result = desktop_same_process(&target.identity);
+            let same = identity_result.is_ok();
+            let departed = matches!(&identity_result, Err(EngineError::ElementChanged))
+                || process_terminated(target_pid);
             target.windows.retain_mut(|window|{
                 if window_id.is_some_and(|id|id!=window.id){return true;}
                 if let Some(session)=session{if !window.owners.remove(session){return true;}}else{window.owners.clear();}
                 if !window.owners.is_empty(){return true;}
-                if !same{results.push(json!({"windowId":window.id,"restored":false,"code":"process_identity_changed_or_exited"}));return false;}
+                if !same{results.push(json!({"windowId":window.id,"restored":false,"code":"process_identity_unavailable_or_changed"}));return !departed;}
                 let destination=desk_restore_destination(window.original,desk_id);
                 let restored=desk_apply_frame(&window.element,destination).is_ok_and(|frame|system_bounds_equal(frame,destination));
                 results.push(json!({"windowId":window.id,"restored":restored,"original":desktop_rect(destination)}));
@@ -253,12 +275,6 @@ impl DesktopOwner {
         self.desk
             .targets
             .retain(|_, target| !target.sessions.is_empty() || !target.windows.is_empty());
-        if session.is_some() && pid.is_none() && window_id.is_none() {
-            self.desk.owners.remove(session.unwrap_or_default());
-        }
-        if session.is_none() && pid.is_none() && window_id.is_none() {
-            self.desk.owners.clear();
-        }
         let _ = self.write_desk_journal();
         if self.desk.owners.is_empty()
             && self

@@ -67,6 +67,10 @@ impl LocalEngine {
         self.refresh_presentation();
     }
 
+    pub fn desktop_has_active_ownership(&self) -> bool { self.desktop.has_active_ownership() }
+
+    pub fn cleanup_desktop_for_shutdown(&self) -> Result<(), EngineError> { self.desktop.cleanup() }
+
     /// App-owned readback does not register the UI as an agent session.
     pub fn operator_overview(&self) -> OperatorStatus {
         let mut status = self.operator.overview();

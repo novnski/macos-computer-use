@@ -321,6 +321,12 @@ impl DesktopOwner {
         } else {
             true
         };
+        if !closed {
+            return Err(EngineError::AccessibilityActionOutcomeUnknown(
+                "status_item_menu_cleanup_unconfirmed; observe before deciding; do not replay"
+                    .into(),
+            ));
+        }
         result.map(|mut result| {
             result["closed"] = json!(closed);
             result["frontmostBefore"] = json!(before);
