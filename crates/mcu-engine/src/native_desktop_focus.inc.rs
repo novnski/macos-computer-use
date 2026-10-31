@@ -1,0 +1,134 @@
+/// Immutable process/window/Space identity captured before an agent target can activate.
+/// The remote AX proxy is private and every use goes through its shared mutex. Clones keep
+/// the same lock. It is not a target NSWindow or an AppKit object and never leaves this wrapper.
+#[derive(Clone)]
+pub(crate) struct DesktopSpaceBaseline {
+    identity: super::system::AppIdentity,
+    window_id: u32,
+    window: std::sync::Arc<Mutex<AXUIElement>>,
+    spaces: Vec<(u32, i64)>,
+    hardware_generation: u32,
+}
+// SAFETY: only a retained remote AXUIElementRef crosses threads. Its ownership is immutable,
+// and all operations on this baseline's proxy are serialized by the same mutex. No AppKit
+// object or general-purpose AX wrapper gains Send/Sync through this implementation.
+unsafe impl Send for DesktopSpaceBaseline {}
+unsafe impl Sync for DesktopSpaceBaseline {}
+
+fn desktop_current_spaces() -> Option<Vec<(u32, i64)>> {
+    let displays = CGDisplay::active_displays().ok()?;
+    let spaces = desktop_spaces(&displays);
+    if spaces["available"] != true {
+        return None;
+    }
+    let mut current = Vec::new();
+    for row in spaces["displays"].as_array()? {
+        let Some(space) = row["currentSpaceId"].as_i64() else {
+            continue;
+        };
+        for display in row["displayIds"].as_array()? {
+            if let Some(id) = display.as_u64().and_then(|id| u32::try_from(id).ok()) {
+                current.push((id, space));
+            }
+        }
+    }
+    current.sort_unstable();
+    current.dedup();
+    (!current.is_empty()).then_some(current)
+}
+pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> {
+    if !permissions().accessibility {
+        return None;
+    }
+    let hardware_generation = desktop_hardware_generation();
+    let app = applications().ok()?.frontmost?;
+    let identity = desktop_process_identity(&app).ok()?;
+    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
+    let root = AXUIElement::application(app.pid);
+    let window = desktop_ax(&root, "AXFocusedWindow", &mut budget)
+        .ok()??
+        .downcast::<AXUIElement>()?;
+    let window_id = topology_window_id(&window)?;
+    let spaces = desktop_current_spaces()?;
+    if desktop_hardware_generation() != hardware_generation
+        || super::focus::frontmost_pid() != Some(app.pid)
+        || !budget.structurally_complete()
+    {
+        return None;
+    }
+    Some(DesktopSpaceBaseline {
+        identity,
+        window_id,
+        window: std::sync::Arc::new(Mutex::new(window)),
+        spaces,
+        hardware_generation,
+    })
+}
+pub(crate) fn desktop_space_changed(baseline: &DesktopSpaceBaseline) -> bool {
+    desktop_current_spaces().is_some_and(|spaces| spaces != baseline.spaces)
+}
+pub(crate) fn desktop_focus_baseline_pid(baseline: &DesktopSpaceBaseline) -> i32 {
+    baseline.identity.app.pid
+}
+pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) -> bool {
+    // The shared focus guard supplies causal target/user-intent gates. This helper adds an
+    // exact hardware generation and exact process/window check before a raise-only revert.
+    if desktop_hardware_generation() != baseline.hardware_generation
+        || super::focus::frontmost_pid() != Some(baseline.identity.app.pid)
+        || desktop_same_process(&baseline.identity).is_err()
+    {
+        return false;
+    }
+    let Some(current) = desktop_current_spaces() else {
+        return false;
+    };
+    if current == baseline.spaces {
+        return true;
+    }
+    if current.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+        != baseline
+            .spaces
+            .iter()
+            .map(|(id, _)| *id)
+            .collect::<Vec<_>>()
+    {
+        return false;
+    }
+    let window = baseline
+        .window
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if topology_window_id(&window) != Some(baseline.window_id)
+        || desk_window_owner(baseline.window_id).ok().flatten() != Some(baseline.identity.app.pid)
+    {
+        return false;
+    }
+    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
+    let actions = command_menu_read(&mut budget, &window, || window.action_names())
+        .ok()
+        .flatten();
+    if !actions.is_some_and(|actions| actions.iter().any(|action| action.to_string() == "AXRaise"))
+        || desktop_hardware_generation() != baseline.hardware_generation
+    {
+        return false;
+    }
+    if window
+        .perform_action(&CFString::from_static_string("AXRaise"))
+        .is_err()
+    {
+        return false;
+    }
+    let deadline = Instant::now() + Duration::from_millis(800);
+    while Instant::now() < deadline {
+        if desktop_hardware_generation() != baseline.hardware_generation
+            || super::focus::frontmost_pid() != Some(baseline.identity.app.pid)
+        {
+            return false;
+        }
+        if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    false
+}

@@ -79,10 +79,32 @@ impl DesktopOwner {
         self.desk.journal_lock = Some(file);
         Ok(())
     }
-    fn write_desk_journal(&self) -> Result<(), EngineError> {
+    fn write_desk_journal(&mut self) -> Result<(), EngineError> {
+        let result = self.write_desk_journal_inner();
+        self.desk.journal_dirty = result.is_err();
+        result
+    }
+    fn write_desk_journal_inner(&self) -> Result<(), EngineError> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
+        if self
+            .desk
+            .last_recovery
+            .as_ref()
+            .is_some_and(|recovery| recovery["error"].is_string())
+        {
+            return Err(desktop_error("agent_desk_journal_invalid"));
+        }
         if self.desk.journal_lock.is_none() {
+            if self.desk.recovery_pending.is_empty()
+                && self
+                    .desk
+                    .targets
+                    .values()
+                    .all(|target| target.windows.is_empty())
+            {
+                return Ok(());
+            }
             return Err(desktop_error("agent_desk_journal_not_owned"));
         }
         let mut entries = self.desk.recovery_pending.clone();
@@ -174,11 +196,13 @@ impl DesktopOwner {
         let entries = match result {
             Ok(entries) => entries,
             Err(error) => {
+                self.desk.journal_dirty = true;
                 self.desk.last_recovery =
                     Some(json!({"completed":false,"error":error.to_string()}));
                 return;
             }
         };
+        self.desk.last_recovery = None;
         self.desk.recovery_pending = entries;
         if !permissions().accessibility {
             self.desk.last_recovery = Some(
@@ -235,7 +259,11 @@ impl DesktopOwner {
                 })
                 .collect::<Vec<_>>();
             if matches.is_empty() {
-                results.push(json!({"windowId":entry.window_id,"dropped":"window_closed"}));
+                if !desk_window_owner(entry.window_id).is_ok_and(|owner| owner.is_none()) {
+                    pending.push(entry);
+                } else {
+                    results.push(json!({"windowId":entry.window_id,"dropped":"window_closed"}));
+                }
                 continue;
             }
             if matches.len() != 1 {
