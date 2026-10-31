@@ -155,15 +155,26 @@ unsafe extern "C-unwind" fn stream_stopped(
     object: &AnyObject,
     _selector: Sel,
     _stream: *mut AnyObject,
-    _error: *mut AnyObject,
+    error: *mut AnyObject,
 ) {
+    let native_error = if error.is_null() {
+        EngineError::Capture("ScreenCaptureKit stream stopped".into())
+    } else {
+        sck_error(unsafe { &*error.cast::<objc2_foundation::NSError>() })
+    };
+    let declined = matches!(native_error, EngineError::ScreenRecordingConsentRequired);
+    capture_record_consent_outcome(&Err::<(), _>(native_error));
     if let Some(state) = stream_state(object) {
         let mut frames = state
             .frames
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         frames.latest = None;
-        frames.failure = Some("recording_stream_stopped");
+        frames.failure = Some(if declined {
+            "screen_recording_consent_required"
+        } else {
+            "recording_stream_stopped"
+        });
     }
 }
 fn stream_output_class() -> Result<&'static AnyClass, EngineError> {
