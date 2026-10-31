@@ -1,7 +1,9 @@
 function makeBrowserPlaywright(request,tab,helpers){
   const {options,freeze,guardCallback,plans,screenshot,downloadMedia}=helpers;
+  const activeRequests=new Set();let lastNetworkChange=Date.now();
   const bindings=new Map(),listeners=new Map(),waiters=new Set(),routes=[],seenRoutes=new Set(),requests=new Map();
   let cursor,enabled=false,pumping=false,page,defaultTimeout=10000,defaultNavigationTimeout=10000;
+  const files=makeBrowserFiles(request,{options,freeze,page:()=>page,pump:()=>pump(),element:target=>handle(request('evaluate',{method:'backendHandle',...target}).handle,target.frame??[])});
   const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const pattern=value=>typeof value==='string'?{text:value}:value instanceof RegExp?{source:value.source,flags:value.flags.replace(/[gy]/g,'')}:undefined;
   const matches=(value,matcher)=>{
@@ -50,10 +52,11 @@ function makeBrowserPlaywright(request,tab,helpers){
             const binding=bindings.get(data.name);if(!binding)continue;let payload;try{payload=JSON.parse(data.payload);}catch{throw new Error('invalid_binding_payload');}
             try{const result=await binding.callback(...(binding.functionOnly?payload.args:[{page,frame:frame([{id:data.frameId,deep:true}]),context:null},...payload.args]));request('binding',{action:'resolve',id:binding.id,contextId:data.executionContextId,sequence:payload.sequence,value:result??null});}catch(error){request('binding',{action:'resolve',id:binding.id,contextId:data.executionContextId,sequence:payload.sequence,error:String(error)});}
           }
-          else if(event.method==='Network.requestWillBeSent'){const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId});await emit('request',req);}
+          else if(event.method==='Network.requestWillBeSent'){activeRequests.add(id);lastNetworkChange=Date.now();const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId});await emit('request',req);}
           else if(event.method==='Network.responseReceived'){const req=requestObject(id,{url:data.response.url,resourceType:data.type,frameId:data.frameId});const response=responseObject(id,data.response,req);req._data.response=response;await emit('response',response);}
-          else if(event.method==='Network.loadingFinished')await emit('requestfinished',requestObject(id));
-          else if(event.method==='Network.loadingFailed'){const req=requestObject(id);req._data.failure={errorText:data.errorText};await emit('requestfailed',req);}
+          else if(event.method==='Network.loadingFinished'){activeRequests.delete(id);lastNetworkChange=Date.now();await emit('requestfinished',requestObject(id));}
+          else if(event.method==='Network.loadingFailed'){activeRequests.delete(id);lastNetworkChange=Date.now();const req=requestObject(id);req._data.failure={errorText:data.errorText};await emit('requestfailed',req);}
+          else if(event.method==='Page.fileChooserOpened')await emit('filechooser',files.chooser(data));
           else if(event.method==='Page.loadEventFired')await emit('load',page);
           else if(event.method==='Page.domContentEventFired')await emit('domcontentloaded',page);
           else if(event.method==='Page.frameNavigated')await emit('framenavigated',frame([{id:data.frame.id,deep:true}]));
@@ -65,14 +68,15 @@ function makeBrowserPlaywright(request,tab,helpers){
     } finally{pumping=false;}
   };
   const remove=(name,callback)=>{const entries=listeners.get(name)??[];listeners.set(name,entries.filter(entry=>entry.original!==callback));return page;};
-  const on=(name,callback,once=false)=>{if(typeof callback!=='function')throw new TypeError('listener expects callback');ensure();const entries=listeners.get(name)??[];entries.push({original:callback,callback:guardCallback(callback),once});listeners.set(name,entries);return page;};
+  const on=(name,callback,once=false)=>{if(name==='filechooser')files.arm();if(typeof callback!=='function')throw new TypeError('listener expects callback');ensure();const entries=listeners.get(name)??[];entries.push({original:callback,callback:guardCallback(callback),once});listeners.set(name,entries);return page;};
   const waitForEvent=async(name,input={})=>{
     if(name==='download'&&helpers.waitForDownload)return helpers.waitForDownload(input);
+    if(name==='filechooser')files.arm();
     const setting=typeof input==='function'?{predicate:input}:input;
     const timeout=setting.timeoutMs??setting.timeout??defaultTimeout;if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');
     ensure();let value,error,finished=false;const waiter={name,predicate:setting.predicate?guardCallback(setting.predicate):undefined,resolve:result=>{value=result;finished=true;}};waiters.add(waiter);
     const deadline=Date.now()+timeout;
-    try{while(!finished&&Date.now()<=deadline){await sleep(25);await pump();}if(!finished)throw new Error('wait_timeout');return value;}finally{waiters.delete(waiter);}
+    try{while(!finished&&Date.now()<=deadline){await sleep(25);await pump();}if(!finished)throw new Error('wait_timeout');return value;}finally{waiters.delete(waiter);if(name==='filechooser'&&!finished)files.cancel();}
   };
   const complete=async(result,scope=[])=>{if(!result.jobId)return result;const id=result.jobId,deadline=Date.now()+30000;do{await sleep(10);await pump();result=request('evaluate',{method:'poll',jobId:id,frame:scope});if(!result.pending)return result;}while(Date.now()<deadline);throw new Error('evaluation_timeout');};
   const evaluate=async(source,arg,extra={})=>{
@@ -81,11 +85,7 @@ function makeBrowserPlaywright(request,tab,helpers){
     return extra.asHandle?handle(result.handle,extra.frame??[]):decode(result);
   };
   const decode=result=>result.unserializableValue==='NaN'?NaN:result.unserializableValue==='Infinity'?Infinity:result.unserializableValue==='-Infinity'?-Infinity:result.unserializableValue==='-0'?-0:result.value;
-  const handle=(info,scope)=>{
-    if(!info?.id)return freeze({jsonValue:async()=>decode(info??{}),dispose:async()=>{}});
-    const call=(method,extra={})=>request('evaluate',{method,handleId:info.id,frame:scope,...extra});
-    return freeze({jsonValue:async()=>decode(await complete(call('jsonValue'),scope)),dispose:async()=>call('dispose'),evaluate:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{method:'handleEvaluate',handleId:info.id,frame:scope,asHandle:true}),getProperty:async name=>handle((await complete(call('getProperty',{arg:name,asHandle:true}),scope)).handle,scope),getProperties:async()=>new Map(Object.entries(call('getProperties').properties).map(([name,value])=>[name,handle(value,scope)])),asElement:()=>info.subtype==='node'?handle(info,scope):null,toString:()=>info.description??'JSHandle'});
-  };
+  const handle=(info,scope)=>makeBrowserHandle(request,info,scope,{freeze,decode,complete,evaluate,options,pump,files});
   const isModifier=value=>['Control','Meta','Alt','Shift'].includes(value);
   const held=new Set(),keyName=value=>({CTRL:'Control',CONTROL:'Control',META:'Meta',CMD:'Meta',COMMAND:'Meta',ALT:'Alt',OPTION:'Alt',SHIFT:'Shift'}[String(value).toUpperCase()]??value);
   const input=async(kind,params)=>{const result=request('input',{kind,keys:kind==='insertText'?[]:[...held],...params});await pump();return result;};
@@ -93,7 +93,7 @@ function makeBrowserPlaywright(request,tab,helpers){
   let pointer={x:0,y:0};
   const mouse=freeze({click:(x,y,config)=>input('click',{x,y,...options(config,['button','clickCount','delay'])}),dblclick:(x,y,config)=>input('click',{x,y,...options(config,['button','delay']),clickCount:2}),move:async(x,y,config)=>{options(config,['steps']);pointer={x,y};return input('move',pointer);},down:config=>input('mouseDown',{...pointer,...options(config,['button','clickCount'])}),up:config=>input('mouseUp',{...pointer,...options(config,['button','clickCount'])}),wheel:(deltaX,deltaY)=>input('wheel',{...pointer,deltaX,deltaY})});
   const frame=scope=>{
-    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame});
+    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files});
     const query=(kind,value,input)=>locators.query(kind,value,input);
     const object={locator:(value,input)=>{const loc=query('css',value);return input===undefined?loc:loc.filter(input);},getByRole:(value,input)=>query('role',value,input),getByText:(value,input)=>query('text',value,input),getByLabel:(value,input)=>query('label',value,input),getByPlaceholder:(value,input)=>query('placeholder',value,input),getByTestId:value=>query('testId',value),getByAltText:(value,input)=>query('alt',value,input),getByTitle:(value,input)=>query('title',value,input),
       evaluate:(source,arg)=>evaluate(source,arg,{frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{frame:scope,asHandle:true}),
@@ -102,19 +102,18 @@ function makeBrowserPlaywright(request,tab,helpers){
       waitForFunction:async(source,arg,input)=>{const config=options(input,['timeout','timeoutMs','polling']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultTimeout);do{if(await evaluate(source,arg,{frame:scope}))return;await sleep(typeof config.polling==='number'?config.polling:50);}while(Date.now()<deadline);throw new Error('wait_timeout');},
       content:()=>evaluate('document.documentElement.outerHTML',undefined,{frame:scope}),
     };
-    for(const name of ['click','dblclick','fill','type','press','check','uncheck','selectOption','hover','focus','dispatchEvent','textContent','innerText','innerHTML','inputValue','getAttribute','isVisible','isHidden','isChecked','isDisabled','isEnabled','isEditable'])object[name]=(selector,...args)=>query('css',selector)[name](...args);
-    return addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame})});
+    for(const name of ['click','dblclick','fill','type','press','check','uncheck','selectOption','hover','focus','dispatchEvent','textContent','innerText','innerHTML','inputValue','getAttribute','setInputFiles','isVisible','isHidden','isChecked','isDisabled','isEnabled','isEditable'])object[name]=(selector,...args)=>query('css',selector)[name](...args);
+    installBrowserPageWaits(object,request,scope,{options,pump,sleep,ensure,matches,timeout:()=>defaultNavigationTimeout,networkIdle:()=>activeRequests.size===0&&Date.now()-lastNetworkChange>=500,navigationResponse:url=>[...requests.values()].find(value=>value.url()===url)?._data.response});
+    return addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files})});
   };
   page=frame([]);
-  Object.assign(page,{keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,goto:async(url)=>{const result=await tab.goto(url);await pump();return result;},goBack:tab.back,goForward:tab.forward,reload:tab.reload,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
+  Object.assign(page,{keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
     frame:selector=>frame([{...(typeof selector==='string'?{name:selector}:{...selector,url:selector.url instanceof RegExp?pattern(selector.url):selector.url}),deep:true}]),mainFrame:()=>page,frames:()=>{const tree=request('frame_tree').tree,all=[page];const walk=node=>{for(const child of node.childFrames??[]){all.push(frame([{id:child.frame.id,deep:true}]));walk(child);}};walk(tree);return all;},
     exposeBinding:async(name,callback,input)=>{options(input,['handle']);if(input?.handle)throw new Error('binding_handle_arguments_unavailable');if(typeof callback!=='function')throw new TypeError('exposeBinding expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:false});},
     exposeFunction:async(name,callback)=>{if(typeof callback!=='function')throw new TypeError('exposeFunction expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:true});},
     on:(name,callback)=>on(name,callback),once:(name,callback)=>on(name,callback,true),addListener:(name,callback)=>on(name,callback),off:remove,removeListener:remove,removeAllListeners:async(name)=>{if(name===undefined)listeners.clear();else listeners.delete(name);},waitForEvent,
     waitForRequest:(matcher,input)=>waitForEvent('request',{...input,predicate:request=>matches(request,matcher)}),waitForResponse:(matcher,input)=>waitForEvent('response',{...input,predicate:response=>matches(response,matcher)}),
     waitForTimeout:async ms=>{if(!Number.isFinite(ms)||ms<0||ms>30000)throw new TypeError('invalid timeout');const end=Date.now()+ms;do{await sleep(Math.min(50,Math.max(0,end-Date.now())));await pump();}while(Date.now()<end);},
-    waitForLoadState:async(state='load',input)=>{if(!['load','domcontentloaded','networkidle'].includes(state))throw new TypeError('invalid load state');const config=options(input,['timeout','timeoutMs']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultNavigationTimeout);do{await pump();const readiness=request('frame_tree').readyState;if(state==='domcontentloaded'?readiness!=='loading':readiness==='complete'){if(state==='networkidle')await sleep(500);return;}await sleep(25);}while(Date.now()<deadline);throw new Error('wait_timeout');},
-    waitForURL:async(matcher,input)=>{const config=options(input,['timeout','timeoutMs','waitUntil']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultNavigationTimeout);do{await pump();if(matches({url:()=>request('info').tab.url},matcher))return;await sleep(25);}while(Date.now()<deadline);throw new Error('wait_timeout');},
     route:async(matcher,callback,input)=>{if(typeof callback!=='function'||!pattern(matcher))throw new TypeError('route expects URL pattern and callback');const config=options(input,['times']);if(config.times!==undefined&&(!Number.isInteger(config.times)||config.times<1))throw new TypeError('invalid route times');request('route',{action:'enable'});routes.push({matcher,callback:guardCallback(callback),original:callback,times:config.times});ensure();},
     unroute:async(matcher,callback)=>{for(let index=routes.length-1;index>=0;index--)if(String(routes[index].matcher)===String(matcher)&&(!callback||routes[index].original===callback))routes.splice(index,1);if(!routes.length)request('route',{action:'disable'});},unrouteAll:async()=>{routes.length=0;request('route',{action:'disable'});},
     setDefaultTimeout:timeout=>{if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');defaultTimeout=timeout;},setDefaultNavigationTimeout:timeout=>{if(!Number.isInteger(timeout)||timeout<0||timeout>30000)throw new TypeError('invalid timeout');defaultNavigationTimeout=timeout;},

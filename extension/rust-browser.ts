@@ -15,10 +15,12 @@ import {
   rustBrowserEvaluate,
 } from "./rust-browser-evaluate";
 import {
+  browserActionChildAttached,
   browserActionEvent,
   disposeBrowserActions,
   rustBrowserEvents,
 } from "./rust-browser-events";
+import { disposeRustFileChoosers } from "./rust-browser-files";
 import { rustBrowserInput } from "./rust-browser-input";
 import { validateRustBrowserParams } from "./rust-browser-options";
 import {
@@ -43,6 +45,7 @@ export async function disposeRustBrowser(
 ) {
   await Promise.allSettled([
     disposeBrowserActions(filter),
+    disposeRustFileChoosers(filter),
     disposeRustBindings(filter),
     disposeRustHandles(filter),
     disposeBrowserServices(filter),
@@ -52,10 +55,12 @@ export function rustBrowserEvent(
   tabId: number,
   method: string,
   params: Record<string, unknown>,
+  sessionId?: string,
 ) {
-  browserActionEvent(tabId, method, params);
+  browserActionEvent(tabId, method, params, sessionId);
   browserServiceEvent(tabId, method, params);
 }
+export { browserActionChildAttached };
 export function forgetRustBrowser(tabId: number) {
   void disposeRustBrowser({ tabId });
   forgetRustDocuments(tabId);
@@ -217,13 +222,25 @@ export async function rustBrowserOperation(
       checkUrl(params.url);
       await check();
       dispatched = true;
-      const result = await context.send(tabId, "Page.navigate", {
+      const scoped =
+        Array.isArray(params.frame) && params.frame.length
+          ? await rustDocumentRuntime(params, tabId, context, send, checkUrl, [
+              ...policy,
+              ...currentRules,
+            ])
+          : undefined;
+      const result = await (scoped?.send ?? send)("Page.navigate", {
         url: params.url,
+        ...(scoped ? { frameId: scoped.frame.id } : {}),
       });
       if (result.errorText) throw new Error("navigation failed");
       return {
         ok: true,
-        data: { delivery: "delivered_unverified", requiresObservation: true },
+        data: {
+          delivery: "delivered_unverified",
+          requiresObservation: true,
+          loaderId: result.loaderId ?? null,
+        },
       };
     }
     if (operation === "reload") {
@@ -303,6 +320,25 @@ export async function rustBrowserOperation(
       ));
     const run = async (op: string, extra: Record<string, unknown> = {}) =>
       (await document()).run(op, extra);
+    const record = async (kind: string, result: Reply) => {
+      if (!result.ok) return;
+      let point = result.data?.targetPoint as
+        | { x: number; y: number }
+        | undefined;
+      const box = result.data?.target as
+        | { x: number; y: number; width: number; height: number }
+        | undefined;
+      if (!point && box) {
+        point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        if (runtime && runtime.frame.id !== runtime.tree.frame.id) {
+          const offset = await runtime.offset().catch(() => undefined);
+          point = offset
+            ? { x: point.x + offset.x, y: point.y + offset.y }
+            : undefined;
+        }
+      }
+      recordBrowserAction(tabId, kind, point ?? {});
+    };
     const service = await runBrowserService(
       operation,
       params,
@@ -328,7 +364,12 @@ export async function rustBrowserOperation(
                 : undefined,
           });
         return result.ok
-          ? { ...result, data: { ...result.data, frameId: doc.frame.id } }
+          ? {
+              ...result,
+              data: { ...result.data, frameId: doc.frame.id },
+              resourceSend: doc.send,
+              resourceSession: doc.world.session,
+            }
           : result;
       },
     );
@@ -379,8 +420,7 @@ export async function rustBrowserOperation(
             },
           ),
       );
-      if (result.ok && dispatched)
-        recordBrowserAction(tabId, String(params.method), params);
+      if (result.ok && dispatched) await record(String(params.method), result);
       return result;
     }
     if (operation === "binding")
@@ -404,10 +444,19 @@ export async function rustBrowserOperation(
           dispatched = true;
         },
       );
-    if (operation === "input")
-      return rustBrowserInput(params, tabId, await document(), send, () => {
-        dispatched = true;
-      });
+    if (operation === "input") {
+      const result = await rustBrowserInput(
+        params,
+        tabId,
+        await document(),
+        send,
+        () => {
+          dispatched = true;
+        },
+      );
+      await record(String(params.kind), result);
+      return result;
+    }
     if (operation === "cdp") {
       const method = params.method;
       if (
@@ -454,66 +503,20 @@ export async function rustBrowserOperation(
     if (operation === "keypress") {
       if (typeof params.key !== "string" || params.key.length > 80)
         throw new Refusal("invalid_input");
-      const parts = params.key.split("+");
-      const key = parts.pop() ?? "";
-      let modifiers = 0;
-      for (const part of parts) {
-        const bit = (
-          {
-            Control: 2,
-            Ctrl: 2,
-            Alt: 1,
-            Option: 1,
-            Shift: 8,
-            Meta: 4,
-            Command: 4,
-            Cmd: 4,
-          } as Record<string, number>
-        )[part];
-        if (!bit) throw new Refusal("unsupported_key");
-        modifiers |= bit;
-      }
-      const names: Record<string, [string, number]> = {
-        Enter: ["Enter", 13],
-        Return: ["Enter", 13],
-        Tab: ["Tab", 9],
-        Escape: ["Escape", 27],
-        Backspace: ["Backspace", 8],
-        Delete: ["Delete", 46],
-        ArrowLeft: ["ArrowLeft", 37],
-        ArrowUp: ["ArrowUp", 38],
-        ArrowRight: ["ArrowRight", 39],
-        ArrowDown: ["ArrowDown", 40],
-        Space: [" ", 32],
-      };
-      const value =
-        names[key] ??
-        (key.length === 1 ? [key, key.toUpperCase().charCodeAt(0)] : undefined);
-      if (!value) throw new Refusal("unsupported_key");
-      const focused = await run("focus");
-      if (!focused.ok) return focused;
-      const packet = {
-        key: value[0],
-        windowsVirtualKeyCode: value[1],
-        modifiers,
-      };
       dispatched = true;
-      try {
-        await send("Input.dispatchKeyEvent", {
-          ...packet,
-          type: "keyDown",
-          ...(modifiers === 0 && key.length === 1 ? { text: key } : {}),
-        });
-      } finally {
-        await context.send(tabId, "Input.dispatchKeyEvent", {
-          ...packet,
-          type: "keyUp",
-        });
-      }
-      return {
-        ok: true,
-        data: { delivery: "delivered_unverified", requiresObservation: true },
-      };
+      const focus = await run("focus");
+      if (!focus.ok) return focus;
+      const result = await rustBrowserInput(
+        { kind: "keypress", key: params.key },
+        tabId,
+        await document(),
+        send,
+        () => {
+          dispatched = true;
+        },
+      );
+      await record("keypress", result);
+      return result;
     }
     if (operation === "screenshot") {
       const selected = await document(),
@@ -546,7 +549,7 @@ export async function rustBrowserOperation(
       throw new Refusal("unsupported_api");
     dispatched = operation !== "snapshot" && operation !== "query";
     const result = await run(operation);
-    if (result.ok && dispatched) recordBrowserAction(tabId, operation, params);
+    if (result.ok && dispatched) await record(operation, result);
     if (result.ok && dispatched) {
       const box = result.data?.target as
         | { x: number; y: number; width: number; height: number }

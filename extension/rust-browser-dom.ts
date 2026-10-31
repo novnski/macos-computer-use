@@ -1,3 +1,4 @@
+import { rustFileChooser, rustSetInputFiles } from "./rust-browser-files";
 import type {
   Frame,
   RustDocumentRuntime,
@@ -208,6 +209,17 @@ export async function rustDocumentRuntime(
       contextId: world.context,
       returnByValue: true,
       awaitPromise: false,
+      userGesture: ![
+        "snapshot",
+        "query",
+        "geometry",
+        "privacy",
+        "inspect",
+        "probe",
+        "guard",
+        "expect_input",
+        "point_info",
+      ].includes(operation),
       timeout: 1500,
     });
     if (reply.exceptionDetails || !(reply.result as { value?: Reply })?.value) {
@@ -311,6 +323,7 @@ export async function rustDocumentRuntime(
   };
   return {
     run,
+    owner: { tabId, client: context.client, task: context.task },
     send: target,
     world,
     frame: selected.frame,
@@ -343,6 +356,10 @@ export async function rustLocatorOperation(
   dispatched: () => void,
   input: (data: Record<string, unknown>) => Promise<Reply>,
 ): Promise<Reply> {
+  if (params.method === "fileChooser")
+    return rustFileChooser(params, runtime, dispatched);
+  if (params.method === "setInputFiles" && params.backendNodeId !== undefined)
+    return rustSetInputFiles(params, runtime, undefined, dispatched);
   if (params.method === "elementInfo")
     return runtime.run("point_info", {
       point: params.point,
@@ -413,6 +430,8 @@ export async function rustLocatorOperation(
     ref = (queried.data?.elements as { ref: string }[])?.[0]?.ref;
   }
   if (typeof ref !== "string") throw new Refusal("stale_ref");
+  if (method === "setInputFiles")
+    return rustSetInputFiles(params, runtime, ref, dispatched);
   if (method === "resolve") return { ok: true, data: row ?? { ref } };
   const operations: Record<string, string> = {
     fill: "fill",
@@ -459,16 +478,6 @@ export async function rustLocatorOperation(
       if (!focus.ok) return focus;
       return input({ kind: "keypress", key: args[0], delay: config.delay });
     }
-    if (
-      method === "click" &&
-      (!config.button || config.button === "left" || config.button === "l") &&
-      !config.modifiers &&
-      !config.clickCount &&
-      !config.delay
-    ) {
-      dispatched();
-      return runtime.run("click", { ref });
-    }
     const box = probe.data?.target as {
       x: number;
       y: number;
@@ -478,6 +487,10 @@ export async function rustLocatorOperation(
     const position = config.position as { x: number; y: number } | undefined;
     const x = box.x + (position?.x ?? box.width / 2),
       y = box.y + (position?.y ?? box.height / 2);
+    if (position) {
+      const hit = await runtime.run("probe", { ref, point: { x, y } });
+      if (!hit.ok) return hit;
+    }
     const result = await input({
       kind: method === "hover" ? "move" : "click",
       x,

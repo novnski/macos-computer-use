@@ -267,7 +267,12 @@ export async function rustBrowserInput(
       try {
         await mouse("mousePressed", points[0], {
           button,
-          buttons: button === "left" ? 1 : button === "right" ? 2 : 4,
+          buttons: (
+            { left: 1, right: 2, middle: 4, back: 8, forward: 16 } as Record<
+              string,
+              number
+            >
+          )[button],
           clickCount: count,
         });
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
@@ -298,11 +303,20 @@ export async function rustBrowserInput(
   }
   const point = points.at(-1);
   if (point)
-    await updateCursor(tabId, point.x, point.y, kind === "click").catch(
-      () => {},
-    );
+    await updateCursor(
+      tabId,
+      point.x + origin.x,
+      point.y + origin.y,
+      kind === "click",
+    ).catch(() => {});
   return {
     ok: true,
-    data: { delivery: "delivered_unverified", requiresObservation: true },
+    data: {
+      delivery: "delivered_unverified",
+      requiresObservation: true,
+      ...(point
+        ? { targetPoint: { x: point.x + origin.x, y: point.y + origin.y } }
+        : {}),
+    },
   };
 }
