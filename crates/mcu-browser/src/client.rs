@@ -122,7 +122,7 @@ impl BrowserClient {
         session_id: &str,
         authority: &str,
     ) -> Result<Self, BrowserError> {
-        if endpoint.protocol_version < 4 {
+        if endpoint.protocol_version < 4 || endpoint.cleanup_protocol_version != 1 {
             return Err(BrowserError::Policy("extension_update_required"));
         }
         if !endpoint.policy_ready {
