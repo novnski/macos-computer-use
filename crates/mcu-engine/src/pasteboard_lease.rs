@@ -70,13 +70,54 @@ impl PasteboardLease {
         let mut payload = serde_json::to_vec(&LeaseRequest { items })
             .map_err(|_| EngineError::SystemOutcomeUnknown("paste_payload".into()))?;
         payload.push(b'\n');
-        lease
+        let input = lease
             .input
             .as_mut()
-            .ok_or_else(|| EngineError::SystemOutcomeUnknown("paste_child_closed".into()))?
-            .write_all(&payload)
-            .map_err(|_| EngineError::SystemOutcomeUnknown("paste_child_write".into()))?;
+            .ok_or_else(|| EngineError::SystemOutcomeUnknown("paste_child_closed".into()))?;
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            let descriptor = input.as_raw_fd();
+            let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
+            if flags < 0
+                || unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+            {
+                return Err(EngineError::SystemOutcomeUnknown(
+                    "paste_child_pipe_mode".into(),
+                ));
+            }
+        }
         let deadline = Instant::now() + Duration::from_secs(3);
+        let mut offset = 0;
+        while offset < payload.len() {
+            control.check_after_dispatch()?;
+            if Instant::now() >= deadline {
+                return Err(EngineError::SystemOutcomeUnknown(
+                    "paste_child_write_timeout".into(),
+                ));
+            }
+            match input.write(&payload[offset..]) {
+                Ok(0) => {
+                    return Err(EngineError::SystemOutcomeUnknown(
+                        "paste_child_write_closed".into(),
+                    ));
+                }
+                Ok(written) => offset += written,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    std::thread::sleep(Duration::from_millis(5))
+                }
+                Err(_) => {
+                    return Err(EngineError::SystemOutcomeUnknown(
+                        "paste_child_write".into(),
+                    ));
+                }
+            }
+        }
         loop {
             control.check_after_dispatch()?;
             if Instant::now() >= deadline {
@@ -181,17 +222,48 @@ fn child_run() -> i32 {
     let board = NSPasteboard::generalPasteboard();
     let control = RequestControl::with_timeout(Duration::from_secs(3));
     let mut input = BufReader::new(std::io::stdin());
-    let mut line = String::new();
-    if input
-        .by_ref()
-        .take(24 * 1024 * 1024 + 1)
-        .read_line(&mut line)
-        .is_err()
-        || line.len() > 24 * 1024 * 1024
+    let flags = unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_GETFL) };
+    if flags < 0
+        || unsafe { libc::fcntl(libc::STDIN_FILENO, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
     {
-        emit(serde_json::json!({"event":"error","code":"paste_payload_invalid"}));
+        emit(serde_json::json!({"event":"error","code":"paste_stdin_mode"}));
         return 1;
     }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut payload = Vec::new();
+    loop {
+        if Instant::now() >= deadline || payload.len() > 24 * 1024 * 1024 {
+            emit(serde_json::json!({"event":"error","code":"paste_payload_timeout_or_limit"}));
+            return 1;
+        }
+        let mut bytes = [0u8; 8192];
+        match input.read(&mut bytes) {
+            Ok(0) => return 1,
+            Ok(count) => {
+                payload.extend_from_slice(&bytes[..count]);
+                if let Some(newline) = payload.iter().position(|byte| *byte == b'\n') {
+                    payload.truncate(newline);
+                    break;
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) =>
+            {
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            Err(_) => return 1,
+        }
+    }
+    let line = match String::from_utf8(payload) {
+        Ok(line) => line,
+        Err(_) => {
+            emit(serde_json::json!({"event":"error","code":"paste_payload_invalid"}));
+            return 1;
+        }
+    };
     let request = match serde_json::from_str::<LeaseRequest>(&line) {
         Ok(value) => value,
         Err(_) => {

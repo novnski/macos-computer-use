@@ -127,3 +127,11 @@ pub struct CompatibilityWaitResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_skipped: Option<String>,
 }
+
+#[derive(Clone)]
+pub(crate) struct NativeWaitEvent {
+    pub notification: String,
+    pub element_id: Option<String>,
+    pub element: Option<crate::ObservedElement>,
+    pub app: Option<crate::RunningApplication>,
+}

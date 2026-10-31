@@ -42,6 +42,8 @@ pub struct ClipboardResult {
     pub text: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub items: Option<Vec<ClipboardItem>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity: Option<serde_json::Value>,
 }
 
 impl crate::LocalEngine {
@@ -74,7 +76,7 @@ impl crate::LocalEngine {
         control.check_before_dispatch()?;
         #[cfg(target_os = "macos")]
         {
-            crate::native_clipboard::perform(&options.operation, control)
+            crate::clipboard_process::perform(&options.operation, control)
         }
         #[cfg(not(target_os = "macos"))]
         {

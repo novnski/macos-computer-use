@@ -175,6 +175,7 @@ fn validate_compatibility_wait(options: &CompatibilityWaitOptions) -> Result<(),
 }
 
 include!("service_compatibility_wait_evaluate.inc.rs");
+include!("service_compatibility_wait_events.inc.rs");
 include!("service_compatibility_wait_prepare.inc.rs");
 
 impl LocalEngine {
@@ -200,6 +201,7 @@ impl LocalEngine {
             app,
             intervention,
             mut states,
+            observer,
         } = seed;
         let mut checks = 0u64;
         let mut matched = Vec::new();
@@ -223,6 +225,19 @@ impl LocalEngine {
                 control,
                 &mut events,
             )?;
+            if let Some(observer) = &observer {
+                for event in observer.drain()? {
+                    let field = if event.app.is_some() {
+                        "workspaceNotifications"
+                    } else {
+                        "axNotifications"
+                    };
+                    events[field] = serde_json::json!(events[field].as_u64().unwrap_or(0) + 1);
+                    for (condition, state) in options.conditions.iter().zip(&mut states) {
+                        latch_compatibility_wait_event(condition, state, &event, app.as_ref());
+                    }
+                }
+            }
             checks += 1;
             matched.clear();
             for (index, condition) in options.conditions.iter().enumerate() {
@@ -318,6 +333,9 @@ impl LocalEngine {
             WaitMode::Any => !matched.is_empty(),
             WaitMode::All => matched.len() == options.conditions.len(),
         };
-        Ok(CompatibilityWaitResult {wait_id:Uuid::new_v4().to_string(),matched:met,mode:options.mode,elapsed_ms:started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,matched_conditions:matched,trigger:if met{"condition"}else{"timeout"}.into(),conditions:states.iter().enumerate().map(|(index,state)|serde_json::json!({"index":index,"latched":state.latched,"baselineAvailable":state.baseline})).collect(),events,resources:serde_json::json!({"checks":checks,"strategy":"bounded_native_reads"}),observation:final_observation,observation_error,observation_skipped:(!options.observe).then(||"observe_false".into())})
+        let observer_stopped = observer
+            .as_ref()
+            .is_none_or(native::NativeWaitObserver::stop);
+        Ok(CompatibilityWaitResult {wait_id:Uuid::new_v4().to_string(),matched:met,mode:options.mode,elapsed_ms:started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,matched_conditions:matched,trigger:if met{"condition"}else{"timeout"}.into(),conditions:states.iter().enumerate().map(|(index,state)|serde_json::json!({"index":index,"latched":state.latched,"baselineAvailable":state.baseline})).collect(),events,resources:serde_json::json!({"checks":checks,"strategy":"native_notifications_and_bounded_reads","observerStopped":observer_stopped}),observation:final_observation,observation_error,observation_skipped:(!options.observe).then(||"observe_false".into())})
     }
 }

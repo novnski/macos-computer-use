@@ -2,6 +2,7 @@ pub(crate) struct CompatibilityWaitSeed {
     app: Option<RunningApplication>,
     intervention: Option<InterventionStatus>,
     states: Vec<CompatibilityWaitState>,
+    observer: Option<native::NativeWaitObserver>,
 }
 
 impl LocalEngine {
@@ -59,10 +60,30 @@ impl LocalEngine {
                 "wait_baseline_unavailable".into(),
             ));
         }
+        let needs_events = options.conditions.iter().any(|condition| {
+            !matches!(
+                condition,
+                CompatibilityWaitCondition::File { .. }
+                    | CompatibilityWaitCondition::VisualSettle { .. }
+            )
+        });
+        let observer = if needs_events {
+            Some(native::wait_observer(
+                app.as_ref(),
+                observation
+                    .as_ref()
+                    .map_or(&[], |observation| observation.elements.as_slice()),
+                &options.conditions,
+                control,
+            )?)
+        } else {
+            None
+        };
         Ok(CompatibilityWaitSeed {
             app,
             intervention,
             states,
+            observer,
         })
     }
 
