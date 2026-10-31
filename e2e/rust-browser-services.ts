@@ -168,6 +168,54 @@ export async function verifyRustBrowserServices(h: Harness) {
     [0, 0, 0, 255],
     "recording pixels preserve secure-field redaction",
   );
+  const action = recording.actions.find(
+    (a: { x?: number; y?: number }) =>
+      Number.isFinite(a.x) && Number.isFinite(a.y),
+  );
+  assert(action, "recording retains actual action coordinates");
+  const frameIndex = recording.frameTimes.findIndex(
+    (f: { startMs: number }) =>
+      f.startMs >= action.t && f.startMs < action.t + 1200,
+  );
+  assert(frameIndex >= 0, "action has a real or declared copied overlay frame");
+  const overlay = await page.evaluate(
+    async ({ bytes, index, x, y }) => {
+      const decoder = new ImageDecoder({
+        type: "image/gif",
+        data: new Uint8Array(bytes),
+      });
+      const { image } = await decoder.decode({ frameIndex: index });
+      const canvas = new OffscreenCanvas(
+        image.displayWidth,
+        image.displayHeight,
+      );
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no canvas");
+      ctx.drawImage(image, 0, 0);
+      const scale = image.displayWidth / innerWidth;
+      const read = (px: number, py: number) => [
+        ...ctx.getImageData(px, py, 1, 1).data,
+      ];
+      const result = {
+        ring: read(Math.round(x * scale) + 12, Math.round(y * scale)),
+        label: read(11, 10),
+        labelBackground: read(8, 8),
+        progress: read(1, image.displayHeight - 2),
+      };
+      image.close();
+      decoder.close();
+      return result;
+    },
+    { bytes: [...gif], index: frameIndex, x: action.x, y: action.y },
+  );
+  assert(
+    overlay.ring[0] > 200 && overlay.ring[1] < 100 && overlay.ring[2] > 80,
+    JSON.stringify(overlay),
+  );
+  assert(overlay.label.slice(0, 3).every((c) => c > 240));
+  assert(overlay.labelBackground.slice(0, 3).every((c) => c < 80));
+  assert(overlay.progress[0] > 200 && overlay.progress[2] > 80);
+  evidence.recordingOverlay = overlay;
   const clipboard = parsed(
     await cell(
       "await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:'rich-browser-clipboard'},{mimeType:'text/html',text:'<b>rich-browser-clipboard</b>'}]}]); nodeRepl.write(await tab.clipboard.read());",

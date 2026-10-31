@@ -107,7 +107,9 @@ impl BrowserSession {
                 binding.client.close();
             }
             state.profiles.clear();
-            state.artifacts.clear();
+            if generation != state.generation {
+                state.artifacts.clear();
+            }
             state.launching = false;
             state.generation = generation;
             state.task = format!("rust-{}", uuid::Uuid::new_v4());

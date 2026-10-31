@@ -169,7 +169,8 @@ async function finishTrace(s: Session, t: Trace) {
       s.active,
     );
     s.active();
-    const summary = await summarizeTrace(browserLines(chunks));
+    const parsing = { oversizedLines: 0 };
+    const summary = await summarizeTrace(browserLines(chunks, parsing));
     s.active();
     const stream = stashBrowserBytes(s.tabId, s, chunks, bytes, 600000);
     t.result = {
@@ -180,6 +181,8 @@ async function finishTrace(s: Session, t: Trace) {
       truncated,
       bufferFull: t.bufferFull,
       dataLoss: params.dataLossOccurred === true,
+      summaryIncomplete: truncated || parsing.oversizedLines > 0,
+      omittedOversizedLines: parsing.oversizedLines,
       autoStopped: t.autoStopped,
       summary,
       network: t.network.summary(),
