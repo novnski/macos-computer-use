@@ -98,7 +98,7 @@ fn cf_value(value: &Value) -> Result<CFType, String> {
 }
 pub fn read() -> Result<Value, String> {
     let dict = dictionary()?;
-    let mut result = json!({"cursorScale":1.0,"cursorColor":"palette","cursorLabel":"client_app","cursorThinking":true,"clickRipples":true,"windowShadow":true,"menuBarAlways":false,"soundsEnabled":false,"soundName":"Tink","soundEvents":["finished","blocked","stopped"],"blockedApps":[],"blockedSites":[],"blockPasswordManagers":false,"blockFinance":false,"blockDeveloperTools":false,"rustHistoryDays":30,"rustHistoryEnabled":true,"rustCursorEnabled":true});
+    let mut result = json!({"cursorScale":1.0,"cursorColor":"wallpaper","cursorLabel":"client","cursorThinking":true,"clickRipples":true,"windowShadow":true,"menuBarAlways":false,"soundsEnabled":false,"soundName":"Tink","soundEvents":["finished","blocked","stopped"],"blockedApps":[],"blockedSites":[],"blockPasswordManagers":false,"blockFinance":false,"blockDeveloperTools":false,"rustHistoryDays":30,"rustHistoryEnabled":true,"rustCursorEnabled":true});
     let raw = json_value(&dict.as_CFType(), 0);
     if let Some(raw) = raw.as_object() {
         for (key, value) in raw {
@@ -123,12 +123,12 @@ pub fn read() -> Result<Value, String> {
         (
             "cursorColor",
             &["wallpaper", "accent", "palette"][..],
-            "palette",
+            "wallpaper",
         ),
         (
             "cursorLabel",
             &["client", "client_app", "none"][..],
-            "client_app",
+            "client",
         ),
         (
             "soundName",
@@ -316,8 +316,8 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
 pub fn reset() -> Result<(), String> {
     for (key, value) in [
         ("cursorScale", json!(1.0)),
-        ("cursorColor", json!("palette")),
-        ("cursorLabel", json!("client_app")),
+        ("cursorColor", json!("wallpaper")),
+        ("cursorLabel", json!("client")),
         ("cursorThinking", json!(true)),
         ("clickRipples", json!(true)),
         ("windowShadow", json!(true)),

@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod activity_settings;
+mod cursor_color;
 mod cursors;
 mod dialogs;
 mod journal;
@@ -21,6 +22,8 @@ mod power;
 mod preferences;
 mod presence;
 mod presentation;
+mod sounds;
+mod startup;
 mod status;
 mod system_ui;
 mod teach_panels;
@@ -79,6 +82,26 @@ fn main() -> ExitCode {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
+    let engine_only = arguments.iter().any(|a| a == "--engine-host");
+    let private = if arguments.iter().any(|a| a == "--probe-json") {
+        None
+    } else {
+        match startup::private_configuration(engine_only) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Startup configuration refused: {error}");
+                return ExitCode::from(78);
+            }
+        }
+    };
+    let startup_admission =
+        match mcu_engine::acquire_engine_startup_admission(Duration::from_secs(30)) {
+            Ok(value) => value,
+            Err(error) => {
+                eprintln!("Startup admission refused: {error}");
+                return ExitCode::from(78);
+            }
+        };
     let telemetry = match TelemetryConfig::new("mcu-app").and_then(Telemetry::start) {
         Ok(t) => t,
         Err(e) => {
@@ -104,6 +127,10 @@ fn main() -> ExitCode {
                 return ExitCode::from(70);
             }
         };
+        if let Err(error) = startup::release(startup_admission, &host, private.is_some()) {
+            eprintln!("Startup receipt failed: {error}");
+            return ExitCode::from(78);
+        }
         telemetry
             .event(Level::Info, "engine_host_start", None)
             .emit();
@@ -158,6 +185,7 @@ fn main() -> ExitCode {
     let socket = std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET")
         .map(PathBuf::from)
         .unwrap_or_else(mcu_engine::default_engine_socket);
+    engine.require_operator_presentation();
     let host = match EngineSocketHost::start(socket, engine.clone(), engine_frame_limit()) {
         Ok(h) => h,
         Err(e) => {
@@ -165,6 +193,12 @@ fn main() -> ExitCode {
             return ExitCode::from(70);
         }
     };
+    if let Err(error) = startup::release(startup_admission, &host, private.is_some())
+        .and_then(|()| startup::presentation_barrier(&host, private.is_some()))
+    {
+        eprintln!("Startup presentation admission failed: {error}");
+        return ExitCode::from(78);
+    }
     let host = Arc::new(Mutex::new(Some(host)));
     telemetry
         .event(Level::Info, "engine_host_start", None)
@@ -175,6 +209,10 @@ fn main() -> ExitCode {
     let show = arguments.iter().any(|a| a == "--show-setup")
         || std::env::var("MACOS_COMPUTER_USE_RUST_APP_PREVIEW").as_deref() == Ok("1");
     Application::new().run(move |cx: &mut App| {
+        if let Some(mtm) = objc2::MainThreadMarker::new() {
+            let _ = objc2_app_kit::NSApplication::sharedApplication(mtm)
+                .setActivationPolicy(objc2_app_kit::NSApplicationActivationPolicy::Accessory);
+        }
         let quit_host = app_host.clone();
         let quit_telemetry = app_telemetry.clone();
         cx.on_app_quit(move |cx| {

@@ -96,7 +96,7 @@ unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
 }
 pub fn screen_access_granted() -> bool {
-    unsafe { CGPreflightScreenCaptureAccess() }
+    !mcu_engine::simulated_missing_grants() && unsafe { CGPreflightScreenCaptureAccess() }
 }
 /// A fresh same-bundle process observes grants made after this owner started. It never captures.
 pub fn probe_screen_access() -> Result<bool, String> {
