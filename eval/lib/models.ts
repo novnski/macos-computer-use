@@ -185,6 +185,8 @@ export class AnthropicModel implements ModelClient {
   readonly name = "anthropic";
   private client: Anthropic | undefined;
   private sdk: typeof Anthropic | undefined;
+  private reservedRequest: string | undefined;
+  private reservedInputTokens = 0;
   constructor(private readonly options: AnthropicOptions) {}
   get model() {
     return this.options.model;
@@ -227,6 +229,8 @@ export class AnthropicModel implements ModelClient {
       throw new ModelInfrastructureError(
         "Invalid countTokens result; no paid request was sent",
       );
+    this.reservedRequest = JSON.stringify(request);
+    this.reservedInputTokens = count.input_tokens + 1024;
     const price = priceOf(this.model);
     return (
       ((count.input_tokens + 1024) *
@@ -236,6 +240,10 @@ export class AnthropicModel implements ModelClient {
     );
   }
   async complete(request: ModelRequest): Promise<ModelReply> {
+    if (this.reservedRequest !== JSON.stringify(request))
+      throw new ModelInfrastructureError(
+        "A matching verified token reservation is required before paid dispatch",
+      );
     const client = await this.connect();
     const sdk = this.sdk as typeof Anthropic;
     let response: Anthropic.Beta.BetaMessage;
@@ -298,6 +306,14 @@ export class AnthropicModel implements ModelClient {
       cacheRead: reportedCount(response.usage.cache_read_input_tokens),
       cacheWrite: reportedCount(response.usage.cache_creation_input_tokens),
     };
+    if (
+      usage.output > request.maxTokens ||
+      usage.input + usage.cacheRead + usage.cacheWrite >
+        this.reservedInputTokens
+    )
+      throw new ModelInfrastructureError(
+        "Reported usage exceeded the verified reservation; spending requires reconciliation",
+      );
     return {
       content: response.content,
       stopReason: response.stop_reason ?? "unknown",
