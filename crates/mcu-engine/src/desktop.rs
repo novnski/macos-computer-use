@@ -202,6 +202,11 @@ impl DesktopRegistry {
 }
 impl Drop for DesktopRegistry {
     fn drop(&mut self) {
+        // Rust does not join detached native owners at process exit. A normal owner drop
+        // therefore waits for restoration before asking the actor to release its objects.
+        if self.has_active_ownership() {
+            let _ = self.cleanup();
+        }
         let _ = self.sender.send(DesktopCommand::Shutdown);
     }
 }

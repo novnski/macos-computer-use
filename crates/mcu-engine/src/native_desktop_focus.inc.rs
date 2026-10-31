@@ -92,6 +92,20 @@ pub(crate) fn desktop_focus_after_owned_input(
     scoped.hardware_generation = generation;
     Some(scoped)
 }
+fn desktop_baseline_window_focused(
+    baseline: &DesktopSpaceBaseline,
+    expected: &AXUIElement,
+) -> bool {
+    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
+    let root = AXUIElement::application(baseline.identity.app.pid);
+    let focused = desktop_ax(&root, "AXFocusedWindow", &mut budget)
+        .ok()
+        .flatten()
+        .and_then(|value| value.downcast::<AXUIElement>());
+    focused.is_some_and(|focused| unsafe {
+        CFEqual(focused.as_CFTypeRef(), expected.as_CFTypeRef()) != 0
+    }) && budget.structurally_complete()
+}
 pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) -> bool {
     // The shared focus guard supplies causal target/user-intent gates. This helper adds an
     // exact hardware generation and exact process/window check before a raise-only revert.
@@ -104,9 +118,6 @@ pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) ->
     let Some(current) = desktop_current_spaces() else {
         return false;
     };
-    if current == baseline.spaces {
-        return true;
-    }
     if current.iter().map(|(id, _)| *id).collect::<Vec<_>>()
         != baseline
             .spaces
@@ -124,6 +135,9 @@ pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) ->
         || desk_window_owner(baseline.window_id).ok().flatten() != Some(baseline.identity.app.pid)
     {
         return false;
+    }
+    if current == baseline.spaces && desktop_baseline_window_focused(baseline, &window) {
+        return true;
     }
     let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
     let actions = command_menu_read(&mut budget, &window, || window.action_names())
@@ -147,7 +161,9 @@ pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) ->
         {
             return false;
         }
-        if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces) {
+        if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces)
+            && desktop_baseline_window_focused(baseline, &window)
+        {
             return true;
         }
         std::thread::sleep(Duration::from_millis(20));
