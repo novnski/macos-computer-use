@@ -24,7 +24,7 @@ pub(super) fn capture_probe(
     }
     control.check_before_dispatch()?;
     let job = CaptureJob::begin();
-    let attempted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let attempted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let callback_attempted = attempted.clone();
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
     let callback_control = control.clone();
