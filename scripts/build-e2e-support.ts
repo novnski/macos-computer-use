@@ -54,6 +54,8 @@ const command = [
   "mcu-telemetry",
   "-p",
   "mcu-browser",
+  "-p",
+  "mcu-substitution-guard",
 ];
 const log = resolve(directory, "e2e-support-build.log");
 const child = Bun.spawn(command, {
