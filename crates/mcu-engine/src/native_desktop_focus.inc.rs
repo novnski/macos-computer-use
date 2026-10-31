@@ -1,19 +1,24 @@
+/// The retained remote window proxy moves from capture to the focus-poll/lease-cleanup thread.
+/// Only this private owner gains Send; it is never shared without the baseline's mutex.
+struct DesktopFocusWindow(AXUIElement);
+
+// SAFETY: AXUIElement is a retained CoreFoundation proxy to another process, not an NSWindow,
+// AppKit object, observer or run-loop source. Exclusive ownership of this remote proxy may
+// move between threads, including its final CFRelease. It is moved into one shared Mutex
+// immediately after capture; every read, timeout change and AXRaise uses that mutex's guard.
+// No Sync implementation is provided: concurrent access to the bare proxy is not authorized.
+unsafe impl Send for DesktopFocusWindow {}
+
 /// Immutable process/window/Space identity captured before an agent target can activate.
-/// The remote AX proxy is private and every use goes through its shared mutex. Clones keep
-/// the same lock. It is not a target NSWindow or an AppKit object and never leaves this wrapper.
+/// Clones share the same proxy owner and mutex, including during owned-input rebasing.
 #[derive(Clone)]
 pub(crate) struct DesktopSpaceBaseline {
     identity: super::system::AppIdentity,
     window_id: u32,
-    window: std::sync::Arc<Mutex<AXUIElement>>,
+    window: std::sync::Arc<Mutex<DesktopFocusWindow>>,
     spaces: Vec<(u32, i64)>,
     hardware_generation: u32,
 }
-// SAFETY: only a retained remote AXUIElementRef crosses threads. Its ownership is immutable,
-// and all operations on this baseline's proxy are serialized by the same mutex. No AppKit
-// object or general-purpose AX wrapper gains Send/Sync through this implementation.
-unsafe impl Send for DesktopSpaceBaseline {}
-unsafe impl Sync for DesktopSpaceBaseline {}
 
 fn desktop_current_spaces() -> Option<Vec<(u32, i64)>> {
     let displays = CGDisplay::active_displays()
@@ -66,7 +71,7 @@ pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> {
     Some(DesktopSpaceBaseline {
         identity,
         window_id,
-        window: std::sync::Arc::new(Mutex::new(window)),
+        window: std::sync::Arc::new(Mutex::new(DesktopFocusWindow(window))),
         spaces,
         hardware_generation,
     })
@@ -127,20 +132,21 @@ pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) ->
     {
         return false;
     }
-    let window = baseline
+    let window_owner = baseline
         .window
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if topology_window_id(&window) != Some(baseline.window_id)
+    let window = &window_owner.0;
+    if topology_window_id(window) != Some(baseline.window_id)
         || desk_window_owner(baseline.window_id).ok().flatten() != Some(baseline.identity.app.pid)
     {
         return false;
     }
-    if current == baseline.spaces && desktop_baseline_window_focused(baseline, &window) {
+    if current == baseline.spaces && desktop_baseline_window_focused(baseline, window) {
         return true;
     }
     let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
-    let actions = command_menu_read(&mut budget, &window, || window.action_names())
+    let actions = command_menu_read(&mut budget, window, || window.action_names())
         .ok()
         .flatten();
     if !actions.is_some_and(|actions| actions.iter().any(|action| action.to_string() == "AXRaise"))
@@ -162,7 +168,7 @@ pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) ->
             return false;
         }
         if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces)
-            && desktop_baseline_window_focused(baseline, &window)
+            && desktop_baseline_window_focused(baseline, window)
         {
             return true;
         }
