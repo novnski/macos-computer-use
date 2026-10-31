@@ -17,6 +17,10 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import {
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
+import {
   cleanupMenuSuite,
   type MenuCleanupError,
   prepareMenuFixture,
@@ -118,13 +122,13 @@ let cleanupErrors: MenuCleanupError[] = [];
 let hostExit: number | null = null;
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...processEnv,
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
     MACOS_COMPUTER_USE_ENGINE_SESSION_ID: "rust-menus-e2e",
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
-  },
+  }),
   stderr: "pipe",
 });
 const call = (args: Record<string, unknown>) =>
@@ -212,16 +216,20 @@ async function exerciseMenus() {
   );
   app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv,
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
-      MACOS_COMPUTER_USE_TRACE_FILE: tracePath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv,
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
+        MACOS_COMPUTER_USE_TRACE_FILE: tracePath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   let hostSpawnError: Error | undefined;
@@ -440,12 +448,12 @@ async function exerciseMenus() {
     await protectedClient.connect(
       new StdioClientTransport({
         command: resolve(root, "dist/mcu-server"),
-        env: {
+        env: migrationProbeEnvironment({
           ...processEnv,
           MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
           MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS: bundleId,
           MACOS_COMPUTER_USE_LOG_STDERR: "0",
-        },
+        }),
         stderr: "pipe",
       }),
     );

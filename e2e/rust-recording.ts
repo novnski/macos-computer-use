@@ -24,6 +24,7 @@ import {
   waitForNativeCaptureTree,
   waitForNativeTarget,
 } from "./rust-capture-readiness.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
 import { recordingRaceEvidence } from "./rust-recording-races.js";
@@ -104,7 +105,7 @@ async function session() {
   const client = new Client({ name: "rust-recording-e2e", version: "1" });
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...Object.fromEntries(
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => entry[1] !== undefined,
@@ -116,7 +117,7 @@ async function session() {
       MACOS_COMPUTER_USE_RECORDING_DIRECTORY: recordings,
       MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {

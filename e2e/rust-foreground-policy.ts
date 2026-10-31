@@ -15,6 +15,10 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import {
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(
@@ -66,21 +70,25 @@ const startHost = async (readyPath: string, stopPath: string) => {
   let stderr = "";
   const child = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
-      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
-      MACOS_COMPUTER_USE_TRACE_FILE: appTrace,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      MACOS_COMPUTER_USE_RUN_ID: "rust-foreground-policy-e2e",
-      MACOS_COMPUTER_USE_SUITE: "rust-foreground-policy",
-      MACOS_COMPUTER_USE_TASK_ID: "persistent-foreground-policy",
-      MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
+        MACOS_COMPUTER_USE_TRACE_FILE: appTrace,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        MACOS_COMPUTER_USE_RUN_ID: "rust-foreground-policy-e2e",
+        MACOS_COMPUTER_USE_SUITE: "rust-foreground-policy",
+        MACOS_COMPUTER_USE_TASK_ID: "persistent-foreground-policy",
+        MACOS_COMPUTER_USE_EPISODE_ID: "single",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   child.stderr.on("data", (chunk) => {
@@ -97,7 +105,7 @@ const makeClient = async (sessionId: string) => {
   let stderr = "";
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...processEnv(),
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
@@ -107,7 +115,7 @@ const makeClient = async (sessionId: string) => {
         `${sessionId}-trace.jsonl`,
       ),
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {

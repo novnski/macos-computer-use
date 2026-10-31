@@ -18,11 +18,18 @@ import {
   processEnv,
   blockerReportData as reportOf,
 } from "./rust-blockers-helpers.js";
+import {
+  bundleId,
+  foreignBundle,
+  protectedBundle,
+  settingsBundle,
+} from "./rust-blockers-support.js";
 import type {
   BlockerReport,
   FixtureState,
   Observation,
 } from "./rust-blockers-types.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -35,31 +42,28 @@ const fixtureBinary = resolve(
   "Contents/MacOS/rust-blockers-fixture",
 );
 const fixtureState = resolve(privateDirectory, "fixture.json");
-const bundleId = "dev.novnski.macos-computer-use.fixture.rust-blockers";
+
 const protectedDirectory = resolve(artifact, "Protected Blocker Fixture.app");
 const protectedBinary = resolve(
   protectedDirectory,
   "Contents/MacOS/protected-blocker-fixture",
 );
 const protectedState = resolve(privateDirectory, "protected.json");
-const protectedBundle =
-  "dev.novnski.macos-computer-use.fixture.rust-protected-blocker";
+
 const foreignDirectory = resolve(artifact, "Foreign Modal Fixture.app");
 const foreignBinary = resolve(
   foreignDirectory,
   "Contents/MacOS/foreign-modal-fixture",
 );
 const foreignState = resolve(privateDirectory, "foreign.json");
-const foreignBundle =
-  "dev.novnski.macos-computer-use.fixture.rust-foreign-modal";
+
 const settingsDirectory = resolve(artifact, "Settings Blocker Fixture.app");
 const settingsBinary = resolve(
   settingsDirectory,
   "Contents/MacOS/settings-blocker-fixture",
 );
 const settingsState = resolve(privateDirectory, "settings.json");
-const settingsBundle =
-  "dev.novnski.macos-computer-use.fixture.rust-settings-blocker";
+
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(resolve(protectedDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(resolve(foreignDirectory, "Contents/MacOS"), { recursive: true });
@@ -196,7 +200,7 @@ try {
   );
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...processEnv(),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
       MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
@@ -207,7 +211,7 @@ try {
       MACOS_COMPUTER_USE_SUITE: "rust-blockers",
       MACOS_COMPUTER_USE_TASK_ID: "target-owned-sheet",
       MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {

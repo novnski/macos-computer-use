@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { launchInBackground } from "./focus-guard";
+import { privateEngineEnvironment } from "./rust-environment.js";
 import {
   admitted,
   engineWire,
@@ -44,18 +45,22 @@ export async function recordingRaceEvidence(h: {
   const operator = resolve(directory, "operator.json");
   const engine = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
     cwd: h.root,
-    env: {
-      ...process.env,
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
-      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: `${h.domain}.external`,
-      MACOS_COMPUTER_USE_RECORDING_DIRECTORY: recordings,
-      MACOS_COMPUTER_USE_TRACE_FILE: resolve(directory, "trace.jsonl"),
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      h.root,
+      {
+        ...process.env,
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+        MACOS_COMPUTER_USE_READY_FILE: ready,
+        MACOS_COMPUTER_USE_STOP_FILE: stop,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+        MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: `${h.domain}.external`,
+        MACOS_COMPUTER_USE_RECORDING_DIRECTORY: recordings,
+        MACOS_COMPUTER_USE_TRACE_FILE: resolve(directory, "trace.jsonl"),
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";

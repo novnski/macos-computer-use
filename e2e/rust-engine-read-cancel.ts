@@ -17,6 +17,10 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { resultText } from "./rust-js-connection.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
@@ -85,7 +89,7 @@ const childExit = (child: ChildProcessWithoutNullStreams) =>
 const makeTransport = (traceFile: string) =>
   new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...processEnv(),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
@@ -96,7 +100,7 @@ const makeTransport = (traceFile: string) =>
       MACOS_COMPUTER_USE_SUITE: "rust-engine-read-cancel",
       MACOS_COMPUTER_USE_TASK_ID: "safe-read-cancellation",
       MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    }),
     stderr: "pipe",
   });
 const traceEvents = async (): Promise<TraceEvent[]> => {
@@ -174,19 +178,23 @@ try {
   );
   app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_TRACE_FILE: appTrace,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      MACOS_COMPUTER_USE_RUN_ID: "rust-engine-read-cancel-e2e",
-      MACOS_COMPUTER_USE_SUITE: "rust-engine-read-cancel",
-      MACOS_COMPUTER_USE_TASK_ID: "safe-read-cancellation",
-      MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_TRACE_FILE: appTrace,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        MACOS_COMPUTER_USE_RUN_ID: "rust-engine-read-cancel-e2e",
+        MACOS_COMPUTER_USE_SUITE: "rust-engine-read-cancel",
+        MACOS_COMPUTER_USE_TASK_ID: "safe-read-cancellation",
+        MACOS_COMPUTER_USE_EPISODE_ID: "single",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   app.stderr.on("data", (chunk) => {

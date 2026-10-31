@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { launchInBackground } from "./focus-guard.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 
 export type Confirmation = {
@@ -97,14 +98,14 @@ export async function server(root: string, domain: string, traceFile: string) {
   await client.connect(
     new StdioClientTransport({
       command: resolve(root, "dist/mcu-server"),
-      env: {
+      env: migrationProbeEnvironment({
         ...processEnv(),
         MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
         MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: domain,
         MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
         MACOS_COMPUTER_USE_LOG_STDERR: "0",
         MACOS_COMPUTER_USE_SUITE: "rust-capture-confirmation",
-      },
+      }),
     }),
   );
   return client;
