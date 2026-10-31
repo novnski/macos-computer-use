@@ -9,6 +9,7 @@ pub struct LocalEngine {
     foreground_policy: Arc<foreground::ForegroundPolicy>,
     distractions: Arc<distractions::DistractionTracker>,
     recordings: Arc<recording::RecordingRegistry>,
+    desktop: Arc<desktop::DesktopRegistry>,
     system_authorities: Arc<Mutex<HashMap<String, system::SystemAuthority>>>,
 }
 
@@ -21,14 +22,20 @@ impl LocalEngine {
         // Both the stdio server and connected native app construct this engine. Recover here
         // before either can accept input; each new owner also recovers its locked domain.
         let _ = substitutions::recover_abandoned();
+        let operator = Arc::new(operator::OperatorState::default());
+        let interventions = Arc::new(intervention::InterventionMonitor::new());
+        let focus_guard = focus::FocusGuard::new();
+        let foreground_policy = Arc::new(foreground::ForegroundPolicy::new());
+        let desktop = Arc::new(desktop::DesktopRegistry::new(operator.clone(), interventions.clone(), focus_guard.clone(), foreground_policy.clone()));
         Self {
+            desktop,
             presentation:Arc::new(presentation::Presentation::default()),
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
-            interventions: Arc::new(intervention::InterventionMonitor::new()),
-            operator: Arc::new(operator::OperatorState::default()),
-            focus_guard: focus::FocusGuard::new(),
-            foreground_policy: Arc::new(foreground::ForegroundPolicy::new()),
+            interventions,
+            operator,
+            focus_guard,
+            foreground_policy,
             distractions: Arc::new(distractions::DistractionTracker::default()),
             recordings: Arc::new(recording::RecordingRegistry::new()),
             system_authorities: Arc::new(Mutex::new(HashMap::new())),
@@ -36,6 +43,11 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        match &command {
+            OperatorCommand::Pause | OperatorCommand::StopAll => self.desktop.stop_target(None),
+            OperatorCommand::StopTarget { key, .. } => self.desktop.stop_target(Some(key)),
+            _ => {}
+        }
         match &command {OperatorCommand::Pause|OperatorCommand::StopAll=>self.presentation.stop(None,None),OperatorCommand::StopTarget{key,..}=>self.presentation.stop(None,Some(key)),_=>{}}
         match command {
             OperatorCommand::SetForegroundPolicy {

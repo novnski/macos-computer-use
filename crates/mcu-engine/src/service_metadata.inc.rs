@@ -3,6 +3,9 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Activity{..} => "engine.activity",
         EngineRequest::BrowserActivity{..} => "engine.browser_activity",
         EngineRequest::BrowserClipboard{..}=>"engine.browser_clipboard",
+        EngineRequest::DesktopRead(_) => "engine.desktop_read",
+        EngineRequest::DesktopAction(_) => "engine.desktop_action",
+        EngineRequest::AgentDesk(_) => "engine.agent_desk",
         EngineRequest::Snapshot => "engine.snapshot",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
@@ -42,7 +45,9 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
 fn is_native_mutation(request: &EngineRequest) -> bool {
     matches!(
         request,
-        EngineRequest::BrowserClipboard{text:Some(_),..}
+        EngineRequest::DesktopAction(_)
+            | EngineRequest::AgentDesk(AgentDeskOptions { action: AgentDeskAction::Enable | AgentDeskAction::Move | AgentDeskAction::AdoptLaunched | AgentDeskAction::Release | AgentDeskAction::Disable, .. })
+            | EngineRequest::BrowserClipboard{text:Some(_),..}
             | EngineRequest::Press(_)
             | EngineRequest::PressKey(_)
             | EngineRequest::MenuInvoke(_)

@@ -74,6 +74,8 @@ mod browser_policy;
 mod clipboard;
 pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
 pub use browser_policy::BrowserPolicy;
+mod desktop;
+pub use desktop::{AgentDeskAction, AgentDeskOptions, DesktopActionOptions, DesktopMenuAction, DesktopMenuOperation, DesktopMenuRoute, DesktopReadOptions};
 mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
 mod system;
@@ -535,6 +537,14 @@ mod intervention {
 #[cfg(target_os = "macos")]
 mod native {
     include!("native_base.inc.rs");
+    include!("native_desktop.inc.rs");
+    include!("native_desktop_ax.inc.rs");
+    include!("native_desktop_menus.inc.rs");
+    include!("native_desktop_topology.inc.rs");
+    include!("native_desk_display.inc.rs");
+    include!("native_desk_lifecycle.inc.rs");
+    include!("native_desk_windows.inc.rs");
+    include!("native_desk_journal.inc.rs");
     include!("native_system_reads.inc.rs");
     include!("native_system_launch.inc.rs");
     include!("native_system_actions.inc.rs");
