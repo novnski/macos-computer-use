@@ -36,10 +36,9 @@ pub(super) fn desktop_spawn(
                     Ok(DesktopCommand::ReleaseSession(session, reply)) => {
                         owner.desk.owners.remove(&session);
                         let released = owner.release_desk(Some(&session), None, None);
-                        let failed = released.iter().any(|row| {
-                            row["restored"] == false
-                                && row["code"] != "process_identity_unavailable_or_changed"
-                        });
+                        let failed = released
+                            .iter()
+                            .any(|row| row["restored"] == false && row["terminal"] != true);
                         let result = if failed {
                             Err(EngineError::AccessibilityActionOutcomeUnknown(
                                 "agent_desk_restore_unconfirmed".into(),

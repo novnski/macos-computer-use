@@ -83,6 +83,11 @@ fn desk_apply_frame(
     element: &AXUIElement,
     frame: WindowBounds,
 ) -> Result<WindowBounds, EngineError> {
+    if let Some(current) = desk_window_frame(element)
+        && system_bounds_equal(current, frame)
+    {
+        return Ok(current);
+    }
     let point = CGPoint::new(frame.x, frame.y);
     let size = CGSize::new(frame.width, frame.height);
     system_set_geometry(
@@ -414,7 +419,7 @@ impl DesktopOwner {
             let mut relinquished = Vec::new();
             target.windows.retain_mut(|window| {
                 let Some(frame) = desk_window_frame(&window.element) else {
-                    return false;
+                    return !matches!(window.element.role(), Err(accessibility::Error::Ax(-25202)));
                 };
                 if desk_on_display(frame, id) {
                     return true;

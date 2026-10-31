@@ -68,6 +68,10 @@ impl DesktopOwner {
         self.allowed(control, None)?;
         desktop_require_ax()?;
         if matches!(options.action, AgentDeskAction::Enable) && self.desk.display.is_none() {
+            if !self.desk.targets.is_empty() {
+                self.desk.owners.clear();
+                self.release_desk(None, None, None);
+            }
             self.recover_desk();
         }
         match options.action {
@@ -130,7 +134,12 @@ impl DesktopOwner {
             status["created"] = json!(false);
             return Ok(status);
         }
-        if !self.desk.recovery_pending.is_empty()
+        if self
+            .desk
+            .targets
+            .values()
+            .any(|target| !target.windows.is_empty())
+            || !self.desk.recovery_pending.is_empty()
             || self
                 .desk
                 .last_recovery
@@ -264,7 +273,7 @@ impl DesktopOwner {
                 if window_id.is_some_and(|id|id!=window.id){return true;}
                 if let Some(session)=session{if !window.owners.remove(session){return true;}}else{window.owners.clear();}
                 if !window.owners.is_empty(){return true;}
-                if !same{results.push(json!({"windowId":window.id,"restored":false,"code":"process_identity_unavailable_or_changed"}));return !departed;}
+                if !same{results.push(json!({"windowId":window.id,"restored":false,"code":"process_identity_unavailable_or_changed","terminal":departed}));return !departed;}
                 let destination=desk_restore_destination(window.original,desk_id);
                 let restored=desk_apply_frame(&window.element,destination).is_ok_and(|frame|system_bounds_equal(frame,destination));
                 results.push(json!({"windowId":window.id,"restored":restored,"original":desktop_rect(destination)}));

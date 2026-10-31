@@ -91,7 +91,7 @@ impl NativeVirtualDisplay {
             let _: () = objc2::msg_send![&*descriptor,setVendorID:0x1D5Eu32];
             let _: () = objc2::msg_send![&*descriptor,setProductID:0xA6D5u32];
             let _: () = objc2::msg_send![&*descriptor,setSerialNum:3u32];
-            let queue = dispatch_get_global_queue(0, 0);
+            let queue = &*dispatch_get_global_queue(0, 0).cast::<objc2::runtime::AnyObject>();
             if descriptor_class
                 .instance_method(objc2::sel!(setQueue:))
                 .is_some()
@@ -153,7 +153,7 @@ fn desk_configure_origin(id: u32, x: i32, y: i32) -> Result<(), EngineError> {
 
 fn desk_sck_lists_display(id: u32, control: &RequestControl) -> Option<bool> {
     // This is a passive shareable-content query. A missing grant never opens a prompt.
-    if !ScreenCaptureAccess::is_allowed() {
+    if !ScreenCaptureAccess.preflight() {
         return None;
     }
     use objc2_screen_capture_kit::SCShareableContent;
