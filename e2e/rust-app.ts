@@ -8,7 +8,11 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { appBinary, migrationProbeEnvironment } from "./rust-environment.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 
 const run = promisify(execFile);
@@ -97,13 +101,17 @@ assert.ok(
 let appStderr = "";
 const app = spawn(binary, [], {
   cwd: root,
-  env: {
-    ...baseEnv,
-    MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-    MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
-    MACOS_COMPUTER_USE_READY_FILE: readyFile,
-    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "60000",
-  },
+  env: privateEngineEnvironment(
+    root,
+    {
+      ...baseEnv,
+      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+      MACOS_COMPUTER_USE_READY_FILE: readyFile,
+      MACOS_COMPUTER_USE_EXIT_AFTER_MS: "60000",
+    },
+    "app",
+  ),
   stdio: ["ignore", "pipe", "pipe"],
 });
 app.stderr.setEncoding("utf8");
