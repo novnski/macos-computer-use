@@ -6,13 +6,12 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   productAppPath,
-  productExecutable,
   rustBuildManifest,
 } from "../scripts/product-entrypoints.js";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { buildCaptureFixture } from "./rust-capture-fixture.js";
 import type { CaptureFixture } from "./rust-capture-readiness.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { engineWire } from "./rust-recording-wire.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -64,11 +63,11 @@ const env = privateEngineEnvironment(root, {
   MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
   MACOS_COMPUTER_USE_LOG_STDERR: "0",
 });
-const engine = spawn(
-  productExecutable(root, "mcu-app", env),
-  ["--engine-host"],
-  { env, cwd: root, stdio: ["pipe", "pipe", "pipe"] },
-);
+const engine = spawn(appBinary(root), ["--engine-host"], {
+  env,
+  cwd: root,
+  stdio: ["pipe", "pipe", "pipe"],
+});
 engine.stdout.resume();
 engine.stderr.on("data", (value) => {
   stderr = `${stderr}${String(value)}`.slice(-16_000);
