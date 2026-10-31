@@ -283,7 +283,13 @@ try {
   stages.push({
     name: "native npm package and Homebrew cask",
     ok: true,
-    detail: { hash, url, notarized: notarize },
+    detail: {
+      hash,
+      url,
+      notarized: notarize,
+      homebrewMode: "stage_only",
+      automatedHomebrewInstallUpgradeVerified: false,
+    },
   });
 } catch (error) {
   failed = error instanceof Error ? error.message : String(error);
@@ -295,6 +301,14 @@ try {
     runtime: "rust",
     notarized: notarize && !failed,
     distributable: notarize && !failed,
+    localSignedArtifacts: !failed,
+    vmRuntimeAcceptance: "not_run_by_packager",
+    homebrew: {
+      mode: "stage_only",
+      installedAppManagedBy: "native mcu install",
+      brewUninstallRemovesInstalledApp: false,
+      automatedInstallUpgradeVerified: false,
+    },
     app,
     dmg,
     stages,

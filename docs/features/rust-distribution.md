@@ -55,11 +55,17 @@ The VM suites are `rust-distribution-installers` and `rust-distribution`. The la
 build ID and the same signing certificate. A same-build reinstall cannot prove upgrade/rollback.
 Both suites retain command transcripts and `result.json`; the native suite also saves the real
 fixture PNG, dependency report, fixture state and permission-window observations.
+For actual DMG installation acceptance, mount the candidate DMG in the VM and point
+`MACOS_COMPUTER_USE_RUST_DISTRIBUTION_APP` at its signed app before running this suite. Packaging
+verification alone is not native installation, upgrade or rollback acceptance.
 
 `bun scripts/release-rust.ts` prepares the universal DMG, native npm package and Node-free cask.
 It never publishes. Notarization requires explicit `--notarize`, a Developer ID Application
 identity and `MACOS_COMPUTER_USE_NOTARY_PROFILE`. Development previews remain
 `distributable: false`; a local certificate signature is not a notarization claim.
+Local signed runtime acceptance does not require public notarization credentials. The release
+receipt distinguishes local signed artifacts, VM acceptance performed separately, and the
+stage-only Homebrew channel; it does not claim automated public Homebrew installation parity.
 
 Private VM instances require `MACOS_COMPUTER_USE_PRIVATE_ENGINE=1`, both explicit VM/test-grant
 guards, a verified hypervisor, and a real owner-only directory with a bounded custom engine
