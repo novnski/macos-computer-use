@@ -27,6 +27,7 @@ mod profile_budget;
 mod registry;
 mod services;
 mod session;
+mod session_args;
 mod snapshot;
 mod uploads;
 pub use image::BrowserImage;

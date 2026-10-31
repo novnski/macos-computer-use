@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use serde::Deserialize;
+use crate::session_args::{GetBrowser, GetTab, Request};
 use serde_json::{Value, json};
 
 use crate::{
@@ -18,7 +18,7 @@ pub(crate) struct Binding {
     tab: Option<i64>,
 }
 pub(crate) struct State {
-    generation: u64,
+    pub(crate) generation: u64,
     task: String,
     pub(crate) bindings: HashMap<String, Binding>,
     pub(crate) profiles: HashMap<String, crate::isolated::Profile>,
@@ -31,28 +31,6 @@ pub struct BrowserSession {
     authority: Option<String>,
     pub(crate) state: Mutex<State>,
     pub(crate) uploads: Arc<crate::uploads::UploadStore>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct GetBrowser {
-    id: Option<String>,
-    isolated: Option<bool>,
-    visible: Option<bool>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct GetTab {
-    browser: String,
-    tab_id: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    handle: String,
-    operation: String,
-    #[serde(default)]
-    params: serde_json::Map<String, Value>,
 }
 
 impl BrowserSession {
@@ -403,6 +381,12 @@ impl BrowserSession {
                 let args: Request = serde_json::from_value(args).map_err(|_| {
                     BrowserError::Scope("request expects {handle,operation,params?}".into())
                 })?;
+                if args.operation == "release" {
+                    if !args.params.is_empty() {
+                        return Err(BrowserError::Scope("release takes no options".into()));
+                    }
+                    return self.release_binding(&args.handle, generation);
+                }
                 if !crate::services::supported_operation(&args.operation) {
                     return Err(BrowserError::Unsupported);
                 }
