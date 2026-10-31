@@ -7,6 +7,7 @@ fn run(
     owner: Owner,
     first: crate::ScreenCapture,
 ) -> Result<(), EngineError> {
+    let _policy_pin=crate::native::policy_recording_pin(&entry.owner);
     let mut writer = native::Writer::new(
         &output.partial,
         first.pixel_width,

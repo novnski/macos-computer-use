@@ -59,7 +59,7 @@ pub fn interface_settings_domain() -> String {
     native::settings_domain()
 }
 pub fn refresh_interface_settings() -> Result<(), EngineError> {
-    native::browser_blocked_sites().map(|_| ())
+    native::publish_interface_policy()
 }
 mod presentation;
 pub use presentation::{ActivityEntry, now_ms};

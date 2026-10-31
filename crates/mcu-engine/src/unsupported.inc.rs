@@ -1,6 +1,7 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
     pub(super) fn settings_domain()->String {"dev.novnski.macos-computer-use.worker".into()}
+    pub(super) fn publish_interface_policy()->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn browser_blocked_sites() -> Result<Vec<String>, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }

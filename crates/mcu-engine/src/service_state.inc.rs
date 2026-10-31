@@ -23,6 +23,7 @@ impl LocalEngine {
         // Both the stdio server and connected native app construct this engine. Recover here
         // before either can accept input; each new owner also recovers its locked domain.
         let _ = substitutions::recover_abandoned();
+        #[cfg(target_os="macos")] native::initialize_policy_cache();
         Self {
             presentation:Arc::new(presentation::Presentation::default()),
             telemetry,
@@ -40,6 +41,7 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        #[cfg(target_os="macos")] if matches!(&command,OperatorCommand::Pause|OperatorCommand::StopAll){native::policy_stop_consumers();}
         if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }) {
             let mut state=self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.generation=state.generation.wrapping_add(1);

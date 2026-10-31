@@ -79,11 +79,26 @@ fn system_launch_identity(path: &str) -> Result<LaunchIdentity, EngineError> {
     if !executable_metadata.is_file() || executable_metadata.mode() & 0o111 == 0 {
         return Err(invalid());
     }
-    let policy = read_block_policy(&settings_domain());
-    let category = dictionary_string(&info, &CFString::new("LSApplicationCategoryType"));
-    if policy
-        .blocked_apps
-        .contains(&format!("path:{}", executable.display()))
+    let policy = policy_snapshot()?;
+    let category = match info.find(CFString::new("LSApplicationCategoryType")) {
+        None => None,
+        Some(value) => Some(
+            value
+                .downcast::<CFString>()
+                .ok_or_else(|| {
+                    policy_failure(
+                        "policy_category_unavailable",
+                        "Launch app category is malformed; nothing was launched",
+                    )
+                })?
+                .to_string(),
+        ),
+    };
+    if policy.blocked_apps.contains(&bundle_id)
+        || (policy.block_password_managers && PASSWORD_MANAGERS.contains(&bundle_id.as_str()))
+        || policy
+            .blocked_apps
+            .contains(&format!("path:{}", executable.display()))
         || (category.as_deref() == Some("public.app-category.finance") && policy.block_finance)
         || (category.as_deref() == Some("public.app-category.developer-tools")
             && policy.block_developer_tools)

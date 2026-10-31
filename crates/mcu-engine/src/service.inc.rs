@@ -8,6 +8,8 @@ impl EngineService for LocalEngine {
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
         let _capture_request=self.capture_admission.enter()?;
+        control.check_before_dispatch()?;
+        #[cfg(target_os="macos")] let _policy=native::policy_scope(&control,!is_native_mutation(&request),policy_request_consumer(&request),matches!(&request,EngineRequest::SessionDisconnected|EngineRequest::TurnEnded{..}))?;
         if matches!(&request,EngineRequest::SessionDisconnected){self.presentation.stop(Some(control.session_id()),None);}
         if let EngineRequest::TurnEnded{session_id}=&request{self.presentation.stop(Some(session_id),None);}
         self.perception_lifecycle(&request, &control);

@@ -213,14 +213,6 @@
 
     include!("native_block_policy_cache.inc.rs");
 
-    #[derive(Default)]
-    struct BlockPolicyValues {
-        blocked_apps: HashSet<String>,
-        block_password_managers: bool,
-        block_finance: bool,
-        block_developer_tools: bool,
-    }
-
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
         Ok(EngineSnapshot {
             runtime: "rust".to_string(),

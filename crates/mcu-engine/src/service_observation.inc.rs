@@ -14,7 +14,9 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         let key = native::target_key(app);
         self.operator
-            .require_allowed(control.session_id(), key.as_deref())
+            .require_allowed(control.session_id(), key.as_deref())?;
+        #[cfg(target_os="macos")] native::policy_guard_app(app)?;
+        Ok(())
     }
 
     fn guarded_capture(

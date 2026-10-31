@@ -67,3 +67,8 @@ fn is_native_mutation(request: &EngineRequest) -> bool {
             | EngineRequest::Workflow(_)
     )
 }
+
+#[cfg(target_os="macos")]
+fn policy_request_consumer(request:&EngineRequest)->bool{
+    is_native_mutation(request)||matches!(request,EngineRequest::Observe(_)|EngineRequest::Perceive(_)|EngineRequest::Blockers(_)|EngineRequest::Capture(_)|EngineRequest::CaptureDisplay(_)|EngineRequest::PerceiveDisplay{..}|EngineRequest::RecordingStart(_)|EngineRequest::BrowserPolicy{..}|EngineRequest::SystemRead(_)|EngineRequest::Wait(_))
+}

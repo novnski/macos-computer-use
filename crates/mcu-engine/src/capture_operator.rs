@@ -113,6 +113,8 @@ impl LocalEngine {
     ) -> Result<Vec<serde_json::Value>, EngineError> {
         #[cfg(target_os = "macos")]
         {
+            let control = crate::RequestControl::with_timeout(std::time::Duration::from_secs(2));
+            let _policy = crate::native::policy_scope(&control, true, false, false)?;
             crate::native::operator_classify_apps(apps)
         }
         #[cfg(not(target_os = "macos"))]
@@ -123,6 +125,26 @@ impl LocalEngine {
     }
     pub fn operator_permissions(&self) -> Permissions {
         crate::native::permissions_with_confirmation()
+    }
+    pub fn operator_verify_screen_access(&self) -> Result<Permissions, EngineError> {
+        let _request = self.capture_admission.enter()?;
+        let status = self.operator.overview();
+        if status.paused || status.stopped_all {
+            return Err(EngineError::OperatorPaused);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let control = crate::RequestControl::with_timeout_for_session(
+                std::time::Duration::from_secs(10),
+                "operator-screen-verification",
+            );
+            let _ = crate::native::capture_probe(&control)?;
+            Ok(crate::native::permissions_with_confirmation())
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(EngineError::UnsupportedPlatform)
+        }
     }
     pub fn operator_request_screen_access(&self) -> Result<Permissions, EngineError> {
         let _request = self.capture_admission.enter()?;
