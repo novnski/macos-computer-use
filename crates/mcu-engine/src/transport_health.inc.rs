@@ -167,13 +167,12 @@ pub(crate) fn probe_owner_health(
                     if reply.id != id {
                         return HealthProbe::Uncertain;
                     }
-                    if let Some(EngineResponse::Health(health)) = &reply.data {
-                        if health.pid != owner.pid as u32
+                    if let Some(EngineResponse::Health(health)) = &reply.data
+                        && (health.pid != owner.pid as u32
                             || health.process_start != owner.start()
-                            || health.instance_id != owner.instance
-                        {
-                            return HealthProbe::Uncertain;
-                        }
+                            || health.instance_id != owner.instance)
+                    {
+                        return HealthProbe::Uncertain;
                     }
                     return HealthProbe::Responsive;
                 }
