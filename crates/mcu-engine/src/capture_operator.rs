@@ -29,6 +29,10 @@ struct Admission {
 #[derive(Default)]
 pub(crate) struct CaptureAdmission(Mutex<Admission>);
 pub(crate) struct CaptureRequestGuard(Arc<CaptureAdmission>);
+/// Operator-owned native modal/sheet lifetime, counted by the same request admission.
+pub struct OperatorModalGuard {
+    _request: CaptureRequestGuard,
+}
 pub(crate) struct AdmissionSnapshot {
     pub active_requests: usize,
     pub stopping: bool,
@@ -165,6 +169,12 @@ impl LocalEngine {
         {
             false
         }
+    }
+    /// Acquire before showing a native dialog; retain until its native answer/close.
+    pub fn operator_modal_guard(&self) -> Result<OperatorModalGuard, EngineError> {
+        self.capture_admission
+            .enter()
+            .map(|request| OperatorModalGuard { _request: request })
     }
     /// Normal app startup calls this before exposing its socket. Explicit engine-only
     /// diagnostics keep the default mode and never claim that operator UI is installed.

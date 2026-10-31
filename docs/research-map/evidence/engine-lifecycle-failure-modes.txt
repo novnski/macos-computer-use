@@ -66,6 +66,9 @@ Startup/install race extension (failure cases before implementation)
     readiness, ordinary work and idle shutdown refuse. Session leases may register/release.
     Status remains readable and distinguishes operator_presentation from explicit engine_only
     diagnostics; production CLI rejects missing presentation/readiness or executable mismatch.
+22. Native operator confirmation/text dialogs retain an admission guard until actual native
+    answer/close. User interaction keeps idle shutdown busy even without an agent request;
+    admission refusal must prevent showing a new dialog after stopping is accepted.
 
 Additional repeatable artifact: startup-install-admission-evidence.json must establish old
 loaded-image rejection after swap, new-image admission after lock release, lock validation,
