@@ -1,13 +1,17 @@
 ---
 name: macos-computer-use
-description: Operate native Mac apps and Chromium browser tabs in the background through the macos-computer-use MCP server or the mcu CLI. Use when a task needs a Mac app's UI (Finder, Notes, Settings, any third-party app) or a signed-in browser tab and no API covers it. Covers tool routing, the observe-act-verify loop, waits, error codes and never replaying uncertain actions.
+description: Operate native Mac apps and Chromium tabs through macos-computer-use MCP or native mcu when the task needs a Mac UI or signed-in browser session. Covers routing, fresh observations, waits and uncertain-action recovery.
 ---
 
 # macOS Computer Use
 
-The `macos-computer-use` MCP server (and the `mcu` CLI over the same worker) reads apps through
+The signed Rust app owns macOS permissions and the engine. Its MCP server and native `mcu` read apps through
 Accessibility, captures single windows, and sends input to a target app in the background
-without taking the user's focus, pointer or Space. The user keeps working while you act.
+without taking the user's focus, pointer or Space. Use installed `~/.local/bin/mcu`:
+`mcu mcp` for persistent clients, `mcu gateway` for reconnecting clients. When asked
+to configure a client, use `mcu install-client CLIENT` (`--gateway` when needed).
+`mcu setup` opens permission controls; only the user grants access. `js` embeds
+QuickJS with documented utilities, not the full Node ABI or native addons.
 
 Tools: by default the server publishes a lean core set (`js`, `macos_observe`, `macos_find`,
 `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`,
@@ -66,7 +70,8 @@ end tell`);
 
 Never walk `entire contents` of a folder in a Finder script: on a home or Documents folder it runs
 for minutes, and Finder stays busy after the script is stopped, so the next scripts time out too.
-List or search files with Node's fs in `js` (`fs.readdirSync(dir, {recursive: true})`).
+List or search files with the runtime's filesystem utility in `js`
+(`require("node:fs").readdirSync(dir, {recursive: true})`).
 Read-only Standard Additions work in scripts (`path to`, `current date`, `offset`, `round`,
 `random number`).
 
@@ -86,7 +91,7 @@ check its effect (the files it writes) before saving with `cmd+s` when the task 
 workflow. A shell command in one action is shorter than chaining Finder actions.
 
 To open a document in an app, pass it to `macos_start_app {app, open: ["~/Desktop/clip.mp4"]}`
-instead of working through the Open panel. To read files, get the folder's URL that way and read them in the same `js` cell with Node's
+instead of working through the Open panel. To read files, get the folder's URL that way and read them in the same `js` cell with the runtime's
 `require("fs")`. The first script against an app makes macOS ask the user once
 (`automation_permission_required` until then; `allowAutomationPrompt: true` asks). If you must
 stay in the GUI, `macos_click {key: "cmd"}` adds an item to the selection, and `macos_menu`
