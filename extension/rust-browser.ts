@@ -72,6 +72,7 @@ export function setRustBrowserPolicy(value: unknown) {
   } catch {
     enabled = false;
     currentRules = [];
+    void disposeRustBrowser();
   }
 }
 export async function rustBrowserOperation(
@@ -85,6 +86,7 @@ export async function rustBrowserOperation(
       (params.policy as { rules?: unknown } | undefined)?.rules,
     );
     const checkUrl = (url: string) => {
+      if (!enabled) throw new Refusal("browser_policy_unavailable");
       allowedUrl(url, policy);
       allowedUrl(url, currentRules);
     };
@@ -354,6 +356,7 @@ export async function rustBrowserOperation(
         ok: true,
         data: {
           tree: doc.tree,
+          frame: doc.frame,
           readyState: (state.result as { value?: string })?.value,
         },
       };
@@ -370,7 +373,7 @@ export async function rustBrowserOperation(
             data,
             tabId,
             runtime as Awaited<ReturnType<typeof rustDocumentRuntime>>,
-            runtime?.send as Send,
+            send,
             () => {
               dispatched = true;
             },
@@ -425,13 +428,14 @@ export async function rustBrowserOperation(
         if (new URL(String(data.url), tab.url).origin !== origin)
           throw new Refusal("cdp_origin_changed");
       }
-      const privacy = await (await document()).send("Runtime.evaluate", {
-        expression: `!!document.querySelector('input[type=password],input[autocomplete=current-password],input[autocomplete=new-password]')`,
-        contextId: (await document()).world.context,
-        returnByValue: true,
-      });
-      if ((privacy.result as { value?: boolean })?.value)
-        throw new Refusal("secure_field");
+      if (
+        /^(?:Runtime\.(?:evaluate|callFunctionOn|getProperties)|DOM\.|DOMSnapshot\.|Input\.|Accessibility\.|Page\.(?:captureScreenshot|printToPDF|getResourceContent))/.test(
+          method,
+        )
+      ) {
+        const privacy = await (await document()).run("privacy");
+        if (!privacy.ok) return privacy;
+      }
       dispatched = true;
       return { ok: true, data: await send(method, data) };
     }
