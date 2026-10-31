@@ -200,16 +200,11 @@ export async function verifyProductionCatalog(
     const long = await call(resources, "js", {
       code: 'nodeRepl.write("x".repeat(24500))',
     });
-    const link = long.content.find((item) => item.type === "resource_link");
-    assert.ok(link && link.type === "resource_link");
-    const resource = await resources.readResource({ uri: link.uri });
-    assert.equal(resource.contents.length, 1);
-    assert.ok("text" in resource.contents[0]);
-    assert.equal(resource.contents[0].text, "x".repeat(24500));
-    await assert.rejects(
-      () => direct.readResource({ uri: link.uri }),
-      /expired|another|not found/i,
+    assert.ok(
+      long.content.every((item) => item.type !== "resource_link"),
+      "JS stays within its cell output cap and never becomes a resource link",
     );
+    assert.equal(resultText(long), "x".repeat(24500));
     await call(direct, "js_reset");
     const fresh = await call(direct, "js", {
       code: "typeof productionCounter",

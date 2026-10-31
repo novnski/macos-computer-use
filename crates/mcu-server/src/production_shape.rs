@@ -209,17 +209,18 @@ impl ResultShape {
         result.content=result.content.into_iter().flat_map(|item|{
             let value=serde_json::to_value(&item).unwrap_or_default();
             let Some(text)=value["text"].as_str() else{return vec![item];};
-            if self.resources.threshold==0 || text.chars().count()<=self.resources.threshold{return vec![item];}
-            let head=text.chars().take(12_000).collect::<String>();
-            if self.file_images(name){
-                return match self.save_text(text){
-                    Ok(file)=>vec![ContentBlock::text(head),ContentBlock::text(json!({"resultFile":file,"message":"Result shortened; narrow the request or read the complete private file"}).to_string())],
-                    Err(error)=>vec![item,ContentBlock::text(format!("result_file_error: {error}"))],
-                };
-            }
-            match self.resources.store(text,tool_name).and_then(|resource|serde_json::from_value(resource).map_err(|error|error.to_string())){
-                Ok(resource)=>vec![ContentBlock::text(format!("{head}\n[Result shortened; narrow the request or read the linked resource.]")),resource],
-                Err(error)=>vec![item,ContentBlock::text(format!("result_link_error: {error}"))],
+            if tool_name=="js"||self.resources.threshold==0||text.encode_utf16().count()<=self.resources.threshold{return vec![item];}
+            let head=result_head(text);
+            let stored=if self.file_images(name){self.save_text(text).map(|file|{
+                let pointer=format!("in the file {} ({} bytes, kept {} s)",file["path"].as_str().unwrap_or(""),file["bytes"],file["expiresInSeconds"]);
+                (pointer,ContentBlock::text(json!({"resultFile":file}).to_string()))
+            })}else{self.resources.store(text,&format!("{tool_name} result")).and_then(|resource|{
+                let pointer=format!("at {} (read it with your client's MCP resource reader)",resource["uri"].as_str().unwrap_or(""));
+                serde_json::from_value(resource).map(|resource|(pointer,resource)).map_err(|error|error.to_string())
+            })};
+            match stored{
+                Ok((pointer,resource))=>vec![ContentBlock::text(format!("{head}\n…[{} of {} characters shown. The whole text is {pointer}; or narrow the request instead: filter \"interactive\", macos_find, windowId or a lower limit.]",head.encode_utf16().count(),text.encode_utf16().count())),resource],
+                Err(error)=>vec![item,ContentBlock::text(json!({"resultLinkError":format!("The large result could not be stored ({error}); it is returned inline.")}).to_string())],
             }
         }).collect();
         if self.file_images(name) {
@@ -254,6 +255,23 @@ impl ResultShape {
         let path = self.private_file(text.as_bytes(), "txt")?;
         Ok(json!({"path":path,"bytes":text.len(),"expiresInSeconds":1800}))
     }
+}
+
+fn result_head(text: &str) -> String {
+    let mut units = 0;
+    let mut head = text
+        .chars()
+        .take_while(|character| {
+            units += character.len_utf16();
+            units <= 12_000
+        })
+        .collect::<String>();
+    if let Some(newline) = head.rfind('\n')
+        && head[..newline].encode_utf16().count() > 6_000
+    {
+        head.truncate(newline);
+    }
+    head
 }
 
 impl Drop for ResultShape {
