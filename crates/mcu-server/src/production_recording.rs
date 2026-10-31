@@ -15,7 +15,7 @@ pub fn request(args: &Value) -> PublicResult<(&'static str, Value, bool)> {
                 "maxDurationMs":args["maxDurationMs"].as_u64().unwrap_or(300_000),
                 "maxBytes":args["maxBytes"].as_u64().unwrap_or(512*1024*1024),
                 "audio":false,"engine":args["engine"].as_str().unwrap_or("auto"),
-                "ownerPid":std::process::id(),"directory":directory,"label":null,
+                "ownerPid":std::process::id(),"directory":directory,"label":args["label"],
             }),false))
         }
         "stop" if args["recordingId"].is_string()=>Ok(("recording_stop",json!({"recording_id":args["recordingId"]}),false)),

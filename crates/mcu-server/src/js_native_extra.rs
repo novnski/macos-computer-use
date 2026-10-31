@@ -29,7 +29,7 @@ impl NativeJsBridge {
     fn extra_request(&self, method: &str, args: Value, control: &JsCallContext, operation: Option<&'static str>) -> Result<EngineResponse, JsError> {
         let Value::Object(mut args) = args else { return Err(JsError::new("invalid_input","binding arguments must be an object")); };
         args.insert("method".into(),json!(method));
-        if ["compatibility_action","precise_scroll","context_menu"].contains(&method) {
+        if ["compatibility_action","scroll_to","secondary_action","context_menu"].contains(&method) {
             let mut options=json!({});
             for key in ["expect","settleMs","effect","includeScreenshot","leaseIdleMs","leaseTimeoutMs","waitForInputMs","summary"] {
                 if let Some(value)=args.remove(key){options[key]=value;}
@@ -58,15 +58,17 @@ impl NativeJsBridge {
             let pixel = mcu_js::png_pixel(&image.image.bytes,x,y)?;
             return Ok(json!({"r":pixel[0],"g":pixel[1],"b":pixel[2],"a":pixel[3]}));
         }
-        let (engine_method, operation, authority) = match method {
-            "native.compatibility_action" => ("compatibility_action",Some("native_input"),true),
-            "native.precise_scroll" => ("precise_scroll",Some("scroll_to"),true),
+        let (mut engine_method, operation, authority) = match method {
+            "native.compatibility_action" => ("compatibility_action",Some(match args["operation"]["kind"].as_str(){Some("click")=>"click",Some("drag")=>"drag",Some("hover")=>"hover",Some("scroll")=>"scroll",Some("key")=>"press_key",Some("type_text")=>"type_text",Some("paste")=>"paste",_=>"native_input"}),true),
+            "native.precise_scroll" => ("scroll_to",Some("scroll_to"),true),
+            "native.secondary_action" => ("secondary_action",Some("secondary_action"),true),
             "native.context_menu" => ("context_menu",Some("context_menu"),true),
             "native.clipboard" => ("clipboard", if args["operation"]["kind"].as_str().is_some_and(|kind|kind.starts_with("write")) {Some("clipboard_write")} else {None},false),
             "native.public_wait" => ("compatibility_wait",None,false),
             "native.keep_awake" => ("keep_awake",Some("keep_awake"),false),
             "native.start_app" => ("start_app",Some("start_app"),false),
             "native.quit_app" => ("quit_app",Some("quit_app"),false),
+            "native.placement_status" => ("placement_status",None,false),
             "native.public_batch" => ("native_batch",Some("batch"),true),
             "native.saved_workflow" => ("saved_workflow",Some("workflow"),false),
             "native.teach" => ("teach",Some("teach"),false),
@@ -82,6 +84,16 @@ impl NativeJsBridge {
             self.take_observation(id,control)?;
         }
         let mut args=args;
+        if method=="native.quit_app"{super::production::protect_quit_args(&mut args).map_err(|error|JsError::new("invalid_input",error.message))?;}
+        if method=="native.context_menu"{
+            let selected=args.as_object_mut().unwrap().remove("target").ok_or_else(||JsError::new("invalid_input","context menu target is required"))?;
+            if selected["kind"]=="element"{args["elementId"]=selected["elementId"].clone();args["delivery"]=json!("background");}
+            else{
+                let menu_method=args.as_object_mut().unwrap().remove("menuMethod").unwrap_or_else(||json!("auto"));
+                let path=args.as_object_mut().unwrap().remove("path");
+                args["target"]=selected;args["operation"]=json!({"kind":"context_menu","menuMethod":menu_method,"path":path,"delivery":"background"});engine_method="compatibility_action";
+            }
+        }
         if method=="native.public_wait" {
             if let Some(app)=args.as_object_mut().and_then(|args|args.remove("app")){args["target"]=serde_json::to_value(super::app_target(app.as_str().unwrap_or("").to_owned())).unwrap();}
             args.as_object_mut().map(|args|args.remove("format"));

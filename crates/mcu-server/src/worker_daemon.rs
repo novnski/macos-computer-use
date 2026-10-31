@@ -2,8 +2,31 @@ use super::runtime_session::SessionFactory;
 use std::{fs::OpenOptions,io::{Seek,Write},os::fd::AsRawFd,os::unix::fs::{FileTypeExt,MetadataExt,OpenOptionsExt,PermissionsExt},path::{Path,PathBuf}};
 use tokio_util::sync::CancellationToken;
 
-struct SocketOwner{path:PathBuf,_lock:std::fs::File}
-impl Drop for SocketOwner{fn drop(&mut self){let _=std::fs::remove_file(&self.path);}}
+struct SocketOwner{path:PathBuf,identity:(u64,u64),_lock:std::fs::File}
+impl Drop for SocketOwner{fn drop(&mut self){if std::fs::symlink_metadata(&self.path).ok().is_some_and(|metadata|metadata.file_type().is_socket()&&(metadata.dev(),metadata.ino())==self.identity){let _=std::fs::remove_file(&self.path);}}}
+
+pub(super) fn validate_flags(arguments:&[std::ffi::OsString])->Result<(),String>{
+    let mut index=0;
+    while index<arguments.len(){
+        let argument=arguments[index].to_str().ok_or("worker arguments must be UTF-8")?;
+        match argument{
+            "--worker-stdio"|"--stdio"=>{},
+            "--daemon"=>{index+=1;if index>=arguments.len(){return Err("--daemon requires an absolute socket path".into());}},
+            "--activity-dir"|"--e2e-shortcuts-cli"|"--e2e-keep-awake-idle"=>{
+                index+=1;let value=arguments.get(index).ok_or_else(||format!("{argument} needs a value"))?;
+                let variable=match argument{"--activity-dir"=>"MACOS_COMPUTER_USE_ACTIVITY_DIR","--e2e-shortcuts-cli"=>"MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI",_=>"MACOS_COMPUTER_USE_E2E_KEEP_AWAKE_IDLE_S"};
+                if std::env::var_os(variable).as_ref()!=Some(value){return Err(format!("{argument} must be configured on the app launcher through {variable}"));}
+            }
+            "--e2e-test-grants"|"--e2e-reduce-motion"|"--activity-off"=>{
+                let(variable,expected)=match argument{"--e2e-test-grants"=>("MACOS_COMPUTER_USE_E2E_TEST_GRANTS","1"),"--e2e-reduce-motion"=>("MACOS_COMPUTER_USE_E2E_REDUCE_MOTION","1"),_=>("MACOS_COMPUTER_USE_ACTIVITY","off")};
+                if std::env::var(variable).as_deref()!=Ok(expected){return Err(format!("{argument} must be configured on the app launcher through {variable}"));}
+            }
+            _=>return Err(format!("unknown worker argument: {argument}")),
+        }
+        index+=1;
+    }
+    Ok(())
+}
 
 fn bind(path:&Path)->Result<(tokio::net::UnixListener,SocketOwner),String>{
     if !path.is_absolute(){return Err("worker daemon socket must be absolute".into());}
@@ -30,7 +53,8 @@ fn bind(path:&Path)->Result<(tokio::net::UnixListener,SocketOwner),String>{
     }
     let listener=tokio::net::UnixListener::bind(path).map_err(|error|error.to_string())?;
     std::fs::set_permissions(path,std::fs::Permissions::from_mode(0o600)).map_err(|error|error.to_string())?;
-    Ok((listener,SocketOwner{path:path.to_owned(),_lock:lock}))
+    let metadata=std::fs::symlink_metadata(path).map_err(|error|error.to_string())?;
+    Ok((listener,SocketOwner{path:path.to_owned(),identity:(metadata.dev(),metadata.ino()),_lock:lock}))
 }
 
 pub(super) async fn run(factory:SessionFactory,path:PathBuf)->Result<(),String>{

@@ -17,7 +17,7 @@ function nativeServicesBindings(call,encode,write,helpers){
     async launch(identity,input){const config=options(input,["open","placement","onAgentDesk","summary"]);return call("native.start_app",{app:identity,...config});},
     async getActivity(input){const config=options(input,["limit","emit"]),result=call("native.activity",{limit:config.limit??50});return show(result,config);},
     keepDisplayAwake(display=true){if(typeof display!=="boolean")throw new TypeError("keepDisplayAwake takes a boolean");return call("native.keep_awake",{display});},
-    async getLayout(input){const config=options(input,["emit","limit"]);return show(call("native.desktop.read",{kind:"topology",limit:config.limit??200}),config);},
+    async getLayout(input){const config=options(input,["emit","limit"]),layout=call("native.desktop.read",{kind:"topology",limit:config.limit??200});layout.placements=call("native.placement_status",{});return show(layout,config);},
     async waitFor(conditions,input){const config=options(input,["app","emit","mode","timeoutMs","recheckMs","observe","limit","depth","format"]),args={...withoutEmit(config),conditions:Array.isArray(conditions)?clone(conditions):[clone(conditions)]};return show(call("native.public_wait",args),config);},
     async agentDesk(input){const args=options(input,["action","app","windowId","width","height","hiDPI","force","summary"]);if(args.app!==undefined){args.target=appTarget(args.app);delete args.app;}delete args.summary;return call("native.agent_desk",args);},
     systemUI:freeze({

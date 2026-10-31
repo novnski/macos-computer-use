@@ -67,6 +67,29 @@ fn error(error: BrowserError) -> JsError {
 }
 
 impl NativeJsBridge {
+    pub(super) fn stage_browser_upload(&self,mut args:Value,bytes:Vec<u8>,control:&JsCallContext)->Result<Value,JsError>{
+        control.check()?;
+        let object=args.as_object_mut().ok_or_else(||JsError::new("invalid_input","upload metadata must be an object"))?;
+        let handle=object.remove("browserHandle").filter(Value::is_string).ok_or_else(||JsError::new("invalid_input","upload requires an owned browserHandle"))?;
+        object.insert("handle".into(),handle);
+        let cancellation=CancellationToken::new();let effect=control.begin_effect("browser.stage_upload")?;
+        let result=self.runtime.block_on(async{
+            let staged=self.browser.stage_upload(args,bytes,control.generation,BrowserControl{deadline:control.deadline.saturating_duration_since(Instant::now()),cancellation:cancellation.clone()});
+            tokio::pin!(staged);
+            tokio::select!{
+                result=&mut staged=>result.map_err(error),
+                _=async{tokio::select!{_=control.cancellation.cancelled()=>{},_=control.lifetime.cancelled()=>{},_=control.reset_cancellation.cancelled()=>{},_=tokio::time::sleep_until(control.deadline.into())=>{}}}=>{
+                    cancellation.cancel();
+                    match tokio::time::timeout(std::time::Duration::from_secs(5),&mut staged).await{
+                        Ok(result)=>result.map_err(error),
+                        Err(_)=>Err(JsError::new("cancelled","upload staging did not settle; session cleanup retains ownership")),
+                    }
+                }
+            }
+        });
+        control.finish_effect(effect,if result.is_ok(){"delivered_unverified"}else{"unknown"});
+        control.check()?;result
+    }
     pub(super) fn browser_call(
         &self,
         method: &str,
@@ -199,7 +222,7 @@ impl NativeJsBridge {
         let handle = args
             .get("browserHandle")
             .and_then(Value::as_str)
-            .filter(|_| args.as_object().is_some_and(|map| map.keys().all(|key|["browserHandle","fullPage","clip","locator","frame"].contains(&key.as_str()))))
+            .filter(|_| args.as_object().is_some_and(|map| map.keys().all(|key|["browserHandle","fullPage","clip","locator","frame","ref"].contains(&key.as_str()))))
             .ok_or_else(|| {
                 JsError::new(
                     "invalid_input",

@@ -34,7 +34,7 @@ impl MigrationServer {
                 "select_text"
             }
             "macos_secondary_action" => {
-                fields["elementId"] = args["elementId"].clone(); fields["action"] = args["action"].clone(); "ax_action"
+                fields["elementId"] = args["elementId"].clone(); fields["action"] = args["action"].clone(); "secondary_action"
             }
             "macos_press_key" if args.get("app").is_some() => {
                 if args.get("observationId").is_some() { return Err(PublicError::invalid("supply app or observationId, not both")); }
@@ -43,18 +43,22 @@ impl MigrationServer {
             }
             "macos_drag" => {
                 let points = args.get("points").cloned().unwrap_or_else(|| json!([{"x":args["x"],"y":args["y"]},{"x":args["to_x"],"y":args["to_y"]}]));
-                fields["points"] = points; fields["delivery"] = json!(delivery(&args)); fields["pointerRoute"] = args["pointerRoute"].clone(); "drag"
+                fields["target"]=json!({"kind":"point","x":points[0]["x"],"y":points[0]["y"]});
+                fields["operation"]=json!({"kind":"drag","points":points,"delivery":delivery(&args),"pointerRoute":args["pointerRoute"],"backgroundModifier":args["backgroundModifier"]});"compatibility_action"
             }
             "macos_context_menu" => {
-                fields["target"] = input_target(&args)?;
-                fields["path"] = args.get("path").cloned().unwrap_or_else(||json!([]));
-                fields["route"] = args["method"].clone();
-                "context_menu"
+                let selected=input_target(&args)?;
+                if selected["kind"]=="element" {
+                    fields["elementId"]=selected["elementId"].clone();fields["menuMethod"]=args["method"].clone();fields["delivery"]=json!("background");
+                    if let Some(path)=args.get("path"){fields["path"]=path.clone();}"context_menu"
+                }else{
+                    fields["target"]=selected;fields["operation"]=json!({"kind":"context_menu","menuMethod":args["method"],"path":args["path"],"delivery":"background"});"compatibility_action"
+                }
             }
             "macos_scroll_to" => {
                 fields["elementId"] = args["elementId"].clone();
                 for key in ["mode", "vertical", "horizontal", "direction", "pages", "strategy"] { if let Some(value) = args.get(key) { fields[key] = value.clone(); } }
-                "precise_scroll"
+                "scroll_to"
             }
             _ => {
                 let operation = match name {

@@ -61,7 +61,7 @@ pub(super) async fn serve<R:AsyncRead+Unpin,W:AsyncWrite+Unpin+Send+'static>(ser
         let server=server.clone();let output=output.clone();let pending=pending.clone();let queue=queue.clone();
         tasks.spawn(async move{
             let started=Instant::now();let progress=args.as_object_mut().unwrap().remove("progress")==Some(Value::Bool(true));
-            let deadline=args.as_object_mut().unwrap().remove("deadlineMs").and_then(|value|value.as_u64()).unwrap_or(60_000).clamp(1,3_600_000);
+            let deadline=args.as_object_mut().unwrap().remove("deadlineMs").and_then(|value|value.as_u64()).unwrap_or(60_000).clamp(1,i32::MAX as u64);
             let timing=args.as_object_mut().unwrap().remove("timings")==Some(Value::Bool(true));
             let label=args.as_object_mut().unwrap().remove("activityClient").and_then(|value|value["name"].as_str().map(str::to_owned));
             if label.is_some(){*server.client_label.lock().expect("client label")=label;}

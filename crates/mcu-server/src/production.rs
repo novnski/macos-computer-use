@@ -57,6 +57,30 @@ pub fn target(app: &str) -> Value {
     serde_json::to_value(super::app_target(app.to_owned())).expect("app target serializes")
 }
 
+pub fn protect_quit_args(args:&mut Value)->PublicResult<()>{
+    let mut protected=args.get("protectedPids").and_then(Value::as_array).cloned().unwrap_or_default();
+    for pid in ancestor_pids(){let pid=json!(pid);if !protected.contains(&pid){protected.push(pid);}}
+    if protected.len()>256{return Err(PublicError::invalid("too many protectedPids"));}
+    args["protectedPids"]=Value::Array(protected);Ok(())
+}
+
+fn ancestor_pids()->Vec<i32>{
+    let mut result=Vec::new();let mut pid=std::process::id() as i32;
+    for _ in 0..32{
+        if pid<=1||result.contains(&pid){break;}result.push(pid);
+        #[cfg(target_os="macos")]{
+            let mut info=std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+            let expected=std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+            // The public process API initializes exactly one fixed-size BSD info record.
+            let count=unsafe{libc::proc_pidinfo(pid,libc::PROC_PIDTBSDINFO,0,info.as_mut_ptr().cast(),expected)};
+            if count!=expected{break;}
+            pid=unsafe{info.assume_init()}.pbi_ppid as i32;
+        }
+        #[cfg(not(target_os="macos"))]{pid=1;}
+    }
+    result
+}
+
 impl MigrationServer {
     pub(super) async fn public_request(&self, method: &str, args: Value, cancellation: CancellationToken) -> PublicResult<EngineResponse> {
         let Value::Object(mut args) = args else { return Err(PublicError::invalid("engine arguments must be an object")); };
@@ -66,14 +90,15 @@ impl MigrationServer {
         self.cancellable_engine_call(request, super::request_trace(), cancellation).await.map_err(|error| {
             let mut details=error.details().cloned().unwrap_or_else(||json!({}));
             if let Some(object)=details.as_object_mut(){object.insert("outcome".into(),json!(error.outcome()));object.insert("replay".into(),json!(false));}
-            PublicError { code: error.code().into(), message: error.to_string(), details }
+            PublicError { code: super::production_errors::code(error.code()).into(), message: error.to_string(), details }
         })
     }
 
     pub(super) async fn public_data(&self, method: &str, args: Value, cancellation: CancellationToken) -> PublicResult<Value> {
         let response = self.public_request(method, args, cancellation).await?;
         let mut response = serde_json::to_value(response).map_err(|error| PublicError::invalid(error.to_string()))?;
-        Ok(response.get_mut("data").map(Value::take).unwrap_or_else(|| json!({})))
+        let mut data=response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
+        super::production_observations::adapt(&mut data);Ok(data)
     }
 
     pub(super) async fn public_action_data(&self, method: &str, fields: Value, source: &Value, cancellation: CancellationToken) -> PublicResult<Value> {
@@ -103,7 +128,7 @@ impl MigrationServer {
                 CallToolResult::success(vec![ContentBlock::text("JavaScript runtime reset. Existing apps and browser tabs remain open.")])
             },
             _ => match self.production_native(name, args, cancellation).await {
-                Ok(result) => result,
+                Ok(result) => super::production_observations::compact_successor(result),
                 Err(error) => error.result(),
             },
         }

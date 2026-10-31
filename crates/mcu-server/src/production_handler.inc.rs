@@ -39,19 +39,41 @@ impl ServerHandler for MigrationServer {
         }
         let name = context.peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
         let cancellation = context.ct.clone();
+        let span=self.telemetry.span(SafeLabel::new(format!("mcp.{}",request.name)).expect("known production tool label"),trace.clone());
+        let progress_token=context.meta.get("progressToken").and_then(|value|serde_json::from_value::<rmcp::model::ProgressToken>(value.clone()).ok());
+        let recognizing=request.name=="macos_read_text"||request.arguments.as_ref().is_some_and(|args|args.get("text")==Some(&serde_json::json!("ocr")));
         let tool_name=request.name.to_string();
-        let result = REQUEST_TRACE.scope(trace, self.production_call(
+        let call=REQUEST_TRACE.scope(trace.child(), self.production_call(
             &request.name,
             serde_json::Value::Object(request.arguments.unwrap_or_default()),
             cancellation,
-        )).await;
+        ));
+        tokio::pin!(call);
+        let mut interval=tokio::time::interval(Duration::from_secs(1));interval.tick().await;
+        let mut progress=0.0;
+        let result=loop{tokio::select!{
+            result=&mut call=>break result,
+            _=interval.tick(),if progress_token.is_some()=>{
+                progress+=1.0;
+                if let Some(token)=&progress_token{
+                    let mut note=rmcp::model::ProgressNotificationParam::new(token.clone(),progress);
+                    note.message=Some(format!("{tool_name}: {}",if recognizing{"recognizing text; awaiting native result"}else{"waiting for native reply"}));
+                    let _=context.peer.notify_progress(note).await;
+                }
+            }
+        }};
+        let error_code=result.structured_content.as_ref().and_then(|result|result["error"]["code"].as_str()).and_then(SafeLabel::new);
+        let outcome=if context.ct.is_cancelled(){Outcome::Cancelled}else if result.is_error==Some(true){
+            result.structured_content.as_ref().and_then(|result|serde_json::from_value::<Outcome>(result["error"]["details"]["outcome"].clone()).ok()).unwrap_or(Outcome::Error)
+        }else{Outcome::Success};
+        span.finish(outcome,error_code);
         Ok(self.result_shape.apply(&name,&tool_name, result).into())
     }
 
     async fn list_resources(&self,_request:Option<rmcp::model::PaginatedRequestParams>,_context:rmcp::service::RequestContext<rmcp::RoleServer>)->Result<rmcp::model::ListResourcesResult,rmcp::ErrorData>{
         serde_json::from_value(self.result_shape.resources.list()).map_err(|error|rmcp::ErrorData::internal_error(error.to_string(),None))
     }
-    async fn read_resource(&self,request:rmcp::model::ReadResourceRequestParams,_context:rmcp::service::RequestContext<rmcp::RoleServer>)->Result<rmcp::model::ReadResourceResult,rmcp::ErrorData>{
+    async fn read_resource(&self,request:rmcp::model::ReadResourceRequestParams,_context:rmcp::service::RequestContext<rmcp::RoleServer>)->Result<rmcp::model::ReadResourceResponse,rmcp::ErrorData>{
         let value=self.result_shape.resources.read(&request.uri).ok_or_else(||rmcp::ErrorData::resource_not_found("resource expired or belongs to another MCP session",None))?;
         serde_json::from_value(value).map_err(|error|rmcp::ErrorData::internal_error(error.to_string(),None))
     }

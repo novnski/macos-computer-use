@@ -1,12 +1,23 @@
 // Construct the facade before user code; state and authority remain closure-owned.
 function nativeBindings(call, encode, capture, emitImage, write) {
+  const bridgeCall=call;
+  call=(method,args)=>{try{return bridgeCall(method,args);}catch(error){
+    const code=error?.details?.nativeCode;
+    if(typeof code==="string"){
+      const production=bridgeCall("native.configuration",{}).productionCompatibility===true;
+      const aliases={accessibility_not_allowed:"accessibility_permission_required",screen_recording_not_allowed:"screen_recording_permission_required",application_not_found:"app_not_running",application_ambiguous:"ambiguous_app",worker_ui_protected:"consent_denied"};
+      error.code=production?(aliases[code]??code):code;
+    }
+    throw error;
+  }};
   const parse=JSON.parse,stringify=JSON.stringify,freeze=Object.freeze,setPrototype=Object.setPrototypeOf;
   const keys=Object.keys,isArray=Array.isArray,integer=Number.isSafeInteger,finite=Number.isFinite,string=String;
   const includes=Function.prototype.call.bind(Array.prototype.includes);
   const get=Function.prototype.call.bind(Map.prototype.get),set=Function.prototype.call.bind(Map.prototype.set);
   const trim=Function.prototype.call.bind(String.prototype.trim),lower=Function.prototype.call.bind(String.prototype.toLowerCase);
   const extendActions=nativeActionBindings,extendPerception=nativePerceptionBindings,makeServices=nativeServicesBindings;
-  const entries=new Map();let count=0;
+  const entries=new Map();let count=0,documented=false;
+  const documentation=()=>{if(!documented){if(call("native.configuration",{}).productionCompatibility===true)write(call("cua.rewriteDocumentation",[]));documented=true;}};
   const clone=value=>parse(encode(value));
   const error=message=>{throw new Error(message);};
   const options=(input,allowed)=>{
@@ -26,6 +37,7 @@ function nativeBindings(call, encode, capture, emitImage, write) {
     const signature=(state,values)=>stringify([state.app.pid,state.windows.map(row=>[row.windowId,row.bounds]),state.elements.map(row=>[row.role,row.subrole,row.identifier,row.title,row.description,row.frame,...(values?[row.value,row.focused]:[])])]);
     const context={identity,options,emitOption,clone,appTarget:()=>appTarget(identity),
       current(){if(!observed)error("observation_required: read fresh state before acting; the previous authority was consumed");return observed;},
+      production(){if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;return production;},
       remember(state,image){observed=state;reference=state;refreshedFrom=undefined;requiresExplicitRead=false;if(image!==undefined)screenshot=image;},
       refresh(){
         if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;
@@ -63,6 +75,15 @@ function nativeBindings(call, encode, capture, emitImage, write) {
         }
         if(value&&typeof value==="object"&&clone(value).focused===true)return {kind:"focused"};
         if(typeof value!=="string")throw new TypeError("use an observed element index/ref, text/mark id, [x,y], or {focused:true}");
+        if(refreshedFrom){
+          const previous=refreshedFrom.elements.find(row=>value===`@${refreshedFrom.observationId}:${row.id}`||value===row.id);
+          if(previous){
+            const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.frame]);
+            const expected=identity(previous),found=state.elements.filter(row=>identity(row)===expected);
+            if(found.length!==1)error("element_changed: read state and choose a fresh ref; no action sent");
+            return {kind:"element",elementId:found[0].id};
+          }
+        }
         for(let i=0;i<state.elements.length;i++){const row=state.elements[i];if(value===`@${state.observationId}:${row.id}`||value===row.id)return {kind:"element",elementId:row.id};}
         if(value.startsWith("@"))error("stale_ref: the ref belongs to another observation");
         return {kind:"visual",visualId:value};
@@ -116,13 +137,14 @@ function nativeBindings(call, encode, capture, emitImage, write) {
     app.moveWindowToAgentDisplay=async input=>services.agentDesk({action:"move",app:identity,...options(input,["windowId","summary"])});
     app.capabilities=freeze(keys(app));return freeze(setPrototype(app,null));
   };
-  return freeze({services,
+  return freeze({services,documentation,
     getActivity:services.getActivity,
     computer:freeze({target:"mac",async launch_app(input){const config=options(input,["app"]);return services.launch(config.app);}}),
     async getApp(identity){
       if(typeof identity!=="string"||!trim(identity)||identity.length>4096)throw new TypeError("getApp expects an app name, bundle ID, PID or path");
+      documentation();
       let app=get(entries,identity);if(!app){if(count>=64)error("app_limit: reset before creating more app bindings");app=makeApp(identity);set(entries,identity,app);count++;}
-      try{await app.getAXState();}catch(error){if(!string(error).includes("app_not_running"))throw error;await services.launch(identity);await app.getAXState();}
+      try{await app.getAXState({disableDiffing:true});}catch(error){if(!string(error).includes("app_not_running"))throw error;await services.launch(identity);await app.getAXState({disableDiffing:true});}
       return app;
     },
   });

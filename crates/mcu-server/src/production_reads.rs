@@ -42,7 +42,10 @@ impl MigrationServer {
                 else{("menu_invoke",json!({"target":target(text(&args,"app")?),"path":args["path"]}))};
                 Ok(success(self.public_action_data(method,request,&args,cancellation).await?))
             }
-            "macos_layout" => Ok(success(self.public_data("desktop_read", json!({"kind":"topology","limit":args["limit"]}), cancellation).await?)),
+            "macos_layout" => {
+                let mut layout=self.public_data("desktop_read",json!({"kind":"topology","limit":args["limit"]}),cancellation.clone()).await?;
+                layout["placements"]=self.public_data("placement_status",json!({}),cancellation).await?;Ok(success(layout))
+            },
             "macos_menu_extras" => {
                 let operation = args["operation"].as_str().unwrap_or("list");
                 let (method, request) = if operation == "list" {
@@ -78,9 +81,10 @@ impl MigrationServer {
         }
     }
 
-    async fn production_system(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
+    async fn production_system(&self, name: &str, mut args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
         if name=="macos_start_app" {return Ok(success(self.public_data("start_app",args,cancellation).await?));}
         if name=="macos_quit_app" {
+            super::production::protect_quit_args(&mut args)?;
             let data=self.public_data("quit_app",args,cancellation).await?;
             let mut result=success(data.clone());
             if ["quit_blocked","quit_timeout"].contains(&data["status"].as_str().unwrap_or("")){result.is_error=Some(true);}

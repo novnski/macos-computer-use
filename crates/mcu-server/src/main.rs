@@ -6,7 +6,7 @@ use mcu_engine::{
     DragOptions, EngineError, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
     InsertTextOptions, KeyDelivery, LocalEngine, MenuInvokeOptions, MenuListOptions,
     MovePointerOptions, ObserveOptions, ObservedAction, PointerButton, PointerRouteRequest,
-    PressKeyOptions, PressOptions, RequestControl, ScrollDirection, ScrollOptions,
+    PressKeyOptions, PressOptions, ScrollDirection, ScrollOptions,
     SelectTextOptions, SetValueOptions, TextRoute, TextSelection, TypeTextMode, TypeTextOptions,
 };
 use mcu_js::JsSession;
@@ -35,6 +35,8 @@ mod production_reads;
 mod production_recording;
 mod production_perception;
 mod production_images;
+mod production_observations;
+mod production_errors;
 mod production_shape;
 mod production_resources;
 mod production_validation;
@@ -43,6 +45,7 @@ mod worker_transport;
 mod worker_dispatch;
 mod worker_waits;
 mod worker_daemon;
+mod native_documentation;
 
 #[derive(Clone)]
 struct MigrationServer {

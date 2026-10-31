@@ -41,10 +41,12 @@ impl MigrationServer {
             cancellation,
             trace,
         ).await;
+        let read_app_content=result.read_app_content;
         let mut content: Vec<_> = result.output.into_iter().map(|item| match item {
             mcu_js::JsOutput::Text(text) => ContentBlock::text(text),
             mcu_js::JsOutput::Image(image) => ContentBlock::image(STANDARD.encode(image.bytes), image.mime_type),
         }).collect();
+        if read_app_content&&!self.migration_probe{content.insert(0,ContentBlock::text(format!("[macOS Computer Use] {}",self.result_shape.app_notice())));}
         if let Some(error) = result.error {
             span.finish(
                 js_error_outcome(error.code),
