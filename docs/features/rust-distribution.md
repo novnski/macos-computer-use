@@ -58,6 +58,10 @@ Only the explicit guarded EngineHost VM mode accepts `readinessMode: engine_only
 true and presentationReady false. Lifecycle shutdown bypasses ordinary-work readiness so an
 outdated owner can still stop through its UUID-bound idle handshake. Restart waits for owner
 process exit as well as socket closure before asking LaunchServices to launch again.
+`mcu status` is an explicit read-only lifecycle inspection command: it never launches an app
+and can identify an outdated or unready owner for a later UUID-bound `mcu stop`.
+Cleanup callers use `mcu stop --expected-instance UUID --no-launch` to refuse a replacement owner;
+an already absent owner is reported as `stopped: false` without starting any process.
 
 The VM suites are `rust-distribution-installers` and `rust-distribution`. The latter requires
 `MACOS_COMPUTER_USE_RUST_PREVIOUS_APP` or `dist/rust-previous.app`: another Rust app with a different
