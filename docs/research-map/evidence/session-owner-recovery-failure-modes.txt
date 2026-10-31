@@ -1,0 +1,39 @@
+Canonical session-owner crash recovery (failure inventory before implementation)
+
+Boundary: real engine Unix socket, kernel peer identity, real server SIGKILL and browser
+guardian processes. No unit tests, host fixtures, idle PID polling or forced production exit.
+
+1. SessionConnected obtains PID/UID from the accepted kernel peer, never request JSON.
+   Start seconds/microseconds distinguish PID reuse; owner watch registration must revalidate
+   identity and fail closed if the owner exited/reused before monitoring was established.
+2. One daemon PID can own multiple session IDs. An exit/exec event closes all affected
+   sessions, cancels their active controls and refuses queued/new actions before cleanup.
+3. Death detection is kqueue/EOF driven. It must not poll idle processes or infer ownership
+   from a basename, an arbitrary PID, expired timer or transport's one-request EOF.
+4. A dead owner is not evidence of resource cleanup. Retain closing/unknown ownership until
+   recording outputs, native callbacks, teach panels/collectors and desktop restoration ACK.
+   A dispatched native result may remain unknown; never replay it or claim it was unsent.
+5. Request controls carry cleanup notification into detached recordings/native jobs. Notify
+   after actual output/callback/source teardown, outside registry locks. Cleanup rechecks are
+   event driven, serialized and bounded; no callback performs native UI inline.
+6. Browser provisional resources are reserved BEFORE Chrome spawn, binding or staged writes.
+   Parent death cannot erase that reservation while a late native host is still starting.
+7. Independent native host adoption is bound to its kernel PID/start identity and an opaque
+   engine-generated lease token. Parent session, resource UUID and engine instance must match;
+   another owner or stale guardian cannot acknowledge another generation's cleanup.
+8. Extension cleanup_done, exact owned isolated Chrome exit/profile removal and registered
+   staged-upload cleanup precede positive ACK. A dead-server callback cannot acknowledge this.
+9. Without a host, app-owned recovery may act only on registered private markers and exact
+   owned Chrome/profile identity. It never signals a user's ordinary Chrome. Missing proof,
+   failed helper, guardian death, leaked callbacks or cleanup timeout remain unknown/busy.
+10. Normal SessionDisconnected and owner death use the same cleanup/ownership state. A
+    successful duplicate close is harmless; another live kernel owner cannot close a lease.
+11. Idle shutdown/upgrade/restart becomes available only after cleanup acknowledgment and
+    request quiescence under the existing CaptureAdmission mutex. PID death alone never
+    deletes the canonical lease. Guardian ACK and native teardown races remain atomic.
+
+VM E2E artifact must record trusted owner identity, actual SIGKILL, counter/input stability,
+closing/refusal evidence, independent cleanup readbacks, resource ACK and subsequent idle
+shutdown/restart. Test both existing native host and death before native-host hello, without
+launching a replacement browser as an implicit recovery sweep. Unsupported/unconfirmed
+cleanup is an explicit busy/unknown result, not a passing idle recovery.

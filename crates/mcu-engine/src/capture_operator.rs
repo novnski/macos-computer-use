@@ -1,7 +1,7 @@
 //! Operator-only permission/privacy controls. These mutations have no agent wire request.
+use crate::session_leases::SessionRegistry;
 use crate::{EngineError, LocalEngine, Permissions};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -24,11 +24,14 @@ struct Admission {
     fresh_grant: Option<(std::time::Instant, bool)>,
     presentation_required: bool,
     presentation_ready: bool,
-    sessions: HashSet<String>,
+    sessions: SessionRegistry,
 }
 #[derive(Default)]
 pub(crate) struct CaptureAdmission(Mutex<Admission>);
-pub(crate) struct CaptureRequestGuard(Arc<CaptureAdmission>);
+pub(crate) struct CaptureRequestGuard {
+    admission: Arc<CaptureAdmission>,
+    request_id: Option<uuid::Uuid>,
+}
 /// Operator-owned native modal/sheet lifetime, counted by the same request admission.
 pub struct OperatorModalGuard {
     _request: CaptureRequestGuard,
@@ -39,14 +42,25 @@ pub(crate) struct AdmissionSnapshot {
     pub presentation_required: bool,
     pub presentation_ready: bool,
     pub active_sessions: usize,
+    pub recovering_sessions: usize,
+    pub unknown_sessions: usize,
+    pub resource_leases: usize,
 }
 impl Drop for CaptureRequestGuard {
     fn drop(&mut self) {
-        self.0
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .active -= 1;
+        let control = {
+            let mut state = self
+                .admission
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.active -= 1;
+            self.request_id
+                .and_then(|id| state.sessions.finish_request(id))
+        };
+        if let Some(control) = control {
+            control.notify_cleanup_changed();
+        }
     }
 }
 impl CaptureAdmission {
@@ -66,14 +80,22 @@ impl CaptureAdmission {
     }
 
     pub fn enter(self: &Arc<Self>) -> Result<CaptureRequestGuard, EngineError> {
-        self.enter_internal(false)
+        self.enter_internal(false, None)
     }
     pub(crate) fn enter_session(self: &Arc<Self>) -> Result<CaptureRequestGuard, EngineError> {
-        self.enter_internal(true)
+        self.enter_internal(true, None)
+    }
+    pub(crate) fn enter_controlled(
+        self: &Arc<Self>,
+        control: &crate::RequestControl,
+        session_only: bool,
+    ) -> Result<CaptureRequestGuard, EngineError> {
+        self.enter_internal(session_only, Some(control))
     }
     fn enter_internal(
         self: &Arc<Self>,
         session_only: bool,
+        control: Option<&crate::RequestControl>,
     ) -> Result<CaptureRequestGuard, EngineError> {
         let mut state = self
             .0
@@ -91,8 +113,14 @@ impl CaptureAdmission {
                 "Operator presentation is not ready; no engine work was started",
             ));
         }
+        let request_id = control
+            .map(|control| state.sessions.admit_request(control, session_only))
+            .transpose()?;
         state.active += 1;
-        Ok(CaptureRequestGuard(self.clone()))
+        Ok(CaptureRequestGuard {
+            admission: self.clone(),
+            request_id,
+        })
     }
     pub(crate) fn inspect<T>(&self, read: impl FnOnce(AdmissionSnapshot) -> T) -> T {
         let state = self
@@ -105,39 +133,17 @@ impl CaptureAdmission {
             presentation_required: state.presentation_required,
             presentation_ready: state.presentation_ready,
             active_sessions: state.sessions.len(),
+            recovering_sessions: state.sessions.recovering(),
+            unknown_sessions: state.sessions.unknown(),
+            resource_leases: state.sessions.resources(),
         })
     }
-    pub(crate) fn connect_session(&self, session: &str) -> Result<(), EngineError> {
-        if session.is_empty()
-            || session.len() > 128
-            || !session.bytes().all(|byte| {
-                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_' | b':')
-            })
-        {
-            return Err(crate::perception::error(
-                "invalid_input",
-                "A connected engine session must have a bounded identifier",
-            ));
-        }
+    pub(crate) fn with_sessions<T>(&self, change: impl FnOnce(&mut SessionRegistry) -> T) -> T {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !state.sessions.contains(session) && state.sessions.len() >= 1024 {
-            return Err(crate::perception::error(
-                "engine_session_capacity",
-                "The engine has reached its connected-session capacity",
-            ));
-        }
-        state.sessions.insert(session.to_owned());
-        Ok(())
-    }
-    pub(crate) fn disconnect_session(&self, session: &str) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .sessions
-            .remove(session);
+        change(&mut state.sessions)
     }
     pub(crate) fn prepare_restart(&self, idle: impl FnOnce() -> bool) -> Result<(), EngineError> {
         let mut state = self

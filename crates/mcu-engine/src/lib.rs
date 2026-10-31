@@ -22,10 +22,10 @@ use uuid::Uuid;
 mod action_contract;
 mod action_lock;
 mod action_lock_health;
-mod health;
 mod exception_boundary;
+mod health;
 mod safe_json;
-pub use health::{Diagnostic,DiagnosticReply,WorkerHealth,ActiveRequestStatus,MainQueueJob};
+pub use health::{ActiveRequestStatus, Diagnostic, DiagnosticReply, MainQueueJob, WorkerHealth};
 mod saved_workflow;
 mod teach;
 mod workflow_budget;
@@ -38,6 +38,19 @@ mod lifecycle;
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
 pub use lifecycle::{LifecycleRequest, LifecycleStatus};
+mod process_owner;
+pub use process_owner::{
+    ProcessOwnerEvent, ProcessOwnerIdentity, ProcessOwnerWatch, process_owner_identity,
+};
+mod session_resources;
+pub use session_resources::{
+    SessionResourceKind, SessionResourcePhase, SessionResourceRecovery, SessionResourceRequest,
+    SessionResourceStatus,
+};
+mod service_session_owner;
+mod service_session_resources;
+mod session_leases;
+mod session_resource_state;
 mod structured;
 pub use structured::StructuredOptions;
 mod private_engine;

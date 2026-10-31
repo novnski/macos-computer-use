@@ -34,6 +34,12 @@ pub struct LifecycleStatus {
     pub ready: bool,
     pub presentation_ready: bool,
     pub readiness_mode: String,
+    #[serde(default)]
+    pub recovering_sessions: usize,
+    #[serde(default)]
+    pub unknown_sessions: usize,
+    #[serde(default)]
+    pub resource_leases: usize,
 }
 
 struct ProcessIdentity {
@@ -49,6 +55,9 @@ fn process_identity() -> &'static ProcessIdentity {
         build_id: executable_sha256().map_err(|error| error.to_string()),
         source_build_id: source_build_id(),
     })
+}
+pub(crate) fn instance_id() -> Uuid {
+    process_identity().instance_id
 }
 
 fn executable_sha256() -> Result<String, EngineError> {
@@ -135,6 +144,9 @@ impl LocalEngine {
                     "engine_only"
                 }
                 .into(),
+                recovering_sessions: state.recovering_sessions,
+                unknown_sessions: state.unknown_sessions,
+                resource_leases: state.resource_leases,
             }
         }))
     }
@@ -144,6 +156,7 @@ impl LocalEngine {
     pub(crate) fn lifecycle_background_work(&self) -> bool {
         let busy = self.recordings.has_active()
             || self.has_live_workflow_ownership()
+            || self.has_live_launch_placements()
             || self.desktop_has_active_ownership();
         #[cfg(target_os = "macos")]
         let busy = busy
