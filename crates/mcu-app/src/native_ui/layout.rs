@@ -7,7 +7,7 @@ impl NativeUi {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let Some(window) = &self.window else {
+        let Some(window) = self.window.clone() else {
             return;
         };
         let size = window

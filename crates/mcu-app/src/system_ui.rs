@@ -125,7 +125,7 @@ impl SystemUi {
         self.sounds.update(entries, tasks, settings, operator);
     }
     pub fn snapshot(&self) -> Value {
-        serde_json::json!({"statusItemVisible":self.item.isVisible(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":self.item.menu().map(|m|menu_json(&m)).unwrap_or_default()})
+        serde_json::json!({"statusItemVisible":self.item.isVisible(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":MainThreadMarker::new().and_then(|mtm|self.item.menu(mtm)).map(|m|menu_json(&m)).unwrap_or_default()})
     }
     pub fn menu_open(&self) -> bool {
         self.menu_delegate.is_open()
@@ -146,7 +146,7 @@ impl Drop for SystemUi {
             unsafe {
                 NSWorkspace::sharedWorkspace()
                     .notificationCenter()
-                    .removeObserver(&observer);
+                    .removeObserver((&*observer).as_ref());
             }
         }
     }

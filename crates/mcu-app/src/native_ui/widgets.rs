@@ -1,8 +1,8 @@
 use super::{Action, Page};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::{
-    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-    rc::Retained, runtime::AnyObject, sel,
+    DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
+    runtime::AnyObject, sel,
 };
 use objc2_app_kit::{
     NSAccessibility, NSButton, NSButtonType, NSColor, NSFont, NSTextField, NSView, NSWindowDelegate,
@@ -49,12 +49,8 @@ impl Target {
         action: Action,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
-        unsafe {
-            msg_send![
-                Self::alloc(mtm).set_ivars(TargetState { sender, action }),
-                init
-            ]
-        }
+        let this = Self::alloc(mtm).set_ivars(TargetState { sender, action });
+        unsafe { msg_send![super(this), init] }
     }
 }
 pub fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
@@ -81,11 +77,12 @@ impl Form {
         let field = NSTextField::labelWithString(&NSString::from_str(text), self.mtm);
         field.setFrame(rect(24., self.y - 32., 548., 36.));
         field.setFont(Some(&NSFont::systemFontOfSize(size)));
-        field.setTextColor(Some(&if muted {
+        let color = if muted {
             NSColor::secondaryLabelColor()
         } else {
             NSColor::labelColor()
-        }));
+        };
+        field.setTextColor(Some(&color));
         field.setAccessibilityIdentifier(Some(&NSString::from_str(id)));
         self.view.addSubview(&field);
         self.y -= 40.;

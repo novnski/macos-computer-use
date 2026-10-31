@@ -37,7 +37,7 @@ define_class!(
 );
 pub fn panel(frame: NSRect, mtm: MainThreadMarker) -> Retained<NSPanel> {
     let panel: Retained<MCUPassivePanel> = unsafe {
-        msg_send![MCUPassivePanel::alloc(mtm),initWithContentRect:frame styleMask:NSWindowStyleMask::Borderless|NSWindowStyleMask::NonactivatingPanel backing:NSBackingStoreType::Buffered defer:false]
+        msg_send![MCUPassivePanel::alloc(mtm),initWithContentRect:frame, styleMask:NSWindowStyleMask::Borderless|NSWindowStyleMask::NonactivatingPanel, backing:NSBackingStoreType::Buffered, defer:false]
     };
     panel.into_super()
 }

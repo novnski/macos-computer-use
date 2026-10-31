@@ -1,4 +1,4 @@
-use gpui::{App, AppContext, Application};
+use gpui::{App, Application};
 use mcu_engine::{DEFAULT_ENGINE_FRAME_BYTES, EngineSocketHost, LocalEngine, OperatorCommand};
 use mcu_protocol::TraceContext;
 use mcu_telemetry::{Level, Telemetry, TelemetryConfig};
