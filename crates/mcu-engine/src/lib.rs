@@ -148,6 +148,8 @@ mod permission_simulation;
 pub use permission_simulation::simulated_missing_grants;
 mod capture_operator;
 pub use capture_operator::{CaptureLifecycleStatus, CapturePrivacySetting};
+mod startup_admission;
+pub use startup_admission::{EngineStartupAdmission, acquire_engine_startup_admission};
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
 mod display_capture;

@@ -35,3 +35,28 @@ Repeatable artifacts: engine-lifecycle-evidence.json captures status/refusal/acc
 streamed executable SHA256 comparison, connected-session retention and drain notification.
 Central runner must also run native recording/perception, teach/workflow, AgentDesk and
 isolated-browser cleanup suites to establish every background liveness dependency.
+
+Startup/install race extension (failure cases before implementation)
+
+12. Installer holds the permanent per-destination-parent lock exclusively across owner
+    stop and bundle swap. App takes that exact lock shared through initial socket ownership.
+    Installer releases before relaunch; neither side unlinks/replaces the lock file.
+13. Another client can load the old app after stop acceptance but before swap. It must wait
+    without accepting engine calls/UI, then reject startup after the installed file changes.
+14. Current executable pathname may already name replacement bytes. Before any wait, pin
+    actual mapped main executable vnode identity through public dyld/libproc APIs and match
+    it to an opened descriptor. A pathname hash alone is never evidence of loaded code.
+15. A bundle replacement after pinning must be detected after the shared lock is acquired.
+    Failures reading mapped identity, descriptor, digest or revalidation all fail closed.
+    A new executable loaded after swap may proceed once the installer releases its lock.
+16. Private lock validation rejects symlinks, wrong ownership, nonregular files, broad
+    permissions and a changed inode at the lock path. Lock waiting is bounded and never
+    kills the installer or a busy engine. Helper child modes remain able to finish cleanup.
+17. The shared startup guard remains alive until engine/socket admission succeeds or fails.
+    Releasing it immediately after hashing would reintroduce a stop-before-bind race.
+18. Lifecycle buildId must reuse the pinned descriptor's digest. Lazy hashing of a replaced
+    pathname after startup lock waiting could misreport an old loaded process as new.
+
+Additional repeatable artifact: startup-install-admission-evidence.json must establish old
+loaded-image rejection after swap, new-image admission after lock release, lock validation,
+bounded contention and installer exclusivity through actual engine socket startup.

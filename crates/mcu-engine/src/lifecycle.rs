@@ -1,9 +1,7 @@
 //! Process ownership and idle shutdown. CaptureAdmission is the sole admission lock.
 use crate::{EngineError, LocalEngine, RequestControl};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::HashSet;
-use std::io::Read;
 use std::sync::{
     Mutex, OnceLock,
     atomic::{AtomicBool, Ordering},
@@ -51,18 +49,8 @@ fn process_identity() -> &'static ProcessIdentity {
     })
 }
 
-fn executable_sha256() -> std::io::Result<String> {
-    let mut file = std::fs::File::open(std::env::current_exe()?)?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0_u8; 65_536];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            break;
-        }
-        digest.update(&buffer[..count]);
-    }
-    Ok(format!("{:x}", digest.finalize()))
+fn executable_sha256() -> Result<String, EngineError> {
+    crate::startup_admission::loaded_executable_sha256().map(str::to_owned)
 }
 
 #[cfg(target_os = "macos")]
