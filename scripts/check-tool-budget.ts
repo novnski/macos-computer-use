@@ -1,4 +1,6 @@
-// Tool-schema budget (docs/features/perception-budget.md). Starts the server from source once
+import { execFileSync } from "node:child_process";
+// Tool-schema budget (docs/features/perception-budget.md). Measures the signed Rust production catalog.
+// Explicit MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline measures the source server once
 // per profile (server.ts connects stdio when it loads, so each profile needs its own process),
 // lists its tools, and fails when a profile or a single tool exceeds its cap, or when a profile
 // publishes other tools than it declares. tools/list needs no native worker and none is started,
@@ -13,6 +15,7 @@ import {
   StdioClientTransport,
 } from "@modelcontextprotocol/client/stdio";
 import { toolProfiles } from "../src/perception.js";
+import { productExecutable, productRuntime } from "./product-entrypoints.js";
 
 const root = resolve(import.meta.dir, "..");
 /**
@@ -60,8 +63,23 @@ async function measure(profile?: string): Promise<Measured> {
   });
   const client = new Client({ name: "tool-budget", version: "1" });
   try {
-    await client.connect(transport);
-    const { tools } = await client.listTools();
+    let tools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+    if (productRuntime() === "rust") {
+      const binary = productExecutable(root, "mcu-server");
+      const catalog = JSON.parse(
+        execFileSync(binary, ["--catalog", "--client", "tool-budget"], {
+          env: { ...env, MACOS_COMPUTER_USE_MIGRATION_PROBE: "0" },
+          encoding: "utf8",
+          maxBuffer: 1_000_000,
+        }),
+      );
+      if (!Array.isArray(catalog.tools))
+        throw new Error("Rust production catalog did not return tools");
+      tools = catalog.tools;
+    } else {
+      await client.connect(transport);
+      ({ tools } = await client.listTools());
+    }
     const rows = tools.map((tool) => ({
       name: tool.name,
       wire: Buffer.byteLength(JSON.stringify(tool)),
@@ -99,7 +117,7 @@ const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
 for (const result of results) {
   const cap = profileCaps[result.profile];
   console.log(
-    `${result.profile.padEnd(8)} ${String(result.names.length).padStart(3)} tools  ${kb(result.wire).padStart(8)} (cap ${kb(cap)})  model-facing ${kb(result.model)}  ~${Math.round(result.wire / 4 / 100) / 10}k tokens`,
+    `${productRuntime()} ${result.profile.padEnd(8)} ${String(result.names.length).padStart(3)} tools  ${kb(result.wire).padStart(8)} (cap ${kb(cap)})  model-facing ${kb(result.model)}  ~${Math.round(result.wire / 4 / 100) / 10}k tokens`,
   );
   if (result.wire > cap)
     failures.push(
@@ -124,6 +142,19 @@ for (const result of results) {
       console.log(
         `  ${tool.name.padEnd(28)} ${String(tool.wire).padStart(6)} ${String(tool.model).padStart(6)}`,
       );
+}
+if (productRuntime() === "rust") {
+  for (const result of results) {
+    const expected =
+      result.profile === "full" ? 42 : result.profile === "js-only" ? 3 : 18;
+    if (
+      result.names.length !== expected ||
+      result.names.some((name) => name.startsWith("mcu_rust_"))
+    )
+      failures.push(
+        `${result.profile}: expected ${expected} public production tools, received ${result.names.join(", ")}`,
+      );
+  }
 }
 const full = results.find((result) => result.profile === "full");
 for (const tool of full?.tools ?? []) {

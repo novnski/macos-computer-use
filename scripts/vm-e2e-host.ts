@@ -353,7 +353,7 @@ export function status() {
       "echo os=$(sw_vers -productVersion)",
       "echo clt=$(xcrun --find swiftc >/dev/null 2>&1 && echo yes || echo no)",
       "echo bun=$(bun --version) node=$(node --version)",
-      `cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.MACOS_COMPUTER_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/macos-computer-use/s-vm.sock"; process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
+      `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.MACOS_COMPUTER_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/macos-computer-use/s-vm.sock"; process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
     ].join("; "),
     { allowFailure: true },
   );

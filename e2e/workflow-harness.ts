@@ -5,6 +5,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -91,10 +92,8 @@ export async function setup(label: string) {
     const client = new Client({ name, version: "0.1.0" });
     await client.connect(
       new StdioClientTransport({
-        command: process.execPath,
-        args: [resolve(root, "dist/server.js")],
+        ...productLaunch(root, "mcp", env),
         stderr: "pipe",
-        env,
       }),
     );
     clients.push(client);

@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import {
   assertUserFocusKept,
@@ -64,13 +65,11 @@ try {
   );
   await client.connect(
     new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve(root, "dist/server.js")],
-      stderr: "pipe",
-      env: {
+      ...productLaunch(root, "mcp", {
         ...process.env,
         MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
-      } as Record<string, string>,
+      } as Record<string, string>),
+      stderr: "pipe",
     }),
   );
   const before = frontmostApp();
