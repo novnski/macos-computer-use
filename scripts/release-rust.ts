@@ -57,7 +57,7 @@ const identity =
   process.env.MACOS_COMPUTER_USE_RELEASE_IDENTITY ??
   process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY;
 const profile = process.env.MACOS_COMPUTER_USE_NOTARY_PROFILE;
-const candidate = resolve(root, "build/rust/macOS Computer Use Worker.app");
+const candidate = resolve(root, "build/macOS Computer Use Worker.app");
 const appName = "macOS Computer Use Worker.app";
 const imageRoot = resolve(out, "image");
 const app = resolve(imageRoot, appName);

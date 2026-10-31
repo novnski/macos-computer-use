@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Standalone macOS computer use over MCP",
   "bin": {
-    "mcu": "dist/cli.js"
+    "mcu": "build/macOS Computer Use Worker.app/Contents/MacOS/mcu"
   },
   "scripts": {
     "vm": "bun scripts/vm.ts",
@@ -13,12 +13,14 @@
     "build:rust": "python3 scripts/cargo.py build --workspace --locked",
     "build:status": "python3 scripts/cargo.py --status",
     "build:gc": "python3 scripts/cargo.py --gc",
-    "check": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-tool-budget.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check": "bun run check:source && bun run check:catalog",
+    "check:source": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check:catalog": "bun scripts/check-tool-budget.ts",
     "check:rust": "python3 scripts/cargo.py fmt --all -- --check && python3 scripts/cargo.py clippy --workspace --all-targets --locked -- -D warnings",
     "check:staged-size": "bun scripts/check-staged-file-size.ts",
     "format": "biome check --write src scripts e2e extension package.json tsconfig.json biome.json",
     "e2e": "bun e2e/run.ts",
-    "start": "node dist/server.js",
+    "start": "\"./build/macOS Computer Use Worker.app/Contents/MacOS/mcu\" mcp",
     "e2e:browser": "bun build e2e/browser.ts --target node --outfile build/browser-e2e.mjs --external playwright-core --external ws && node build/browser-e2e.mjs",
     "e2e:browser-features": "bun build e2e/browser-features.ts --target node --outfile build/browser-features-e2e.mjs --external playwright-core --external ws && node build/browser-features-e2e.mjs",
     "install:browser": "bun scripts/install-browser.ts",
