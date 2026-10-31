@@ -111,6 +111,8 @@ export async function execute(options: {
   const plan = existsSync(planPath)
     ? JSON.parse(await readFile(planPath, "utf8"))
     : {
+        version: 2,
+        runtime: "rust",
         pricing: pricingProvenance,
         createdAt: new Date().toISOString(),
         provider: provider.name,
@@ -121,6 +123,15 @@ export async function execute(options: {
         build: await options.hostBuild(),
         tasks: options.tasks.map((task) => task.id),
       };
+  if (
+    plan.version !== 2 ||
+    plan.runtime !== "rust" ||
+    !Number.isFinite(plan.maxUsd) ||
+    plan.maxUsd <= 0
+  )
+    throw new Error(
+      "Legacy or invalid run plan lacks verified spending; reconcile before resume",
+    );
   if (Number(plan.maxUsd) < options.maxUsd)
     throw new Error("Resume cannot enlarge the original approved run budget");
   if (plan.model !== model.model || plan.provider !== provider.name)
