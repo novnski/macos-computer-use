@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { type BackgroundApp, launchInBackground } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
+import { dropMutationReply } from "./rust-distribution-disconnect.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(
@@ -79,6 +80,7 @@ type Data = {
   elements: { title?: string; role?: string; id: string }[];
   windows: { windowId: number }[];
   menuBar: { items: unknown[] };
+  error?: { code: string };
   path: string;
 };
 const transcript: unknown[] = [];
@@ -108,7 +110,7 @@ async function mcu(
       `${args.join(" ")}: ${stdout} ${stderr}`,
     );
   else assert.equal(exit, expected, `${args.join(" ")}: ${stdout} ${stderr}`);
-  return result.data as Data;
+  return (result.data ?? { error: result.error }) as Data;
 }
 async function engine(
   request: Record<string, unknown>,
@@ -265,6 +267,7 @@ try {
   assert.equal(scoped.windows.length, 1);
   assert.ok(Array.isArray(scoped.menuBar.items));
   const count = (await state()).count;
+  let expectedCount = count + 1;
   await mcu([
     "click",
     fixturePid,
@@ -276,14 +279,14 @@ try {
   ]);
   await eventually(
     state,
-    (value) => value.count === count + 1,
+    (value) => value.count === expectedCount,
     "one real native click",
   );
   await mcu(
     ["click", fixturePid, "--title", "a target which does not exist"],
     1,
   );
-  assert.equal((await state()).count, count + 1);
+  assert.equal((await state()).count, expectedCount);
   await mcu(["set", fixturePid, "CLI λ", "--role", "AXTextField"]);
   await writeFile(`${fixtureState}.cmd.1`, "show_window");
   await eventually(
@@ -301,6 +304,44 @@ try {
   checks.push(
     "real fixture observation/click/refusal/no replay/PNG capture/no overwrite",
   );
+  const proxy = await dropMutationReply(
+    resolve(privateDir, "lost.sock"),
+    socket,
+  );
+  try {
+    env.MACOS_COMPUTER_USE_ENGINE_SOCKET = resolve(privateDir, "lost.sock");
+    const lost = await mcu(
+      [
+        "click",
+        fixturePid,
+        "--role",
+        "button",
+        "--title",
+        "Increment",
+        "--exact",
+      ],
+      3,
+    );
+    assert.equal(lost.error?.code, "outcome_unknown");
+    expectedCount++;
+    await eventually(
+      state,
+      (value) => value.count === expectedCount,
+      "lost reply still delivered exactly one real native action",
+    );
+    assert.equal(proxy.receipt.mutationRequests, 1);
+    assert.equal(proxy.receipt.droppedReplies, 1);
+    await writeFile(
+      resolve(artifact, "lost-reply.json"),
+      `${JSON.stringify(proxy.receipt, null, 2)}\n`,
+    );
+    checks.push(
+      "actual native mutation reply dropped: CLI exits 3 and dispatches exactly once",
+    );
+  } finally {
+    env.MACOS_COMPUTER_USE_ENGINE_SOCKET = socket;
+    await proxy.close();
+  }
   pending = createConnection(socket);
   await new Promise<void>((yes, no) => {
     pending?.once("connect", yes);
@@ -319,7 +360,7 @@ try {
     (await engine({ method: "lifecycle", action: "status" })).pid,
     before.pid,
   );
-  assert.equal((await state()).count, count + 1);
+  assert.equal((await state()).count, expectedCount);
   pending.destroy();
   pending = undefined;
   await eventually(
@@ -348,7 +389,7 @@ try {
   const after = await engine({ method: "lifecycle", action: "status" });
   assert.notEqual(after.pid, before.pid);
   assert.equal(after.buildId, upgraded.buildId);
-  assert.equal((await state()).count, count + 1);
+  assert.equal((await state()).count, expectedCount);
   await mcu(["restart"]);
   const restarted = await engine({ method: "lifecycle", action: "status" });
   assert.notEqual(restarted.pid, after.pid);
@@ -362,7 +403,7 @@ try {
     (await engine({ method: "lifecycle", action: "status" })).buildId,
     old.buildId,
   );
-  assert.equal((await state()).count, count + 1);
+  assert.equal((await state()).count, expectedCount);
   checks.push(
     "different-build upgrade/restart/rollback preserve real fixture state and do not replay input",
   );
