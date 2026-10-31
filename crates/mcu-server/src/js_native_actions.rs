@@ -313,6 +313,10 @@ impl NativeJsBridge {
                 "native.action expects an object",
             ));
         };
+        let mut shared=serde_json::json!({});
+        for key in ["expect","settleMs","effect","includeScreenshot","leaseIdleMs","leaseTimeoutMs","summary"] {
+            if let Some(value)=args.remove(key){shared[key]=value;}
+        }
         let wait = args.remove("waitForInputMs").map_or(Ok(0), |value| {
             value.as_u64().filter(|wait| *wait <= 5_000).ok_or_else(|| {
                 JsError::new(
@@ -329,6 +333,8 @@ impl NativeJsBridge {
         })?;
         self.take_observation(action.observation_id(), control)?;
         let (request, operation) = action.request();
+        let request: EngineRequest=serde_json::from_value(serde_json::json!({"method":"action_contract","request":request,"options":shared}))
+            .map_err(|error|JsError::new("invalid_input",format!("invalid action contract: {error}")))?;
         let response = self.request_controlled(
             request,
             control,
@@ -336,6 +342,10 @@ impl NativeJsBridge {
             Some(operation),
         )?;
         let result = match response {
+            EngineResponse::ActionContract(result) => {
+                if let Some(id)=result["observationId"].as_str(){self.remember_observation(id,control);}
+                return Ok(result);
+            }
             EngineResponse::Drag(result)
             | EngineResponse::Press(result)
             | EngineResponse::MovePointer(result)

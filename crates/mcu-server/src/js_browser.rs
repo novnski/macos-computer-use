@@ -8,6 +8,8 @@ static FEEDBACK_SLOTS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore
     std::sync::OnceLock::new();
 
 fn operation(method: &str, args: &Value) -> Option<&'static str> {
+    if method == "browser.close" { return Some("browser.close"); }
+    if method == "browser.get" && args["isolated"] == true { return Some("browser.launch"); }
     if method != "browser.request" {
         return None;
     }
@@ -31,6 +33,17 @@ fn operation(method: &str, args: &Value) -> Option<&'static str> {
         "mark" => Some("browser.mark"),
         "name_session" => Some("browser.name_session"),
         "resolve_dialog" => Some("browser.resolve_dialog"),
+        "locator" if ["click","dblclick","fill","type","press","check","uncheck","selectOption","setInputFiles","dragTo"].contains(&args["params"]["action"].as_str().unwrap_or("")) => Some("browser.locator"),
+        "evaluate" => Some("browser.evaluate"),
+        "input" => Some("browser.input"),
+        "route" => Some("browser.route"),
+        "cdp" => Some("browser.cdp"),
+        "trace_start" | "trace_stop" => Some("browser.trace"),
+        "network_start" | "network_stop" => Some("browser.network"),
+        "recording_start" | "recording_stop" => Some("browser.recording"),
+        "content_export" => Some("browser.content_export"),
+        "download_media" => Some("browser.download_media"),
+        "clipboard_write_items" => Some("browser.clipboard_write"),
         _ => None,
     }
 }
@@ -55,7 +68,7 @@ impl NativeJsBridge {
     pub(super) fn browser_call(
         &self,
         method: &str,
-        args: Value,
+        mut args: Value,
         control: &JsCallContext,
     ) -> Result<Value, JsError> {
         control.check()?;
@@ -63,20 +76,27 @@ impl NativeJsBridge {
         let feedback_pid = self.browser.feedback_pid(&args, control.generation);
         let clipboard = if method == "browser.request" {
             match args["operation"].as_str() {
-                Some("clipboard_read") => Some(None),
-                Some("clipboard_write") => Some(Some(
+                Some("clipboard_read") => Some(json!({"kind":"read_text"})),
+                Some("clipboard_read_items") => Some(json!({"kind":"read"})),
+                Some("clipboard_write_items") => Some(json!({"kind":"write","items":args["params"]["items"]})),
+                Some("clipboard_write") => Some(json!({"kind":"write_text","text":
                     args["params"]["text"]
                         .as_str()
                         .ok_or_else(|| {
                             JsError::new("invalid_input", "clipboard write requires text")
                         })?
-                        .to_owned(),
-                )),
+                        .to_owned()
+                })),
                 _ => None,
             }
         } else {
             None
         };
+        if args["operation"] == "clipboard_write_items" {
+            // Binary clipboard payloads stay on the engine hop. The extension authorizes
+            // the tab scope using bounded metadata and never receives the user's bytes.
+            args["params"] = json!({});
+        }
         let effect = operation(method, &args)
             .map(|op| control.begin_effect(op))
             .transpose()?;
@@ -91,28 +111,23 @@ impl NativeJsBridge {
                 }
             }
         });
-        if let Some(text) = clipboard
+        if let Some(operation) = clipboard
             && let Ok(authorization) = &result
         {
             result = if authorization["authorized"] == true {
                 match feedback_pid {
                     Some(browser_pid) => match self.request_controlled(
-                        mcu_engine::EngineRequest::BrowserClipboard {
-                            browser_pid,
-                            text,
-                            authority: self.browser.authority_identity().unwrap_or("").to_owned(),
-                        },
+                        serde_json::from_value(json!({"method":"clipboard","browserPid":browser_pid,"operation":operation,"authority":self.browser.authority_identity().unwrap_or("")}))
+                            .map_err(|error|JsError::new("invalid_input",format!("invalid clipboard request: {error}")))?,
                         control,
                         std::time::Duration::ZERO,
                         None,
                     ) {
-                        Ok(mcu_engine::EngineResponse::BrowserClipboard { text }) => {
-                            Ok(json!({"text":text,"delivery":"delivered_unverified"}))
+                        Ok(response) => {
+                            let mut response=serde_json::to_value(response).map_err(|_|JsError::new("runtime_failure","cannot encode clipboard result"))?;
+                            let mut data=response.get_mut("data").map(Value::take).ok_or_else(||JsError::new("runtime_failure","unexpected clipboard reply; do not replay"))?;
+                            data["delivery"]=json!("delivered_unverified");Ok(data)
                         }
-                        Ok(_) => Err(JsError::new(
-                            "runtime_failure",
-                            "unexpected clipboard reply; do not replay",
-                        )),
                         Err(error) => Err(error),
                     },
                     None => Err(JsError::new(
@@ -182,16 +197,19 @@ impl NativeJsBridge {
         let handle = args
             .get("browserHandle")
             .and_then(Value::as_str)
-            .filter(|_| args.as_object().is_some_and(|map| map.len() == 1))
+            .filter(|_| args.as_object().is_some_and(|map| map.keys().all(|key|["browserHandle","fullPage","clip","locator","frame"].contains(&key.as_str()))))
             .ok_or_else(|| {
                 JsError::new(
                     "invalid_input",
-                    "browser capture expects only browserHandle",
+                    "browser capture accepts browserHandle, fullPage, clip, locator and frame",
                 )
             })?;
+        let mut capture_args = args.clone();
+        capture_args.as_object_mut().unwrap().remove("browserHandle");
+        capture_args["handle"] = json!(handle);
         let cancellation = CancellationToken::new();
         let image=self.runtime.block_on(async {
-            let future=self.browser.capture(json!({"handle":handle}),control.generation,BrowserControl{deadline:control.deadline.saturating_duration_since(Instant::now()),cancellation:cancellation.clone()});
+            let future=self.browser.capture(capture_args,control.generation,BrowserControl{deadline:control.deadline.saturating_duration_since(Instant::now()),cancellation:cancellation.clone()});
             tokio::pin!(future);
             tokio::select! {
                 result=&mut future=>result.map_err(error),

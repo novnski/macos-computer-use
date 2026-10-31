@@ -1,0 +1,118 @@
+use super::MigrationServer;
+use mcu_engine::{EngineRequest, EngineResponse};
+use rmcp::model::{CallToolResult, ContentBlock};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+pub type PublicResult<T> = Result<T, PublicError>;
+
+pub struct PublicError {
+    pub code: String,
+    pub message: String,
+    pub details: Value,
+}
+
+impl PublicError {
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self { code: "invalid_input".into(), message: message.into(), details: json!({"delivery":"not_delivered"}) }
+    }
+    pub fn unsupported(feature: &str) -> Self {
+        Self { code: "unsupported_api".into(), message: format!("{feature} is unavailable in this Rust candidate; no action was sent"), details: json!({"feature":feature,"runtime":"rust","delivery":"not_delivered","cutoverReady":false}) }
+    }
+    pub fn result(self) -> CallToolResult {
+        let output = json!({"ok":false,"error":{"code":self.code,"message":self.message,"details":self.details}});
+        let mut result = CallToolResult::error(vec![ContentBlock::text(output.to_string())]);
+        result.structured_content = Some(output);
+        result
+    }
+}
+
+pub fn success(mut data: Value) -> CallToolResult {
+    let image = data.get_mut("screenshot").and_then(Value::as_object_mut).and_then(|image| {
+        let bytes = image.remove("data")?.as_str()?.to_owned();
+        let mime = image.get("mimeType")?.as_str()?.to_owned();
+        Some(ContentBlock::image(bytes,mime))
+    });
+    let output = json!({"ok":true,"data":data});
+    let mut result = CallToolResult::success(vec![ContentBlock::text(output.to_string())]);
+    result.structured_content = Some(output);
+    if let Some(image) = image { result.content.push(image); }
+    result
+}
+
+pub fn text<'a>(args: &'a Value, key: &str) -> PublicResult<&'a str> {
+    args[key].as_str().ok_or_else(|| PublicError::invalid(format!("{key} is required")))
+}
+
+pub fn refuse_options(args: &Value, names: &[&str]) -> PublicResult<()> {
+    for name in names {
+        if args.get(*name).is_some_and(|value| !value.is_null() && value != &Value::Bool(false)) {
+            return Err(PublicError::unsupported(name));
+        }
+    }
+    Ok(())
+}
+
+pub fn target(app: &str) -> Value {
+    serde_json::to_value(super::app_target(app.to_owned())).expect("app target serializes")
+}
+
+impl MigrationServer {
+    pub(super) async fn public_request(&self, method: &str, args: Value, cancellation: CancellationToken) -> PublicResult<EngineResponse> {
+        let Value::Object(mut args) = args else { return Err(PublicError::invalid("engine arguments must be an object")); };
+        args.insert("method".into(), json!(method));
+        let request: EngineRequest = serde_json::from_value(Value::Object(args))
+            .map_err(|error| PublicError::invalid(format!("unsupported {method} arguments: {error}")))?;
+        self.cancellable_engine_call(request, super::request_trace(), cancellation).await.map_err(|error| {
+            let mut details=error.details().cloned().unwrap_or_else(||json!({}));
+            if let Some(object)=details.as_object_mut(){object.insert("outcome".into(),json!(error.outcome()));object.insert("replay".into(),json!(false));}
+            PublicError { code: error.code().into(), message: error.to_string(), details }
+        })
+    }
+
+    pub(super) async fn public_data(&self, method: &str, args: Value, cancellation: CancellationToken) -> PublicResult<Value> {
+        let response = self.public_request(method, args, cancellation).await?;
+        let mut response = serde_json::to_value(response).map_err(|error| PublicError::invalid(error.to_string()))?;
+        Ok(response.get_mut("data").map(Value::take).unwrap_or_else(|| json!({})))
+    }
+
+    pub(super) async fn public_action_data(&self, method: &str, fields: Value, source: &Value, cancellation: CancellationToken) -> PublicResult<Value> {
+        let mut request = fields;
+        request["method"] = json!(method);
+        let mut options = json!({});
+        for key in ["expect","settleMs","effect","includeScreenshot","leaseIdleMs","leaseTimeoutMs","waitForInputMs","summary"] {
+            if let Some(value) = source.get(key) { options[key] = value.clone(); }
+        }
+        self.public_data("action_contract",json!({"request":request,"options":options}),cancellation).await
+    }
+
+    pub(super) async fn production_call(&self, name: &str, args: Value, cancellation: CancellationToken) -> CallToolResult {
+        let args = match self.catalog.normalize(name, args) {
+            Ok(args) => args,
+            Err(error) => return PublicError::invalid(error).result(),
+        };
+        match name {
+            "js" => {
+                let code = args["code"].as_str().unwrap_or("").to_owned();
+                self.rust_js(super::Parameters(super::RustJsParams {
+                    code, timeout_ms: args["timeout_ms"].as_u64(), title: args["title"].as_str().map(str::to_owned),
+                }), cancellation).await
+            }
+            "js_reset" => {
+                self.javascript.reset();
+                CallToolResult::success(vec![ContentBlock::text("JavaScript runtime reset. Existing apps and browser tabs remain open.")])
+            },
+            _ => match self.production_native(name, args, cancellation).await {
+                Ok(result) => result,
+                Err(error) => error.result(),
+            },
+        }
+    }
+
+    async fn production_native(&self, name: &str, args: Value, cancellation: CancellationToken) -> PublicResult<CallToolResult> {
+        if matches!(name, "macos_click" | "macos_type_text" | "macos_press_key" | "macos_scroll" | "macos_drag" | "macos_move" | "macos_set_value" | "macos_select_text" | "macos_secondary_action" | "macos_context_menu" | "macos_scroll_to") {
+            return self.production_action(name, args, cancellation).await;
+        }
+        self.production_read(name, args, cancellation).await
+    }
+}

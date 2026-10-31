@@ -18,6 +18,8 @@ pub(super) struct NativeJsBridge {
     pub runtime: tokio::runtime::Handle,
     pub observations: Mutex<VecDeque<(String, u64)>>,
     pub browser: mcu_browser::BrowserSession,
+    pub images: Mutex<Vec<super::js_native_extra::StoredImage>>,
+    pub production_compatibility: bool,
 }
 
 #[derive(Default, Deserialize)]
@@ -176,6 +178,8 @@ impl NativeJsBridge {
         }
         control.check()?;
         result.map_err(|error| {
+            let mut details=error.details().cloned().unwrap_or_else(||json!({}));
+            if let Some(object)=details.as_object_mut(){object.extend(json!({"nativeCode":error.code(),"outcome":error.outcome(),"delivery":if operation.is_some(){delivery}else{"not_delivered"},"requiresObservation":operation.is_some()}).as_object().unwrap().clone());}
             JsError::new(
                 "native_error",
                 format!(
@@ -183,11 +187,7 @@ impl NativeJsBridge {
                     error.code()
                 ),
             )
-            .with_details(
-                json!({"nativeCode": error.code(), "outcome": error.outcome(),
-                "delivery": if operation.is_some() { delivery } else { "not_delivered" },
-                "requiresObservation": operation.is_some()}),
-            )
+            .with_details(details)
         })
     }
 
@@ -214,9 +214,9 @@ impl NativeJsBridge {
                     "browserScope": "ref-based-main-frame",
                     "playwright": false,
                     "images": true,
-                    "imageFormats": ["image/png"],
-                    "automaticLaunch": false,
-                    "coordinateInput": false,
+                    "imageFormats": ["image/png", "image/jpeg"],
+                    "automaticLaunch": true,
+                    "coordinateInput": true,
                     "supportedNativeActions": ["press", "click", "hover", "scroll", "set_value", "select_text", "insert_text", "ax_action", "press_key", "type_text", "menu", "windows"],
                 }),
             )
@@ -261,9 +261,13 @@ impl NativeJsBridge {
 impl JsBridge for NativeJsBridge {
     fn reset(&self, generation: u64) {
         self.observations.lock().expect("JS observations").clear();
+        self.images.lock().expect("JS images").clear();
         self.browser.reset(generation);
     }
     fn capture(&self, args: Value, control: &JsCallContext) -> Result<JsImage, JsError> {
+        if args.get("nativePerceive").is_some() || args.get("nativeZoom").is_some() {
+            return self.perception_capture(args, control);
+        }
         if args.get("browserHandle").is_some() {
             return self.browser_capture(args, control);
         }
@@ -306,6 +310,10 @@ impl JsBridge for NativeJsBridge {
 
     fn call(&self, method: &str, args: Value, control: &JsCallContext) -> Result<Value, JsError> {
         control.check()?;
+        if method=="native.configuration" {return Ok(json!({"productionCompatibility":self.production_compatibility}));}
+        if ["native.pixel", "native.compatibility_action", "native.precise_scroll", "native.context_menu", "native.clipboard", "native.public_wait", "native.public_batch", "native.saved_workflow", "native.teach", "native.structured", "native.desktop.read", "native.desktop.action", "native.agent_desk", "native.perceive", "native.keep_awake"].contains(&method) {
+            return self.extra_call(method,args,control);
+        }
         if method.starts_with("browser.") {
             return self.browser_call(method, args, control);
         }
@@ -335,8 +343,8 @@ impl JsBridge for NativeJsBridge {
                     return Err(invalid("invalid app, node limit or observation depth"));
                 }
                 let request = ObserveOptions::bounded(app_target(options.app), limit, depth)
-                    .with_blockers(options.include_blockers)
-                    .passive_only();
+                    .with_blockers(options.include_blockers);
+                let request=if self.production_compatibility{request}else{request.passive_only()};
                 let EngineResponse::Observe(observation) =
                     self.request(EngineRequest::Observe(request), control)?
                 else {

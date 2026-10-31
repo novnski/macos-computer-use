@@ -5,6 +5,8 @@ struct RustJsParams {
     code: String,
     /// Cell deadline including queue time (1–300000 ms, default 30000).
     timeout_ms: Option<u64>,
+    /// Optional user-facing cell label; never included in telemetry content.
+    title: Option<String>,
 }
 
 fn js_error_outcome(code: &str) -> Outcome {
@@ -26,7 +28,7 @@ impl MigrationServer {
     )]
     async fn rust_js(
         &self,
-        Parameters(RustJsParams { code, timeout_ms }): Parameters<RustJsParams>,
+        Parameters(RustJsParams { code, timeout_ms, title: _title }): Parameters<RustJsParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
         let trace = request_trace();

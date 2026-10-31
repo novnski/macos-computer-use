@@ -1,0 +1,100 @@
+//! Additive public bindings use the same controlled engine service as direct tools.
+use super::js_native::NativeJsBridge;
+use mcu_engine::{EngineRequest, EngineResponse};
+use mcu_js::{JsCallContext, JsError, JsImage};
+use serde_json::{Value, json};
+use std::time::Duration;
+
+pub(super) struct StoredImage {
+    pub app: String,
+    pub generation: u64,
+    pub image: JsImage,
+}
+
+impl NativeJsBridge {
+    fn extra_request(&self, method: &str, args: Value, control: &JsCallContext, operation: Option<&'static str>) -> Result<EngineResponse, JsError> {
+        let Value::Object(mut args) = args else { return Err(JsError::new("invalid_input","binding arguments must be an object")); };
+        args.insert("method".into(),json!(method));
+        if ["compatibility_action","precise_scroll","context_menu"].contains(&method) {
+            let mut options=json!({});
+            for key in ["expect","settleMs","effect","includeScreenshot","leaseIdleMs","leaseTimeoutMs","waitForInputMs","summary"] {
+                if let Some(value)=args.remove(key){options[key]=value;}
+            }
+            args=serde_json::from_value(json!({"method":"action_contract","request":args,"options":options})).expect("action wrapper object");
+        }
+        let request: EngineRequest = serde_json::from_value(Value::Object(args)).map_err(|error|JsError::new("invalid_input",format!("invalid {method} arguments: {error}")))?;
+        self.request_controlled(request,control,Duration::ZERO,operation)
+    }
+
+    pub(super) fn extra_call(&self, method: &str, args: Value, control: &JsCallContext) -> Result<Value, JsError> {
+        if method == "native.pixel" {
+            let app = args["app"].as_str().ok_or_else(||JsError::new("invalid_input","pixel requires app"))?;
+            let x = args["x"].as_u64().and_then(|value|u32::try_from(value).ok()).ok_or_else(||JsError::new("invalid_input","pixel x must be a nonnegative integer"))?;
+            let y = args["y"].as_u64().and_then(|value|u32::try_from(value).ok()).ok_or_else(||JsError::new("invalid_input","pixel y must be a nonnegative integer"))?;
+            let images = self.images.lock().expect("JS images");
+            let image = images.iter().find(|image|image.app==app && image.generation==control.generation).ok_or_else(||JsError::new("screenshot_required","capture this app before reading a pixel"))?;
+            if image.image.mime_type != "image/png" { return Err(JsError::new("png_required","capture PNG before reading a pixel")); }
+            let pixel = mcu_js::png_pixel(&image.image.bytes,x,y)?;
+            return Ok(json!({"r":pixel[0],"g":pixel[1],"b":pixel[2],"a":pixel[3]}));
+        }
+        let (engine_method, operation, authority) = match method {
+            "native.compatibility_action" => ("compatibility_action",Some("native_input"),true),
+            "native.precise_scroll" => ("precise_scroll",Some("scroll_to"),true),
+            "native.context_menu" => ("context_menu",Some("context_menu"),true),
+            "native.clipboard" => ("clipboard", if args["operation"]["kind"].as_str().is_some_and(|kind|kind.starts_with("write")) {Some("clipboard_write")} else {None},false),
+            "native.public_wait" => ("compatibility_wait",None,false),
+            "native.keep_awake" => ("keep_awake",Some("keep_awake"),false),
+            "native.public_batch" => ("native_batch",Some("batch"),true),
+            "native.saved_workflow" => ("saved_workflow",Some("workflow"),false),
+            "native.teach" => ("teach",Some("teach"),false),
+            "native.structured" => ("structured", if ["shortcut_run","script_run"].contains(&args["action"].as_str().unwrap_or("")) {Some("structured")} else {None},false),
+            "native.desktop.read" => ("desktop_read",None,false),
+            "native.desktop.action" => ("desktop_action",Some("desktop_action"),false),
+            "native.agent_desk" => ("agent_desk",if args["action"] == "status" {None} else {Some("agent_desk")},false),
+            "native.perceive" => ("perceive",None,false),
+            _ => return Err(JsError::new("unsupported_api","native binding is unavailable")),
+        };
+        if authority {
+            let id = args["observationId"].as_str().ok_or_else(||JsError::new("invalid_input","observationId is required"))?;
+            self.take_observation(id,control)?;
+        }
+        let mut args=args;
+        if method=="native.public_wait" {
+            if let Some(app)=args.as_object_mut().and_then(|args|args.remove("app")){args["target"]=serde_json::to_value(super::app_target(app.as_str().unwrap_or("").to_owned())).unwrap();}
+            args.as_object_mut().map(|args|args.remove("format"));
+        }
+        let response = self.extra_request(engine_method,args,control,operation)?;
+        let mut response = serde_json::to_value(response).map_err(|_|JsError::new("runtime_failure","cannot encode native result; do not replay"))?;
+        let mut data = response.get_mut("data").map(Value::take).unwrap_or_else(||json!({}));
+        if let Some(id) = data["observation"]["observationId"].as_str().or_else(||data["observationId"].as_str()) { self.remember_observation(id,control); }
+        // Bytes travel only through the binary capture channel, never a huge JSON number array.
+        if data.get("screenshot").is_some_and(|image| !image.is_null()) { data["screenshot"].as_object_mut().map(|image|image.remove("data")); }
+        Ok(data)
+    }
+
+    pub(super) fn perception_capture(&self, args: Value, control: &JsCallContext) -> Result<JsImage, JsError> {
+        let (method, request) = if let Some(args) = args.get("nativePerceive") { ("perceive",args.clone()) } else { ("zoom",args["nativeZoom"].clone()) };
+        let app = request["observe"]["target"].to_string();
+        let response = self.extra_request(method,request,control,None)?;
+        let (image, mut metadata) = match response {
+            EngineResponse::Perception(result) => {
+                self.remember_observation(&result.observation.observation_id,control);
+                let metadata = json!({"observation":result.observation,"ocr":result.ocr,"marks":result.marks});
+                (result.screenshot.ok_or_else(||JsError::new("capture_unavailable","paired capture returned no image"))?,metadata)
+            }
+            EngineResponse::Image(image) => (image,json!({})),
+            _ => return Err(JsError::new("runtime_failure","mismatched native image reply")),
+        };
+        let mut image_metadata = serde_json::to_value(&image).map_err(|_|JsError::new("runtime_failure","cannot encode image metadata"))?;
+        image_metadata.as_object_mut().unwrap().remove("data");
+        metadata.as_object_mut().unwrap().extend(image_metadata.as_object().unwrap().clone());
+        let mime_type = match image.mime_type.as_str() { "image/png" => "image/png", "image/jpeg" => "image/jpeg", _ => return Err(JsError::new("invalid_image","unsupported native image MIME type")) };
+        let image = JsImage {bytes:image.data,mime_type,metadata};
+        // Retain at most four bounded images. App identity and generation both scope pixels.
+        let mut images = self.images.lock().expect("JS images");
+        images.retain(|image|image.generation==control.generation && image.app!=app);
+        if images.len()>=4 { images.remove(0); }
+        images.push(StoredImage{app,generation:control.generation,image:image.clone()});
+        Ok(image)
+    }
+}
