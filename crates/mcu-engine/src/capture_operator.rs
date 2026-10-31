@@ -20,6 +20,7 @@ pub struct CaptureLifecycleStatus {
 struct Admission {
     active: usize,
     restarting: bool,
+    fresh_grant: Option<(std::time::Instant, bool)>,
 }
 #[derive(Default)]
 pub(crate) struct CaptureAdmission(Mutex<Admission>);
@@ -34,6 +35,21 @@ impl Drop for CaptureRequestGuard {
     }
 }
 impl CaptureAdmission {
+    pub(crate) fn note_fresh_grant(&self, granted: bool) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fresh_grant = Some((std::time::Instant::now(), granted));
+    }
+    pub(crate) fn fresh_grant(&self) -> Option<bool> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .fresh_grant
+            .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(2))
+            .map(|(_, granted)| granted)
+    }
+
     pub fn enter(self: &Arc<Self>) -> Result<CaptureRequestGuard, EngineError> {
         let mut state = self
             .0

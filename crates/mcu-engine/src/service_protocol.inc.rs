@@ -21,6 +21,7 @@ pub enum EngineRequest {
     Snapshot,
     Permissions,
     CaptureProbe,
+    WorkerPermissions {#[serde(default,rename="recheckScreenCapture")] recheck_screen_capture:bool},
     Applications,
     BrowserPolicy {
         browser_pid: i32,
@@ -89,6 +90,7 @@ pub enum EngineResponse {
     Snapshot(EngineSnapshot),
     Permissions(Permissions),
     CaptureProbe(CaptureProbeResult),
+    WorkerPermissions(serde_json::Value),
     Applications(ApplicationSnapshot),
     BrowserPolicy(BrowserPolicy),
     DesktopRead(serde_json::Value),

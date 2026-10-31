@@ -32,6 +32,7 @@ impl EngineService for LocalEngine {
             };
             self.presentation_acting(activity.as_deref());
             match request {
+                EngineRequest::WorkerPermissions{recheck_screen_capture}=>self.guarded_worker_permissions(recheck_screen_capture,&control).map(EngineResponse::WorkerPermissions),
                 EngineRequest::CaptureProbe=>self.guarded_capture_probe(&control).map(EngineResponse::CaptureProbe),
                 EngineRequest::DesktopRead(options)=>self.desktop.read(options,&control).map(EngineResponse::DesktopRead),
                 EngineRequest::DesktopAction(options)=>self.desktop.action(options,&control).map(EngineResponse::DesktopAction),

@@ -153,6 +153,7 @@ include!("service_observation.inc.rs");
 include!("service_display_capture.inc.rs");
 include!("service_perception.inc.rs");
 include!("service_perception_display.inc.rs");
+include!("service_worker_permissions.inc.rs");
 include!("service_successor_worker.inc.rs");
 include!("service_distractions.inc.rs");
 include!("service_blockers.inc.rs");
