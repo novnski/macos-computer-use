@@ -181,8 +181,10 @@ mod native {
     include!("native_desktop_ax.inc.rs");
     include!("native_desktop_menus.inc.rs");
     include!("native_desktop_topology.inc.rs");
+    include!("native_desktop_focus.inc.rs");
     include!("native_desk_display.inc.rs");
     include!("native_desk_lifecycle.inc.rs");
+    include!("native_desk_ax.inc.rs");
     include!("native_desk_windows.inc.rs");
     include!("native_desk_journal.inc.rs");
     include!("native_system_reads.inc.rs");
