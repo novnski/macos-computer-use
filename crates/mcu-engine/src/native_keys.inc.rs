@@ -1,4 +1,3 @@
-    pub fn press_key(state:&StoredObservation,key:&str,duration_ms:u64,delivery:KeyDelivery,consume:impl FnOnce()->Result<(),EngineError>,checkpoint:impl FnMut()->Result<(),EngineError>)->Result<ActionResult,EngineError>{press_key_for_target(state,key,duration_ms,delivery,None,consume,checkpoint)}
     pub(super) fn press_key_for_target(
         state: &StoredObservation,
         key: &str,

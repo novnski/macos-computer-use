@@ -13,7 +13,7 @@ import {
 } from "node:fs/promises";
 import { loadavg } from "node:os";
 import { resolve } from "node:path";
-import { startPromptWatch,type PromptWatch } from "./prompt-watch.js";
+import { type PromptWatch, startPromptWatch } from "./prompt-watch.js";
 import {
   evaluate,
   externalReceipts,
@@ -121,9 +121,11 @@ if (process.argv.includes("--prepare")) {
   let active: Lane | undefined;
   let allClean = true;
   let node = "";
-  let watch:PromptWatch|undefined;
+  let watch: PromptWatch | undefined;
   try {
-    watch=await startPromptWatch(root,["dev.novnski.macos-computer-use.worker"]);
+    watch = await startPromptWatch(root, [
+      "dev.novnski.macos-computer-use.worker",
+    ]);
     selected = await verifyCandidate(candidate);
     report.candidateIdentity = selected;
     if (existsSync(resolve(baseline, "baseline-manifest.json"))) {
@@ -435,8 +437,23 @@ if (process.argv.includes("--prepare")) {
         allClean = false;
       }
     }
-    let watched:Awaited<ReturnType<PromptWatch["stop"]>>={prompts:[],setupWindows:[],otherWindows:[],frontmost:[],started:false};
-    try{if(watch)watched=await watch.stop();}catch(error){gates.push({name:"prompt_watch",status:"failed",requirement:"Actual quiet headed observation",detail:String(error)});}
+    let watched: Awaited<ReturnType<PromptWatch["stop"]>> = {
+      prompts: [],
+      setupWindows: [],
+      otherWindows: [],
+      frontmost: [],
+      started: false,
+    };
+    try {
+      if (watch) watched = await watch.stop();
+    } catch (error) {
+      gates.push({
+        name: "prompt_watch",
+        status: "failed",
+        requirement: "Actual quiet headed observation",
+        detail: String(error),
+      });
+    }
     await json(resolve(artifact, "prompt-watch.json"), watched);
     gates.push({
       name: "quiet_headed_runtime",

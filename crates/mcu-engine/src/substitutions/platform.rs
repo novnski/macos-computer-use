@@ -57,14 +57,14 @@ static TERMINATED: AtomicBool = AtomicBool::new(false);
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
     fn SecStaticCodeCreateWithPath(
-        path: *const c_void,
+        path: core_foundation_sys::url::CFURLRef,
         flags: u32,
         code: *mut *const c_void,
     ) -> i32;
     fn SecCodeCopySigningInformation(
         code: *const c_void,
         flags: u32,
-        info: *mut *const c_void,
+        info: *mut core_foundation_sys::dictionary::CFDictionaryRef,
     ) -> i32;
     static kSecCodeInfoEntitlementsDict: *const c_void;
 }

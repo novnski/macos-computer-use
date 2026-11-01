@@ -1,0 +1,163 @@
+{
+  "date": "2026-11-01",
+  "purpose": "Preserve original source heads in main ancestry before branch and worktree deletion",
+  "refs": [
+    {
+      "ref": "refs/heads/codex/action-contracts-pre-health-f65bca6",
+      "head": "f65bca62bc498e2c33ae0bc2e92e9c54f50ee229"
+    },
+    {
+      "ref": "refs/heads/codex/browser-services-before-guardian-rebase-20261101",
+      "head": "536c1bdffb628e6eeff3e41f5c845832ff76d580"
+    },
+    {
+      "ref": "refs/heads/codex/catalog-before-root-rebase-20261101",
+      "head": "5c5f688558eb013157cd378bce37566373269638"
+    },
+    {
+      "ref": "refs/heads/codex/finish-action-contracts",
+      "head": "4331e2d18d50b2319ef91a724c3b8bdb127a86a2"
+    },
+    {
+      "ref": "refs/heads/codex/finish-action-contracts-before-root-rebase-2d69a27",
+      "head": "2d69a2705fa155717c7fdbf6283e6b05969db794"
+    },
+    {
+      "ref": "refs/heads/codex/finish-browser-actions",
+      "head": "11b6d244a1ce44e89f4fe5a077ac297b8b969495"
+    },
+    {
+      "ref": "refs/heads/codex/finish-browser-services",
+      "head": "a1940fdbb37f72cafea49d56323dfb45c0666ef1"
+    },
+    {
+      "ref": "refs/heads/codex/finish-catalog",
+      "head": "3163d02d0d5672c8780fb23fd149558a738b6458"
+    },
+    {
+      "ref": "refs/heads/codex/finish-cli-enrollment",
+      "head": "f521ecaf7f3a068bae10a40edc839a043146a274"
+    },
+    {
+      "ref": "refs/heads/codex/finish-cutover",
+      "head": "70f11bfbee5747a6c1944b2f5ba63d181cd687f3"
+    },
+    {
+      "ref": "refs/heads/codex/finish-desktop-surfaces",
+      "head": "e79ae58c0bcbb97ee85ce14e9dce0beb6d09360e"
+    },
+    {
+      "ref": "refs/heads/codex/finish-distribution",
+      "head": "b18f68bc56232d7c3acb4ce378ff538a6d93f30b"
+    },
+    {
+      "ref": "refs/heads/codex/finish-javascript-runtime",
+      "head": "8e689e284ce81c0bdac920dc4dd2660efc38875b"
+    },
+    {
+      "ref": "refs/heads/codex/finish-lifecycle",
+      "head": "2f66d40f0e96af2857d331e7fec41afa0784d51b"
+    },
+    {
+      "ref": "refs/heads/codex/finish-native-input",
+      "head": "82f40a685f8a1618ad3dc0fc6a8b7e7e4a012da7"
+    },
+    {
+      "ref": "refs/heads/codex/finish-native-perception",
+      "head": "749b5195cabb40fe246187b7574b446b937badb6"
+    },
+    {
+      "ref": "refs/heads/codex/finish-operator-ui",
+      "head": "a155eb39a37ef733b998613a28cfc2a91613a32f"
+    },
+    {
+      "ref": "refs/heads/codex/finish-release-harness",
+      "head": "353d4d0b4c38082ab40f926ab40d9e4fda568f24"
+    },
+    {
+      "ref": "refs/heads/codex/finish-structured-services",
+      "head": "81dee3d67709ed327f67fe74e13152a73cd461d4"
+    },
+    {
+      "ref": "refs/heads/codex/finish-workflows-teach",
+      "head": "61903dfa2a522c0d0f98883fd7fab8545c9e7b4a"
+    },
+    {
+      "ref": "refs/heads/codex/fix-cli-production",
+      "head": "3a9ca482115ac2980f133d9e842f1f7f17f4d94c"
+    },
+    {
+      "ref": "refs/heads/codex/fix-desktop-focus-ownership",
+      "head": "ea79e81f978824f47f7129db9e62c72a5e8b1881"
+    },
+    {
+      "ref": "refs/heads/codex/fix-desktop-placement-read",
+      "head": "2bc8a5e82a55ab151a189ecb00df68d126e7405e"
+    },
+    {
+      "ref": "refs/heads/codex/health-before-recovery-review-6c1b4ced",
+      "head": "6c1b4ced1584944552221e6ad0b72c44aed187a6"
+    },
+    {
+      "ref": "refs/heads/codex/retain-capability-probes",
+      "head": "dc3dcf68230658cd63c54e0073cbe2b0d652b5a2"
+    },
+    {
+      "ref": "refs/heads/codex/reusable-vm-workflow",
+      "head": "63d659887509124fc95f2b2f53ee1ec65b7343b8"
+    },
+    {
+      "ref": "refs/heads/codex/rust-release-performance",
+      "head": "6747731764b9d6990d708f02e9ad2248de44b531"
+    },
+    {
+      "ref": "refs/heads/codex/rust-workflow-consolidation",
+      "head": "181f09d38736faa961670097f73c38ca8d7f41f3"
+    },
+    {
+      "ref": "refs/heads/codex/worker-health-before-root-rebase-8fa89a37",
+      "head": "8fa89a37aa9563ca0acbbd62525d38ec9968bfa0"
+    },
+    {
+      "ref": "refs/heads/codex/workflow-root-followup",
+      "head": "d02017e3cc749cc88a4268e6b7ecd9484a45088a"
+    },
+    {
+      "ref": "refs/heads/main",
+      "head": "c7bb87d2ddc83566b4f98755865ab03b86f6a66c"
+    },
+    {
+      "ref": "refs/remotes/origin/HEAD",
+      "head": "c7bb87d2ddc83566b4f98755865ab03b86f6a66c"
+    },
+    {
+      "ref": "refs/remotes/origin/claude/elastic-goodall-b3546c",
+      "head": "9efb108fbb7b13a89b4b1138b570d7e94ad08788"
+    },
+    {
+      "ref": "refs/remotes/origin/codex/reusable-vm-workflow",
+      "head": "63d659887509124fc95f2b2f53ee1ec65b7343b8"
+    },
+    {
+      "ref": "refs/remotes/origin/codex/rust-rewrite-phase-1",
+      "head": "91ac353d87ebb558a2f36ace4b7c2c5a1651d024"
+    },
+    {
+      "ref": "refs/remotes/origin/main",
+      "head": "c7bb87d2ddc83566b4f98755865ab03b86f6a66c"
+    }
+  ],
+  "stashes": [
+    {
+      "head": "840d5fa74e7a0d5d812d9255358dd2ecab11a839",
+      "successor": "3163d02d",
+      "purpose": "catalog compatibility before rebase"
+    },
+    {
+      "head": "4372fe938646feb014441606dc1f3cb1489194df",
+      "successor": "a155eb39",
+      "purpose": "operator UI follow-up before rebase"
+    }
+  ],
+  "sourceReconciliation": "Rebased and cherry-picked source versions are represented by the integrated replacements; original heads remain reachable for exact historical recovery."
+}

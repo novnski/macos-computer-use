@@ -280,9 +280,11 @@ export async function renderingEvidence(
     );
   const noRenderingWindow = appFiles.length > 0 && opened.length === 0;
   const constructorOwnedByWindow =
-    proof.gpui.checksum==="979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707"&&
+    proof.gpui.checksum ===
+      "979b45cfa6ec723b6f42330915a1b3769b930d02b2d505f9697f8ca602bee707" &&
     !/DisplayLink::new|CVDisplayLinkCreate/.test(platform) &&
-    (platform.match(/MacWindow::open\(/g)??[]).length===1&&platform.includes("    fn open_window(")&&
+    (platform.match(/MacWindow::open\(/g) ?? []).length === 1 &&
+    platform.includes("    fn open_window(") &&
     window.includes("fn start_display_link(") &&
     window.includes("DisplayLink::new(");
   const evidence = {

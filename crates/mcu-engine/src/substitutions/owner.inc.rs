@@ -8,7 +8,7 @@ fn sandboxed(app: &RunningApplication) -> Option<bool> {
     if created != 0 || code.is_null() {
         return None;
     }
-    let mut info: *const c_void = ptr::null();
+    let mut info: core_foundation_sys::dictionary::CFDictionaryRef = ptr::null();
     let copied = unsafe { SecCodeCopySigningInformation(code, 2, &mut info) };
     unsafe { CFRelease(code.cast()) };
     if copied != 0 || info.is_null() {

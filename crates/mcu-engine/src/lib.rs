@@ -104,12 +104,14 @@ pub fn refresh_interface_settings() -> Result<(), EngineError> {
 }
 mod activity_feedback;
 mod activity_power;
-mod presentation;
 mod activity_types;
 mod operator_ui;
-pub use operator_ui::OperatorUiRequest;
+mod presentation;
 pub use activity_power::KeepAwakeStatus;
-pub use presentation::{ActivityEntry, ActivityTask, now_ms,activity_timestamp,activity_today_ms,activity_entry_json};
+pub use operator_ui::OperatorUiRequest;
+pub use presentation::{
+    ActivityEntry, ActivityTask, activity_entry_json, activity_timestamp, activity_today_ms, now_ms,
+};
 mod operator;
 pub use operator::{OperatorCommand, OperatorStatus, StoppedTargetStatus};
 mod focus;
@@ -159,9 +161,9 @@ mod observation;
 pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
 mod distractions;
 pub use distractions::Distraction;
+mod ax_quality;
 mod capture;
 mod perception;
-mod ax_quality;
 #[cfg(target_os = "macos")]
 mod perception_native;
 mod perception_state;

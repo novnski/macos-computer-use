@@ -210,7 +210,7 @@ fn vision_perform(image: &CGImage, request: &AnyObject) -> Result<(), EngineErro
             } else {
                 let domain: Retained<NSString> = msg_send![&*native_error, domain];
                 let code: isize = msg_send![&*native_error, code];
-                format!("{} {code}", domain.to_string())
+                format!("{domain} {code}")
             };
             return Err(error(
                 "ocr_failed",

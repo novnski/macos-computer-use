@@ -378,14 +378,53 @@ export async function externalReceipts(
       detail:
         "Profile/architecture are explicit. Thin-LTO release/universal packaging is reported separately, never implied by favorable dev latency.",
     });
-    const packaging=object(receipt.packaging);const packageLog=object(packaging.log);
-    let packagingValid=packaging.scope==="full_app_build_and_sign"&&packaging.profile==="release"&&Array.isArray(packaging.command)&&Array.isArray(packaging.architectures)&&packaging.architectures.length>0&&typeof packaging.wallMs==="number"&&Number.isFinite(packaging.wallMs)&&packaging.wallMs>=0;
-    if(packagingValid)packagingValid=(await digest(resolve(build,"..",String(packageLog.path)))).sha256===packageLog.sha256;
-    gates.push({name:"full_packaging_wall",status:packagingValid?"passed":"blocked",requirement:"Whole product app compile/resource/sign/package wall time recorded separately",actual:packaging});
-    const releases=receipt.releaseBuilds as Record<string,unknown>[]|undefined;
-    let releaseValid=Array.isArray(releases)&&releases.length>=2;
-    if(releases)for(const release of releases){const log=object(release.log);releaseValid&&=release.profile==="release"&&release.sourceState==="clean_committed"&&typeof release.cacheState==="string"&&typeof release.architecture==="string"&&typeof release.wallMs==="number"&&Number.isFinite(release.wallMs)&&release.wallMs>=0&&(await digest(resolve(build,"..",String(log.path)))).sha256===log.sha256;}
-    gates.push({name:"release_architecture_build_records",status:releaseValid?"passed":"blocked",requirement:"Both architecture release build clocks/source/cache state recorded; not incremental latency",actual:releases??null});
+    const packaging = object(receipt.packaging);
+    const packageLog = object(packaging.log);
+    let packagingValid =
+      packaging.scope === "full_app_build_and_sign" &&
+      packaging.profile === "release" &&
+      Array.isArray(packaging.command) &&
+      Array.isArray(packaging.architectures) &&
+      packaging.architectures.length > 0 &&
+      typeof packaging.wallMs === "number" &&
+      Number.isFinite(packaging.wallMs) &&
+      packaging.wallMs >= 0;
+    if (packagingValid)
+      packagingValid =
+        (await digest(resolve(build, "..", String(packageLog.path)))).sha256 ===
+        packageLog.sha256;
+    gates.push({
+      name: "full_packaging_wall",
+      status: packagingValid ? "passed" : "blocked",
+      requirement:
+        "Whole product app compile/resource/sign/package wall time recorded separately",
+      actual: packaging,
+    });
+    const releases = receipt.releaseBuilds as
+      | Record<string, unknown>[]
+      | undefined;
+    let releaseValid = Array.isArray(releases) && releases.length >= 2;
+    if (releases)
+      for (const release of releases) {
+        const log = object(release.log);
+        releaseValid &&=
+          release.profile === "release" &&
+          release.sourceState === "clean_committed" &&
+          typeof release.cacheState === "string" &&
+          typeof release.architecture === "string" &&
+          typeof release.wallMs === "number" &&
+          Number.isFinite(release.wallMs) &&
+          release.wallMs >= 0 &&
+          (await digest(resolve(build, "..", String(log.path)))).sha256 ===
+            log.sha256;
+      }
+    gates.push({
+      name: "release_architecture_build_records",
+      status: releaseValid ? "passed" : "blocked",
+      requirement:
+        "Both architecture release build clocks/source/cache state recorded; not incremental latency",
+      actual: releases ?? null,
+    });
     await json(resolve(artifact, "bound-build-receipt.json"), receipt);
   }
   const regression = process.env.MACOS_COMPUTER_USE_PERF_REGRESSION_RECEIPT;

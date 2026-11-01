@@ -86,7 +86,7 @@ pub fn capture_display(
         );
         capture_require_confirmation_before_dispatch()?;
         capture_checkpoint(control)?;
-        let captured = sck_window_rgba(row.pid, row.id, bounds, control);
+        let captured = sck_window_rgba(row.pid, app.bundle_id.clone(), row.id, bounds, control);
         capture_record_consent_outcome(&captured);
         let mut raw = captured?;
         if capture_window_frame(&window, control)? != ax_frame

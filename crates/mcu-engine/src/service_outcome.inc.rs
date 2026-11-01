@@ -11,6 +11,7 @@ fn finish_engine_span(
         Ok(
             EngineResponse::Feedback(_)
             | EngineResponse::RequestPermissions(_)
+            | EngineResponse::ActivityControl(_)
             | EngineResponse::Consent(_),
         ) => span.finish(Outcome::Success, None),
         Ok(EngineResponse::KeepAwake(_)) => span.finish(Outcome::Success, None),

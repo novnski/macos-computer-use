@@ -152,7 +152,12 @@ export async function rawLegacy(
 async function ownerExited(pid: number) {
   const end = Date.now() + 15000;
   while (Date.now() < end) {
-    try{process.kill(pid,0);}catch(error){if((error as NodeJS.ErrnoException).code==="ESRCH")return true;throw error;}
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+      throw error;
+    }
     try {
       const state = (
         await command("/bin/ps", ["-p", String(pid), "-o", "stat="])
@@ -163,7 +168,11 @@ async function ownerExited(pid: number) {
         stdout?: string;
         stderr?: string;
       };
-      try{process.kill(pid,0);}catch(probe){if((probe as NodeJS.ErrnoException).code==="ESRCH")return true;}
+      try {
+        process.kill(pid, 0);
+      } catch (probe) {
+        if ((probe as NodeJS.ErrnoException).code === "ESRCH") return true;
+      }
       throw new Error(`Cannot verify owned process exit: ${String(error)}`);
     }
     await Bun.sleep(50);

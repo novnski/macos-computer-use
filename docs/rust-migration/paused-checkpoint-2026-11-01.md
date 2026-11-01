@@ -1,5 +1,7 @@
 # Paused Rust integration checkpoint — 2026-11-01
 
+Consolidation update: saved work is now reconciled on main. See the [main consolidation checkpoint](main-consolidation-2026-11-01.md) for source preservation and verification limits. Branch/worktree locations below describe the earlier checkpoint.
+
 Work is paused at the user's explicit request. Do not resume implementation, integration,
 builds, VMs or benchmarks until the user asks. This checkpoint preserves unfinished work;
 it is not a release or migration-completion claim.

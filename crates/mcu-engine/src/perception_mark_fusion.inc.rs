@@ -111,6 +111,7 @@ fn mark_checkpoint(control: &RequestControl, deadline: Instant) -> Result<(), En
     }
     Ok(())
 }
+type FusedMarks = (Vec<VisualMark>, usize, BTreeMap<String, usize>, bool);
 fn fuse_marks(
     found: Vec<VisualMark>,
     symbols: &[ElementFrame],
@@ -118,7 +119,7 @@ fn fuse_marks(
     options: &MarkOptions,
     control: &RequestControl,
     deadline: Instant,
-) -> Result<(Vec<VisualMark>, usize, BTreeMap<String, usize>, bool), EngineError> {
+) -> Result<FusedMarks, EngineError> {
     let mut ax_text = Vec::new();
     let mut ax = Vec::new();
     let mut text = Vec::new();

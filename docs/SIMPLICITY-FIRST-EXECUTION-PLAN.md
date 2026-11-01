@@ -1,5 +1,7 @@
 # Rust migration and simplicity first execution plan
 
+Consolidation update: saved work is now reconciled on main. See the [main consolidation checkpoint](rust-migration/main-consolidation-2026-11-01.md) for source preservation and verification limits. Branch/worktree locations below describe the earlier checkpoint.
+
 Prepared 1 November 2026. This plan combines the paused Rust migration with the [five complexity reduction briefs](COMPLEXITY-REDUCTION-IMPLEMENTATION-BRIEF.md) and the user's decision to simplify the foundation before building the remaining features.
 
 The delivery order is: reconcile existing work, simplify shared foundations, adapt remaining features to those foundations, verify the complete product, retire replaced code, and deliver the signed release. Use the existing Rust foundation as the starting material: audit and simplify its shared paths, then adapt pending patches. Do not integrate every saved implementation first and schedule cleanup afterward. Preserve recoverable work while choosing what belongs in the product.

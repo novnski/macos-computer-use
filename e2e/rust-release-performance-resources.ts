@@ -149,11 +149,19 @@ export async function topology(input: {
       pid,
       pids: processes
         .filter(
-          (row) => row.pid === pid || (row.pid!==input.appPid&&!descendsFrom(row.pid,input.appPid,processes)&&descendsFrom(row.pid,pid,processes)),
+          (row) =>
+            row.pid === pid ||
+            (row.pid !== input.appPid &&
+              !descendsFrom(row.pid, input.appPid, processes) &&
+              descendsFrom(row.pid, pid, processes)),
         )
         .map((row) => row.pid),
       processes: processes.filter(
-        (row) => row.pid === pid || (row.pid!==input.appPid&&!descendsFrom(row.pid,input.appPid,processes)&&descendsFrom(row.pid,pid,processes)),
+        (row) =>
+          row.pid === pid ||
+          (row.pid !== input.appPid &&
+            !descendsFrom(row.pid, input.appPid, processes) &&
+            descendsFrom(row.pid, pid, processes)),
       ).length,
     })),
     nodeOrBun: processes.filter((row) =>

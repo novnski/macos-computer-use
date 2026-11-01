@@ -38,6 +38,7 @@ export type Status = {
   accepted: boolean;
   stopping: boolean;
   activeSessions: number;
+  activeRequests: number;
 };
 export type Reply<T = Row> = {
   ok: boolean;
