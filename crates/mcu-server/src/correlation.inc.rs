@@ -1,7 +1,13 @@
 tokio::task_local! {
     static REQUEST_TRACE: TraceContext;
     static REQUEST_DEADLINE: std::time::Instant;
+    static REQUEST_BATCH_PROGRESS: Option<BatchProgressSlot>;
 }
+
+// Shared only by one MCP call and its engine request. A dropped update is safer than
+// delaying an input; the next step replaces it with newer actual state.
+type BatchProgressSlot = Arc<std::sync::Mutex<Option<(mcu_engine::BatchProgress, std::time::Instant)>>>;
+
 
 fn request_trace() -> TraceContext {
     REQUEST_TRACE.try_with(Clone::clone)

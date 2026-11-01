@@ -106,11 +106,38 @@ export async function phase4(suiteContext: {
   const cuaBad = await after.call("js", {
     code: "await perception.getScreenshot({emit:false, maxLongEdge: 10});",
   });
+  // The public contract is invalid_input, not a promise to name a particular field.
+  // Exercise the uncaught MCP error and the catchable native code independently.
+  const cuaCaught = await after.call("js", {
+    code: `try { await perception.getScreenshot({emit:false, maxLongEdge: 10}); nodeRepl.write(JSON.stringify({unexpectedSuccess:true})); } catch (error) { nodeRepl.write(JSON.stringify({code:error.code, nativeCode:error.details?.nativeCode})); }`,
+  });
+  const errorText = cuaBad.content
+    .filter(
+      (item): item is Extract<Content, { type: "text" }> =>
+        item.type === "text",
+    )
+    .map((item) => item.text)
+    .join("\n");
+  let caught: { code?: string; nativeCode?: string } | undefined;
+  try {
+    caught = JSON.parse(jsOutput(cuaCaught)) as {
+      code?: string;
+      nativeCode?: string;
+    };
+  } catch {
+    // Preserve the complete malformed or failed reply in the check evidence.
+  }
   check(
     "cua passes jpeg through and refuses invalid options",
     cuaJpeg === "ffd8" &&
-      JSON.stringify(cuaBad.content).includes("maxLongEdge"),
-    { cuaJpeg, cuaBad: cuaBad.content },
+      cuaBad.isError === true &&
+      /\binvalid_input:/.test(errorText) &&
+      !cuaBad.content.some((item) => item.type === "image") &&
+      cuaCaught.isError === false &&
+      caught?.code === "invalid_input" &&
+      caught.nativeCode === "invalid_input" &&
+      !cuaCaught.content.some((item) => item.type === "image"),
+    { cuaJpeg, cuaBad, cuaCaught, caught },
   );
 
   // Compact observations: text ids are real targets; structuredContent keeps the full JSON.
@@ -123,10 +150,14 @@ export async function phase4(suiteContext: {
   );
   await writeFile(resolve(dir, "observe-json.json"), textOf(json.reply));
   await writeFile(resolve(dir, "find.txt"), `${textOf(found)}\n`);
-  const idMatch = text.match(/\[(\d+)\] AXButton "Increment"/);
+  const idMatch = text.match(/\[([^\]\s]+)\] AXButton "Increment"/);
+  const structuredButton = textReply.state.elements.find(
+    (element) => element.role === "AXButton" && element.title === "Increment",
+  );
   check(
     "text observation lists the button with its id and the observationId",
     !!idMatch &&
+      idMatch[1] === structuredButton?.elementId &&
       text.includes(`observationId=${textReply.state.observationId}`) &&
       textReply.state.elements.every(
         (element) => "depth" in element && "secure" in element,
@@ -184,11 +215,45 @@ export async function phase4(suiteContext: {
     { pairedInfo, text: textOf(paired).slice(0, 400) },
   );
   const ocrObserve = await ok(after, "macos_observe", { app, text: "ocr" });
+  const ocrData = ocrObserve.structured?.data?.ocr as
+    | { lines: { id: string; text: string }[] }
+    | undefined;
+  const ocrButton = ocrData?.lines.find((line) => line.text === "Increment");
   check(
     "text form includes OCR lines with click ids",
     /OCR .*\n\[t[^\]]+\] @/.test(textOf(ocrObserve)) &&
-      textOf(ocrObserve).includes('"Increment"'),
+      !!ocrButton &&
+      textOf(ocrObserve).includes(`[${ocrButton.id}]`) &&
+      textOf(ocrObserve).includes('"Increment"') &&
+      !ocrObserve.content.some((item) => item.type === "image"),
     textOf(ocrObserve).slice(-600),
+  );
+
+  const jsonOcrImage = await ok(after, "macos_observe", {
+    app,
+    format: "json",
+    text: "ocr",
+    includeScreenshot: true,
+  });
+  const jsonOcrData = JSON.parse(textOf(jsonOcrImage)) as {
+    data: {
+      observationId: string;
+      ocr: { lines: { id: string; text: string }[] };
+      screenshot: { windowId: number; pixelWidth: number; pixelHeight: number };
+    };
+  };
+  const jsonImage = validateImage(imageOf(jsonOcrImage).bytes);
+  check(
+    "JSON paired OCR retains its real image and the same structured capture",
+    jsonOcrData.data.observationId ===
+      jsonOcrImage.structured?.data?.observationId &&
+      jsonOcrData.data.ocr.lines.some((line) => line.text === "Increment") &&
+      jsonOcrData.data.screenshot.pixelWidth === jsonImage.width &&
+      jsonOcrData.data.screenshot.pixelHeight === jsonImage.height &&
+      jsonOcrData.data.screenshot.windowId ===
+        (jsonOcrImage.structured?.data?.screenshot as { windowId?: number })
+          ?.windowId,
+    { screenshot: jsonOcrData.data.screenshot, image: jsonImage },
   );
 
   const waited = rows.find(
@@ -206,15 +271,81 @@ export async function phase4(suiteContext: {
     timeoutMs: 3000,
   });
   const waitData = waitReply.structured?.data as {
-    observation?: { elements?: unknown[] };
+    observation?: {
+      observationId?: string;
+      elements?: { elementId?: string; role?: string; title?: string }[];
+    };
   };
   check(
     "macos_wait returns its observation in text form, full JSON in structuredContent",
     textOf(waitReply).includes("\nobservation:\n") &&
       textOf(waitReply).includes('AXButton "Increment"') &&
+      textOf(waitReply).includes(
+        `observationId=${waitData.observation?.observationId}`,
+      ) &&
       (waitData.observation?.elements?.length ?? 0) > 0 &&
       (waited?.contentTextBytes ?? Infinity) < (waited?.structuredBytes ?? 0),
     { text: textOf(waitReply).slice(0, 300), waited },
+  );
+  const waitJson = await ok(after, "macos_wait", {
+    app,
+    conditions: [
+      {
+        kind: "element",
+        state: "appears",
+        match: { role: "AXButton", title: "Increment" },
+      },
+    ],
+    timeoutMs: 3000,
+    format: "json",
+  });
+  const waitJsonText = JSON.parse(textOf(waitJson)) as {
+    data: {
+      observation?: {
+        observationId?: string;
+        elements?: { elementId?: string; role?: string; depth?: number }[];
+      };
+    };
+  };
+  const waitJsonFull = waitJson.structured?.data?.observation as
+    | { observationId?: string; elements?: { depth?: number }[] }
+    | undefined;
+  check(
+    "wait JSON compacts text while preserving the same full observation",
+    !!waitJsonText.data.observation?.observationId &&
+      waitJsonText.data.observation.observationId ===
+        waitJsonFull?.observationId &&
+      (waitJsonText.data.observation.elements?.length ?? 0) > 0 &&
+      waitJsonText.data.observation.elements?.every(
+        (element) => !("depth" in element),
+      ) === true &&
+      waitJsonFull?.elements?.every((element) => "depth" in element) === true,
+    {
+      compact: waitJsonText.data.observation?.elements?.length,
+      full: waitJsonFull?.elements?.length,
+    },
+  );
+  const waitWithoutObservation = await ok(after, "macos_wait", {
+    app,
+    conditions: [
+      {
+        kind: "element",
+        state: "appears",
+        match: { role: "AXButton", title: "Increment" },
+      },
+    ],
+    timeoutMs: 3000,
+    observe: false,
+  });
+  const skippedWait = JSON.parse(textOf(waitWithoutObservation)) as {
+    data: { observation?: unknown; observationSkipped?: string };
+  };
+  check(
+    "wait without observation keeps its explicit skipped status",
+    skippedWait.data.observation == null &&
+      skippedWait.data.observationSkipped === "observe_false" &&
+      !textOf(waitWithoutObservation).includes("\nobservation:\n"),
+    skippedWait.data,
   );
 
   // Find: substring, limits, no match, no criteria.
@@ -229,6 +360,7 @@ export async function phase4(suiteContext: {
     title: "zz-no-such-control",
   });
   const noCriteria = await fails(after, "macos_find", { app });
+  const literalOcr = await ok(after, "macos_find", { app, text: "ocr" });
   const statusData = statusFind.structured?.data as { total: number };
   const manyData = manyButtons.structured?.data as {
     total: number;
@@ -245,7 +377,9 @@ export async function phase4(suiteContext: {
       manyData.matches.length === 1 &&
       nothingData.total === 0 &&
       typeof nothingData.observationId === "string" &&
-      noCriteria.code === undefined,
+      literalOcr.structured?.data?.ocr === undefined &&
+      !literalOcr.content.some((item) => item.type === "image") &&
+      (noCriteria.code === undefined || noCriteria.code === "invalid_input"),
     { statusData, manyData, nothingData, noCriteria },
   );
 

@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { appBinary } from "./rust-environment.js";
+import { fixtureSessions } from "./rust-fixture-sessions.js";
 import {
   verifyClipboardNewOwner,
   verifyNativeRichPaste,
@@ -40,6 +42,7 @@ type Fixture = {
 };
 const expected = 24;
 const lab = await setup({ suite: "rust-native-compatibility", expected });
+const sessions = fixtureSessions(lab);
 const passed: string[] = [];
 const evidence: Record<string, unknown>[] = [];
 const secret = "native-input-private-892743";
@@ -56,6 +59,7 @@ const clipboard = async (operation: Record<string, unknown>) =>
   );
 const fixture = async () => (await lab.readFixture()) as unknown as Fixture;
 try {
+  await sessions.open(["system-a"]);
   original = (await clipboard({ kind: "read" })).items ?? [];
   const items: ClipboardItem[] = [
     {
@@ -112,7 +116,7 @@ try {
     process.execPath,
     [
       "-e",
-      `const {spawn}=require('node:child_process');const child=spawn(${JSON.stringify(resolve(lab.root, "dist/mcu-app"))},['--pasteboard-lease-child'],{stdio:['pipe','pipe','ignore']});child.stdout.pipe(process.stdout);child.stdin.write(JSON.stringify({items:[{entries:[{mimeType:'text/plain',text:'temporary-owner'}]}]})+'\\n');setInterval(()=>{},1000);`,
+      `const {spawn}=require('node:child_process');const child=spawn(${JSON.stringify(appBinary(lab.root))},['--pasteboard-lease-child'],{stdio:['pipe','pipe','ignore']});child.stdout.pipe(process.stdout);child.stdin.write(JSON.stringify({items:[{entries:[{mimeType:'text/plain',text:'temporary-owner'}]}]})+'\\n');setInterval(()=>{},1000);`,
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
@@ -466,6 +470,11 @@ try {
     } catch (error) {
       cleanupFailure = error;
     }
+  }
+  try {
+    await sessions.close();
+  } catch (error) {
+    cleanupFailure ??= error;
   }
   try {
     await lab.close();

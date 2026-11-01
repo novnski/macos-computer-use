@@ -15,10 +15,14 @@ export async function scenario22(suiteContext: {
     app: app(),
     key: "cmd+k cmd+j",
   });
-  assert.deepEqual((data.shortcut as { pressedAs?: string[] }).pressedAs, [
-    "Actions",
-    "Chord Command [⌘K ⌘J]",
-  ]);
-  await ranAfter(count, "chord");
-  return data.shortcut;
+  assert.equal(data.dispatched, true);
+  const route = data.keyRoute as { route?: string; menuPath?: string[] };
+  assert.equal(route.route, "menu");
+  assert.deepEqual(route.menuPath, ["Actions", "Chord Command [⌘K ⌘J]"]);
+  const ran = await ranAfter(count, "chord");
+  assert.deepEqual(
+    ran.map((item) => item.name),
+    ["chord"],
+  );
+  return { route, ran };
 }

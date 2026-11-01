@@ -50,67 +50,8 @@ fn document_layout(
             .total_cmp(&b.bounds.y)
             .then_with(|| a.bounds.x.total_cmp(&b.bounds.x))
     });
-    let mut paragraphs = Vec::new();
-    let mut lists = Vec::new();
-    let mut list_items = Vec::new();
-    let mut paragraph: Vec<&OcrLine> = Vec::new();
-    let mut truncated = grid_budget || table_budget;
-    let mut item_count = 0;
-    for line in remaining {
-        control.check_before_dispatch()?;
-        if let Some((marker, text, kind)) = doc_list_marker(&line.text) {
-            if !paragraph.is_empty() {
-                if paragraphs.len() < 200 {
-                    paragraphs.push(doc_paragraph(&paragraph));
-                } else {
-                    truncated = true;
-                }
-                paragraph.clear();
-            }
-            if item_count >= 300 {
-                truncated = true;
-                continue;
-            }
-            if let Some(previous) = list_items.last().and_then(|value: &serde_json::Value| {
-                serde_json::from_value::<ElementFrame>(value["bounds"].clone()).ok()
-            }) {
-                let gap = line.bounds.y - previous.y - previous.height;
-                if gap > median * 2.5 || (line.bounds.x - previous.x).abs() > median * 2.0 {
-                    lists.push(doc_list(std::mem::take(&mut list_items)));
-                }
-            }
-            list_items.push(serde_json::json!({"marker":marker,"markerType":kind,"text":text,"bounds":line.bounds,"lineIds":[line.id],"confidence":line.confidence,"evidence":"recognized_explicit_list_marker"}));
-            item_count += 1;
-            continue;
-        }
-        if !list_items.is_empty() {
-            lists.push(doc_list(std::mem::take(&mut list_items)));
-        }
-        if let Some(previous) = paragraph.last() {
-            let gap = line.bounds.y - previous.bounds.y - previous.bounds.height;
-            let aligned = (line.bounds.x - paragraph[0].bounds.x).abs() <= median * 1.25;
-            let compatible = (line.bounds.height - previous.bounds.height).abs() <= median * 0.5;
-            if gap < -median * 0.25 || gap > median * 1.3 || !aligned || !compatible {
-                if paragraphs.len() < 200 {
-                    paragraphs.push(doc_paragraph(&paragraph));
-                } else {
-                    truncated = true;
-                }
-                paragraph.clear();
-            }
-        }
-        paragraph.push(line);
-    }
-    if !paragraph.is_empty() {
-        if paragraphs.len() < 200 {
-            paragraphs.push(doc_paragraph(&paragraph));
-        } else {
-            truncated = true;
-        }
-    }
-    if !list_items.is_empty() {
-        lists.push(doc_list(list_items));
-    }
+    let (paragraphs, lists, layout_budget) = doc_group_lines(remaining, median, control)?;
+    let truncated = grid_budget || table_budget || layout_budget;
     if grid_budget || table_budget {
         ambiguities.push(
             serde_json::json!({"reason":"document_structure_budget_exhausted","confidence":0.0}),
@@ -138,6 +79,99 @@ fn document_layout(
     }
     Ok(result)
 }
+
+struct DocumentLane<'a> {
+    anchor_x: f64,
+    paragraph: Vec<&'a OcrLine>,
+    list_items: Vec<serde_json::Value>,
+}
+
+fn doc_group_lines<'a>(
+    lines: Vec<&'a OcrLine>,
+    median: f64,
+    control: &RequestControl,
+) -> Result<(Vec<serde_json::Value>, Vec<serde_json::Value>, bool), EngineError> {
+    // The input is already capped at 2,000 OCR lines. At most one lane is created per line;
+    // independent horizontal lanes keep a neighboring column from closing the current group.
+    let mut lanes: Vec<DocumentLane<'a>> = Vec::new();
+    let mut paragraph_groups: Vec<Vec<&'a OcrLine>> = Vec::new();
+    let mut list_groups: Vec<Vec<serde_json::Value>> = Vec::new();
+    let mut item_count = 0;
+    let mut truncated = false;
+    for line in lines {
+        control.check_before_dispatch()?;
+        let marker = doc_list_marker(&line.text);
+        let existing = lanes.iter().enumerate().filter_map(|(index, lane)| {
+            let tolerance = if marker.is_some() || !lane.list_items.is_empty() { median * 2.0 } else { median * 1.25 };
+            let distance = (line.bounds.x - lane.anchor_x).abs();
+            (distance <= tolerance).then_some((index, distance))
+        }).min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+          .map(|(index, _)| index);
+        let lane_index = match existing {
+            Some(index) => index,
+            None => {
+                lanes.push(DocumentLane { anchor_x: line.bounds.x, paragraph: Vec::new(), list_items: Vec::new() });
+                lanes.len() - 1
+            }
+        };
+        let lane = &mut lanes[lane_index];
+        if let Some((marker, text, kind)) = marker {
+            if !lane.paragraph.is_empty() {
+                paragraph_groups.push(std::mem::take(&mut lane.paragraph));
+            }
+            if item_count >= 300 {
+                truncated = true;
+                continue;
+            }
+            if let Some(previous) = lane.list_items.last().and_then(|value| {
+                serde_json::from_value::<ElementFrame>(value["bounds"].clone()).ok()
+            }) {
+                let gap = line.bounds.y - previous.y - previous.height;
+                if gap > median * 2.5 || (line.bounds.x - previous.x).abs() > median * 2.0 {
+                    list_groups.push(std::mem::take(&mut lane.list_items));
+                }
+            }
+            lane.list_items.push(serde_json::json!({"marker":marker,"markerType":kind,"text":text,"bounds":line.bounds,"lineIds":[line.id],"confidence":line.confidence,"evidence":"recognized_explicit_list_marker"}));
+            lane.anchor_x = line.bounds.x;
+            item_count += 1;
+            continue;
+        }
+        if !lane.list_items.is_empty() {
+            list_groups.push(std::mem::take(&mut lane.list_items));
+        }
+        if let Some(previous) = lane.paragraph.last() {
+            let gap = line.bounds.y - previous.bounds.y - previous.bounds.height;
+            let aligned = (line.bounds.x - lane.paragraph[0].bounds.x).abs() <= median * 1.25;
+            let compatible = (line.bounds.height - previous.bounds.height).abs() <= median * 0.5;
+            if gap < -median * 0.25 || gap > median * 1.3 || !aligned || !compatible {
+                paragraph_groups.push(std::mem::take(&mut lane.paragraph));
+            }
+        }
+        if lane.paragraph.is_empty() {
+            lane.anchor_x = line.bounds.x;
+        }
+        lane.paragraph.push(line);
+    }
+    for mut lane in lanes {
+        if !lane.paragraph.is_empty() { paragraph_groups.push(lane.paragraph); }
+        if !lane.list_items.is_empty() { list_groups.push(std::mem::take(&mut lane.list_items)); }
+    }
+    // Sorting before the output cap preserves top-to-bottom order across active lanes.
+    paragraph_groups.sort_by(|a, b| a[0].bounds.y.total_cmp(&b[0].bounds.y)
+        .then_with(|| a[0].bounds.x.total_cmp(&b[0].bounds.x)));
+    list_groups.sort_by(|a, b| {
+        let coordinate = |items: &[serde_json::Value], key: &str| items[0]["bounds"][key].as_f64().unwrap_or(0.0);
+        coordinate(a, "y").total_cmp(&coordinate(b, "y")).then_with(|| coordinate(a, "x").total_cmp(&coordinate(b, "x")))
+    });
+    if paragraph_groups.len() > 200 {
+        paragraph_groups.truncate(200);
+        truncated = true;
+    }
+    let paragraphs = paragraph_groups.iter().map(|group| doc_paragraph(group)).collect();
+    let lists = list_groups.into_iter().map(doc_list).collect();
+    Ok((paragraphs, lists, truncated))
+}
+
 fn doc_bounds(values: impl Iterator<Item = ElementFrame>) -> ElementFrame {
     let mut area = None;
     for value in values {

@@ -49,6 +49,7 @@ fn handle_connection(
         input_wait_ms,
         activity_client,
         activity_summary,
+        progress,
         request,
     ) = match message {
         EngineMessage::Cancel { id } => {
@@ -79,6 +80,7 @@ fn handle_connection(
             input_wait_ms,
             activity_client,
             activity_summary,
+            progress,
             request,
         } => (
             id,
@@ -89,6 +91,7 @@ fn handle_connection(
             input_wait_ms,
             activity_client,
             activity_summary,
+            progress,
             *request,
         ),
     };
@@ -234,9 +237,24 @@ fn handle_connection(
         // A request without its disconnect monitor cannot honor cancellation under saturation.
         control.cancel();
     }
+    let progress_mode = progress && matches!(&request, EngineRequest::NativeBatch(_));
+    let progress_writer = if progress_mode {
+        ProgressWriter::start(&stream, id, max_frame_bytes, control.clone()).ok()
+    } else {
+        None
+    };
+    let control = if let Some(writer) = &progress_writer {
+        control.with_batch_progress(writer.listener())
+    } else {
+        control
+    };
+    // Preserve the absolute terminal budget even if the optional progress writer cannot start.
+    let terminal_control = control.clone();
+    let public_observation_id = request.diagnostic_observation_id().map(str::to_owned);
     let reply = match engine.handle_controlled(request, trace, control) {
         Ok(response) => EngineReply::success(id, response),
         Err(error) => {
+            let error = engine.decorate_public_error(public_observation_id.as_deref(), &terminal_control, error);
             let mut reply =
                 EngineReply::failure(id, error.code(), error.to_string(), error.outcome());
             if let Some(failure) = reply.error.as_mut() {
@@ -257,7 +275,15 @@ fn handle_connection(
         Some(EngineResponse::Lifecycle(status)) if status.accepted => Some(status.instance_id),
         _ => None,
     };
-    let _ = write_reply(&mut stream, &reply, max_frame_bytes);
+    if let Some(writer) = progress_writer {
+        writer.finish(reply);
+    } else if progress_mode {
+        if send_terminal(&stream, &reply, max_frame_bytes, &terminal_control).is_err() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+    } else {
+        let _ = write_reply(&mut stream, &reply, max_frame_bytes);
+    }
     // This includes a failed peer write: the attempt has completed and no request is
     // orphaned. Never publish exit readiness before the accepted reply is attempted.
     if let Some(instance_id) = accepted_shutdown {

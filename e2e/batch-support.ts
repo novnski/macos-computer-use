@@ -11,6 +11,8 @@ export type Result = {
   structured: boolean;
   /** The text items, joined (macos_screenshot's metadata is its text item). */
   text?: string;
+  /** Original MCP content order; image ordinals alone are not content indexes. */
+  content?: { type: string; text?: string; data?: string; mimeType?: string }[];
 };
 export type CaseRecord = {
   name: string;
@@ -20,12 +22,23 @@ export type CaseRecord = {
   error?: string;
 };
 export const bundleId = "dev.novnski.macos-computer-use.fixture.batch";
-export const ok = (result: Result, label: string) =>
+export const ok = (result: Result, label: string) => {
+  const data = result.data;
+  const steps = Array.isArray(data?.steps)
+    ? data.steps.map((step: Json) => ({
+        index: step.index,
+        type: step.type,
+        status: step.status,
+        dispatched: step.dispatched,
+        error: step.error,
+      }))
+    : undefined;
   assert.equal(
     result.ok,
     true,
-    `${label}: ${JSON.stringify(result.error ?? result.data).slice(0, 1500)}`,
+    `${label}: ${JSON.stringify({ error: result.error, status: data?.status, stoppedAt: data?.stoppedAt, steps }).slice(0, 5000)}`,
   );
+};
 export type FixtureState = {
   pid: number;
   active: boolean;

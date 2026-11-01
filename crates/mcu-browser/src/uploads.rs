@@ -65,10 +65,14 @@ impl Drop for Count<'_> {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
-struct Writer(Arc<UploadStore>, crate::resources::LeaseWrite);
+struct Writer {
+    store: Arc<UploadStore>,
+    // Hold writer admission until this guard drops.
+    _lease: crate::resources::LeaseWrite,
+}
 impl Drop for Writer {
     fn drop(&mut self) {
-        self.0.writers.fetch_sub(1, Ordering::AcqRel);
+        self.store.writers.fetch_sub(1, Ordering::AcqRel);
     }
 }
 struct PendingFile {
@@ -193,14 +197,15 @@ impl UploadStore {
             self.discard(&id, None);
         }
     }
-    pub(crate) fn resource_busy(&self, id: uuid::Uuid) -> bool {
+    pub(crate) fn cancel_resource(&self, id: uuid::Uuid) {
+        for record in self.records.lock().expect("upload records").values() {
+            if record.resource_id == id {
+                record.cancel.cancel();
+            }
+        }
+    }
+    pub(crate) fn cleanup_busy(&self) -> bool {
         self.cleans.load(Ordering::Acquire) > 0
-            || self
-                .records
-                .lock()
-                .expect("upload records")
-                .values()
-                .any(|r| r.resource_id == id)
     }
     pub(crate) fn discard_event(&self, handle: &str, ids: &[Value]) {
         for id in ids.iter().take(64).filter_map(Value::as_str) {
@@ -218,6 +223,13 @@ impl UploadStore {
             .collect::<Vec<_>>();
         for id in ids {
             self.discard(&id, handle);
+        }
+    }
+    pub(crate) fn cancel(&self, handle: Option<&str>) {
+        for record in self.records.lock().expect("upload records").values() {
+            if handle.is_none_or(|value| record.handle == value) {
+                record.cancel.cancel();
+            }
         }
     }
     pub(crate) fn state(&self) -> Value {
@@ -421,7 +433,10 @@ impl BrowserSession {
         let upload_scope = binding.resource.recovery.lease.resource_id;
         let store = self.uploads.clone();
         store.writers.fetch_add(1, Ordering::AcqRel);
-        let writer = Writer(store.clone(), lease_write);
+        let writer = Writer {
+            store: store.clone(),
+            _lease: lease_write,
+        };
         let file_id = id.clone();
         let staged_reservation = reservation.clone();
         let value=tokio::task::spawn_blocking(move||{

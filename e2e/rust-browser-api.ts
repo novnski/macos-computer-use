@@ -8,8 +8,10 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type BrowserContext, chromium } from "playwright-core";
+import { productAppPath } from "../scripts/product-entrypoints.js";
 import { pngPixel } from "../src/png-pixel.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
+import { browserNativeBatchResize } from "./browser-native-batch-resize.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import {
   browserCompatResponse,
@@ -28,6 +30,13 @@ if (
 )
   throw new Error("rust-browser-api is VM-only");
 const root = resolve(import.meta.dir, "..");
+const extensionPath = resolve(
+  productAppPath(root, {
+    ...process.env,
+    MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+  }),
+  "Contents/Resources/mcp/extension",
+);
 const artifact = resolve(root, `artifacts/rust-browser-api-${Date.now()}`);
 const privateDir = resolve(artifact, "private"),
   profile = resolve(artifact, "profile"),
@@ -52,6 +61,7 @@ const host = spawn(appBinary(root), ["--engine-host"], {
       MACOS_COMPUTER_USE_STOP_FILE: stop,
       MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDir, "engine-trace.jsonl"),
     },
     "engine-host",
   ),
@@ -65,7 +75,7 @@ const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const launcher = resolve(artifact, "browser-native-host");
 await writeFile(
   launcher,
-  `#!/bin/sh\nexport MACOS_COMPUTER_USE_ENGINE_SOCKET=${quote(socket)}\nexport MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR=${quote(registry)}\nexport MACOS_COMPUTER_USE_SENSITIVE_SITES=${quote(blocked)}\nexport MACOS_COMPUTER_USE_LOG_STDERR=0\nexec ${quote(resolve(root, "dist/mcu-browser-host"))} "$@"\n`,
+  `#!/bin/sh\nexport MACOS_COMPUTER_USE_ENGINE_SOCKET=${quote(socket)}\nexport MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR=${quote(registry)}\nexport MACOS_COMPUTER_USE_SENSITIVE_SITES=${quote(blocked)}\nexport MACOS_COMPUTER_USE_LOG_STDERR=0\nexport MACOS_COMPUTER_USE_TRACE_FILE=${quote(resolve(privateDir, "browser-trace.jsonl"))}\nexec ${quote(resolve(root, "dist/mcu-browser-host"))} "$@"\n`,
 );
 await chmod(launcher, 0o700);
 const manifest = await nativeHostManifest(root);
@@ -145,9 +155,11 @@ async function cell(code: string, error?: RegExp) {
     { name: "js", arguments: { code, timeout_ms: 20000 } },
     { timeout: 30000 },
   );
+  // Retain the attempted request even when it fails: an uncertain browser result must never
+  // be replayed just to learn which step lost its connection.
+  evidence.push({ code, result });
   assert.equal(result.isError === true, !!error, resultText(result));
   if (error) assert.match(resultText(result), error);
-  evidence.push({ code, result });
   return result;
 }
 try {
@@ -156,15 +168,16 @@ try {
     Boolean,
     "engine ready",
   );
+  const chromePath = await chromeForTesting();
   context = await chromium.launchPersistentContext(profile, {
-    executablePath: await chromeForTesting(),
+    executablePath: chromePath,
     headless: false,
     viewport: { width: 1000, height: 700 },
     args: [
       "--use-mock-keychain",
       "--password-store=basic",
-      `--disable-extensions-except=${resolve(root, "dist/extension")}`,
-      `--load-extension=${resolve(root, "dist/extension")}`,
+      `--disable-extensions-except=${extensionPath}`,
+      `--load-extension=${extensionPath}`,
     ],
   });
   const worker =
@@ -180,8 +193,13 @@ try {
   await page.goto(url);
   await page.waitForSelector("#increment");
   await client.connect(transport);
+  await cell("var browser=await cua.getBrowser();");
+  await cell("var listed=await browser.tabs.list();");
   await cell(
-    `var browser=await cua.getBrowser(); var listed=await browser.tabs.list(); var info=listed.find(t=>t.url===${JSON.stringify(url)}); if(!info)throw new Error('fixture not listed'); var tab=await browser.tabs.get(info.id); var state=await tab.snapshotData({emit:false}); nodeRepl.write(JSON.stringify(state));`,
+    `var info=listed.find(t=>t.url===${JSON.stringify(url)}); if(!info)throw new Error('fixture not listed'); var tab=await browser.tabs.get(info.id);`,
+  );
+  await cell(
+    "var state=await tab.snapshotData({emit:false}); nodeRepl.write(JSON.stringify(state));",
   );
   const initial = evidence.at(-1) as {
     result: Awaited<ReturnType<Client["callTool"]>>;
@@ -203,9 +221,16 @@ try {
     "Rust fills this field",
   );
   await cell(
-    "state=await tab.snapshotData({emit:false}); var secret=state.elements.find(e=>e.secure); await tab.setValue(secret.ref,'must-not-write');",
+    "state=await tab.snapshotData({emit:false}); var secret=state.elements.find(e=>e.secure); var secureError; try { await tab.setValue(secret.ref,'must-not-write'); } catch (error) { secureError={message:String(error),code:error.code,details:error.details}; throw error; }",
     /secure_field/,
   );
+  const secureError = JSON.parse(
+    resultText(await cell("nodeRepl.write(JSON.stringify(secureError));")),
+  );
+  assert.match(secureError.message, /secure_field/);
+  assert.equal(secureError.code, "browser_error");
+  assert.equal(secureError.details.delivery, "unknown");
+  assert.equal(secureError.details.requiresObservation, true);
   assert.equal(
     await page.locator("input[type=password]").inputValue(),
     "private-password-canary",
@@ -247,7 +272,7 @@ try {
     "await tab.playwright.locator('input[type=password]').inputValue()",
     /secure_field/,
   );
-  await browserCompatScenarios(cell, url, artifact);
+  await browserCompatScenarios(cell, url, artifact, page);
   await page.evaluate(() => {
     const overlay = document.createElement("div");
     overlay.id = "occlusion-probe";
@@ -373,6 +398,13 @@ try {
     deliveredId,
   );
   assert(retained, "the exact marked deliverable remains after reset");
+  await browserNativeBatchResize({
+    browser: context,
+    client,
+    chromePath,
+    profile,
+    evidence,
+  });
 } catch (error) {
   failure = error;
 } finally {

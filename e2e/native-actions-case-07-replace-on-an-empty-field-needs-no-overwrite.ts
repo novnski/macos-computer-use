@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { productRuntime } from "../scripts/product-entrypoints.js";
 export async function scenario7(suiteContext: {
   fixtureCommand: typeof import("./native-actions.js").fixtureCommand;
   observe: typeof import("./native-actions.js").observe;
@@ -16,6 +17,11 @@ export async function scenario7(suiteContext: {
     text: "fresh",
     mode: "replace",
   });
+  if (productRuntime() === "rust") {
+    const typing = data.typing as Record<string, unknown>;
+    const replaced = typing.replaced as Record<string, unknown>;
+    assert.equal(replaced.previousLength, 0);
+  }
   assert.equal((data.replaced as Record<string, unknown>).previousText, "");
   await until(state, (s) => s.field === "fresh", "typed");
   return data;

@@ -6,8 +6,11 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         control.check_before_dispatch()?;
         self.require_operator(control, &stored.app)?;
+        if stored.owner_session != control.session_id() {
+            return Err(EngineError::StaleObservation);
+        }
         self.structured
-            .require_fresh_observation(control.session_id(), stored.app.pid)?;
+            .require_explicit_observation(control.session_id(), stored.app.pid, stored.freshness_generation)?;
         self.interventions.validate(&stored.intervention)?;
         let live = native::resolve_target(&AppTarget::Pid {
             pid: stored.app.pid,

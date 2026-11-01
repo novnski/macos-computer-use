@@ -23,7 +23,10 @@ mod action_contract;
 mod action_lock;
 mod action_lock_health;
 mod action_lock_identity;
+mod app_inventory;
+mod batch_progress;
 mod capabilities;
+pub use batch_progress::{BatchProgress, BatchStepKind};
 mod exception_boundary;
 mod health;
 mod safe_json;
@@ -38,6 +41,12 @@ mod app_lifecycle;
 mod contract_expectation;
 mod lifecycle;
 pub use action_contract::{ActionContractOptions, CommonActionOptions};
+pub use app_inventory::{
+    ApplicationInventory, ApplicationInventoryActivationPolicy, ApplicationInventoryDecision,
+    ApplicationInventoryDiagnostic, ApplicationInventoryEntry, ApplicationInventoryExceptionPhase,
+    ApplicationInventoryKind, ApplicationInventoryProbe, ApplicationListItem,
+    JsApplicationListItem,
+};
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
 pub use lifecycle::{LifecycleRequest, LifecycleStatus};
 mod process_owner;
@@ -142,7 +151,7 @@ pub use compatibility_wait::{
     WaitMode,
 };
 mod pasteboard_lease;
-pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot};
+pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot, app_blockers};
 pub use browser_policy::BrowserPolicy;
 pub use pasteboard_lease::clipboard_lease_child;
 mod desktop;
@@ -220,6 +229,7 @@ include!("service_system.inc.rs");
 include!("service_health.inc.rs");
 include!("service_dispatch.inc.rs");
 include!("service_action_contract.inc.rs");
+include!("service_foreground_auto.inc.rs");
 include!("service_contract_lease.inc.rs");
 include!("service_contract_expectation.inc.rs");
 include!("service_lifecycle.inc.rs");
@@ -251,6 +261,7 @@ include!("service_waits.inc.rs");
 include!("service_workflows.inc.rs");
 include!("service_native_batch.inc.rs");
 include!("service_native_batch_helpers.inc.rs");
+include!("service_batch_resize.inc.rs");
 include!("native_batch_validation.inc.rs");
 include!("native_batch_completion.inc.rs");
 
@@ -299,6 +310,7 @@ mod native {
     include!("native_menu_commands.inc.rs");
     include!("native_pointer.inc.rs");
     include!("native_pointer_target.inc.rs");
+    include!("native_hover.inc.rs");
     include!("native_pointer_window.inc.rs");
     include!("native_input_status.inc.rs");
     include!("native_pointer_routes.inc.rs");
@@ -310,7 +322,9 @@ mod native {
     include!("native_drag.inc.rs");
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
+    include!("native_batch_resize.inc.rs");
     include!("native_ax_precision_common.inc.rs");
+    include!("native_slider.inc.rs");
     include!("native_ax_precision_geometry.inc.rs");
     include!("native_ax_precision_scroll.inc.rs");
     include!("native_ax_precision_reveal.inc.rs");
@@ -323,6 +337,7 @@ mod native {
     include!("native_rich_paste.inc.rs");
     include!("native_markdown_paste.inc.rs");
     include!("native_type_text_routes.inc.rs");
+    include!("native_foreground_auto.inc.rs");
     include!("native_type_text_key_plan.inc.rs");
     include!("native_type_text_key_focus.inc.rs");
     include!("native_type_text_key_recheck.inc.rs");
@@ -330,6 +345,7 @@ mod native {
     include!("native_type_text_keys.inc.rs");
     include!("native_type_text_key_flow.inc.rs");
     include!("native_type_text_reads.inc.rs");
+    include!("native_case35_capture_diagnostics.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_display_capture.inc.rs");
     include!("native_display_selection.inc.rs");
@@ -354,6 +370,7 @@ mod native {
     include!("native_chromium_accessibility.inc.rs");
     include!("native_observation_roots.inc.rs");
     include!("native_observation.inc.rs");
+    include!("native_app_inventory.inc.rs");
     include!("native_wait_observer.inc.rs");
     include!("native_wait_workspace.inc.rs");
 }

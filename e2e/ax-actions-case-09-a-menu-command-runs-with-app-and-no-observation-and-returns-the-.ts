@@ -17,7 +17,11 @@ export async function scenario9(suiteContext: {
     path: ["Actions", "Delegate Command"],
   });
   await ranAfter(count, "delegate");
-  assert.equal(data.implicitObservation, true, JSON.stringify(data));
-  assert.equal(String(data.observationId).length, 36);
+  assert.equal(data.dispatched, true, JSON.stringify(data));
+  assert.equal(data.requiresObservation, false, JSON.stringify(data));
+  assert.match(String(data.observationId), /^[0-9a-f-]{36}$/);
+  const route = data.keyRoute as { route?: string; menuPath?: string[] };
+  assert.equal(route.route, "menu");
+  assert.deepEqual(route.menuPath, ["Actions", "Delegate Command"]);
   return data;
 }

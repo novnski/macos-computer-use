@@ -49,15 +49,11 @@ impl MigrationServer {
         let result = self
             .cancellable_engine_typed(
                 EngineRequest::Observe(
-                    ObserveOptions::bounded(
-                        target,
-                        limit.unwrap_or(100),
-                        max_depth.unwrap_or(12),
-                    )
-                    .with_blockers(include_blockers),
+                    ObserveOptions::bounded(target, limit.unwrap_or(100), max_depth.unwrap_or(12))
+                        .with_blockers(include_blockers),
                 ),
                 trace.child(),
-                cancellation,
+                cancellation.clone(),
                 |response| match response {
                     EngineResponse::Observe(value) => Some(value),
                     _ => None,
@@ -68,7 +64,15 @@ impl MigrationServer {
         match result {
             Ok(observation) => {
                 span.finish(Outcome::Success, None);
-                present_observation(observation, format, filter, include_blockers)
+                self.published_probe_observation(
+                    observation,
+                    format,
+                    filter,
+                    include_blockers,
+                    trace.child(),
+                    cancellation,
+                )
+                .await
             }
             Err(error) => {
                 span.finish(
@@ -116,7 +120,8 @@ impl MigrationServer {
             .await;
         match result {
             Ok(result) => {
-                span.finish(Outcome::Success, None);
+                let unknown = result.late_action.is_some() || result.outcome.as_deref() == Some("unknown");
+                span.finish(if unknown { Outcome::Unknown } else { Outcome::Success }, None);
                 CallToolResult::success(vec![ContentBlock::text(
                     serde_json::to_string(&result).expect("Rust press result is serializable"),
                 )])

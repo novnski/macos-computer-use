@@ -5,6 +5,7 @@ import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type BrowserContext, chromium } from "playwright-core";
+import { productAppPath } from "../scripts/product-entrypoints.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -17,6 +18,13 @@ assert.equal(
 );
 
 const root = resolve(import.meta.dir, "..");
+const extensionPath = resolve(
+  productAppPath(root, {
+    ...process.env,
+    MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+  }),
+  "Contents/Resources/mcp/extension",
+);
 const artifact = resolve(
   root,
   `artifacts/rust-browser-extension-${Date.now()}`,
@@ -112,8 +120,8 @@ try {
     args: [
       "--use-mock-keychain",
       "--password-store=basic",
-      `--disable-extensions-except=${resolve(root, "dist/extension")}`,
-      `--load-extension=${resolve(root, "dist/extension")}`,
+      `--disable-extensions-except=${extensionPath}`,
+      `--load-extension=${extensionPath}`,
     ],
   });
   const worker =

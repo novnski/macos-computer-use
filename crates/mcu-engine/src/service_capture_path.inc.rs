@@ -4,17 +4,9 @@ impl LocalEngine {
         id: &str,
         control: &RequestControl,
     ) -> Result<bool, EngineError> {
-        let stored = self.observation_store().get(id)?;
+        let stored = self.observation_store().get_for_pixel(id, control.session_id())?;
         self.require_operator(control, &stored.app)?;
-        Ok(self
-            .perception
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .visual
-            .get(id)
-            .is_some_and(|value| {
-                value.owner == control.session_id() && value.capture_space.is_some()
-            }))
+        Ok(stored.authority_kind == ObservationAuthorityKind::Capture)
     }
     pub(crate) fn resolve_capture_path(
         &self,
@@ -22,26 +14,29 @@ impl LocalEngine {
         points: &[PointerPoint],
         control: &RequestControl,
     ) -> Result<Option<Vec<PointerPoint>>, EngineError> {
+        let stored = self.observation_store().get_for_pixel(observation_id, control.session_id())?;
+        if stored.authority_kind == ObservationAuthorityKind::Observation {
+            return Ok(None);
+        }
+        let visual_id = stored.authority_family.as_str();
         let authority = self
             .perception
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .visual
-            .get(observation_id)
-            .filter(|value| value.owner == control.session_id() && value.capture_space.is_some())
+            .get(visual_id)
+            .filter(|value| value.owner == control.session_id())
             .cloned();
-        let Some(authority) = authority else {
-            return Ok(None);
-        };
-        let Some((width, height)) = authority.capture_space else {
-            return Ok(None);
+        let Some(authority) = authority else { return Err(EngineError::StaleObservation); };
+        let capture_space = stored.capture_space;
+        let Some((width, height)) = capture_space else {
+            return Err(EngineError::StaleObservation);
         };
         if !(2..=20).contains(&points.len()) {
             return Err(EngineError::InvalidDragPath(
                 "A screenshot path needs2–20 points".into(),
             ));
         }
-        let stored = self.observation_store().get(observation_id)?;
         self.require_operator(control, &stored.app)?;
         self.interventions.validate(&stored.intervention)?;
         #[cfg(target_os = "macos")]

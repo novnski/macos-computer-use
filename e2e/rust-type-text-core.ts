@@ -155,9 +155,13 @@ export async function runCoreScenarios(h: CoreHarness) {
   await check("replace_guard_and_overwrite", async () => {
     const observation = await observe();
     const before = (await readState()).prefilled;
-    await refusal(
-      await type(observation.observationId, "replacement", { mode: "replace" }),
-      "would_replace_content",
+    const refused = await type(observation.observationId, "replacement", {
+      mode: "replace",
+    });
+    await refusal(refused, "would_replace_content");
+    requireTrue(
+      !JSON.stringify(refused).includes(before),
+      "direct probe refusal leaked prior text",
     );
     requireTrue(
       (await readState()).prefilled === before,
@@ -177,6 +181,10 @@ export async function runCoreScenarios(h: CoreHarness) {
     requireTrue(
       result.typing.replaced?.previousLength === before.length,
       "bounded prior-length metadata missing",
+    );
+    requireTrue(
+      !JSON.stringify(result.typing).includes(before),
+      "direct probe typing metadata leaked prior text",
     );
     await eventually(
       readState,

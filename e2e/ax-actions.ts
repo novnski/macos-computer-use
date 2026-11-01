@@ -86,11 +86,14 @@ export type FixtureState = {
   pid: number;
   active: boolean;
   field: string;
+  fieldClicks: number;
+  fieldFocused: boolean;
   tracking: boolean;
   scroll: ScrollState;
   plain: ScrollState;
   invocations: { name: string; active: boolean; keyWindow: boolean }[];
   menuEvents: { event: string; menu?: string }[];
+  keyEvents: { keyCode: number; type: number; t: number }[];
 };
 export type ScrollReport = {
   strategy?: string;
@@ -190,7 +193,10 @@ export async function refused(
 }
 
 /** Another MCP client: a session of its own, which has looked at nothing yet. */
-export async function connectSession(name: string) {
+export async function connectSession(
+  name: string,
+  extraEnv: Record<string, string> = {},
+) {
   const other = new Client({ name, version: "0.1.0" });
   await other.connect(
     new StdioClientTransport({
@@ -199,6 +205,7 @@ export async function connectSession(name: string) {
         MACOS_COMPUTER_USE_APP_PATH: workerApp,
         MACOS_COMPUTER_USE_SOCKET_PATH: socket,
         MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+        ...extraEnv,
       } as Record<string, string>),
       stderr: "pipe",
     }),
@@ -361,12 +368,16 @@ try {
     observe,
     find,
     call,
+    callOn,
+    connectSession,
     ok,
     ranAfter,
     foregroundAllowed,
     skipped,
     dir,
     root,
+    socket,
+    workerApp,
     until,
     focusKept,
     probe,

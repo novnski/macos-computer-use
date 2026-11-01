@@ -18,7 +18,10 @@ export async function scenario17(suiteContext: {
     suiteContext;
 
   // A click on the blank area shows no confirmed change, so its outcome is not known.
-  await clickFieldByCapture({}, 450);
+  const click = await clickFieldByCapture({}, 450);
+  assert.equal(click.dispatched, true);
+  assert.equal(click.requiresObservation, true);
+  assert.equal((click.effect as { kind?: string }).kind, "unknown");
   const count = (await state()).invocations.length;
   const error = await refused(
     "macos_menu",

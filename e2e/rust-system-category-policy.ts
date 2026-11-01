@@ -101,11 +101,15 @@ export async function verifyRetainedCategoryPolicy(
               ),
         );
       await setPolicy(policy);
-      const observed: Record<string, unknown> = { kind, before };
+      const expectedCode =
+        kind === "finance" || kind === "developer"
+          ? "consent_denied"
+          : "policy_category_unavailable";
+      const observed: Record<string, unknown> = { kind, before, expectedCode };
       records.push(observed);
       observed.read = await eventually(
         read,
-        (reply) => !reply.ok && reply.error?.code === "consent_denied",
+        (reply) => !reply.ok && reply.error?.code === expectedCode,
         `${kind}: retained category policy refuses metadata`,
       );
       const action = await lab.call({
@@ -115,7 +119,7 @@ export async function verifyRetainedCategoryPolicy(
         windowId: window.id,
       });
       observed.action = action;
-      refused(action, "consent_denied");
+      refused(action, expectedCode);
       const after = await lab.readFixture();
       observed.after = after;
       assert.deepEqual(

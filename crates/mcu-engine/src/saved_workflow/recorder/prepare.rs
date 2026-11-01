@@ -28,14 +28,16 @@ impl LocalEngine {
             if let Some(summary) = options.summary.as_ref() {
                 step["label"] = json!(summary.chars().take(200).collect::<String>());
             }
+            let before = self.recording_before(
+                AppTarget::Query {
+                    query: options.app.clone(),
+                },
+                control,
+            );
             return Some(Candidate {
                 step,
-                before: self.recording_before(
-                    AppTarget::Query {
-                        query: options.app.clone(),
-                    },
-                    control,
-                ),
+                before_app: before.as_ref().map(|observation| observation.app.clone()),
+                before: before.map_or_else(Vec::new, |observation| observation.elements),
             });
         }
         if let EngineRequest::ObservationMenu {
@@ -44,8 +46,12 @@ impl LocalEngine {
         } = request
         {
             let stored = self.observation_store().get(observation_id).ok()?;
+            if stored.owner_session != control.session_id() {
+                return None;
+            }
             return Some(Candidate {
                 step: json!({"do":"menu","app":stored.app.bundle_id.as_deref().unwrap_or(&stored.app.name),"menuPath":path}),
+                before_app: Some(stored.app.clone()),
                 before: stored.elements,
             });
         }
@@ -80,9 +86,11 @@ impl LocalEngine {
                         json!({"operation":operation,"args":args,"title":window_title});
                 }
             }
+            let before = self.recording_before(AppTarget::Pid { pid: app.pid }, control);
             return Some(Candidate {
                 step,
-                before: self.recording_before(AppTarget::Pid { pid: app.pid }, control),
+                before_app: before.as_ref().map(|observation| observation.app.clone()),
+                before: before.map_or_else(Vec::new, |observation| observation.elements),
             });
         }
         if let EngineRequest::MenuInvoke(options) = request {
@@ -94,6 +102,7 @@ impl LocalEngine {
                 .ok()?;
             return Some(Candidate {
                 step: json!({"do":"menu","app":observation.app.bundle_id.as_deref().unwrap_or(&observation.app.name),"menuPath":options.path}),
+                before_app: Some(observation.app.clone()),
                 before: observation.elements,
             });
         }
@@ -103,8 +112,10 @@ impl LocalEngine {
             return Some(Candidate {
                 step: json!({"do":"wait","app":app.bundle_id.as_deref().unwrap_or(&app.name),"conditions":wire["conditions"],"mode":wire["mode"],"timeoutMs":wire["timeoutMs"]}),
                 before: Vec::new(),
+                before_app: None,
             });
         }
+        let mut visual_id: Option<String> = None;
         if wire["method"] == "compatibility_action" {
             let operation = wire["operation"].clone();
             let target = wire["target"].clone();
@@ -124,6 +135,9 @@ impl LocalEngine {
             if let Some(id) = target.get("elementId") {
                 wire["elementId"] = id.clone();
             }
+            if target["kind"] == "visual" {
+                visual_id = Some(target["visualId"].as_str()?.to_owned());
+            }
             if target["kind"] == "point" {
                 wire["x"] = target["x"].clone();
                 wire["y"] = target["y"].clone();
@@ -133,10 +147,59 @@ impl LocalEngine {
         let method = text(&wire, "method");
         let id = wire["observationId"].as_str()?;
         let stored = self.observation_store().get(id).ok()?;
-        let row = wire["elementId"]
-            .as_str()
-            .and_then(|id| stored.elements.iter().find(|e| e.id == id))
-            .or_else(|| stored.elements.iter().find(|e| e.focused == Some(true)));
+        if stored.owner_session != control.session_id() {
+            return None;
+        }
+        // Only click replay supports OCR-only semantic resolution.
+        if visual_id.is_some() && method != "click" {
+            return None;
+        }
+        let visual_target = if let Some(visual_id) = visual_id.as_deref() {
+            // The workflow resolver re-recognizes full OCR lines, not words or unlabeled marks.
+            // Never turn an unsupported visual target into a focused-element or coordinate step.
+            if !visual_id.starts_with('t') || visual_id.contains('.') {
+                return None;
+            }
+            let intent = self.describe_visual_intent(id, visual_id, control).ok()?;
+            self.workflow_ocr_window_inventory(
+                &stored.app,
+                &stored.elements,
+                &stored.windows,
+                stored.selector_tree_complete,
+                &stored.intervention,
+                control,
+            )
+            .ok()?;
+            // The bounded inventory is a later passive read; revalidate the exact visual intent
+            // before compiling its text and window selector.
+            if self.describe_visual_intent(id, visual_id, control).ok()? != intent {
+                return None;
+            }
+            let text = intent["text"].as_str().filter(|text| !text.is_empty())?;
+            if intent["kind"] != "text"
+                || intent["appPid"].as_i64()? != i64::from(stored.app.pid)
+                || intent["bundleId"].as_str() != stored.app.bundle_id.as_deref()
+            {
+                return None;
+            }
+            let title = intent["windowTitle"].as_str()?;
+            let window_id = u32::try_from(intent["windowId"].as_u64()?).ok()?;
+            let mut matching = stored.windows.iter().filter(|window| window.title == title);
+            if matching.next()?.window_id != window_id || matching.next().is_some() {
+                return None;
+            }
+            Some(json!({"window":{"title":title},"text":text}))
+        } else {
+            None
+        };
+        let row = if visual_id.is_none() {
+            wire["elementId"]
+                .as_str()
+                .and_then(|id| stored.elements.iter().find(|e| e.id == id))
+                .or_else(|| stored.elements.iter().find(|e| e.focused == Some(true)))
+        } else {
+            None
+        };
         let kind = match method {
             "press" | "click" => "click",
             "ax_action" | "secondary_action" => "secondary_action",
@@ -155,7 +218,9 @@ impl LocalEngine {
         if let Some(summary) = wire["summary"].as_str() {
             step["label"] = json!(summary.chars().take(200).collect::<String>());
         }
-        if let Some(row) = row {
+        if let Some(visual_target) = visual_target {
+            step["target"] = visual_target;
+        } else if let Some(row) = row {
             step["target"] = target(&stored.elements, row);
             if row.secure {
                 step["secret"] = json!(true);
@@ -227,29 +292,26 @@ impl LocalEngine {
         }
         Some(Candidate {
             step,
+            before_app: Some(stored.app.clone()),
             before: stored.elements,
         })
     }
 }
 impl LocalEngine {
-    fn recording_before(
-        &self,
-        target: AppTarget,
-        control: &RequestControl,
-    ) -> Vec<ObservedElement> {
+    fn recording_before(&self, target: AppTarget, control: &RequestControl) -> Option<Observation> {
         let Ok(observation) =
             self.guarded_observe(ObserveOptions::bounded(target, 2000, 32), control)
         else {
-            return Vec::new();
+            return None;
         };
         self.observation_store().retire(&observation.observation_id);
         if observation.truncated
             || observation.truncated_by_time
             || observation.app_unresponsive.is_some()
         {
-            Vec::new()
+            None
         } else {
-            observation.elements
+            Some(observation)
         }
     }
 }

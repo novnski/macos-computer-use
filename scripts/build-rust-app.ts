@@ -292,13 +292,39 @@ try {
       resolve(root, "extension", file),
       resolve(resources, "extension", file),
     );
-  for (const file of (await readdir(resolve(root, "extension"))).filter(
-    (file) => /^icon\d+\.png$/.test(file),
-  ))
-    await cp(
-      resolve(root, "extension", file),
-      resolve(resources, "extension", file),
+  // Generate every declared extension icon from the existing build-time artwork in this
+  // private staging tree. Missing or malformed assets fail before the bundle is signed.
+  const extensionManifest = JSON.parse(
+    await readFile(resolve(resources, "extension/manifest.json"), "utf8"),
+  ) as { icons?: Record<string, string> };
+  const iconset = resolve(staging, "extension-icons.iconset");
+  await run(["xcrun", "swift", resolve(root, "scripts/icon.swift"), iconset]);
+  for (const size of [16, 32, 128] as const) {
+    const name = `icon${size}.png`;
+    assert.equal(
+      extensionManifest.icons?.[size],
+      name,
+      `Extension icon declaration ${size}`,
     );
+    const generated = resolve(iconset, `icon_${size}x${size}.png`);
+    const bytes = await readFile(generated);
+    assert.ok(
+      bytes.length >= 24 &&
+        bytes.length <= 1024 * 1024 &&
+        bytes
+          .subarray(0, 8)
+          .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) &&
+        bytes.readUInt32BE(16) === size &&
+        bytes.readUInt32BE(20) === size,
+      `Generated extension icon has wrong PNG dimensions: ${name}`,
+    );
+    const packaged = resolve(resources, "extension", name);
+    await cp(generated, packaged);
+    assert.ok(
+      (await stat(packaged)).isFile(),
+      `Extension icon is missing: ${name}`,
+    );
+  }
   await cp(resolve(root, "skills"), resolve(resources, "skills"), {
     recursive: true,
   });

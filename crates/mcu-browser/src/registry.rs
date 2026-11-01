@@ -198,10 +198,14 @@ pub(crate) async fn probe_status(endpoint: &BrowserEndpoint) -> bool {
 /// Stale crash records, unsafe files and foreign isolated profiles are ignored. Discovery never
 /// reconnects a previously dispatched request or mutates another host's registry entry.
 pub async fn discover(task_id: &str) -> Vec<BrowserEndpoint> {
+    discover_in(&registry_dir(), task_id).await
+}
+
+pub(crate) async fn discover_in(path: &Path, task_id: &str) -> Vec<BrowserEndpoint> {
     if !valid_identity(task_id) {
         return vec![];
     }
-    let Ok(directory) = PrivateDirectory::open(&registry_dir(), false) else {
+    let Ok(directory) = PrivateDirectory::open(path, false) else {
         return vec![];
     };
     let Ok(entries) = fs::read_dir(&directory.path) else {

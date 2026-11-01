@@ -4,10 +4,15 @@
 // divergences, and records a demonstration driven by an external process.
 // Repeat: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/workflows.ts
 import assert from "node:assert/strict";
-import { readFile, stat, symlink, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { workflowAmbiguousWindows } from "./workflow-ambiguous-windows.js";
 import { fixtureBundle, type Json, setup } from "./workflow-harness.js";
+import { workflowInterruption } from "./workflow-interruption.js";
+import { lateWorkflowScenarios } from "./workflow-late-scenarios.js";
+import { workflowObservationScope } from "./workflow-observation-scope.js";
+import { workflowTargetDifference } from "./workflow-target-difference.js";
 
 const h = await setup("workflows");
 const userFront = frontmostApp();
@@ -62,22 +67,24 @@ const eventsSince = async (count: number) =>
 try {
   await h.run("record a session through cua.workflows", async () => {
     await h.reset();
-    const { value } = await h.js(
-      main,
-      `await cua.workflows.record(${JSON.stringify(name)}, {description: "Fill and save the fixture form"});
+    const eventStart = (await h.readState()).events.length;
+    const { value } = await h
+      .js(
+        main,
+        `await cua.workflows.record(${JSON.stringify(name)}, {description: "Fill and save the fixture form"});
 var app = await cua.getApp(${JSON.stringify(fixtureBundle)});
 var s = await app.getAXState({emit: false, disableDiffing: true});
 var id = (pattern) => { const m = s.match(pattern); if (!m) throw new Error("not found " + pattern + "\\n" + s); return Number(m[1]); };
-await app.setValue(id(/\\[(\\d+)\\] AXTextField description="Name"/), "Ada Lovelace");
+await app.setValue(id(/\\[(\\d+)\\] @[^ ]+ AXTextField description="Name"/), "Ada Lovelace");
 s = await app.getAXState({emit: false, disableDiffing: true});
-await app.setValue(id(/\\[(\\d+)\\] AXTextField description="City"/), "London");
+await app.setValue(id(/\\[(\\d+)\\] @[^ ]+ AXTextField description="City"/), "London");
 s = await app.getAXState({emit: false, disableDiffing: true});
 var secureError = "";
-try { await app.setValue(id(/\\[(\\d+)\\] AXTextField description="Password"/), "hunter2-secret"); } catch (error) { secureError = String(error); }
+try { await app.setValue(id(/\\[(\\d+)\\] @[^ ]+ AXTextField description="Password"/), "hunter2-secret"); } catch (error) { secureError = String(error); }
 s = await app.getAXState({emit: false, disableDiffing: true});
-await app.click(id(/\\[(\\d+)\\] AXCheckBox "Subscribe"/));
+await app.click(id(/\\[(\\d+)\\] @[^ ]+ AXCheckBox title="Subscribe"/));
 s = await app.getAXState({emit: false, disableDiffing: true});
-await app.click(id(/\\[(\\d+)\\] AXButton "Save"/));
+await app.click(id(/\\[(\\d+)\\] @[^ ]+ AXButton title="Save"/));
 await app.waitFor({kind: "element", state: "appears", match: {role: "AXStaticText", value: "Saved: Ada Lovelace from London", exact: true}}, {emit: false});
 var read;
 for (let i = 0; i < 4 && !read; i++) { try { read = await app.readText({emit: false}); } catch (error) { if (i === 3) throw error; await new Promise((r) => setTimeout(r, 300)); } }
@@ -86,6 +93,58 @@ await app.click(archive.id);
 await app.getAXState({emit: false});
 var saved = await cua.workflows.stop();
 nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
+      )
+      .catch(async (error: unknown) => {
+        // A failed recording cell must not poison the remaining independent scenarios.
+        // Cancel is cleanup; it never replays the possibly dispatched action.
+        try {
+          const cleanup = await h.call(main, "macos_workflow", {
+            action: "cancel",
+          });
+          if (!cleanup.ok)
+            console.error("workflow recording cleanup refused", cleanup.error);
+        } catch (cleanup) {
+          console.error("workflow recording cleanup failed", cleanup);
+        }
+        throw error;
+      });
+    const archived = await h.until(
+      h.readState,
+      (state) =>
+        state.events
+          .slice(eventStart)
+          .filter((event: Json) => event.name === "archived").length > 0,
+    );
+    assert.equal(
+      archived.values.status,
+      "Archived",
+      "OCR action reached the fixture",
+    );
+    assert.equal(
+      archived.events
+        .slice(eventStart)
+        .filter((event: Json) => event.name === "archived").length,
+      1,
+    );
+    // The prior action completed and app.getAXState() read fresh state. The consumed visual
+    // ID must not authorize another action after that explicit read.
+    const stale = await h.js(
+      main,
+      `var staleVisual = "";
+try { await app.click(archive.id); staleVisual = "unexpected success"; }
+catch (error) { staleVisual = String(error); }
+nodeRepl.write(JSON.stringify({result:{staleVisual}}));`,
+    );
+    assert.match(
+      String(stale.value.staleVisual),
+      /visual_target_not_observed|stale_ref|stale_observation/,
+    );
+    assert.equal(
+      (await h.readState()).events
+        .slice(eventStart)
+        .filter((event: Json) => event.name === "archived").length,
+      1,
+      "stale visual ID sent no second click",
     );
     const saved = value.saved as Json;
     sources.session = saved.source;
@@ -128,6 +187,16 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
     );
     const saveExpect = JSON.stringify(steps[3].expect);
     assert.ok(saveExpect.includes("Saved: {{name}} from {{city}}"), saveExpect);
+    for (const label of ["Name", "City", "Password", "Workflow Fixture"]) {
+      assert.ok(
+        !(steps[3].expect?.conditions ?? []).some(
+          (condition: Json) =>
+            condition.match?.role === "AXStaticText" &&
+            condition.match?.value === label,
+        ),
+        `unchanged label was recorded as appearing: ${label}: ${saveExpect}`,
+      );
+    }
     assert.equal(steps[5].target.text, "Archive", "OCR text target");
     assert.ok(
       !steps[5].target.role,
@@ -147,6 +216,11 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
       unverified: saved.unverifiedSteps,
     };
   });
+
+  await workflowObservationScope({ h, main, stamp });
+  await workflowTargetDifference({ h, main, stamp });
+
+  await workflowAmbiguousWindows({ h, main, stamp, fixturePid });
 
   await h.run(
     "replay with new parameters on the unchanged layout",
@@ -246,10 +320,24 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
         const used = strategies(report);
         for (const id of [1, 2, 3, 4])
           assert.equal(used[id], `${expected}/stale`, JSON.stringify(used));
-        const saved = (await eventsSince(before)).find(
-          (event) => event.name === "saved",
+        const events = await eventsSince(before);
+        const savedEvents = events.filter((event) => event.name === "saved");
+        const archivedEvents = events.filter(
+          (event) => event.name === "archived",
         );
+        assert.equal(
+          savedEvents.length,
+          1,
+          "Save reached the fixture exactly once",
+        );
+        assert.equal(
+          archivedEvents.length,
+          1,
+          "Archive reached the fixture exactly once",
+        );
+        const saved = savedEvents[0];
         assert.equal(saved?.status, `Saved: Healed ${mode} from Zurich`);
+        assert.equal((await h.readState()).values.status, "Archived");
         return { strategies: used, ms: report.durationMs };
       },
     );
@@ -331,8 +419,23 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
     assert.equal(report.code, "target_not_found");
     assert.equal(report.stoppedAt.id, 4);
     assert.ok(
-      Array.isArray(report.observed?.tried),
+      Array.isArray(report.observed?.windows),
       JSON.stringify(report.observed),
+    );
+    assert.ok(report.observed.windows.includes("Workflow Fixture"));
+    assert.ok(
+      Array.isArray(report.observed?.elements),
+      JSON.stringify(report.observed),
+    );
+    assert.ok(
+      report.observed.elements.some((row: Json) => row.role === "AXButton"),
+      JSON.stringify(report.observed),
+    );
+    assert.ok(
+      !report.observed.elements.some(
+        (row: Json) =>
+          row.identifier === "workflow.save" || row.title === "Save",
+      ),
     );
     assert.ok(
       !(await eventsSince(before)).some(
@@ -367,352 +470,19 @@ nodeRepl.write(JSON.stringify({result: {saved, secureError}}));`,
 
   await h.layout("normal");
 
-  await h.run(
-    "stops as interrupted when the user is using the app",
-    async () => {
-      await h.reset();
-      const before = (await h.readState()).events.length;
-      const user = Bun.spawn(
-        [resolve(h.dir, "input"), "flags", String(fixturePid), "4000"],
-        { stdout: "pipe" },
-      );
-      await Bun.sleep(400);
-      const report = await replay("interrupted", {
-        name: "Too Early",
-        city: "Busy",
-      });
-      await user.exited;
-      assert.equal(
-        report.status,
-        "interrupted",
-        JSON.stringify(report).slice(0, 1500),
-      );
-      assert.match(
-        report.code,
-        /user_interaction_active|user_intervention_requires_observation/,
-      );
-      assert.equal(report.stoppedAt.id, 1);
-      assert.equal(report.completedSteps, 0);
-      assert.equal((await h.readState()).values.name, "", "nothing was sent");
-      assert.ok(
-        !(await eventsSince(before)).some((event) => event.name === "saved"),
-      );
-      await Bun.sleep(900);
-      return { code: report.code, handoff: report.handoff };
-    },
-  );
+  await workflowInterruption({ h, fixturePid, stamp, eventsSince, replay });
 
-  await h.run(
-    "records direct tool calls; keepValues:false requires parameters",
-    async () => {
-      await h.reset();
-      const direct = `direct-${stamp}`;
-      const started = await h.call(main, "macos_workflow", {
-        action: "record",
-        name: direct,
-        keepValues: false,
-      });
-      assert.equal(started.ok, true, JSON.stringify(started.error));
-      const replayWhileRecording = await h.call(main, "macos_workflow", {
-        action: "run",
-        name,
-      });
-      assert.equal(
-        replayWhileRecording.error?.code,
-        "workflow_recording_active",
-      );
-      const observe = async () =>
-        (await h.call(main, "macos_observe", { app: fixtureBundle })).data;
-      let observed = await observe();
-      const field = observed.elements.find(
-        (row: Json) => row.role === "AXTextField" && row.description === "Name",
-      );
-      await h.call(main, "macos_set_value", {
-        observationId: observed.observationId,
-        elementId: field.elementId,
-        text: "Direct Tools",
-      });
-      observed = await observe();
-      const button = observed.elements.find(
-        (row: Json) => row.role === "AXButton" && row.title === "Save",
-      );
-      const clicked = await h.call(main, "macos_click", {
-        observationId: observed.observationId,
-        elementId: button.elementId,
-      });
-      assert.equal(clicked.ok, true, JSON.stringify(clicked.error));
-      await h.until(h.readState, (value) =>
-        value.values.status.startsWith("Saved"),
-      );
-      await observe();
-      const stopped = await h.call(main, "macos_workflow", { action: "stop" });
-      assert.equal(stopped.ok, true, JSON.stringify(stopped.error));
-      assert.equal(stopped.data.steps, 2);
-      assert.equal(stopped.data.params.name.default, undefined);
-      sources.direct = stopped.data.source;
-      const missing = await h.call(main, "macos_workflow", {
-        action: "run",
-        name: direct,
-      });
-      assert.equal(missing.error?.code, "parameter_missing");
-      await h.reset();
-      const run = await h.call(main, "macos_workflow", {
-        action: "run",
-        name: direct,
-        params: { name: "Replayed Directly" },
-      });
-      assert.equal(run.ok, true, JSON.stringify(run.error));
-      assert.equal(
-        run.data.status,
-        "completed",
-        JSON.stringify(run.data).slice(0, 1500),
-      );
-      assert.equal(
-        (await h.readState()).values.status,
-        "Saved: Replayed Directly from ",
-      );
-      return {
-        steps: stopped.data.steps,
-        report: { status: run.data.status, ms: run.data.durationMs },
-      };
-    },
-  );
-
-  await h.run(
-    "storage refuses unsafe names, links, overwrites and non-JSON edits",
-    async () => {
-      const badName = await h.call(main, "macos_workflow", {
-        action: "record",
-        name: "../escape",
-      });
-      assert.equal(badName.error?.code, "invalid_workflow_name");
-      const exists = await h.call(main, "macos_workflow", {
-        action: "record",
-        name,
-      });
-      assert.equal(exists.error?.code, "workflow_exists");
-      await writeFile(
-        resolve(h.workflowDir, "edited.workflow.js"),
-        "// hand edited\nexport default { steps: [ /* not JSON */ ] };\n",
-        { mode: 0o600 },
-      );
-      const edited = await h.call(main, "macos_workflow", {
-        action: "run",
-        name: "edited",
-      });
-      assert.equal(edited.error?.code, "workflow_invalid");
-      await symlink(
-        resolve(h.workflowDir, `${name}.workflow.js`),
-        resolve(h.workflowDir, "linked.workflow.js"),
-      );
-      const linked = await h.call(main, "macos_workflow", {
-        action: "get",
-        name: "linked",
-      });
-      assert.equal(linked.error?.code, "workflow_storage_unsafe");
-      const unknown = await h.call(main, "macos_workflow", {
-        action: "run",
-        name,
-        params: { nope: "x" },
-      });
-      assert.equal(unknown.error?.code, "parameter_unknown");
-      const list = await h.call(main, "macos_workflow", { action: "list" });
-      assert.ok(
-        (list.data.workflows as Json[]).some(
-          (item) => item.name === name && item.steps === 6,
-        ),
-      );
-      return {
-        codes: [badName, exists, edited, linked, unknown].map(
-          (item) => item.error?.code,
-        ),
-      };
-    },
-  );
-
-  await h.run(
-    "concurrent sessions cannot overwrite a newly saved workflow",
-    async () => {
-      // Failure inventory: two absent-file checks can both pass; rename must not let the last
-      // writer silently replace the winner. A losing save must report workflow_exists and leave
-      // the winner's exact bytes intact. Exercise separate MCP server processes and real waits.
-      const writers = await Promise.all(
-        Array.from({ length: 4 }, (_, i) => h.connect(`workflow-writer-${i}`)),
-      );
-      const ready = resolve(h.dir, "concurrent-save-ready");
-      await writeFile(ready, "ready");
-      const rounds: Json[] = [];
-      reports.concurrentSaves = rounds;
-      try {
-        for (let round = 0; round < 8; round++) {
-          const collision = `collision-${stamp}-${round}`;
-          await Promise.all(
-            writers.map(async (writer, index) => {
-              const start = await h.call(writer, "macos_workflow", {
-                action: "record",
-                name: collision,
-                description: `writer ${index}`,
-              });
-              assert.ok(start.ok, start.text);
-              const wait = await h.call(writer, "macos_wait", {
-                app: fixtureBundle,
-                conditions: [{ kind: "file", path: ready, state: "exists" }],
-                timeoutMs: 1000,
-                observe: false,
-              });
-              assert.ok(wait.ok, wait.text);
-            }),
-          );
-          const saved = await Promise.all(
-            writers.map((writer) =>
-              h.call(writer, "macos_workflow", { action: "stop" }),
-            ),
-          );
-          const winners = saved.filter((result) => result.ok);
-          rounds.push({
-            round,
-            winners: winners.length,
-            errors: saved
-              .filter((result) => !result.ok)
-              .map((result) => result.error?.code),
-          });
-          assert.equal(winners.length, 1, JSON.stringify(rounds.at(-1)));
-          assert.ok(
-            saved
-              .filter((result) => !result.ok)
-              .every((result) => result.error?.code === "workflow_exists"),
-          );
-          const actual = await readFile(
-            resolve(h.workflowDir, `${collision}.workflow.js`),
-            "utf8",
-          );
-          assert.equal(
-            actual,
-            winners[0].data.source,
-            "the one successful save owns the exact final bytes",
-          );
-        }
-        return { rounds };
-      } finally {
-        await Promise.all(writers.map((writer) => writer.close()));
-      }
-    },
-  );
-
-  await h.run(
-    "records a human demonstration from AX notifications and clicks",
-    async () => {
-      await h.reset();
-      const demo = `demo-${stamp}`;
-      const pending = h.js(
-        main,
-        `var result = await cua.workflows.demonstrate(${JSON.stringify(fixtureBundle)}, ${JSON.stringify(demo)}, {timeoutMs: 90000});
-nodeRepl.write(JSON.stringify({result}));`,
-        120000,
-      );
-      const panel = await h.until(
-        async () => (h.input("axwindows", workerPid).windows ?? []) as Json[],
-        (rows) =>
-          rows.some((row) => row.title === "macOS Computer Use Demonstration"),
-        15000,
-      );
-      assert.ok(
-        panel.some((row) => row.title === "macOS Computer Use Demonstration"),
-        JSON.stringify(panel),
-      );
-      // The "user": an external process sets field values through AX and clicks with posted events.
-      const typedName = h.input("type", fixturePid, "workflow.name", "Linus");
-      await Bun.sleep(400);
-      const typedCity = h.input(
-        "type",
-        fixturePid,
-        "workflow.city",
-        "Helsinki",
-      );
-      await Bun.sleep(400);
-      const clicked = h.input("press", fixturePid, "workflow.save");
-      await h.until(
-        h.readState,
-        (value) => value.values.status === "Saved: Linus from Helsinki",
-      );
-      await Bun.sleep(400);
-      const secret = h.input(
-        "type",
-        fixturePid,
-        "workflow.password",
-        "demo-secret-value",
-      );
-      await Bun.sleep(2000);
-      const done = h.input("press", workerPid, "macos-computer-use.teach.next");
-      const { value } = await pending;
-      assert.equal(value.state, "done", JSON.stringify(value).slice(0, 2000));
-      assert.equal(value.saved, true, JSON.stringify(value).slice(0, 2000));
-      sources.demonstration = value.source;
-      const text = await readFile(value.path, "utf8");
-      assert.ok(
-        !text.includes("demo-secret-value"),
-        "the secure field's value is never stored",
-      );
-      const workflow = JSON.parse(
-        text
-          .slice(text.indexOf("\nexport default ") + 16)
-          .trim()
-          .replace(/;$/, ""),
-      );
-      const kinds = (workflow.steps as Json[]).map(
-        (step) =>
-          `${step.do}:${step.target?.identifier ?? step.target?.text ?? ""}`,
-      );
-      assert.deepEqual(
-        kinds,
-        [
-          "set_value:workflow.name",
-          "set_value:workflow.city",
-          "click:workflow.save",
-          "set_value:workflow.password",
-        ],
-        JSON.stringify(workflow.steps).slice(0, 3000),
-      );
-      assert.equal(workflow.steps[3].secret, true);
-      assert.ok(
-        JSON.stringify(workflow.steps[2].expect).includes(
-          "Saved: {{name}} from {{city}}",
-        ),
-        JSON.stringify(workflow.steps[2].expect),
-      );
-      await h.reset();
-      const before = (await h.readState()).events.length;
-      const { value: report } = await h.js(
-        main,
-        `nodeRepl.write(JSON.stringify({result: await cua.workflows.run(${JSON.stringify(demo)}, {name: "Ada", city: "Paris"}, {emit: false})}));`,
-      );
-      reports.demonstration = report;
-      assert.equal(
-        report.status,
-        "needs_user",
-        JSON.stringify(report).slice(0, 2000),
-      );
-      assert.equal(report.stoppedAt.id, 4);
-      const saved = (await eventsSince(before)).find(
-        (event) => event.name === "saved",
-      );
-      assert.equal(saved?.status, "Saved: Ada from Paris");
-      assert.equal(
-        (await h.readState()).values.passwordLength,
-        0,
-        "replay never types the secret",
-      );
-      return {
-        typedName,
-        typedCity,
-        clicked,
-        secret,
-        done,
-        steps: kinds,
-        replay: { status: report.status, handoff: report.handoff },
-      };
-    },
-  );
+  await lateWorkflowScenarios({
+    h,
+    main,
+    stamp,
+    name,
+    reports,
+    sources,
+    fixturePid,
+    workerPid,
+    eventsSince,
+  });
 
   await h.run("the fixture never came to the front", async () => {
     const state = await h.readState();

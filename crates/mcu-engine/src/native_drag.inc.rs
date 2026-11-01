@@ -1,3 +1,11 @@
+fn drag_outside(index: usize) -> EngineError {
+    EngineError::Structured {
+        code: "outside_app_window".into(),
+        message: "A drag point is outside the observed app window; nothing was sent".into(),
+        details: serde_json::json!({"index": index, "outcome": "refused", "replay": false}),
+    }
+}
+
 pub fn drag(
     state: &StoredObservation,
     options: &DragOptions,
@@ -24,19 +32,30 @@ pub fn drag(
     let window_id = if state.coordinate_target.is_some() {
         "coordinate".to_string()
     } else {
-        state
+        let windows = state
             .elements
             .iter()
             .filter(|element| element.role.as_deref() == Some("AXWindow"))
             .filter_map(|element| element.frame.map(|frame| (&element.id, frame)))
+            .collect::<Vec<_>>();
+        windows.iter()
             .find(|(_, frame)| {
                 options
                     .points
                     .iter()
                     .all(|point| frame_contains(frame, point))
             })
-            .map(|(id, _)| id.clone())
-            .ok_or(EngineError::PointerOutsideWindow)?
+            .map(|(id, _)| id.to_string())
+            .ok_or_else(|| {
+                // Overlapping windows may both contain the start. Report the earliest point
+                // outside the candidate that contains the longest valid prefix.
+                let index = windows.iter()
+                    .filter(|(_, frame)| frame_contains(frame, &options.points[0]))
+                    .filter_map(|(_, frame)| options.points.iter().position(|point| !frame_contains(frame, point)))
+                    .max()
+                    .unwrap_or(0);
+                drag_outside(index)
+            })?
     };
     let mut prepared =
         prepare_pointer_target(state, &window_id, options.pointer_route, options.delivery)?;
@@ -62,11 +81,9 @@ pub fn drag(
         })
         .collect::<Vec<_>>();
     if !foreground
-        && path
-            .iter()
-            .any(|point| !prepared.window_bounds.contains(point))
+        && let Some(index) = path.iter().position(|point| !prepared.window_bounds.contains(point))
     {
-        return Err(EngineError::PointerOutsideWindow);
+        return Err(drag_outside(index));
     }
     pointer_policy_guard(&prepared, foreground, &path)?;
     prepared.point = path[0];

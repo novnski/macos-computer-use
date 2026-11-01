@@ -177,13 +177,36 @@ export async function verifyJsUtilities(
   assert.notEqual(owedGuide.isError, true, resultText(owedGuide));
   assert.match(resultText(owedGuide), /Computer Use: persistent JavaScript/);
   assert.match(resultText(owedGuide), /owed-guide-entry/);
-  const exemptGuide = await run(
+  // Documentation now shares the final text ceiling; keep the failed-guide/debt oracle above.
+  const boundedGuide = await run(
     "await cua.rewriteDocumentation(); nodeRepl.write('g'.repeat(24000))",
   );
-  assert.notEqual(exemptGuide.isError, true, resultText(exemptGuide));
+  assert.notEqual(boundedGuide.isError, true, resultText(boundedGuide));
+  const guideBlocks = boundedGuide.content.flatMap((item) =>
+    item.type === "text" ? [item.text] : [],
+  );
+  const guidePage = guideBlocks.find((value) =>
+    value.startsWith("Computer Use full guide"),
+  );
+  assert.ok(guidePage, "bounded recovery retains a complete guide page");
+  assert.match(guidePage, /Computer Use: persistent JavaScript/);
+  assert.match(
+    guidePage,
+    /Continue: await cua\.rewriteDocumentation|End of full guide\./,
+  );
+  assert.ok(Buffer.byteLength(guidePage) <= 16000, "recovery page bound");
   assert.ok(
-    resultText(exemptGuide).includes("g".repeat(24000)),
-    "static guide does not consume ordinary text budget",
+    guideBlocks.reduce((sum, value) => sum + Buffer.byteLength(value), 0) <=
+      24576,
+    "guide, ordinary text and diagnostics share the final MCP text ceiling",
+  );
+  assert.match(resultText(boundedGuide), /output truncated/);
+  const retainedOrdinary = guideBlocks
+    .filter((value) => /^g+$/.test(value))
+    .join("");
+  assert.ok(
+    retainedOrdinary.length > 0 && retainedOrdinary.length < 24000,
+    "ordinary output remains visible and is explicitly shortened to retain the whole guide",
   );
   await writeFile(
     resolve(directory, "receipt.json"),

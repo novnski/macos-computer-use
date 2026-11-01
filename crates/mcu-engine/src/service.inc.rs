@@ -1,6 +1,16 @@
 include!("service_entrypoints.inc.rs");
+include!("service_stale_guidance.inc.rs");
 
 impl EngineService for LocalEngine {
+    fn decorate_public_error(
+        &self,
+        observation_id: Option<&str>,
+        control: &RequestControl,
+        error: EngineError,
+    ) -> EngineError {
+        self.decorate_stale_observation(observation_id, control, error)
+    }
+
     fn handle_controlled(
         &self,
         request: EngineRequest,
@@ -61,7 +71,8 @@ impl EngineService for LocalEngine {
         let mut result = control.check_before_dispatch().and_then(|()| {
             // Human idle acquisition does not own the cross-process native input lock.
             // The primitive repeats idle/policy/identity immediately before native delivery.
-            let lease_wait = self.preflight_contract_lease(&request, &control)?;
+            let resolved_request = self.resolve_contract_foreground_auto(request.clone(), &control)?;
+            let lease_wait = self.preflight_contract_lease(&resolved_request, &control)?;
             let _lease_wait = action_contract::LeaseWaitScope::enter(lease_wait);
             let _action_lock = if is_native_mutation(&request)
                 && !matches!(
@@ -82,7 +93,7 @@ impl EngineService for LocalEngine {
                 None
             };
             self.presentation_acting(activity.as_deref());
-            self.dispatch_request(request.clone(), &control)
+            self.dispatch_request(resolved_request, &control)
         });
         if let Ok(response) = &mut result {
             self.annotate_focus_result(response, &control);

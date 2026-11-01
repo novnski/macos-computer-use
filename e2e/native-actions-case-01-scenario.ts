@@ -6,9 +6,10 @@ export async function scenario1(suiteContext: {
   state: typeof import("./native-actions.js").state;
   observe: typeof import("./native-actions.js").observe;
   call: typeof import("./native-actions.js").call;
-  probeText: typeof import("./native-actions.js").probeText;
+  probeText: string;
   route: string;
   protect: boolean;
+  requireDifference?: boolean;
   fieldValue: typeof import("./native-actions.js").fieldValue;
   classify: typeof import("./native-actions.js").classify;
   domainState: typeof import("./native-actions.js").domainState;
@@ -26,6 +27,7 @@ export async function scenario1(suiteContext: {
     probeText,
     route,
     protect,
+    requireDifference,
     fieldValue,
     classify,
     domainState,
@@ -85,10 +87,71 @@ export async function scenario1(suiteContext: {
   assert.deepEqual(after, userPrior);
   assert.equal(journals().length, 0, "journal left behind");
   if (!protect) return row;
+  if (requireDifference) {
+    assert.equal(reply.ok, false, "the fixture must produce a real mismatch");
+    assert.equal(reply.error?.code, "substitutions_applied");
+    assert.ok(typeof value === "string" && value !== probeText);
+  }
   // With disableSubstitutions the tool never claims text it did not produce.
   if (reply.ok) assert.equal(value, probeText, JSON.stringify(row));
   else if (value === undefined || value === "")
     assert.ok(reply.error, JSON.stringify(row));
-  else if (changed) assert.equal(reply.error?.code, "substitutions_applied");
+  else if (changed) {
+    assert.equal(reply.error?.code, "substitutions_applied");
+    assert.equal(reply.error?.details?.outcome, "unknown");
+    assert.equal(reply.error?.details?.replay, false);
+    assert.equal(reply.error?.details?.dispatched, true);
+    const difference = reply.error?.details?.difference as
+      | {
+          offset: number;
+          expected: string;
+          actual: string;
+          expectedLength: number;
+          actualLength: number;
+        }
+      | undefined;
+    assert.ok(
+      difference,
+      "a changed non-secure field supplies a bounded difference",
+    );
+    assert.ok(
+      typeof value === "string",
+      "fixture exposes its non-secure value",
+    );
+    const segmenter = new Intl.Segmenter("en", { granularity: "grapheme" });
+    const graphemes = (text: string) =>
+      Array.from(segmenter.segment(text), (part) => part.segment);
+    const expected = graphemes(probeText);
+    const actual = graphemes(value);
+    const expectedPart = graphemes(difference.expected);
+    const actualPart = graphemes(difference.actual);
+    assert.ok(
+      Number.isSafeInteger(difference.offset) && difference.offset >= 0,
+    );
+    assert.ok(expectedPart.length <= 200 && actualPart.length <= 200);
+    assert.equal(difference.expectedLength, expected.length);
+    assert.equal(difference.actualLength, actual.length);
+    const canonical = (parts: string[]) =>
+      parts.map((part) => part.normalize("NFC"));
+    assert.deepEqual(
+      canonical(expected.slice(0, difference.offset)),
+      canonical(actual.slice(0, difference.offset)),
+    );
+    assert.deepEqual(
+      expected.slice(
+        difference.offset,
+        difference.offset + expectedPart.length,
+      ),
+      expectedPart,
+    );
+    assert.deepEqual(
+      actual.slice(difference.offset, difference.offset + actualPart.length),
+      actualPart,
+    );
+    assert.deepEqual(
+      canonical(expected.slice(difference.offset + expectedPart.length)),
+      canonical(actual.slice(difference.offset + actualPart.length)),
+    );
+  }
   return row;
 }

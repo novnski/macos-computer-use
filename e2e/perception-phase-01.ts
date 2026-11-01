@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { toolProfiles } from "./fixtures/public-tool-profiles.js";
 import { launchInBackground } from "./focus-guard.js";
+import { pairingEvidence } from "./perception-pairing.js";
+import { imageOf, until } from "./perception-support.js";
 import { stageTestWorker } from "./test-worker.js";
 export async function phase1(suiteContext: {
   fixture: typeof import("./perception.js").fixture;
@@ -88,6 +90,18 @@ export async function phase1(suiteContext: {
     throw new Error(suiteContext.blockedReason);
   }
 
+  await pairingEvidence({
+    session: after,
+    app,
+    fixtureState,
+    command,
+    until,
+    ok,
+    fails,
+    check,
+    imageOf,
+  });
+
   // Profiles and schema size.
   const full = await catalog(after, "after full");
   check(
@@ -135,11 +149,12 @@ export async function phase1(suiteContext: {
   }
   const bogus = await refusesToStart(
     { MACOS_COMPUTER_USE_TOOL_PROFILE: "everything" },
-    "MACOS_COMPUTER_USE_TOOL_PROFILE must be one of",
+    "MACOS_COMPUTER_USE_TOOL_PROFILE must be",
   );
   check(
     "an unknown profile stops the server with the valid values",
-    bogus.refused,
+    bogus.refused &&
+      ["core", "full", "js-only"].every((name) => bogus.stderr.includes(name)),
     bogus.stderr,
   );
 
@@ -171,6 +186,7 @@ export async function phase1(suiteContext: {
     "macos_observe",
     { app, includeScreenshot: true },
   );
+  const offOcr = await ok(single, "macos_observe", { app, text: "ocr" });
   const offFind = await measure(
     single,
     "after-off",
@@ -192,6 +208,12 @@ export async function phase1(suiteContext: {
         true &&
       textOf(offObserve.reply).includes('AXButton "Increment"') &&
       offPaired.reply.content.some((item) => item.type === "image") &&
+      textOf(offPaired.reply).includes("screenshot window") &&
+      offOcr.structured === undefined &&
+      /OCR .*\n\[t[^\]]+\] @/.test(textOf(offOcr)) &&
+      textOf(offOcr).includes('"Increment"') &&
+      offOcr.content.filter((item) => item.type === "text").length === 1 &&
+      !offOcr.content.some((item) => item.type === "image") &&
       textOf(offFind.reply).includes("1 of 1 matches"),
     {
       schemas: offCatalog.tools.filter((tool) => tool.outputSchema).length,

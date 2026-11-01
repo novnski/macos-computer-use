@@ -9,7 +9,26 @@ let rows = 1100
 
 final class Delegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
+    var clicks = 0
+    func record() {
+        try? JSONSerialization.data(withJSONObject: ["pid": Int(getpid()), "clicks": clicks]).write(to: URL(fileURLWithPath: statePath), options: .atomic)
+    }
+    @objc func increment() { clicks += 1; record() }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let bar = NSMenu()
+        let appItem = NSMenuItem()
+        appItem.submenu = NSMenu(title: "Protocol Fixture")
+        bar.addItem(appItem)
+        let actionsItem = NSMenuItem(title: "Actions", action: nil, keyEquivalent: "")
+        let actions = NSMenu(title: "Actions")
+        actions.autoenablesItems = false
+        let command = NSMenuItem(title: "Increment Protocol", action: #selector(increment), keyEquivalent: "")
+        command.target = self
+        command.isEnabled = true
+        actions.addItem(command)
+        actionsItem.submenu = actions
+        bar.addItem(actionsItem)
+        NSApp.mainMenu = bar
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { !NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
         let area = screen.visibleFrame
@@ -29,7 +48,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
         scroll.hasVerticalScroller = true
         window.contentView = scroll
         window.orderFrontRegardless()
-        try? JSONSerialization.data(withJSONObject: ["pid": Int(getpid())]).write(to: URL(fileURLWithPath: statePath), options: .atomic)
+        record()
     }
 }
 

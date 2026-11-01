@@ -47,6 +47,18 @@ impl EngineSocketClient {
             return Err(EngineError::TimeoutBeforeDispatch);
         }
         let io_timeout = request_timeout.saturating_add(Duration::from_secs(2));
+        let io_deadline = std::time::Instant::now().checked_add(io_timeout)
+            .ok_or_else(|| EngineError::Transport("invalid engine deadline".into()))?;
+        let progress_total = if control.has_batch_progress() {
+            match &request {
+                EngineRequest::NativeBatch(args) => args["steps"].as_array()
+                    .map(Vec::len).filter(|total| (1..=50).contains(total)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let wants_progress = progress_total.is_some();
         let mut stream = UnixStream::connect(&self.path)
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         stream
@@ -56,7 +68,9 @@ impl EngineSocketClient {
         let _cancel_watch = if matches!(
             &request,
             EngineRequest::Wait(_)
+                | EngineRequest::ApplicationInventory { .. }
                 | EngineRequest::Batch(_)
+                | EngineRequest::NativeBatch(_)
                 | EngineRequest::Workflow(_)
                 | EngineRequest::MenuInvoke(_)
                 | EngineRequest::SystemAction(_)
@@ -72,6 +86,7 @@ impl EngineSocketClient {
         control.check_before_dispatch()?;
         let delivery = match &request {
             EngineRequest::Batch(_) | EngineRequest::Workflow(_) => Some("workflow"),
+            EngineRequest::NativeBatch(_) => Some("native batch"),
             EngineRequest::MenuInvoke(_) => Some("menu command"),
             EngineRequest::SystemAction(_) => Some("system action"),
             EngineRequest::SecondaryAction(_) | EngineRequest::ScrollTo(_) | EngineRequest::ContextMenu(_) => Some("native AX action"),
@@ -115,6 +130,7 @@ impl EngineSocketClient {
                 input_wait_ms: control.input_wait().as_millis() as u64,
                 activity_client: control.activity_client().map(str::to_owned),
                 activity_summary: control.activity_summary().map(str::to_owned),
+                progress: wants_progress,
                 request: Box::new(request),
             },
         )
@@ -122,8 +138,33 @@ impl EngineSocketClient {
         stream
             .flush()
             .map_err(|error| sent_error(error.to_string()))?;
-        let frame = read_frame(&mut stream, self.max_frame_bytes)
-            .map_err(|error| sent_error(error.to_string()))?;
+        let frame = if wants_progress {
+            let mut reader = std::io::BufReader::new(&mut stream);
+            let mut previous: Option<u8> = None;
+            loop {
+                let frame = read_progress_frame(&mut reader, self.max_frame_bytes, io_deadline)
+                    .map_err(|error| sent_error(error.to_string()))?;
+                let value: serde_json::Value = serde_json::from_slice(&frame)
+                    .map_err(|error| sent_error(error.to_string()))?;
+                if value.get("progress").is_some() {
+                    let event: EngineProgressFrame = serde_json::from_value(value)
+                        .map_err(|_| sent_error("invalid engine progress frame".into()))?;
+                    if event.id != id || !event.progress.valid()
+                        || Some(usize::from(event.progress.total)) != progress_total
+                        || previous.is_some_and(|index| event.progress.index <= index)
+                    {
+                        return Err(sent_error("engine progress correlation invalid".into()));
+                    }
+                    previous = Some(event.progress.index);
+                    control.deliver_batch_progress(event.progress);
+                } else {
+                    break frame;
+                }
+            }
+        } else {
+            read_frame(&mut stream, self.max_frame_bytes)
+                .map_err(|error| sent_error(error.to_string()))?
+        };
         let reply: EngineReply =
             serde_json::from_slice(&frame).map_err(|error| sent_error(error.to_string()))?;
         if reply.id != id {

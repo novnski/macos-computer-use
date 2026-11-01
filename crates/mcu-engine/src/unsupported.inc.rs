@@ -1,5 +1,6 @@
 #[cfg(not(target_os = "macos"))]
 mod native {
+    pub(super) fn application_inventory(_control:&super::RequestControl,_probe:Option<super::ApplicationInventoryProbe>)->Result<super::ApplicationInventory,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn diagnostic_raise()->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn publish_interface_policy() -> Result<(), super::EngineError> { Err(super::EngineError::UnsupportedPlatform) }
     pub(super) fn focused_target_id(_state:&super::StoredObservation,_control:&super::RequestControl)->Result<String,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
@@ -9,6 +10,7 @@ mod native {
     pub(crate) fn desktop_focus_baseline_pid(_baseline:&DesktopSpaceBaseline)->i32{0}
     pub(crate) fn desktop_space_changed(_baseline:&DesktopSpaceBaseline)->bool{false}
     pub(crate) fn desktop_restore_focus_baseline(_baseline:&DesktopSpaceBaseline)->bool{false}
+    pub(crate) fn desktop_restore_focus_baseline_diagnostic(_baseline:&DesktopSpaceBaseline)->(bool,&'static str){(false,"unsupported")}
     pub(super) fn coordinate_window_at_point(_state:&super::StoredObservation,_x:f64,_y:f64,_window_id:Option<u32>,_visible:bool)->Result<super::ObservedWindow,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn secondary_action(
         _state: &super::StoredObservation,
@@ -142,6 +144,22 @@ mod native {
     pub(super) fn system_resolve_target(
         _target: &super::AppTarget,
     ) -> Result<super::RunningApplication, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn system_resolve_quit_target(
+        _target: &super::AppTarget,
+        _protected_pids: &[i32],
+    ) -> Result<super::RunningApplication, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn late_app_identity(
+        _app: &super::RunningApplication,
+    ) -> Result<super::system::AppIdentity, super::EngineError> {
+        Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn validate_late_app_identity(
+        _expected: &super::system::AppIdentity,
+    ) -> Result<(), super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     pub(super) fn system_read(
@@ -408,6 +426,7 @@ mod native {
         _element_id: &str,
         _text: &str,
         _consume: impl FnOnce() -> Result<(), EngineError>,
+        _checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }

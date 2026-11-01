@@ -111,7 +111,27 @@ export function imageOf(reply: Reply) {
   return { bytes: Buffer.from(image.data, "base64"), image };
 }
 export function metaOf<T>(reply: Reply): T {
-  return JSON.parse(textOf(reply)) as T;
+  const parsed: unknown = JSON.parse(textOf(reply));
+  assert.ok(
+    parsed && typeof parsed === "object" && !Array.isArray(parsed),
+    "image metadata must be an object",
+  );
+  if ("ok" in parsed) {
+    const envelope = parsed as { ok: unknown; data?: unknown };
+    assert.equal(
+      envelope.ok,
+      true,
+      "image metadata envelope must report success",
+    );
+    assert.ok(
+      envelope.data &&
+        typeof envelope.data === "object" &&
+        !Array.isArray(envelope.data),
+      "successful image metadata must contain data",
+    );
+    return envelope.data as T;
+  }
+  return parsed as T;
 }
 export function forwarded(
   reply: Reply,

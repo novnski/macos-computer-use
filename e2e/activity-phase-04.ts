@@ -42,6 +42,7 @@ export async function phase4(suiteContext: {
   clients: typeof import("./activity.js").clients;
   dir: typeof import("./activity.js").dir;
   reduceMotionStore: typeof import("./activity.js").reduceMotionStore;
+  fixtureState: typeof import("./activity.js").fixtureState;
 }) {
   const {
     axTrusted,
@@ -72,6 +73,7 @@ export async function phase4(suiteContext: {
     clients,
     dir,
     reduceMotionStore,
+    fixtureState,
   } = suiteContext;
 
   if (axTrusted) {
@@ -84,7 +86,7 @@ export async function phase4(suiteContext: {
     const exported = timelineAx(
       String(suiteContext.workerPid),
       "press",
-      "Export JSON…",
+      "Export…",
     );
     const exportPath = resolve(store, "export.json");
     const exportReady = await until(
@@ -120,18 +122,21 @@ export async function phase4(suiteContext: {
       (value) => value.length === 0,
       4000,
     );
-    const clearedState = await workerRequest("activity", {
-      operation: "window_state",
-    });
+    const clearedReadback = await until(
+      async () => ({
+        state: await workerRequest("activity", { operation: "window_state" }),
+        entries: (await activity(agentA)).entries,
+      }),
+      (value) => value.state.result?.rows === 0 && value.entries.length === 0,
+    );
     check(
       "Clear History (after confirmation) empties the store, its file and the window",
       clear.pressed === true &&
         confirm.pressed === true &&
         cleared.ok &&
         (await stat(resolve(store, "timeline.jsonl"))).size === 0 &&
-        clearedState.result?.rows === 0 &&
-        (await activity(agentA)).entries.length === 0,
-      { clear, confirm, state: clearedState.result },
+        clearedReadback.ok,
+      { clear, confirm, readback: clearedReadback.value },
     );
     check(
       "the export holds no secret either",
@@ -158,6 +163,7 @@ export async function phase4(suiteContext: {
     ...process.env,
     MACOS_COMPUTER_USE_SOCKET_PATH: socket,
   });
+  const beforeCli = await fixtureState();
   const cli = spawnSync(
     selectedCli.command,
     [
@@ -175,31 +181,56 @@ export async function phase4(suiteContext: {
       env: selectedCli.env,
     },
   );
-  const cliEntry = (
-    await until(storeEntries, (rows) =>
-      rows.some((entry) => entry.summary === "Presses B through mcu"),
-    )
-  ).value.find((entry) => entry.summary === "Presses B through mcu");
+  // The journal can expose the acting row before the off-thread completed write lands.
+  const completedCli = await until(storeEntries, (rows) =>
+    rows.some(
+      (entry) =>
+        entry.summary === "Presses B through mcu" &&
+        entry.state === "finished" &&
+        entry.outcome === "success",
+    ),
+  );
+  const cliEntry = completedCli.value.find(
+    (entry) => entry.summary === "Presses B through mcu",
+  );
+  const cliEffect = await until(
+    fixtureState,
+    (value) => value.presses?.[1] === (beforeCli.presses?.[1] ?? -1000) + 1,
+  );
   check(
     "mcu --summary lands in the timeline under the mcu client",
     cli.status === 0 &&
+      completedCli.ok &&
+      cliEffect.ok &&
       cliEntry?.client === "mcu" &&
       cliEntry.operation === "click" &&
-      cliEntry.outcome === "ok",
-    { exit: cli.status, stderr: cli.stderr.slice(-400), entry: cliEntry },
+      cliEntry.outcome === "success",
+    {
+      exit: cli.status,
+      stderr: cli.stderr.slice(-400),
+      entry: cliEntry,
+      beforeCli,
+      afterCli: cliEffect.value,
+    },
   );
 
   // ---------- retention by count ----------
   await settings({ maxEntries: 20 });
+  const retentionActions: boolean[] = [];
   for (let step = 0; step < 25; step++) {
     const current = await observe(agentA);
-    await call(agentA, "macos_set_value", {
+    const result = await call(agentA, "macos_set_value", {
       observationId: current.observationId,
       elementId: field(current.elements, "B"),
       text: `retention ${step}`,
       summary: `Retention step ${step}`,
     });
+    retentionActions.push(result.ok);
   }
+  const finalValue = await until(
+    fixtureState,
+    (value) => value.values?.[1] === "retention 24",
+  );
   const retained = (
     await until(storeEntries, (rows) =>
       rows.some((entry) => entry.summary === "Retention step 24"),
@@ -208,11 +239,73 @@ export async function phase4(suiteContext: {
   const listed = (await activity(agentA)).entries.map((entry) => entry.summary);
   check(
     "the store keeps at most the limit plus 10% and reads return the limit",
-    retained.length <= 22 &&
+    retentionActions.every(Boolean) &&
+      finalValue.ok &&
+      retained.length <= 22 &&
       listed.length === 20 &&
       listed.includes("Retention step 24") &&
       !listed.includes("Retention step 0"),
-    { file: retained.length, listed: listed.length },
+    {
+      file: retained.length,
+      listed: listed.length,
+      actions: retentionActions,
+      fixture: finalValue.value,
+    },
+  );
+
+  await settings({ enabled: false, maxEntries: 20 });
+  const disabled = await until(
+    async () => (await workerRequest("feedback")).result,
+    (value) =>
+      (value?.settings as { enabled?: boolean } | undefined)?.enabled === false,
+  );
+  const disabledAction = await press(
+    agentA,
+    "Press A",
+    "Must not be recorded while disabled",
+  );
+  await sleepForJournal();
+  const disabledRows = (await activity(agentA)).entries;
+  check(
+    "disabling recording retains old history but excludes new actions",
+    disabled.ok &&
+      disabledAction.ok &&
+      disabledRows.some((entry) => entry.summary === "Retention step 24") &&
+      !disabledRows.some(
+        (entry) => entry.summary === "Must not be recorded while disabled",
+      ) &&
+      !(await storeEntries()).some(
+        (entry) => entry.summary === "Must not be recorded while disabled",
+      ),
+    {
+      settings: disabled.value?.settings,
+      summaries: disabledRows.map((entry) => entry.summary),
+    },
+  );
+  await settings({ enabled: true, maxEntries: 20 });
+  const enabled = await until(
+    async () => (await workerRequest("feedback")).result,
+    (value) =>
+      (value?.settings as { enabled?: boolean } | undefined)?.enabled === true,
+  );
+  const enabledAction = await press(
+    agentA,
+    "Press A",
+    "Recorded after enabling",
+  );
+  const enabledRows = await until(
+    async () => (await activity(agentA)).entries,
+    (rows) => rows.some((entry) => entry.summary === "Recorded after enabling"),
+  );
+  check(
+    "re-enabling records later actions without backfilling the disabled interval",
+    enabled.ok &&
+      enabledAction.ok &&
+      enabledRows.ok &&
+      !enabledRows.value.some(
+        (entry) => entry.summary === "Must not be recorded while disabled",
+      ),
+    enabledRows.value.map((entry) => entry.summary),
   );
 
   // ---------- Stop releases the assertion (opens the status-item menu: foreground runs only) ----------
@@ -242,39 +335,115 @@ export async function phase4(suiteContext: {
       JSON.parse(
         spawnSync(menuControl, [title, String(suiteContext.workerPid)], {
           encoding: "utf8",
+          timeout: 8000,
         }).stdout || "{}",
-      ) as { pressed?: boolean };
+      ) as {
+        pressed?: boolean;
+        closed?: boolean;
+        uncertain?: boolean;
+        error?: string;
+      };
     const stopped = menu("Stop all computer use");
     const releasedByStop = await until(
       () => own(),
       (value) => value.length === 0,
       4000,
     );
-    const resumed = menu("Resume computer use");
-    const resumedState = await until(
+    const stoppedState = await until(
       async () => (await workerRequest("feedback")).result ?? {},
-      (value) => value.paused === false,
+      (value) =>
+        value.paused === true &&
+        value.stoppedAll === true &&
+        (value.operatorActionProbe as { last?: string } | undefined)?.last ===
+          "stop",
       4000,
     );
+    // Do not send Resume when Stop's result is uncertain; an AX press alone is not readback.
+    const resumed =
+      stopped.pressed === true &&
+      stopped.closed === true &&
+      stoppedState.ok &&
+      releasedByStop.ok
+        ? menu("Resume computer use")
+        : {
+            pressed: false,
+            closed: false,
+            uncertain: true,
+            error: "stop_unconfirmed",
+          };
+    const resumedState = await until(
+      async () => (await workerRequest("feedback")).result ?? {},
+      (value) =>
+        value.paused === false &&
+        value.stoppedAll === false &&
+        (value.operatorActionProbe as { last?: string } | undefined)?.last ===
+          "resume",
+      4000,
+    );
+    const beforeResumeAction = (await fixtureState()).presses?.[0] ?? -1000;
+    const afterResumeAction =
+      resumed.pressed === true && resumed.closed === true && resumedState.ok
+        ? await press(agentA, "Press A", "Acts after Resume")
+        : undefined;
+    const resumedEffect = await until(
+      fixtureState,
+      (value) => value.presses?.[0] === beforeResumeAction + 1,
+      2000,
+    );
+    const confirmedResume =
+      resumed.pressed === true &&
+      resumed.closed === true &&
+      resumedState.ok &&
+      afterResumeAction?.ok === true &&
+      resumedEffect.ok;
     check(
       "Stop all computer use releases the assertion",
       held &&
         stopped.pressed === true &&
+        stopped.closed === true &&
         releasedByStop.ok &&
-        resumed.pressed === true &&
-        resumedState.ok,
+        stoppedState.ok &&
+        confirmedResume,
       {
         held,
         stopped,
         resumed,
         after: releasedByStop.value,
-        paused: resumedState.value.paused,
+        stoppedState: stoppedState.value,
+        resumedState: resumedState.value,
+        resumeAction: afterResumeAction?.error,
+        resumedFixture: resumedEffect.value,
       },
     );
-    if (!resumedState.ok)
-      throw new Error(
-        "Resume was pressed but the worker did not report paused=false",
+    if (!confirmedResume) {
+      for (const client of clients.splice(0))
+        await client.close().catch(() => {});
+      const lifecycle = (): Record<string, unknown> => {
+        const result = spawnSync(
+          selectedCli.command,
+          [...selectedCli.args, "status", "--json", "--no-launch"],
+          { encoding: "utf8", env: selectedCli.env, timeout: 3000 },
+        );
+        try {
+          return JSON.parse(result.stdout).data as Record<string, unknown>;
+        } catch {
+          return { exit: result.status, stderr: result.stderr.slice(-300) };
+        }
+      };
+      const drained = await until(
+        lifecycle,
+        (value) => value.busy === false && value.activeSessions === 0,
+        5000,
       );
+      check(
+        "closed Activity clients release their private engine",
+        drained.ok,
+        drained.value,
+      );
+      throw new Error(
+        `Resume was pressed without confirmed state change; lifecycle=${JSON.stringify(drained.value)}`,
+      );
+    }
   }
 
   // ---------- a crashed worker holds no assertion ----------
@@ -311,10 +480,13 @@ export async function phase4(suiteContext: {
   for (const client of clients.splice(0)) await client.close().catch(() => {});
   await removeStoppedSocket(socket, () => workerRequest("permissions"));
 
-  // ---------- Reduce Motion (simulated: system settings are never changed) ----------
-  // Its store path is a symbolic link: the worker refuses it, reports why and still acts.
+  // A separate private app will refuse this linked store while still accepting actions.
   const linkTarget = resolve(dir, "link-target");
   await mkdir(linkTarget, { recursive: true });
   await symlink(linkTarget, reduceMotionStore);
   return { linkTarget };
+}
+
+async function sleepForJournal() {
+  await new Promise((done) => setTimeout(done, 250));
 }

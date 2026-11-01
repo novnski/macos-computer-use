@@ -121,7 +121,11 @@ impl MenuDelegate {
                 "Pause computer use"
             },
             "",
-            Action::Pause,
+            if status.paused {
+                Action::Resume
+            } else {
+                Action::Pause
+            },
         );
         self.item(menu, "Stop all computer use", ".", Action::Stop);
         let mut tasks = self.ivars().engine.operator_activity_tasks();

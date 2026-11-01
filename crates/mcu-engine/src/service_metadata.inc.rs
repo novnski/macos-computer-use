@@ -9,6 +9,7 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::KeepAwake { .. } => "engine.keep_awake",
         EngineRequest::Lifecycle(_) => "engine.lifecycle",
         EngineRequest::SessionConnected => "engine.session_connected",
+        EngineRequest::ObservationPublished { .. } => "engine.observation_published",
         EngineRequest::SessionResource(_) => "engine.session_resource",
         EngineRequest::FocusGuard(_) => "engine.focus_guard",
         EngineRequest::SecondaryAction(_) => "engine.secondary_action",
@@ -40,10 +41,12 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::CaptureProbe => "engine.capture_probe",
         EngineRequest::Permissions => "engine.permissions",
         EngineRequest::Applications => "engine.applications",
+        EngineRequest::ApplicationInventory { .. } => "engine.application_inventory",
         EngineRequest::BrowserPolicy { .. } => "engine.browser_policy",
         EngineRequest::SystemRead(_) => "engine.system_read",
         EngineRequest::SystemAction(_) => "engine.system_action",
         EngineRequest::Observe(_) => "engine.observe",
+        EngineRequest::ObserveRefresh { .. } => "engine.observe_refresh",
         EngineRequest::Blockers(_) => "engine.blockers",
         EngineRequest::Capture(_) => "engine.capture",
         EngineRequest::Perceive(_) => "engine.perceive",
@@ -141,6 +144,8 @@ fn policy_request_consumer(request: &EngineRequest) -> bool {
         || matches!(
             request,
             EngineRequest::Observe(_)
+                | EngineRequest::ObservationPublished { .. }
+                | EngineRequest::ObserveRefresh { .. }
                 | EngineRequest::Perceive(_)
                 | EngineRequest::Blockers(_)
                 | EngineRequest::Capture(_)

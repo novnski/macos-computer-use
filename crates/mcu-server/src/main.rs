@@ -29,14 +29,17 @@ mod js_native_actions;
 mod js_native_compat;
 mod js_native_extra;
 mod js_output_shape;
+mod mcp_progress_transport;
 mod native_documentation;
 mod production;
 mod production_actions;
 mod production_catalog;
+mod production_effects;
 mod production_errors;
 mod production_images;
 mod production_observations;
 mod production_perception;
+mod production_publication;
 mod production_reads;
 mod production_recording;
 mod production_resources;
@@ -64,6 +67,9 @@ struct MigrationServer {
     result_shape: Arc<production_shape::ResultShape>,
     client_label: Arc<std::sync::Mutex<Option<String>>>,
     native_bridge: Arc<js_native::NativeJsBridge>,
+    progress_registry: Arc<mcp_progress_transport::ProgressRegistry>,
+    mcp_abort: CancellationToken,
+    mcp_progress_supported: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl MigrationServer {

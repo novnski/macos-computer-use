@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
+import { fixtureSessions } from "./rust-fixture-sessions.js";
 import { assertNativeSystemSupport } from "./rust-native-system-support.js";
 import { verifyRm044Transport } from "./rust-rm044-transport.js";
 import { verifyRetainedCategoryPolicy } from "./rust-system-category-policy.js";
@@ -36,6 +37,7 @@ type ActionResult = {
   app: { pid: number } | null;
 };
 const lab = await setup();
+const sessions = fixtureSessions(lab);
 const passed: string[] = [];
 const pass = (name: string) => {
   passed.push(name);
@@ -73,6 +75,7 @@ let failure: unknown;
 let cleanupFailure: unknown;
 const geometryEvidence: Record<string, unknown> = {};
 try {
+  await sessions.open(["system-a", "system-b"]);
   const topology = data<Snapshot>(
     await lab.call({ method: "system_read", kind: "topology" }),
   );
@@ -585,6 +588,12 @@ try {
   failed = true;
   failure = error;
 } finally {
+  try {
+    await sessions.close();
+  } catch (error) {
+    failed = true;
+    cleanupFailure ??= error;
+  }
   try {
     await lab.close();
   } catch (error) {

@@ -105,7 +105,7 @@ export type Extra = {
   frame?: { x: number; y: number; width: number; height: number };
   display: { displayId: number; isMain: boolean } | null;
   visible: boolean;
-  hasAttachedMenu: boolean;
+  hasAttachedMenu: boolean | null;
   actions: string[];
   isMacOSComputerUse?: boolean;
   attachedMenu?: MenuRow[];
@@ -248,6 +248,8 @@ export let failure: string | undefined;
 export let fixturePid: number | undefined;
 try {
   let { state } = await phase1({
+    root,
+    dir,
     client,
     expect,
     ok,
@@ -278,6 +280,9 @@ try {
     refusedSelect,
   });
   await phase2({
+    root,
+    dir,
+    records,
     fixtureItems,
     fixtureId,
     ok,

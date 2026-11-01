@@ -1,4 +1,97 @@
 impl LocalEngine {
+    fn revalidate_capture_for_dispatch(
+        &self,
+        stored: &StoredObservation,
+        control: &RequestControl,
+    ) -> Result<(), EngineError> {
+        if stored.authority_kind != ObservationAuthorityKind::Capture {
+            return Ok(());
+        }
+        if stored.owner_session != control.session_id() || stored.capture_space.is_none() {
+            return Err(EngineError::StaleObservation);
+        }
+        let capture = self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+            .visual.get(&stored.authority_family)
+            .filter(|visual| visual.owner == control.session_id())
+            .map(|visual| visual.capture.clone())
+            .ok_or(EngineError::StaleObservation)?;
+        #[cfg(target_os = "macos")]
+        native::perception_validate_capture(&capture, control)?;
+        #[cfg(not(target_os = "macos"))]
+        let _ = capture;
+        self.require_operator(control, &stored.app)?;
+        self.interventions.validate(&stored.intervention)?;
+        control.check_before_dispatch()
+    }
+    /// Verify the action's just-returned paired observation/capture family before publication.
+    pub(crate) fn validate_action_capture_pair(
+        &self,
+        observation_id: &str,
+        image: &PerceptionImage,
+        dispatched: bool,
+        control: &RequestControl,
+    ) -> Result<(), EngineError> {
+        if image.capture_id == observation_id {
+            return Err(EngineError::StaleObservation);
+        }
+        let mut store = self.observation_store();
+        let stored = store.get_for_pixel(observation_id, control.session_id())?;
+        let alias = store.get_for_pixel(&image.capture_id, control.session_id())?;
+        if stored.authority_kind != ObservationAuthorityKind::Observation
+            || alias.authority_kind != ObservationAuthorityKind::Capture
+            || alias.authority_family != stored.authority_family
+            || alias.capture_space != Some((image.pixel_width, image.pixel_height))
+        {
+            return Err(EngineError::StaleObservation);
+        }
+        drop(store);
+        self.require_operator(control, &stored.app)?;
+        self.interventions.validate(&stored.intervention)?;
+        if dispatched { control.check_after_dispatch()?; } else { control.check_before_dispatch()?; }
+        let visual = {
+            let state = self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.visual.get(observation_id).filter(|visual| {
+                visual.owner == control.session_id()
+                    && visual.capture_space.is_none()
+                    && visual.generation == state.generation
+                    && visual.capture.window_id == image.window_id
+                    && visual.capture.frame == image.bounds
+                    && state.retained.get(control.session_id()).is_some_and(|retained| {
+                        retained.id == image.capture_id
+                            && Arc::ptr_eq(&retained.capture, &visual.capture)
+                    })
+            }).cloned().ok_or(EngineError::StaleObservation)?
+        };
+        #[cfg(target_os = "macos")]
+        native::perception_validate_capture(&visual.capture, control)?;
+        self.require_operator(control, &stored.app)?;
+        self.interventions.validate(&stored.intervention)?;
+        if dispatched { control.check_after_dispatch()?; } else { control.check_before_dispatch()?; }
+        // Neither ID has been returned. Hold store then perception while checking both
+        // records still name this capture; audit this lock order with all callers.
+        let mut store = self.observation_store();
+        let current_observation = store.get_for_pixel(observation_id, control.session_id())?;
+        let current_capture = store.get_for_pixel(&image.capture_id, control.session_id())?;
+        let state = self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let valid = current_observation.authority_kind == ObservationAuthorityKind::Observation
+            && current_capture.authority_kind == ObservationAuthorityKind::Capture
+            && current_capture.authority_family == current_observation.authority_family
+            && current_capture.capture_space == Some((image.pixel_width, image.pixel_height))
+            && state.visual.get(observation_id).is_some_and(|current| {
+            current.owner == control.session_id()
+                && current.generation == state.generation
+                && Arc::ptr_eq(&current.capture, &visual.capture)
+                && state.retained.get(control.session_id()).is_some_and(|retained| {
+                    retained.id == image.capture_id
+                        && Arc::ptr_eq(&retained.capture, &visual.capture)
+                })
+        });
+        if !valid {
+            return Err(EngineError::StaleObservation);
+        }
+        Ok(())
+    }
+    #[expect(dead_code, reason = "Reserved visual-to-element adapter; no public dispatch uses it yet")]
     pub(crate) fn resolve_visual_element_id(
         &self,
         observation_id: &str,
@@ -134,21 +227,26 @@ impl LocalEngine {
         y: f64,
         control: &RequestControl,
     ) -> Result<Option<([f64; 2], ObservedWindow)>, EngineError> {
+        let stored = self.observation_store().get_for_pixel(observation_id, control.session_id())?;
+        if stored.authority_kind == ObservationAuthorityKind::Observation {
+            return Ok(None);
+        }
+        let visual_id = stored.authority_family.as_str();
         let authority = {
             self.perception
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .visual
-                .get(observation_id)
+                .get(visual_id)
                 .filter(|value| value.owner == control.session_id())
                 .cloned()
         };
-        let Some(authority) = authority else {
-            return Ok(None);
+        let Some(authority) = authority else { return Err(EngineError::StaleObservation); };
+        let capture_space = stored.capture_space;
+        let Some((width, height)) = capture_space else {
+            return Err(EngineError::StaleObservation);
         };
-        let Some((width, height)) = authority.capture_space else {
-            return Ok(None);
-        };
+        let frame = authority.capture.frame;
         if !x.is_finite()
             || !y.is_finite()
             || x < 0.0
@@ -156,17 +254,39 @@ impl LocalEngine {
             || x >= f64::from(width)
             || y >= f64::from(height)
         {
-            return Err(perception::error(
-                "outside_app_window",
-                "Point is outside the returned screenshot's pixel space",
-            ));
+            // This is only a diagnostic from the already owner-bound capture. Never map or
+            // dispatch the refused point, and do not consume its capture authority.
+            let geometry = [frame.x, frame.y, frame.width, frame.height]
+                .iter().all(|value| value.is_finite())
+                && frame.width > 0.0 && frame.height > 0.0 && width > 0 && height > 0;
+            let mut message = format!(
+                "Point is outside the returned screenshot's {width}x{height} pixel space; nothing was sent."
+            );
+            if geometry {
+                let sx = f64::from(width) / frame.width;
+                let sy = f64::from(height) / frame.height;
+                if sx.is_finite() && sy.is_finite() {
+                    message.push_str(&format!(" The image has {sx:.3} x {sy:.3} pixels per point."));
+                    if x.is_finite() && y.is_finite()
+                        && x >= frame.x && x < frame.x + frame.width
+                        && y >= frame.y && y < frame.y + frame.height
+                    {
+                        let px = ((x - frame.x) * sx).round();
+                        let py = ((y - frame.y) * sy).round();
+                        if px >= 0.0 && px < f64::from(width) && py >= 0.0 && py < f64::from(height) {
+                            message.push_str(&format!(
+                                " If these are screen points, their location is pixel ({px:.0}, {py:.0})."
+                            ));
+                        }
+                    }
+                }
+            }
+            return Err(perception::error("outside_app_window", &message));
         }
-        let stored = self.observation_store().get(observation_id)?;
         self.require_operator(control, &stored.app)?;
         self.interventions.validate(&stored.intervention)?;
         #[cfg(target_os = "macos")]
         native::perception_validate_capture(&authority.capture, control)?;
-        let frame = authority.capture.frame;
         let point = [
             frame.x + x * frame.width / f64::from(width),
             frame.y + y * frame.height / f64::from(height),

@@ -4,6 +4,21 @@ use mcu_telemetry::{Level, Telemetry, TelemetryConfig};
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args
+        .first()
+        .is_some_and(|arg| arg == "--recover-session-resource")
+    {
+        if args.len() != 1 {
+            return ExitCode::FAILURE;
+        }
+        return if mcu_browser::recovery::run().await.is_ok() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+    // Chrome supplies the extension origin and may supply a parent window argument.
     // Diagnostics are stable labels only. Do not print native packets, URLs, tokens or IO errors.
     let telemetry = match TelemetryConfig::new("browser_host").and_then(Telemetry::start) {
         Ok(telemetry) => telemetry,

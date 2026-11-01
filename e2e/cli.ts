@@ -51,18 +51,19 @@ await mkdir(directory, { recursive: true });
 export const app = await stageTestWorker(root);
 export const socket = socketPath("cli.sock");
 export const statePath = resolve(directory, "fixture-state.json");
+export const activityDirectory = resolve(directory, "activity");
 // A worker that mcu launches gets the suites' test-only fixture grants and private activity
 // timeline, like every other suite's worker (e2e/test-worker.ts sets both on import). Without
 // them a test worker would ask the user about the fixture and log to the user's history.
-export const testWorkerEnv = Object.fromEntries(
-  [
-    "MACOS_COMPUTER_USE_E2E_TEST_GRANTS",
-    "MACOS_COMPUTER_USE_E2E_VM",
-    "MACOS_COMPUTER_USE_ACTIVITY_DIR",
-  ].flatMap((key) =>
-    process.env[key] ? [[key, process.env[key] as string]] : [],
+export const testWorkerEnv = {
+  ...Object.fromEntries(
+    ["MACOS_COMPUTER_USE_E2E_TEST_GRANTS", "MACOS_COMPUTER_USE_E2E_VM"].flatMap(
+      (key) => (process.env[key] ? [[key, process.env[key] as string]] : []),
+    ),
   ),
-);
+  // A fresh suite-owned directory makes the timeline assertion independent of prior sessions.
+  MACOS_COMPUTER_USE_ACTIVITY_DIR: activityDirectory,
+};
 export const focusAtStart = frontmostApp();
 export const watch = await startPromptWatch(root, [
   "dev.novnski.macos-computer-use.worker",
@@ -169,6 +170,7 @@ export type Element = {
   title: string;
   value: string;
   description: string;
+  selectedTextRange?: { location: number; length: number } | null;
 };
 
 // Fixture, compiled like the main native suite but at its own path and signed with the build's
@@ -300,6 +302,7 @@ try {
     fixtureState,
     code,
     directory,
+    activityDirectory,
     capturable,
     blocked,
   });

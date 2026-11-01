@@ -92,7 +92,7 @@ impl EngineCaller {
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
         let client = self.client_label.lock().expect("client label").clone();
-        let control = budget
+        let mut control = budget
             .map_or_else(
                 || RequestControl::for_session(self.session_id.clone()),
                 |timeout| {
@@ -102,15 +102,34 @@ impl EngineCaller {
             .with_input_wait(input_wait)
             .with_activity(client.as_deref(), summary.as_deref())
             .with_client_name(client.as_deref());
+        if matches!(&request, EngineRequest::NativeBatch(_))
+            && let Some(slot) = super::REQUEST_BATCH_PROGRESS
+                .try_with(Clone::clone)
+                .ok()
+                .flatten()
+        {
+            control = control.with_batch_progress(Arc::new(move |event| {
+                if let Ok(mut latest) = slot.try_lock() {
+                    *latest = Some((event, std::time::Instant::now()));
+                }
+            }));
+        }
         let lifetime = self.lifetime.clone();
         if let Some(remote) = self.remote_engine.clone() {
             let id = Uuid::new_v4();
+            let mutating = cancellation_can_mutate(&request);
+            let claimed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let task_claimed = claimed.clone();
             let call_remote = budget.map_or_else(
                 || remote.clone(),
                 |budget| remote.with_request_timeout(budget.saturating_add(Duration::from_secs(2))),
             );
             let call_control = control.clone();
+            let cancellation_trace = trace.clone();
             let mut task = tokio::task::spawn_blocking(move || {
+                if task_claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    return Err(EngineError::CancelledBeforeDispatch);
+                }
                 call_remote.handle_with_id(id, request, trace, call_control)
             });
             let cancelled = async move {
@@ -129,12 +148,7 @@ impl EngineCaller {
                     // original request's own terminal outcome. Watched calls also cancel through
                     // peer EOF without needing another host admission slot.
                     let _ = remote.cancel(id);
-                    tokio::time::timeout(Duration::from_secs(5), &mut task)
-                        .await
-                        .map_err(|_| EngineError::Transport(
-                            "cancelled engine call did not return its terminal outcome".to_string(),
-                        ))
-                        .and_then(join_engine)
+                    cancelled_local_engine_call(&mut task, &claimed, mutating, &self.telemetry, &cancellation_trace, "cancelled engine call did not return its terminal outcome").await
                 }
             }
         } else {
@@ -150,7 +164,16 @@ impl EngineCaller {
                 if task_claimed.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     return Err(EngineError::CancelledBeforeDispatch);
                 }
-                engine.handle_controlled(request, trace, call_control)
+                let public_observation_id = request.diagnostic_observation_id().map(str::to_owned);
+                engine
+                    .handle_controlled(request, trace, call_control.clone())
+                    .map_err(|error| {
+                        engine.decorate_public_error(
+                            public_observation_id.as_deref(),
+                            &call_control,
+                            error,
+                        )
+                    })
             });
             let cancelled = async move {
                 tokio::select! {
@@ -162,7 +185,7 @@ impl EngineCaller {
                 result = &mut task => join_engine(result),
                 _ = cancelled => {
                     control.cancel();
-                    cancelled_local_engine_call(&mut task, &claimed, mutating, &self.telemetry, &cancellation_trace).await
+                    cancelled_local_engine_call(&mut task, &claimed, mutating, &self.telemetry, &cancellation_trace, "cancelled local engine call did not return its terminal outcome").await
                 }
             }
         }

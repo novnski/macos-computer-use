@@ -18,7 +18,7 @@ import time
 
 GIB = 1024 ** 3
 ROOT = Path(__file__).resolve().parent.parent
-LIMIT = 24 * GIB
+LIMIT = 32 * GIB
 RESERVE = 4 * GIB
 FREE = 50 * GIB
 CACHE_LIMIT = 8 * GIB
@@ -75,7 +75,7 @@ def main():
     if not args or args == ["--help"]:
         print("python3 scripts/cargo.py build|check|clippy|fmt|metadata [Cargo args]\n"
               "python3 scripts/cargo.py --status|--gc\n"
-              "Private targets, 8 GiB action cache, 24 GiB aggregate cap, 4 GiB reservation, "
+              "Private targets, 8 GiB action cache, 32 GiB aggregate cap, 4 GiB reservation, "
               "50 GiB free floor. See docs/features/rust-build-cache.md")
         return 0
     status = args == ["--status"]

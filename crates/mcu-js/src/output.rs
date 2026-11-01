@@ -1,6 +1,6 @@
 use std::io::Cursor;
 
-use crate::{JsError, TEXT_LIMIT};
+use crate::{ExplicitObservation, JsError, ObservationExposure, TEXT_LIMIT};
 
 pub const IMAGE_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 const IMAGE_TOTAL_LIMIT: usize = 64 * 1024 * 1024;
@@ -25,6 +25,11 @@ impl std::fmt::Debug for JsImage {
 #[derive(Debug)]
 pub enum JsOutput {
     Text(String),
+    Documentation {
+        text: String,
+        topic: String,
+        version: String,
+    },
     Image(JsImage),
 }
 
@@ -87,6 +92,7 @@ pub fn png_dimensions(bytes: &[u8]) -> Result<(u32, u32), JsError> {
 pub(crate) struct Output {
     items: Vec<JsOutput>,
     kinds: Vec<OutputKind>,
+    observations: Vec<ExplicitObservation>,
     text_bytes: usize,
     text_received: usize,
     state_bytes: usize,
@@ -96,11 +102,14 @@ pub(crate) struct Output {
     diagnostic_bytes: usize,
     diagnostic_received: usize,
     diagnostic_truncated: bool,
+    guide_bytes: usize,
+    guide_received: usize,
+    documentation_limit: bool,
     image_bytes: usize,
     images: usize,
-    truncated: bool,
+    unnamed_binary: bool,
     named: std::collections::HashMap<String, usize>,
-    named_source: std::collections::HashMap<String, usize>,
+    named_source: std::collections::HashMap<String, (usize, bool)>,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum OutputKind {
@@ -108,6 +117,51 @@ enum OutputKind {
     State,
     Guide,
     Diagnostic,
+}
+
+// Inspect at most 20 KiB per user output, including outputs that do not fit in the cell.
+// These are bounded heuristics, not a claim that the text actually contains image bytes.
+fn looks_like_binary(text: &str) -> bool {
+    let sample = &text.as_bytes()[..text.len().min(20_000)];
+    if sample.len() < 2_000 {
+        return false;
+    }
+    let (mut run, mut upper, mut lower, mut digit) = (0usize, false, false, false);
+    for &byte in sample {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/') {
+            run += 1;
+            upper |= byte.is_ascii_uppercase();
+            lower |= byte.is_ascii_lowercase();
+            digit |= byte.is_ascii_digit();
+            if run >= 4_000 && upper && lower && digit {
+                return true;
+            }
+        } else {
+            (run, upper, lower, digit) = (0, false, false, false);
+        }
+    }
+    let (mut digits, mut numbers, mut after_comma) = (0usize, 0usize, false);
+    for &byte in sample {
+        if byte.is_ascii_digit() {
+            if digits == 6 {
+                numbers = 0;
+            }
+            digits = (digits + 1).min(6);
+            after_comma = false;
+        } else if byte == b',' && digits > 0 {
+            numbers += 1;
+            if numbers >= 1_000 {
+                return true;
+            }
+            digits = 0;
+            after_comma = true;
+        } else if byte == b' ' && after_comma {
+            after_comma = false;
+        } else {
+            (digits, numbers, after_comma) = (0, 0, false);
+        }
+    }
+    false
 }
 
 impl Output {
@@ -147,13 +201,14 @@ impl Output {
         source_bytes: Option<usize>,
     ) {
         let source_bytes = source_bytes.unwrap_or(text.len()).max(text.len());
+        let binary = looks_like_binary(&text);
         let previous = id.as_ref().and_then(|id| self.named.get(id).copied());
         if let Some(id) = &id
             && previous.is_some()
         {
             self.text_received = self
                 .text_received
-                .saturating_sub(self.named_source.get(id).copied().unwrap_or(0));
+                .saturating_sub(self.named_source.get(id).map_or(0, |(bytes, _)| *bytes));
         }
         self.text_received = self.text_received.saturating_add(source_bytes);
         if let Some(index) = previous
@@ -180,15 +235,18 @@ impl Output {
         } else if let Some(index) = previous {
             self.items[index] = JsOutput::Text(String::new());
         }
-        if let Some(id) = id
-            && self.named.contains_key(&id)
-        {
-            self.named_source.insert(id, source_bytes);
+        match id {
+            Some(id) if self.named.contains_key(&id) => {
+                self.named_source.insert(id, (source_bytes, binary));
+            }
+            _ => {
+                // Do not grow the named-item map once the bounded output is already full.
+                self.unnamed_binary |= binary;
+            }
         }
-        self.truncated |= end < source_bytes;
     }
 
-    pub fn state_counted(&mut self, text: String, source_bytes: Option<usize>) {
+    pub fn state_counted(&mut self, text: String, source_bytes: Option<usize>) -> i32 {
         let source_bytes = source_bytes.unwrap_or(text.len()).max(text.len());
         self.state_received = self.state_received.saturating_add(source_bytes);
         self.state_count += 1;
@@ -196,32 +254,65 @@ impl Output {
         while !text.is_char_boundary(end) {
             end -= 1;
         }
+        let index = self.items.len();
         if end > 0 {
             self.items.push(JsOutput::Text(text[..end].to_owned()));
             self.kinds.push(OutputKind::State);
             self.state_bytes += end;
         }
         self.state_truncated |= end < source_bytes;
+        if end > 0 && end == source_bytes {
+            index as i32
+        } else {
+            -1
+        }
     }
 
-    pub fn guide(&mut self, text: String) {
-        // The static guide is exempt from user text accounting, but repeated copies cannot
-        // create an unbounded native allocation in an otherwise bounded JavaScript cell.
-        if self.kinds.contains(&OutputKind::Guide) {
-            return;
+    pub fn observed_text(&mut self, text: String, source_bytes: Option<usize>) -> i32 {
+        let bytes = source_bytes.unwrap_or(text.len()).max(text.len());
+        let index = self.items.len();
+        let before = self.text_bytes;
+        self.write_named_counted(text, None, Some(bytes));
+        if self.items.len() == index + 1 && self.text_bytes.saturating_sub(before) == bytes {
+            index as i32
+        } else {
+            -1
         }
-        let mut end = text.len().min(64 * 1024);
-        while !text.is_char_boundary(end) {
-            end -= 1;
+    }
+
+    pub fn guide(&mut self, text: String, topic: String, version: String) -> bool {
+        self.guide_received = self.guide_received.saturating_add(text.len());
+        if text.is_empty()
+            || text.len() > 16_000
+            || self.guide_bytes.saturating_add(text.len()) > TEXT_LIMIT
+            || topic.is_empty()
+            || topic.len() > 64
+            || !topic
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte == b'-')
+            || version.len() != 64
+            || !version.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            // Reserve an explicit signal even if ordinary diagnostics already filled their
+            // storage budget and user code catches the emitter's exception.
+            self.documentation_limit = true;
+            return false;
         }
-        self.items.push(JsOutput::Text(text[..end].to_owned()));
+        self.guide_bytes += text.len();
+        self.items.push(JsOutput::Documentation {
+            text,
+            topic,
+            version,
+        });
         self.kinds.push(OutputKind::Guide);
+        true
     }
 
     pub fn finish(&mut self, failed: bool) {
         if !failed {
             return;
         }
+        self.observations.clear();
         let guide = self.kinds.contains(&OutputKind::Guide);
         let items = std::mem::take(&mut self.items);
         let kinds = std::mem::take(&mut self.kinds);
@@ -246,12 +337,14 @@ impl Output {
         }
         self.state_truncated = false;
         self.state_received = 0;
+        self.guide_bytes = 0;
+        self.guide_received = 0;
         if guide {
-            self.diagnostic("[The cua API guide is withheld from failed cells; it comes with the next successful cua.getApp() or cua.getState(), or call cua.rewriteDocumentation().]".to_owned());
+            self.diagnostic("[The cua API guide is withheld from failed cells; compact bootstrap comes with the next successful CUA entry. Call cua.help() or cua.rewriteDocumentation() to recover explicitly.]".to_owned());
         }
     }
 
-    pub fn image(&mut self, image: JsImage) -> Result<(), JsError> {
+    pub fn image(&mut self, image: JsImage) -> Result<usize, JsError> {
         if self.images >= 4
             || self.image_bytes.saturating_add(image.bytes.len()) > IMAGE_TOTAL_LIMIT
         {
@@ -262,9 +355,10 @@ impl Output {
         }
         self.image_bytes += image.bytes.len();
         self.images += 1;
+        let index = self.items.len();
         self.items.push(JsOutput::Image(image));
         self.kinds.push(OutputKind::User);
-        Ok(())
+        Ok(index)
     }
 
     pub fn guide_bytes(&self) -> usize {
@@ -272,29 +366,31 @@ impl Output {
             .iter()
             .zip(&self.kinds)
             .filter_map(|(item, kind)| match (item, kind) {
-                (JsOutput::Text(text), OutputKind::Guide) => Some(text.len()),
+                (JsOutput::Documentation { text, .. }, OutputKind::Guide) => Some(text.len()),
                 _ => None,
             })
             .sum()
     }
 
-    pub fn take(&mut self) -> (Vec<JsOutput>, Vec<usize>) {
+    pub fn take(&mut self) -> (Vec<JsOutput>, Vec<usize>, Vec<ExplicitObservation>) {
         let mut items = Vec::new();
         let mut protected = Vec::new();
+        let mut retained = vec![None; self.items.len()];
         let total = self
             .text_received
             .saturating_add(self.state_received)
-            .saturating_add(self.diagnostic_received);
+            .saturating_add(self.diagnostic_received)
+            .saturating_add(self.guide_received);
         let stored = self
             .items
             .iter()
             .zip(&self.kinds)
-            .filter_map(|(item, kind)| match item {
-                JsOutput::Text(text) if *kind != OutputKind::Guide => Some(text.len()),
+            .filter_map(|(item, _)| match item {
+                JsOutput::Text(text) | JsOutput::Documentation { text, .. } => Some(text.len()),
                 _ => None,
             })
             .sum::<usize>();
-        let truncated = self.truncated
+        let truncated = self.text_received > self.text_bytes
             || self.state_truncated
             || self.diagnostic_truncated
             || stored > TEXT_LIMIT;
@@ -307,8 +403,15 @@ impl Output {
                 .map(|chunk| std::str::from_utf8(chunk).expect("decimal ASCII"))
                 .collect::<Vec<_>>()
                 .join(",");
+            let binary =
+                self.unnamed_binary || self.named_source.values().any(|(_, binary)| *binary);
+            let hint = if binary {
+                " It looks like image or binary data: screenshots are emitted as images, and app.getPixel(x, y) reads one pixel."
+            } else {
+                ""
+            };
             Some(format!(
-                "[output truncated: {count} bytes of text, the first 24,576 shown. Write a summary or a slice.]"
+                "[output truncated: {count} bytes of text, the first 24,576 shown. Write a summary or a slice.{hint}]"
             ))
         } else {
             None
@@ -323,14 +426,35 @@ impl Output {
                 _ => None,
             })
             .sum::<usize>();
-        let mut diagnostic_left = diagnostics.min(available);
-        let mut left = available.saturating_sub(diagnostic_left);
-        for (item, kind) in std::mem::take(&mut self.items)
+        const DOC_LIMIT: &str = "documentation_output_limit: documentation withheld to preserve diagnostics; request one topic or recovery page in a fresh cell.";
+        let doc_notice =
+            self.documentation_limit || self.guide_bytes > available.saturating_sub(diagnostics);
+        let notice_bytes = if doc_notice {
+            DOC_LIMIT.len().min(available)
+        } else {
+            0
+        };
+        let mut diagnostic_left = diagnostics.min(available.saturating_sub(notice_bytes));
+        let mut guide_left = available
+            .saturating_sub(notice_bytes)
+            .saturating_sub(diagnostic_left);
+        let mut admitted = std::collections::HashSet::new();
+        for (index, item) in self.items.iter().enumerate() {
+            if let JsOutput::Documentation { text, .. } = item
+                && text.len() <= guide_left
+            {
+                guide_left -= text.len();
+                admitted.insert(index);
+            }
+        }
+        let mut left = guide_left;
+        for (index, (item, kind)) in std::mem::take(&mut self.items)
             .into_iter()
             .zip(std::mem::take(&mut self.kinds))
+            .enumerate()
         {
             match item {
-                JsOutput::Text(text) if kind != OutputKind::Guide => {
+                JsOutput::Text(text) => {
                     let budget = if kind == OutputKind::Diagnostic {
                         &mut diagnostic_left
                     } else {
@@ -344,23 +468,54 @@ impl Output {
                         if kind == OutputKind::Diagnostic {
                             protected.push(items.len());
                         }
+                        if end == text.len() {
+                            retained[index] = Some(items.len());
+                        }
                         items.push(JsOutput::Text(text[..end].to_owned()));
                         *budget -= end;
                     }
                 }
-                item => {
-                    if kind == OutputKind::Guide {
+                item @ JsOutput::Documentation { .. } => {
+                    if admitted.contains(&index) {
                         protected.push(items.len());
+                        items.push(item);
                     }
+                }
+                item @ JsOutput::Image(_) => {
+                    retained[index] = Some(items.len());
                     items.push(item);
                 }
             }
+        }
+        if notice_bytes > 0 {
+            protected.push(items.len());
+            items.push(JsOutput::Text(DOC_LIMIT[..notice_bytes].to_owned()));
         }
         if let Some(marker) = marker {
             protected.push(items.len());
             items.push(JsOutput::Text(marker));
         }
+        let observations = std::mem::take(&mut self.observations)
+            .into_iter()
+            .filter_map(|mut candidate| {
+                candidate.exposure = match candidate.exposure {
+                    ObservationExposure::ScriptAccepted => ObservationExposure::ScriptAccepted,
+                    ObservationExposure::OutputItem(index) => {
+                        ObservationExposure::OutputItem(retained.get(index).copied().flatten()?)
+                    }
+                    ObservationExposure::OutputPair(first, second) => {
+                        ObservationExposure::OutputPair(
+                            retained.get(first).copied().flatten()?,
+                            retained.get(second).copied().flatten()?,
+                        )
+                    }
+                };
+                Some(candidate)
+            })
+            .collect();
         *self = Self::default();
-        (items, protected)
+        (items, protected, observations)
     }
 }
+
+include!("output_publication.inc.rs");

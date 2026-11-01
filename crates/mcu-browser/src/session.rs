@@ -67,7 +67,7 @@ impl BrowserSession {
         if generation < state.generation {
             return;
         }
-        self.uploads.clear(None);
+        self.uploads.cancel(None);
         for (_, binding) in state.bindings.drain() {
             binding.client.close();
         }
@@ -191,21 +191,28 @@ impl BrowserSession {
                 if binding.tab.is_some() {
                     return Err(BrowserError::Scope("browser handle required".into()));
                 }
-                let profile = {
+                let (profile, leases) = {
                     let mut state = self.state.lock().expect("browser session");
                     let profile = state.profiles.remove(&binding.endpoint.id).ok_or_else(|| {
                         BrowserError::Scope("only an owned isolated browser can be closed".into())
                     })?;
+                    let mut leases = HashMap::new();
                     state.bindings.retain(|_, b| {
                         if b.endpoint.id == binding.endpoint.id {
+                            leases
+                                .insert(b.resource.recovery.lease.resource_id, b.resource.clone());
                             b.client.close();
                             false
                         } else {
                             true
                         }
                     });
-                    profile
+                    (profile, leases)
                 };
+                for lease in leases.into_values() {
+                    self.resources.retire_if_unused(lease.clone(), &self.state);
+                    lease.wait(std::time::Duration::from_secs(20)).await?;
+                }
                 profile.close().await?;
                 Ok(json!({"closed":true}))
             }

@@ -1,6 +1,6 @@
 # Rust migration task tracker
 
-Updated: 2026-11-01. Current integration branch: `codex/rust-workflow-consolidation`. This is the canonical resume point for the Rust
+Updated: 2026-11-01. Current execution branch: `codex/simplicity-first-wave1`, from consolidated main `faf66681`. This is the canonical resume point for the Rust
 migration governed by [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence details live in
 [`docs/rust-migration/`](rust-migration/); this file owns active/pending work and ordering. Completed
 rows are append-only in the [completion ledger](rust-migration/completed-tasks.md).
@@ -9,25 +9,66 @@ rows are append-only in the [completion ledger](rust-migration/completed-tasks.m
 
 - `pending`: scoped but not currently active. Partial implementation/evidence is named explicitly;
   it does not establish production parity. The row names the dependency and completion gate.
-- `in_progress`: the only task currently being changed. Its resume card below names the exact next
-  validation step.
+- `in_progress`: a task with a named owner, disjoint file scope and an explicit next validation
+  step. The user authorized parallel coding chats on 2026-11-01; shared files and verification
+  remain serialized by the orchestrator.
 - `blocked`: work cannot advance without a named external condition. A hard problem is not a block.
 - `complete`: implementation, required host checks, VM E2E artifact, documentation and the task's
   commit are all present. A proof-of-concept can complete its own task without completing a later
   production-cutover task.
 
 Every implementation commit updates this tracker in the same commit. Completed tasks are never
-silently reopened: add a follow-up task or change the status with a written reason. Work happens on
-`main`, completed checkpoints are committed and pushed immediately, and E2E suites run only in the
-SSD-backed Tart test VMs.
+silently reopened: add a follow-up task or change the status with a written reason. The orchestrator
+owns reviewed checkpoint commits on the execution branch. Push, merge and publication require
+their own authorization. E2E suites run only in the SSD-backed Tart test VMs.
 
-## Paused integration checkpoint (2026-11-01)
+## Active simplicity-first session (2026-11-01)
+
+The user authorized continuous implementation: make the remaining Wave 1 suites fully green,
+then proceed directly to Wave 2 without another launch confirmation. All coding chats now use
+`gpt-6.1-terra` with `max` reasoning. Coordinator: `01a1972c-501a-76c2-8594-ee286825fd32`;
+shared branch `codex/simplicity-first-wave1`, source base `faf66681c150a88d9d74e34cd6f0eef5d0a78e5c`.
+See [current blocker ownership](complexity-reduction/wave1-blocker-ownership.md) for exact
+file boundaries and chat IDs. The older [parallel session plan](SIMPLICITY-FIRST-ORCHESTRATION-PLAN.md)
+remains the wave/dependency plan; its original model/launch statements are historical.
+
+| Package / scope | Implementation and evidence | Current acceptance |
+| --- | --- | --- |
+| C4 / RM-080, RM-050, RM-062 | Canonical set-value contract and typed adapters integrated; session-owned consumption fixed; published schema unchanged | Dedicated production MCP/JS/CLI/batch/saved-workflow E2E passed with 95 evidence entries; foreign-session refusal and one-request lost-reply proof retained. Broader batch/workflow suites under repair. |
+| C1 / RM-050, RM-080 | Topic registry, bounded recovery and typed output integrated; failed-guide debt and error-code decoration corrected | Documentation, Rust JS and shared cancellation passed. Broader runtime's obsolete Node process assertions are being replaced by independent Rust lifecycle checks. |
+| C5 / RM-063, RM-081 | Node chunk splitting is inapplicable; required extension icons now generated before signing | Extension handshake passed. Full manifest/package-only install/upgrade/rollback remains Wave 2 work. |
+| Native / CLI | Missing-focus classification corrected; native error metadata preserved | Scroll-result oracle, input/substitutions and explicit crash recovery under repair; no weakened effects assertions. |
+| Browser | Current signed extension is selected; first content request still loses its connection | Host lease adoption, authenticated cleanup and crash recovery under implementation; independent lifecycle E2E is separately owned. |
+| Perception / protocol | Generic pair-refusal evidence retained; OCR optional-word deserialize omission identified | Exact coherence diagnostics and real OCR/default/includeWords correction prepared for VM verification. |
+| Activity | Saved receipt contains actual panels/notices; legacy association and journal reads diverge | Session-scoped UI/retention integration and independent window/privacy/power assertions under repair. |
+
+The immutable prior-run index is `artifacts/simplicity-wave1-20261101/SUMMARY.md` with
+machine-readable `verification.json`. Latest core passes are not full Wave 1 or release acceptance.
+Four prior VM workflows retained their own failed/passed receipts; all guests stopped afterward.
+The dedicated compiler-cache E2E passed all 12 checks after scoped guest-cache reclamation.
+The host compiler aggregate budget is now 32 GiB (cache 8 GiB, reservation 4 GiB unchanged).
+The [protected-key settlement contract](features/native-substitution-settlement.md) records its bounded observation and Unicode difference units.
+Host source, strict Rust lint, eval checks, signed build and compiled catalog checks passed for
+that checkpoint. Scoped dormant-code annotations keep unfinished unrelated helpers explicit.
+
+Workers may edit only their assigned files and must report ready/frozen before coordinated
+source checks/build and the single macOS 27 VM lane. No unit tests or host UI/E2Es. The coordinator
+owns shared integration, the tracker, registration, Git and VM scheduling. No push, merge or
+publication is authorized by this coding continuation.
+
+C4 deterministic in-flight pre-dispatch Stop ordering and native AX setter count remain separate
+proof obligations; current lost-reply evidence establishes one engine mutation request/no replay.
+Generator maintenance savings are not established by declaration counts. Preserve those limits
+while closing the failing suites; do not silently mark them complete.
+
+## Historical paused integration checkpoint (2026-11-01)
 
 The user requested a pause and a commit of all current work. Integrated changes and all
 worker WIP are saved locally; the migration is unfinished. The latest focused macOS 27 gate
 failed all five suites overall, and later fixes have not been rerun in a VM. All VMs are stopped.
 See the [pause checkpoint](rust-migration/paused-checkpoint-2026-11-01.md) and its branch
-snapshot for exact evidence, accepted scope and remaining work. Resume only on user request.
+snapshot for exact evidence, accepted scope and remaining work. The user resumed the first
+simplicity-first coding wave above; this historical checkpoint does not describe current execution.
 
 ## Prior coding checkpoint (2026-10-31)
 

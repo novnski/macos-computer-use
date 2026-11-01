@@ -20,6 +20,16 @@ export async function scenario16(suiteContext: {
     "secure_field",
   );
   assert.equal(JSON.stringify(error).includes("hunter2"), false);
+  assert.equal(
+    error?.details?.difference,
+    undefined,
+    "secure fields expose no difference",
+  );
+  assert.equal(
+    error?.details?.previousText,
+    undefined,
+    "secure fields expose no prior preview",
+  );
   assert.equal((await state()).secureUnchanged, true);
   return error;
 }

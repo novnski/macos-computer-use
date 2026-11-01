@@ -165,6 +165,32 @@ export async function verifySystemMenuIntegration(
     "menu listing preserves existing lifecycle authority",
   );
 
+  // The dispatched raise retired prior looks. A system snapshot is not an accepted AX look.
+  refused(
+    await lab.call({ method: "menu_invoke", target, path }),
+    "observation_required",
+  );
+  assert.equal((await lab.readFixture()).menuInvocations, beforeInvocations);
+  const observed = data<{ observationId: string }>(
+    await lab.call({
+      method: "observe",
+      target,
+      limit: 500,
+      maxDepth: 20,
+      includeBlockers: false,
+      requestWebAccessibility: false,
+    }),
+  );
+  assert(observed.observationId);
+  assert.equal(
+    (
+      await lab.call({
+        method: "observation_published",
+        observationId: observed.observationId,
+      })
+    ).ok,
+    true,
+  );
   const beforeInvoke = await read();
   const invoked = data<{
     dispatched: boolean;

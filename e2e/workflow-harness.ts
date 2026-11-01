@@ -138,8 +138,14 @@ export async function setup(label: string) {
       timeoutMs + 30000,
     );
     const marker = result.text.lastIndexOf('{"result"');
-    if (marker < 0)
-      throw new Error(`js cell wrote no result: ${result.text.slice(-1500)}`);
+    if (marker < 0) {
+      const text = result.text;
+      const detail =
+        text.length <= 3000
+          ? text
+          : `${text.slice(0, 1500)}\n…\n${text.slice(-1500)}`;
+      throw new Error(`js cell wrote no result: ${detail}`);
+    }
     const parsed = JSON.parse(result.text.slice(marker).split("\n")[0]) as {
       result: Json;
     };

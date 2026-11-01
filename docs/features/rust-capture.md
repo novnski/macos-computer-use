@@ -2,7 +2,10 @@
 
 The migration screenshot path uses public ScreenCaptureKit APIs directly from Rust through
 `objc2-screen-capture-kit`. It has no Swift, TypeScript, browser, or private host runtime dependency.
-`mcu_rust_screenshot {app, window_id?}` returns one PNG and bounded metadata. The optional window
+`mcu_rust_screenshot {app, window_id?}` returns one PNG and bounded metadata. This migration-only
+raw pixel probe does not publish an observation family or clear a fresh-observation requirement;
+use a successful `mcu_rust_observe` for recovery. Production `macos_screenshot` separately
+returns a paired capture authority. The optional window
 ID must belong to the resolved app and map unambiguously to one of its AX windows; without it,
 the focused/main AX window (or the app's sole window) must match exactly one owned Quartz window. Matching uses geometry;
 when headless AX and Quartz origins differ, dimensions must identify exactly one candidate in the

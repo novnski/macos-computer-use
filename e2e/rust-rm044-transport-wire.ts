@@ -18,6 +18,7 @@ export function driverCall(
   session: string,
   request: Record<string, unknown>,
   maxFrameBytes?: number,
+  preflightPid?: number,
 ) {
   const child = spawn(resolve(root, "dist/rm044-transport-fixture"), [], {
     env: process.env,
@@ -50,7 +51,7 @@ export function driverCall(
   });
   void reply.catch(() => {});
   child.stdin.write(
-    `${JSON.stringify({ socket, session, request, maxFrameBytes })}\n`,
+    `${JSON.stringify({ socket, session, request, maxFrameBytes, preflightPid })}\n`,
   );
   return { child, reply };
 }
@@ -60,7 +61,15 @@ export async function faultProxy(
   method: "menu_invoke" | "system_action",
   fault: "drop" | "too_large" | "wrong_kind" | "forward",
 ) {
-  const path = socketPath(`rm044-${method}-${fault}.sock`);
+  // Distinct compact names stay inside the existing checked private socket directory.
+  const methodCode = method === "menu_invoke" ? "m" : "s";
+  const faultCode = {
+    drop: "d",
+    too_large: "l",
+    wrong_kind: "w",
+    forward: "f",
+  }[fault];
+  const path = socketPath(`r44-${methodCode}-${faultCode}.sock`);
   const sockets = new Set<Socket>();
   const receipts: {
     request: unknown;

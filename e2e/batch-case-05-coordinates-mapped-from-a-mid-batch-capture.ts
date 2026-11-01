@@ -52,6 +52,7 @@ export async function scenario5(suiteContext: {
   ok(result, "batch");
   const mid = result.data.steps[1].capture;
   assert.equal(result.data.steps[1].observationValid, false);
+  assert.equal(mid.coherence?.mode, "validated_before_after");
   const image = Buffer.from(result.images[0].data, "base64");
   await writeImage("mapping-mid.png", result.images[0].data);
   const png = decodePng(image);
@@ -64,7 +65,14 @@ export async function scenario5(suiteContext: {
     y: mid.screenshot.bounds.y + (box.minY + box.maxY) / 2 / scale,
   };
   // The capture's observation agrees with its image, and the target moved since the batch's observation.
+  assert.equal(
+    mid.observationId,
+    undefined,
+    "retired capture has no action authority",
+  );
   const inCapture = element(mid, "AXButton", "Target");
+  assert.equal(typeof inCapture.elementId, "string");
+  assert.ok(inCapture.bounds, "retired capture retains public geometry");
   assert.ok(
     Math.abs(center(inCapture).x - mapped.x) < 3 &&
       Math.abs(center(inCapture).y - mapped.y) < 3,
@@ -76,6 +84,7 @@ export async function scenario5(suiteContext: {
   );
   // The final capture shows the same window geometry, so the mapped point is still valid.
   const final = result.data.finalCapture;
+  assert.equal(final.coherence?.mode, "validated_before_after");
   assert.deepEqual(final.screenshot.bounds, mid.screenshot.bounds);
   const before = Date.now();
   const click = await call("macos_click", {

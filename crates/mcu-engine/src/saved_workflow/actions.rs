@@ -8,12 +8,25 @@ pub(super) struct StepOutcome {
     pub(super) verified: bool,
     pub(super) focus_guard_events: Vec<Value>,
 }
-pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, EngineError> {
-    match response {
+pub(crate) fn response_action(
+    engine: &LocalEngine,
+    response: EngineResponse,
+    control: &RequestControl,
+) -> Result<ActionResult, EngineError> {
+    let (action, unknown) = match response {
         EngineResponse::ActionContract(mut value) => {
+            let unknown = value["outcome"] == "unknown";
+            if unknown && let Some(id) = value["observationId"].as_str() {
+                engine.discard_perception_publication(
+                    id,
+                    value["screenshot"]["captureId"].as_str(),
+                    control,
+                );
+            }
             value["effect"] = Value::Null;
-            serde_json::from_value(value)
-                .map_err(|_| fail("workflow_invalid", "Invalid action contract response"))
+            let action = serde_json::from_value(value)
+                .map_err(|_| fail("workflow_invalid", "Invalid action contract response"))?;
+            (action, unknown)
         }
         EngineResponse::CompatibilityAction(a)
         | EngineResponse::SecondaryAction(a)
@@ -29,12 +42,16 @@ pub(crate) fn response_action(response: EngineResponse) -> Result<ActionResult, 
         | EngineResponse::SetValue(a)
         | EngineResponse::SelectText(a)
         | EngineResponse::InsertText(a)
-        | EngineResponse::TypeText(a) => Ok(a),
-        _ => Err(fail(
-            "workflow_invalid",
-            "Action returned a mismatched response",
-        )),
-    }
+        | EngineResponse::TypeText(a) => (a, false),
+        _ => {
+            return Err(fail(
+                "workflow_invalid",
+                "Action returned a mismatched response",
+            ));
+        }
+    };
+    ensure_successor(engine, &action, unknown, control)?;
+    Ok(action)
 }
 impl LocalEngine {
     pub(super) fn workflow_dispatch(
@@ -137,8 +154,7 @@ impl LocalEngine {
             let effect = contract_effect(&response);
             let focus_guard_events = contract_focus(&response);
             focus_sink.extend(focus_guard_events.clone());
-            let action = response_action(response)?;
-            ensure_successor(&action)?;
+            response_action(self, response, control)?;
             return Ok(StepOutcome {
                 resolved: None,
                 effect,
@@ -196,10 +212,7 @@ impl LocalEngine {
                     "click"
                 }
             }
-            "set_value" => {
-                wire["text"] = step["value"].clone();
-                "set_value"
-            }
+            "set_value" => "set_value",
             "type_text" | "paste" => {
                 let focused = observation
                     .elements
@@ -278,13 +291,22 @@ impl LocalEngine {
             }
             _ => return Err(fail("workflow_invalid", "Unsupported workflow action")),
         };
-        wire["method"] = json!(method);
-        let request: EngineRequest = serde_json::from_value(wire).map_err(|_| {
+        let invalid = || {
             fail(
                 "workflow_invalid",
                 "Action options do not match the native contract",
             )
-        })?;
+        };
+        let request = if method == "set_value" {
+            EngineRequest::SetValue(SetValueOptions {
+                observation_id: observation.observation_id.clone(),
+                element_id: id.to_owned(),
+                text: step["value"].as_str().ok_or_else(invalid)?.to_owned(),
+            })
+        } else {
+            wire["method"] = json!(method);
+            serde_json::from_value(wire).map_err(|_| invalid())?
+        };
         let expected = self.prepare_workflow_expectation(step, element, options, control)?;
         let response = self.workflow_dispatch(request, step, options, control);
         let effect = response.as_ref().ok().and_then(contract_effect);
@@ -304,7 +326,7 @@ impl LocalEngine {
                 .unwrap_or_default(),
         );
         let action = match response {
-            Ok(response) => response_action(response)?,
+            Ok(response) => response_action(self, response, control)?,
             Err(error)
                 if [
                     "stale_observation",
@@ -322,7 +344,6 @@ impl LocalEngine {
             }
             Err(error) => return Err(error),
         };
-        ensure_successor(&action)?;
         if let Some(r) = resolved.as_mut() {
             if let Some(id) = action.observation_id.clone() {
                 r.observation.observation_id = id;
@@ -350,8 +371,34 @@ pub(super) fn contract_focus(response: &EngineResponse) -> Vec<Value> {
         .and_then(|v| v["data"]["focusGuardEvents"].as_array().cloned())
         .unwrap_or_default()
 }
-fn ensure_successor(action: &ActionResult) -> Result<(), EngineError> {
+fn ensure_successor(
+    engine: &LocalEngine,
+    action: &ActionResult,
+    contract_unknown: bool,
+    control: &RequestControl,
+) -> Result<(), EngineError> {
+    if action.late_action.is_some()
+        || action.outcome.as_deref() == Some("unknown")
+        || contract_unknown
+    {
+        if let Some(id) = &action.observation_id {
+            engine.discard_perception_publication(id, None, control);
+        }
+        return Err(EngineError::Structured {
+            code: if action.late_action.is_some() {
+                "accessibility_action_outcome_unknown"
+            } else {
+                "workflow_action_outcome_unknown"
+            }
+            .into(),
+            message: "Input delivery remains unconfirmed; observe and do not replay".into(),
+            details: json!({"outcome":"unknown","replay":false,"postDispatch":action.dispatched,"requiresObservation":true,"lateAction":action.late_action.as_ref()}),
+        });
+    }
     if action.post_read_error.is_some() || action.truncated == Some(true) {
+        if let Some(id) = &action.observation_id {
+            engine.discard_perception_publication(id, None, control);
+        }
         return Err(EngineError::Remote {
             code: action
                 .post_read_error

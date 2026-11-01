@@ -1,7 +1,7 @@
-// Repeat: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/activity.ts
+// Repeat inside the reusable VM: bun run vm run 27 activity
 // Activity timeline, per-session cursors, presence notices and keep-awake (docs/features/activity.md).
-// Two MCP clients (two sessions) drive dist/server.js against one staged test worker on a private
-// daemon socket with its own activity directory, then a stdio worker simulates Reduce Motion.
+// Two MCP clients drive one private app, then separate private app instances exercise
+// Reduce Motion and a refused linked store.
 // Everything runs in the background: no app is activated and no menu is opened. Writes
 // artifacts/activity-<timestamp>/result.json.
 import { execFileSync, spawnSync } from "node:child_process";
@@ -134,7 +134,7 @@ export const seed = [
     app: "Seed App",
     method: "act",
     operation: "click",
-    outcome: "ok",
+    outcome: "success",
     summary: `Expired seed ${index}`,
   })),
   ...Array.from({ length: 3 }, (_, index) => ({
@@ -423,6 +423,7 @@ export type Notice = {
   ignoresMouse: boolean;
 };
 export type Feedback = {
+  settings: Record<string, unknown>;
   cursorVisible: boolean;
   cursorWindowId: number | null;
   cursors: Cursor[];
@@ -445,11 +446,9 @@ export const feedback = async (client: Client) =>
   (await call(client, "macos_feedback")).data as unknown as Feedback;
 export async function activity(client: Client, limit = 200) {
   const result = await call(client, "macos_activity", { limit });
-  return result.data as {
-    session: string;
-    client: string;
-    entries: Record<string, unknown>[];
-  };
+  if (!result.ok || !Array.isArray(result.data?.entries))
+    throw new Error(`activity read failed: ${JSON.stringify(result.error)}`);
+  return result.data as { entries: Record<string, unknown>[] };
 }
 
 export const focusAtStart = frontmostApp();
@@ -584,6 +583,7 @@ try {
     clients,
     dir,
     reduceMotionStore,
+    fixtureState,
   });
   await phase5({
     connect,
@@ -595,6 +595,12 @@ try {
     check,
     linkTarget,
     call,
+    dir,
+    until,
+    fixtureState,
+    fixtureCommand,
+    windowList,
+    observe,
   });
 } catch (error) {
   failure = String(error instanceof Error ? error.stack : error);

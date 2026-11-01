@@ -5,6 +5,13 @@ impl std::fmt::Debug for CleanupListener {
         formatter.write_str("CleanupListener")
     }
 }
+#[derive(Clone)]
+struct BatchProgressListener(Arc<dyn Fn(BatchProgress) + Send + Sync>);
+impl std::fmt::Debug for BatchProgressListener {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("BatchProgressListener")
+    }
+}
 #[derive(Clone, Debug)]
 pub struct RequestControl {
     cancelled: Arc<AtomicBool>,
@@ -16,6 +23,7 @@ pub struct RequestControl {
     activity_summary: Option<Arc<str>>,
     peer_owner: Option<ProcessOwnerIdentity>,
     cleanup_listener: Option<CleanupListener>,
+    batch_progress: Option<BatchProgressListener>,
 }
 
 impl RequestControl {
@@ -30,6 +38,7 @@ impl RequestControl {
             activity_summary: None,
             peer_owner: None,
             cleanup_listener: None,
+            batch_progress: None,
         }
     }
 
@@ -44,6 +53,7 @@ impl RequestControl {
             activity_summary: None,
             peer_owner: None,
             cleanup_listener: None,
+            batch_progress: None,
         }
     }
 
@@ -58,6 +68,7 @@ impl RequestControl {
             activity_summary: None,
             peer_owner: None,
             cleanup_listener: None,
+            batch_progress: None,
         }
     }
 
@@ -72,6 +83,7 @@ impl RequestControl {
             activity_summary: None,
             peer_owner: None,
             cleanup_listener: None,
+            batch_progress: None,
         }
     }
 
@@ -106,6 +118,30 @@ impl RequestControl {
             (listener.0)(self.session_id());
         }
     }
+    /// Subscribe to this request's content-free step entries. The callback must not block.
+    pub fn with_batch_progress(mut self, listener: Arc<dyn Fn(BatchProgress) + Send + Sync>) -> Self {
+        self.batch_progress = Some(BatchProgressListener(listener));
+        self
+    }
+    pub(crate) fn has_batch_progress(&self) -> bool {
+        self.batch_progress.is_some()
+    }
+    pub(crate) fn deliver_batch_progress(&self, progress: BatchProgress) {
+        if progress.valid() && !self.cancelled.load(Ordering::Acquire)
+            && !self.remaining().is_some_and(|remaining| remaining.is_zero())
+            && let Some(listener) = &self.batch_progress
+        {
+            // Diagnostics must not be able to unwind an in-flight native action.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (listener.0)(progress)));
+        }
+    }
+    pub(crate) fn report_batch_step(&self, index: usize, total: usize, kind: &str) {
+        if let (Ok(index), Ok(total), Some(kind)) = (
+            u8::try_from(index), u8::try_from(total), BatchStepKind::from_name(kind),
+        ) {
+            self.deliver_batch_progress(BatchProgress { index, total, kind });
+        }
+    }
     /// Background ownership keeps the same session and teardown notification while
     /// acquiring its own cancellation lifetime and no caller deadline.
     pub fn detached_for_session(&self) -> Self {
@@ -114,6 +150,7 @@ impl RequestControl {
         control.deadline = None;
         control.input_wait = Duration::ZERO;
         control.received_at = None;
+        control.batch_progress = None;
         control
     }
     pub(crate) fn with_peer_owner(mut self, owner: ProcessOwnerIdentity) -> Self {

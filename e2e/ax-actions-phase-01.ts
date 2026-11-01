@@ -333,10 +333,9 @@ export async function phase1(suiteContext: {
     before?: string;
   }[] = [
     { path: ["Actions", "Delegate Command"], ran: "delegate" },
-    // Only a trailing ellipsis differs: the same command (section 11z).
-    { path: ["Actions", "Delegate Command…"], ran: "delegate" },
-    // Two items with one title, the second its Option alternate: the primary runs.
-    { path: ["Actions", "Twin Command"], ran: "twin" },
+    // Public Rust menu paths are exact and never disambiguate duplicate siblings.
+    { path: ["Actions", "Delegate Command…"], error: "menu_item_not_found" },
+    { path: ["Actions", "Twin Command"], error: "ambiguous_menu_item" },
     { path: ["Actions", "More", "Nested Command"], ran: "nested" },
     { path: ["Actions", "Window Command"], error: "menu_item_disabled" },
     {

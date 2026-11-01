@@ -190,13 +190,7 @@ pub struct AxActionOptions {
     pub action: ObservedAction,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SetValueOptions {
-    pub observation_id: String,
-    pub element_id: String,
-    pub text: String,
-}
+include!("set_value_contract.inc.rs");
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -321,6 +315,14 @@ pub struct ElementFrame {
     pub height: f64,
 }
 
+/// AXPress timed out after its request was attempted. This reports no verified effect.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LateAction {
+    pub action: String,
+    pub ax_error: i32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionResult {
@@ -330,6 +332,12 @@ pub struct ActionResult {
     pub element_id: String,
     pub action: String,
     pub dispatched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub late_action: Option<LateAction>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<bool>,
     pub requires_observation: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_id: Option<String>,
@@ -347,8 +355,12 @@ pub struct ActionResult {
     pub key_route: Option<KeyRouteResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pointer_route: Option<PointerRouteResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hover: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll: Option<ScrollResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slider: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ax_scroll: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -365,6 +377,8 @@ pub struct ActionResult {
     pub effect: Option<ActionEffect>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub post_read_error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub difference: Option<serde_json::Value>,
     pub elapsed_ms: f64,
 }
 
@@ -378,7 +392,11 @@ pub struct ForegroundLeaseResult {
     pub restored: bool,
     pub restore_method: String,
     pub previous_window_captured: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_key_window_id: Option<u32>,
     pub key_window_restored: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_diagnostic: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_restored: Option<bool>,
 }

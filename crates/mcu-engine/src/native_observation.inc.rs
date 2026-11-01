@@ -28,11 +28,14 @@
         cancelled: &'a mut Option<EngineError>,
     }
 
-    fn visit(
+    include!("native_observation_fair.inc.rs");
+
+    fn visit_observation_node(
         element: &AXUIElement,
         depth: usize,
         parent_id: Option<&str>,
         traversal: &mut Traversal<'_>,
+        deferred: &mut DeferredObservationQueue,
     ) {
         if let Some(control) = traversal.control
             && let Err(error) = control.check_before_dispatch()
@@ -214,18 +217,18 @@
             return;
         }
         if let Some(children) = children {
-            for child in children.iter() {
-                visit(&child, depth + 1, Some(&id), traversal);
-                if traversal.cancelled.is_some() {
-                    break;
+            for child in children.iter().take(OBSERVATION_FIRST_CHILDREN) {
+                visit_observation_node(&child, depth + 1, Some(&id), traversal, deferred);
+                if observation_walk_stopped(traversal) {
+                    return;
                 }
-                if traversal.wanted.is_some() && traversal.selected.is_some() {
-                    break;
-                }
-                if traversal.rows.len() >= traversal.options.limit {
-                    *traversal.truncated = true;
-                    break;
-                }
+            }
+            if child_count > OBSERVATION_FIRST_CHILDREN {
+                deferred.push_back(DeferredObservationChildren {
+                    parent_id: id,
+                    parent_depth: depth,
+                    children,
+                });
             }
         }
     }

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
-import { foregroundSkipReason } from "./focus-guard.js";
+import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import type { Reply } from "./native-actions.js";
+import {
+  explicitHoverJs,
+  foregroundHover,
+} from "./native-actions-case-25-foreground-hover.js";
 import { scenario25 } from "./native-actions-case-25-scenario.js";
 import { scenario26 } from "./native-actions-case-26-hover-web-content.js";
 import { scenario27 } from "./native-actions-case-27-background-hover-in-an-appkit-app-is-refused-with-the-tool-tip-t.js";
@@ -15,6 +19,8 @@ export async function phase2(suiteContext: {
   state: typeof import("./native-actions.js").state;
   refused: typeof import("./native-actions.js").refused;
   unverified: typeof import("./native-actions.js").unverified;
+  dir: typeof import("./native-actions.js").dir;
+  client: typeof import("./native-actions.js").client;
   focusKept: typeof import("./native-actions.js").focusKept;
   hardwareInterruptions: typeof import("./native-actions.js").hardwareInterruptions;
   call: typeof import("./native-actions.js").call;
@@ -33,6 +39,8 @@ export async function phase2(suiteContext: {
     state,
     refused,
     unverified,
+    dir,
+    client,
     focusKept,
     hardwareInterruptions,
     call,
@@ -73,13 +81,40 @@ export async function phase2(suiteContext: {
   );
   await check("hover outside the windows is refused", async () => {
     const o = await observe();
-    return await refused(
+    const before = await fixtureTime();
+    const error = await refused(
       "macos_move",
       { observationId: o.observationId, x: -5000, y: -5000 },
       "outside_app_window",
     );
+    await Bun.sleep(200);
+    assert.equal((await eventsSince(before, ["window_event"])).length, 0);
+    return error;
   });
-  unverified.push(`hover through a foreground lease: ${foregroundSkipReason}`);
+  if (foregroundTests && process.env.MACOS_COMPUTER_USE_E2E_VM === "1") {
+    await check(
+      "foreground hover tracks, observes tooltip, and restores focus and pointer",
+      async () =>
+        foregroundHover({
+          observe,
+          find,
+          fixtureTime,
+          eventsSince,
+          ok,
+          until,
+          state,
+          dir,
+        }),
+    );
+    await check(
+      "explicit hover JS returns observed AXHelp and route",
+      async () => explicitHoverJs({ state, client }),
+    );
+  } else {
+    unverified.push(
+      `hover through a foreground lease: ${foregroundSkipReason}; VM only`,
+    );
+  }
   await focusKept("hover");
 
   // ---- 7. Context menus ----
@@ -97,8 +132,12 @@ export async function phase2(suiteContext: {
       | undefined;
     // Hardware input during the call, or a refusal before the menu opened because such input
     // is still inside its quiet period (no menu report then).
+    const notDispatched =
+      reply.error?.details?.outcome === "refused" ||
+      reply.error?.details?.delivery === "not_delivered";
     if (
       interruptions.includes(String(reply.error?.code)) &&
+      notDispatched &&
       (report === undefined || report.inputSource === "hardware_or_system")
     ) {
       hardwareInterruptions.push({ label, report });
@@ -249,6 +288,26 @@ export async function phase2(suiteContext: {
         events: events.map((event) => [event.kind, event.item, event.active]),
       };
       contextMenuTable.push(row);
+      assert.equal(reply.ok, true, JSON.stringify(reply.error));
+      const menu = reply.data?.contextMenu as Record<string, unknown>;
+      assert.equal(menu.closed, true);
+      assert.equal(menu.frontmostChanged, false);
+      assert.equal(menu.pointerMoved, false);
+      assert.deepEqual(menu.chosen, ["Beta"]);
+      assert.equal(
+        events.filter((event) => event.kind === "menu_right_down").length,
+        1,
+      );
+      assert.equal(
+        events.filter(
+          (event) => event.kind === "menu_choose" && event.item === "Beta",
+        ).length,
+        1,
+      );
+      assert.equal(
+        events.some((event) => event.active),
+        false,
+      );
       return row;
     }),
   );

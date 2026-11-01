@@ -16,9 +16,9 @@ use super::{app_target, engine_call::EngineCaller};
 pub(super) struct NativeJsBridge {
     pub caller: EngineCaller,
     pub runtime: tokio::runtime::Handle,
-    pub observations: Mutex<VecDeque<(String, u64)>>,
+    pub observations: Mutex<ObservationLedger>,
     pub browser: mcu_browser::BrowserSession,
-    pub images: Mutex<Vec<super::js_native_extra::StoredImage>>,
+    pub images: Mutex<super::js_native_extra::ImageCache>,
     pub production_compatibility: bool,
 }
 
@@ -42,6 +42,8 @@ struct ObservationOptions {
     include_menu_bar: bool,
     #[serde(default, rename = "windowId")]
     window_id: Option<u32>,
+    #[serde(default, rename = "observationId")]
+    observation_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,29 +70,9 @@ fn invalid(message: &str) -> JsError {
     JsError::new("invalid_input", message)
 }
 
+include!("js_observation_family.inc.rs");
+
 impl NativeJsBridge {
-    pub(super) fn remember_observation(&self, id: &str, control: &JsCallContext) {
-        let mut issued = self.observations.lock().expect("JS observations");
-        issued.retain(|(_, generation)| *generation == control.generation);
-        if issued.len() >= 64 {
-            issued.pop_front();
-        }
-        issued.push_back((id.to_owned(), control.generation));
-    }
-
-    pub(super) fn take_observation(
-        &self,
-        id: &str,
-        control: &JsCallContext,
-    ) -> Result<(), JsError> {
-        control.check()?;
-        let mut issued = self.observations.lock().expect("JS observations");
-        let index = issued.iter().position(|(owned, generation)| owned == id && *generation == control.generation)
-            .ok_or_else(|| JsError::new("stale_observation", "observe in this JavaScript session before acting; the ref is expired, foreign or already used"))?;
-        issued.remove(index);
-        Ok(())
-    }
-
     fn request(
         &self,
         request: EngineRequest,
@@ -138,6 +120,11 @@ impl NativeJsBridge {
             }
         });
         let delivery = match &result {
+            // A late AX request was attempted but its effect is unconfirmed; never classify it
+            // as not-delivered merely because its successor/readback is unavailable.
+            Ok(EngineResponse::ActionContract(result)) if result["lateAction"].is_object() => {
+                "delivered_unverified"
+            }
             Ok(EngineResponse::ActionContract(result)) => match result["dispatched"].as_bool() {
                 Some(true) => "delivered_unverified",
                 Some(false) => "not_delivered",
@@ -204,7 +191,19 @@ impl NativeJsBridge {
     fn state(&self, args: Value, control: &JsCallContext, full: bool) -> Result<Value, JsError> {
         let options = options(args)?;
         let _emit = options.emit;
-        let (applications, capabilities) = if full {
+        if !full {
+            let EngineResponse::ApplicationInventory(inventory) =
+                self.request(EngineRequest::ApplicationInventory { probe: None }, control)?
+            else {
+                return Err(JsError::new(
+                    "runtime_failure",
+                    "mismatched application inventory reply",
+                ));
+            };
+            return Ok(json!(inventory.js_rows(options.include_background)));
+        }
+        // getState keeps its existing running-surface snapshot and does no installed-app scan.
+        let (applications, capabilities) = {
             let EngineResponse::Snapshot(snapshot) =
                 self.request(EngineRequest::Snapshot, control)?
             else {
@@ -249,16 +248,6 @@ impl NativeJsBridge {
                     "supportedNativeActions": ["press", "click", "hover", "scroll", "drag", "set_value", "select_text", "insert_text", "ax_action", "secondary_action", "press_key", "type_text", "paste", "scroll_to", "context_menu", "menu", "windows", "record"],
                 }),
             )
-        } else {
-            let EngineResponse::Applications(applications) =
-                self.request(EngineRequest::Applications, control)?
-            else {
-                return Err(JsError::new(
-                    "runtime_failure",
-                    "mismatched native apps reply",
-                ));
-            };
-            (applications, Value::Null)
         };
         let apps: Vec<Value> = applications
             .running
@@ -274,20 +263,34 @@ impl NativeJsBridge {
                 })
             })
             .collect();
-        if full {
-            Ok(json!({
-                "apps": apps,
-                "browsers": self.browser_call("browser.list", json!({}), control)?,
-                "capabilities": capabilities,
-                "errors": [],
-            }))
-        } else {
-            Ok(json!(apps))
-        }
+        Ok(json!({
+            "apps": apps,
+            "browsers": self.browser_call("browser.list", json!({}), control)?,
+            "capabilities": capabilities,
+            "errors": [],
+        }))
     }
 }
 
 impl JsBridge for NativeJsBridge {
+    fn image_delivered(&self, handle: &str, control: &JsCallContext) -> Result<(), JsError> {
+        control.check()?;
+        let pair = {
+            let mut images = self.images.lock().expect("JS images");
+            let image = images
+                .entries
+                .iter_mut()
+                .find(|image| image.handle == handle && image.generation == control.generation)
+                .ok_or_else(|| {
+                    JsError::new("stale_image", "native image expired before delivery")
+                })?;
+            image.authority_pair.take()
+        };
+        if let Some((observation, capture)) = pair {
+            self.remember_observation_pair(&observation, capture.as_deref(), control);
+        }
+        control.check()
+    }
     fn stage_upload(
         &self,
         args: Value,
@@ -297,8 +300,13 @@ impl JsBridge for NativeJsBridge {
         self.stage_browser_upload(args, bytes, control)
     }
     fn reset(&self, generation: u64) {
-        self.observations.lock().expect("JS observations").clear();
-        self.images.lock().expect("JS images").clear();
+        self.reset_observations(generation);
+        let mut images = self.images.lock().expect("JS images");
+        if generation > images.generation {
+            images.generation = generation;
+            images.entries.clear();
+        }
+        drop(images);
         self.browser.reset(generation);
     }
     fn capture(&self, args: Value, control: &JsCallContext) -> Result<JsImage, JsError> {
@@ -355,8 +363,8 @@ impl JsBridge for NativeJsBridge {
         if method == "native.configuration" {
             return Ok(json!({"productionCompatibility":self.production_compatibility}));
         }
-        if method == "cua.rewriteDocumentation" {
-            return Ok(json!(super::native_documentation::DOCUMENTATION));
+        if matches!(method, "cua.help" | "cua.rewriteDocumentation") {
+            return super::native_documentation::request(method, args);
         }
         if !["native.clipboard", "native.keep_awake"].contains(&method) {
             control.mark_app_content();
@@ -405,17 +413,26 @@ impl JsBridge for NativeJsBridge {
                     if method == "native.system.action" {
                         super::production_windows::result(&mut data);
                     }
-                    self.retain_result_images(data, control)
+                    self.prepare_result_images(
+                        data,
+                        control,
+                        matches!(method, "native.menu.invoke" | "native.system.action"),
+                    )
                 });
         }
         match method {
             "native.action" => self.action(args, control),
             "cua.listApps" => self.state(args, control, false),
             "cua.getState" => self.state(args, control, true),
-            "native.observe" => {
+            "native.observe" | "native.refresh" => {
                 let options: ObservationOptions = serde_json::from_value(args).map_err(|_| {
                     invalid("native.observe expects {app, limit?, max_depth?, includeBlockers?}")
                 })?;
+                if method == "native.observe" && options.observation_id.is_some() {
+                    return Err(invalid(
+                        "native.observe does not accept a prior observation",
+                    ));
+                }
                 let limit = options.limit.unwrap_or(200);
                 let depth = options.max_depth.unwrap_or(12);
                 if options.app.trim().is_empty()
@@ -434,9 +451,15 @@ impl JsBridge for NativeJsBridge {
                 } else {
                     request.passive_only()
                 };
-                let EngineResponse::Observe(observation) =
-                    self.request(EngineRequest::Observe(request), control)?
-                else {
+                let request = if method == "native.refresh" {
+                    EngineRequest::ObserveRefresh {
+                        options: request,
+                        observation_id: options.observation_id,
+                    }
+                } else {
+                    EngineRequest::Observe(request)
+                };
+                let EngineResponse::Observe(observation) = self.request(request, control)? else {
                     return Err(JsError::new(
                         "runtime_failure",
                         "mismatched observation reply",

@@ -36,6 +36,7 @@ struct Cursor {
     thinking: bool,
     reduced: bool,
     last_move_ms: u64,
+    last_move: &'static str,
 }
 impl Drop for Cursor {
     fn drop(&mut self) {
@@ -254,8 +255,7 @@ impl Cursors {
             let x = rect.x + rect.width / 2. + window.bounds[0] - original.x;
             let y = rect.y + rect.height / 2. + window.bounds[1] - original.y;
             let covered = current.iter().take_while(|w| w.id != window.id).any(|w| {
-                w.pid != row.app_pid.unwrap_or(0)
-                    && w.pid != std::process::id() as i32
+                w.pid != std::process::id() as i32
                     && x >= w.bounds[0]
                     && y >= w.bounds[1]
                     && x < w.bounds[0] + w.bounds[2]
@@ -290,34 +290,11 @@ impl Cursors {
                 settings["cursorThinking"],
                 settings["clickRipples"]
             );
-            if let Some(cursor) = self.panels.get_mut(&row.session) {
-                if cursor.id == row.id {
-                    if cursor.window != window.id || cursor.bounds != window.bounds {
-                        cursor.invalid = true;
-                        cursor.bounds = window.bounds;
-                        cursor.style.clear();
-                        cursor.hide();
-                        continue;
-                    }
-                    if cursor.invalid {
-                        cursor.invalid = false;
-                    }
-                    if cursor.style == style {
-                        cursor.panel.orderWindow_relativeTo(
-                            NSWindowOrderingMode::Above,
-                            window.id as isize,
-                        );
-                        if let Some(shadow) = &cursor.shadow {
-                            shadow.orderWindow_relativeTo(
-                                NSWindowOrderingMode::Below,
-                                window.id as isize,
-                            );
-                        }
-                        continue;
-                    }
-                }
-                cursor.hide();
-            }
+            let Some(previous) =
+                movement::prepare(self.panels.get_mut(&row.session), row, window, &style)
+            else {
+                continue;
+            };
             let color = self.colors.color(&row.session, settings);
             let color_source = self.colors.source(&row.session, settings);
             let label = if settings["cursorLabel"] == "none" {
@@ -339,12 +316,13 @@ impl Cursors {
                 270. * scale
             };
             let height = 44. * scale;
+            let destination = NSRect::new(
+                NSPoint::new(x - 5. * scale, primary_height - y - 37. * scale),
+                NSSize::new(width, height),
+            );
             let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
                 NSPanel::alloc(mtm),
-                NSRect::new(
-                    NSPoint::new(x - 5. * scale, primary_height - y - 37. * scale),
-                    NSSize::new(width, height),
-                ),
+                movement::initial_frame(&previous, destination, reduced),
                 NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
                 NSBackingStoreType::Buffered,
                 false,
@@ -373,6 +351,11 @@ impl Cursors {
             );
             arrow.setImage(Some(&image(mtm, &color)));
             view.addSubview(&arrow);
+            if matches!(row.state.as_str(), "waiting" | "finished")
+                && settings["cursorThinking"] == true
+            {
+                movement::thinking_ring(&view, &color, scale, reduced, mtm);
+            }
             if !label.is_empty() {
                 let text = NSTextField::labelWithString(&NSString::from_str(&label), mtm);
                 text.setFrame(NSRect::new(
@@ -445,6 +428,8 @@ impl Cursors {
             }
             panel.setContentView(Some(&view));
             panel.orderWindow_relativeTo(NSWindowOrderingMode::Above, window.id as isize);
+            let (last_move, last_move_ms) =
+                movement::finish(&panel, previous, destination, reduced, now);
             let shadow = if settings["windowShadow"] == true {
                 Some(crate::window_shadow::build(
                     window.bounds,
@@ -477,7 +462,8 @@ impl Cursors {
                     thinking: matches!(row.state.as_str(), "waiting" | "finished")
                         && settings["cursorThinking"] == true,
                     reduced,
-                    last_move_ms: now,
+                    last_move_ms,
+                    last_move,
                 },
             );
         }
@@ -495,6 +481,7 @@ fn stop_animations(view: &NSView) {
     }
 }
 mod feedback;
+mod movement;
 impl Drop for Cursors {
     fn drop(&mut self) {
         self.hide();

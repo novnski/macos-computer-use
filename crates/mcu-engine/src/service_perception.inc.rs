@@ -1,5 +1,8 @@
 include!("service_visual_targets.inc.rs");
 include!("service_capture_path.inc.rs");
+include!("service_perception_difference.inc.rs");
+include!("service_implicit_observe_window.inc.rs");
+include!("service_perception_publication.inc.rs");
 impl LocalEngine {
     pub(crate) fn perception_session_cleanup_ready(&self, session: &str) -> bool {
         #[cfg(target_os = "macos")]
@@ -47,61 +50,14 @@ impl LocalEngine {
             _ => {}
         }
     }
-    fn guarded_perceive(
-        &self,
-        mut options: PerceptionOptions,
-        control: &RequestControl,
-    ) -> Result<PerceptionResult, EngineError> {
-        if options.window_id.is_none() {
-            options.window_id = options.observe.window_id;
-        }
-        if options.window_id.is_some() {
-            options.observe.window_id = options.window_id;
-        }
-        options.image.validate()?;
-        if let Some(text) = &options.text {
-            text.validate()?;
-        }
-        if let Some(marks) = &options.marks {
-            marks.validate()?;
-        }
-        control.check_before_dispatch()?;
-        self.operator.require_allowed(control.session_id(), None)?;
-        #[cfg(target_os = "macos")]
-        if options.include_screenshot || options.text.is_some() || options.marks.is_some() {
-            let grants = native::permissions();
-            if !grants.screen_recording {
-                return Err(EngineError::ScreenRecordingNotAllowed);
-            }
-            if grants.screen_capture.unresolved
-                || grants.screen_capture.prompt == CapturePromptState::Visible
-            {
-                return Err(EngineError::ScreenRecordingConsentRequired);
-            }
-        }
-        let before = self.guarded_observe(options.observe.clone(), control)?;
-        if !options.include_screenshot && options.text.is_none() && options.marks.is_none() {
-            let ax_quality = Some(ax_quality::report(&before, None));
-            return Ok(PerceptionResult {
-                ax_quality,
-                observation: before,
-                screenshot: None,
-                ocr: None,
-                marks: None,
-            });
-        }
-        let before_id = before.observation_id.clone();
-        let result = self.perceive_pair(options, control, before);
-        // Before authority never outlives this transaction, even when capture/recognition fails.
-        self.observation_store().retire(&before_id);
-        result
-    }
     #[cfg(not(target_os = "macos"))]
     fn perceive_pair(
         &self,
         _options: PerceptionOptions,
         _control: &RequestControl,
         _before: Observation,
+        _implicit_started: Option<u64>,
+        _source_bound: bool,
     ) -> Result<PerceptionResult, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
@@ -111,6 +67,8 @@ impl LocalEngine {
         options: PerceptionOptions,
         control: &RequestControl,
         before: Observation,
+        implicit_started: Option<u64>,
+        source_bound: bool,
     ) -> Result<PerceptionResult, EngineError> {
         use perception_state::{Retained, VisualAuthority};
         let generation = self
@@ -118,7 +76,7 @@ impl LocalEngine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .generation;
-        let capture = Arc::new(self.guarded_capture(
+        let capture = Arc::new(self.guarded_capture_with_implicit_guard(
             CaptureOptions {
                 target: AppTarget::Pid {
                     pid: before.app.pid,
@@ -126,6 +84,7 @@ impl LocalEngine {
                 window_id: options.window_id,
             },
             control,
+            implicit_started,
         )?);
         if capture.png.len() > 128 * 1024 * 1024 {
             return Err(perception::error(
@@ -186,28 +145,26 @@ impl LocalEngine {
         };
         // A long Vision run does not extend the authority of the pre-capture tree. Require a
         // fresh passive tree after all image processing, and bind only that returned authority.
-        let after = self.guarded_observe(options.observe.clone().passive_only(), control)?;
+        let after = if source_bound {
+            self.guarded_refresh_observe_exact(
+                options.observe.clone().passive_only(),
+                &before.observation_id,
+                control,
+            )?
+        } else {
+            self.guarded_observe(options.observe.clone().passive_only(), control)?
+        };
         let after_id = after.observation_id.clone();
+        let mut published_capture_id: Option<String> = None;
         let finish = (|| {
-            if before.app.pid != after.app.pid
-                || before.app.bundle_id != after.app.bundle_id
-                || before.truncated_by_time
-                || after.truncated_by_time
-                || before.app_unresponsive.is_some()
-                || after.app_unresponsive.is_some()
-                || serde_json::to_value(&before.elements).ok()
-                    != serde_json::to_value(&after.elements).ok()
-                || before.windows != after.windows
-            {
-                return Err(perception::error(
-                    "observation_changed",
-                    "App content or geometry changed while pairing native pixels; observe again",
-                ));
-            }
+            perception_validate_pair(&before, &after, options.observe.max_depth)?;
             self.interventions.validate(&before.intervention)?;
             self.interventions.validate(&after.intervention)?;
             self.require_operator(control, &capture.app)?;
             native::perception_validate_capture(&capture, control)?;
+            if let Some(started) = implicit_started {
+                native::implicit_observe_require_visible(capture.app.pid, started, control)?;
+            }
             let window = after
                 .windows
                 .iter()
@@ -221,9 +178,13 @@ impl LocalEngine {
                 })?;
             let now = Instant::now();
             let returned_image = prepared.is_some();
+            // A request exposing text/marks needs an AX/visual observation as well as pixel
+            // authority, even if an internal caller also requested screenshot authority.
+            let standalone_capture =
+                options.capture_authority && options.text.is_none() && options.marks.is_none();
             let retained = Retained {
                 capture: capture.clone(),
-                id: if options.capture_authority && returned_image {
+                id: if standalone_capture && returned_image {
                     after_id.clone()
                 } else {
                     Uuid::new_v4().to_string()
@@ -234,6 +195,7 @@ impl LocalEngine {
                 returned_height: height,
                 acted: false,
             };
+            let capture_id = retained.id.clone();
             let mut targets = HashMap::new();
             let mut intents = HashMap::new();
             if let Some(ocr) = &ocr {
@@ -277,6 +239,51 @@ impl LocalEngine {
             });
             let ax_quality = Some(ax_quality::report(&after, marks.as_ref()));
             control.check_before_dispatch()?;
+            // For private source-bound pairs, the post-read must still own the app before
+            // touching visual or retained state. Hold store→perception with no native I/O.
+            let mut source_store = source_bound.then(|| self.observation_store());
+            if let Some(store) = source_store.as_mut() {
+                let live = store.get_for_pixel(&after_id, control.session_id())?;
+                if live.authority_family != after_id
+                    || live.authority_kind != ObservationAuthorityKind::Observation
+                    || live.app.pid != after.app.pid
+                    || live.app.bundle_id != after.app.bundle_id
+                {
+                    return Err(EngineError::StaleObservation);
+                }
+                self.structured.require_explicit_observation(
+                    control.session_id(),
+                    live.app.pid,
+                    live.freshness_generation,
+                )?;
+            }
+            if returned_image {
+                if let Some(store) = source_store.as_mut() {
+                    if standalone_capture {
+                        store.mark_capture_only(
+                            &after_id,
+                            control.session_id(),
+                            (width, height),
+                        )?;
+                    } else {
+                        store.add_capture_alias(
+                            &after_id,
+                            capture_id.clone(),
+                            control.session_id(),
+                            (width, height),
+                        )?;
+                    }
+                } else {
+                    self.register_perception_capture_alias(
+                        &after_id,
+                        &capture_id,
+                        standalone_capture,
+                        (width, height),
+                        control,
+                    )?;
+                }
+                published_capture_id = Some(capture_id.clone());
+            }
             let mut state = self
                 .perception
                 .lock()
@@ -295,9 +302,10 @@ impl LocalEngine {
                 VisualAuthority {
                     owner: control.session_id().into(),
                     created: now,
+                    generation,
                     capture: capture.clone(),
                     window,
-                    capture_space: (options.capture_authority && returned_image)
+                    capture_space: (standalone_capture && returned_image)
                         .then_some((width, height)),
                     targets,
                     intents,
@@ -308,16 +316,45 @@ impl LocalEngine {
                 state.retained.insert(control.session_id().into(), retained);
             }
             state.prune();
+            if !state.visual.contains_key(&after_id)
+                || returned_image
+                    && !state
+                        .retained
+                        .get(control.session_id())
+                        .is_some_and(|value| value.id == capture_id)
+            {
+                return Err(perception::error(
+                    "capture_budget_exceeded",
+                    "The paired image authority could not be retained",
+                ));
+            }
+            drop(state);
+            drop(source_store);
+            self.verify_perception_publication(
+                &after,
+                &capture_id,
+                returned_image,
+                generation,
+                control,
+            )?;
+            if let Some(started) = implicit_started {
+                native::implicit_observe_require_visible(capture.app.pid, started, control)?;
+            }
             Ok(PerceptionResult {
                 ax_quality,
                 observation: after,
                 screenshot,
+                screenshot_skipped: None,
                 ocr: ocr.take(),
                 marks: marks.take(),
             })
         })();
         if finish.is_err() {
-            self.observation_store().retire(&after_id);
+            self.discard_perception_publication(
+                &after_id,
+                published_capture_id.as_deref(),
+                control,
+            );
         }
         finish
     }

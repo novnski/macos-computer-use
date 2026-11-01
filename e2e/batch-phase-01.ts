@@ -14,6 +14,7 @@ import { scenario9 } from "./batch-case-09-a-trailing-newline-in-a-one-line-fiel
 import { scenario10 } from "./batch-case-10-an-ax-press-the-app-answers-late-is-reported.js";
 import { scenario11 } from "./batch-case-11-a-press-that-opens-a-dialog-and-answers-late.js";
 import { scenario12 } from "./batch-case-12-a-refusal-that-sent-nothing-keeps-its-observation.js";
+import { verifyLateActivity } from "./batch-late-activity.js";
 import type { FixtureState } from "./batch-support.js";
 import {
   center,
@@ -27,12 +28,15 @@ import {
 } from "./batch-support.js";
 
 export async function phase1(suiteContext: {
+  root: typeof import("./batch.js").root;
+  env: typeof import("./batch.js").env;
   client: typeof import("./batch.js").client;
   connect: typeof import("./batch.js").connect;
   call: typeof import("./batch.js").call;
   cases: typeof import("./batch.js").cases;
   bundle: typeof import("./batch.js").bundle;
   state: typeof import("./batch.js").state;
+  dir: typeof import("./batch.js").dir;
   readState: typeof import("./batch.js").readState;
   pid: typeof import("./batch.js").pid;
   run: typeof import("./batch.js").run;
@@ -43,11 +47,14 @@ export async function phase1(suiteContext: {
   command: typeof import("./batch.js").command;
 }) {
   const {
+    root,
+    env,
     connect,
     call,
     cases,
     bundle,
     state,
+    dir,
     readState,
     run,
     reset,
@@ -165,6 +172,7 @@ export async function phase1(suiteContext: {
       element,
       command,
       eventually,
+      dir,
     }),
   );
 
@@ -185,7 +193,19 @@ export async function phase1(suiteContext: {
 
   // A trailing newline into a one-line field is Return, not text (docs/features/tool-loop.md).
   await run("a trailing newline in a one-line field presses Return", async () =>
-    scenario9({ reset, observe, call, ok, eventually, readState, events }),
+    scenario9({ reset, observe, call, ok, eventually, readState, events, dir }),
+  );
+  await run("a trailing CRLF in a one-line field posts one Return", async () =>
+    scenario9(
+      { reset, observe, call, ok, eventually, readState, events, dir },
+      { value: "Ada Lovelace", terminator: "\r\n", label: "crlf" },
+    ),
+  );
+  await run("a trailing CR in a one-line field posts one Return", async () =>
+    scenario9(
+      { reset, observe, call, ok, eventually, readState, events, dir },
+      { value: "Katherine Johnson", terminator: "\r", label: "cr" },
+    ),
   );
 
   // An AXPress the app answers late (-25204) is reported with its effect, not refused.
@@ -199,6 +219,8 @@ export async function phase1(suiteContext: {
       eventually,
       readState,
       events,
+      app,
+      dir,
     }),
   );
 
@@ -216,6 +238,7 @@ export async function phase1(suiteContext: {
       readState,
       events,
       app,
+      dir,
     }),
   );
 
@@ -223,5 +246,9 @@ export async function phase1(suiteContext: {
   // section 12a); a slider takes a number and steps when its value is not settable (12h).
   await run("a refusal that sent nothing keeps its observation", async () =>
     scenario12({ reset, readState, observe, call, element, ok, eventually }),
+  );
+  await run(
+    "late AX Activity and telemetry preserve unknown outcomes",
+    async () => verifyLateActivity({ root, env, dir, readState, reset }),
   );
 }

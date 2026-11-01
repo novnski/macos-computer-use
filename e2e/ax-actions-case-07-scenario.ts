@@ -30,12 +30,14 @@ export async function scenario7(suiteContext: {
   };
   let report: unknown;
   if (item.error) report = await refused("macos_menu", args, item.error);
-  else report = (await ok("macos_menu", args)).menu;
-  if (item.error === "menu_item_not_found")
-    assert.match(
-      String((report as { message?: string }).message),
-      /in "Actions"\. Its items: .*Delegate Command \| Window Command/,
-    );
+  else report = await ok("macos_menu", args);
+  if (item.error) {
+    const details = (
+      report as { details?: { outcome?: string; replay?: boolean } }
+    ).details;
+    assert.equal(details?.outcome, "refused");
+    assert.equal(details?.replay, false);
+  }
   await Bun.sleep(400);
   const ran = await invocationsSince(count);
   if (item.before) await fixtureCommand("context off");
@@ -51,7 +53,20 @@ export async function scenario7(suiteContext: {
   if (item.ran) {
     assert.deepEqual(row.ran, [item.ran]);
     assert.equal(row.ranWhileActive, false, "ran without activating the app");
-    assert.equal((report as Record<string, unknown>).appActivated, false);
+    const result = report as {
+      dispatched?: boolean;
+      keyRoute?: {
+        route?: string;
+        menuPath?: string[];
+        targetWasBackground?: boolean;
+        frontmostChanged?: boolean;
+      };
+    };
+    assert.equal(result.dispatched, true);
+    assert.equal(result.keyRoute?.route, "menu");
+    assert.deepEqual(result.keyRoute?.menuPath, item.path);
+    assert.equal(result.keyRoute?.targetWasBackground, true);
+    assert.equal(result.keyRoute?.frontmostChanged, false);
   } else assert.deepEqual(row.ran, [], "nothing ran");
   return row;
 }

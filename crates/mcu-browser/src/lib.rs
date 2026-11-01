@@ -25,6 +25,7 @@ mod lifecycle;
 pub mod native;
 pub mod policy;
 mod profile_budget;
+pub mod recovery;
 mod registry;
 mod resource_authority;
 mod resource_marker;

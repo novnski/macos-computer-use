@@ -12,6 +12,11 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
+import {
+  harnessFileDigest,
+  verifiedHarnessBuild,
+} from "./rust-build-identity.js";
+import { privateEngineEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -59,18 +64,38 @@ export async function structuredHarness() {
     "1",
   );
   const root = resolve(import.meta.dir, "..");
-  const binary = resolve(
-    root,
-    "build/rust/macOS Computer Use Worker.app/Contents/MacOS/macos-computer-use-worker",
-  );
-  assert.ok(
-    existsSync(binary),
-    "build the signed Rust application candidate before this suite",
-  );
   const directory = resolve(
     root,
     `artifacts/rust-structured-actions-${Date.now()}`,
   );
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  let buildIdentity: ReturnType<typeof verifiedHarnessBuild>;
+  let testSources: Record<string, string>;
+  try {
+    buildIdentity = verifiedHarnessBuild(root);
+    testSources = Object.fromEntries(
+      [
+        "e2e/rust-structured-harness.ts",
+        "e2e/rust-structured-actions.ts",
+        "e2e/ConsentFixture.swift",
+      ].map((path) => [path, harnessFileDigest(resolve(root, path))]),
+    );
+  } catch (error) {
+    await writeFile(
+      resolve(directory, "results.json"),
+      JSON.stringify(
+        {
+          status: "failed",
+          phase: "build-identity",
+          error: String(error),
+        },
+        null,
+        2,
+      ),
+    );
+    throw error;
+  }
+  const binary = buildIdentity.worker;
   const privateDir = resolve(directory, "private");
   await mkdir(privateDir, { recursive: true, mode: 0o700 });
   const userFront = frontmostApp();
@@ -186,19 +211,23 @@ exit 64
   ]);
   const engine = spawn(binary, ["--engine-host"], {
     cwd: root,
-    env: {
-      ...process.env,
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
-      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settings,
-      MACOS_COMPUTER_USE_TEST_GRANTS: "1",
-      MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI: cli,
-      MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDir, "trace.jsonl"),
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...process.env,
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+        MACOS_COMPUTER_USE_READY_FILE: ready,
+        MACOS_COMPUTER_USE_STOP_FILE: stop,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+        MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settings,
+        MACOS_COMPUTER_USE_TEST_GRANTS: "1",
+        MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI: cli,
+        MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDir, "trace.jsonl"),
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["ignore", "ignore", "pipe"],
   });
   let stderr = "";
@@ -320,6 +349,8 @@ exit 64
         JSON.stringify(
           {
             status: error || focusError || promptFailure ? "failed" : "passed",
+            buildIdentity,
+            testSources,
             error: error instanceof Error ? error.stack : error,
             receipts,
             focus,

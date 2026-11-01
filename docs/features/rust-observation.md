@@ -144,6 +144,21 @@ Evidence:
 - isolated key-window retry: pass:
   `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T10-58-24-703Z/summary.json`.
 
+## Implicit paired observations while an app is hidden
+
+For `macos_observe` with `includeScreenshot: true` and no `windowId`, OCR or marks, the
+engine waits up to three seconds for an unhidden app and a selectable owner-bound window.
+An app hidden by macOS waits even if its window is minimized. If the app remains hidden
+or a completed window read still finds none, the result contains a fresh observation and
+`screenshotSkipped: {code: "window_not_found", ...}` without a new image or capture ID.
+Cancellation, permissions, consent, privacy and Accessibility failures keep their errors.
+
+An explicitly selected window and standalone/direct capture retain their existing behavior.
+A minimized window in an unhidden app and a window on another Space remain eligible; an
+off-screen flag alone is not evidence that an app is hidden. AppKit's hidden state is
+race-prone, so the engine checks it again at native capture dispatch and before publication.
+Those checks do not make Accessibility and pixels an atomic system snapshot.
+
 ## Blocker and distraction context
 
 The explicit target-owned, protected, foreign, Settings and standalone blocker contracts—and the

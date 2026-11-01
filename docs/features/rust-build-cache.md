@@ -92,7 +92,7 @@ through its existing Cargo home; they are not copied per worktree or into VMs.
 | Concurrent heavy Cargo commands per linked repository | 1; edits remain concurrent |
 | Queue wait | 900 seconds; `MCU_BUILD_WAIT_SECONDS=0` fails immediately; maximum 3600 |
 | Action store after collection | 8 GiB, checked before and after commands |
-| All registered worktrees' targets + Swift caches + MCU action store | 24 GiB |
+| All registered worktrees' targets + Swift caches + MCU action store | 32 GiB |
 | Admission reservation | 4 GiB below the aggregate ceiling and above the free floor |
 | Free-space floor | 50 GiB, or 10% of a smaller volume's capacity |
 | Monitoring | Two-second samples; stop the owned process group on violation |
@@ -106,7 +106,7 @@ under 10 MiB. Non-finite and zero values are rejected. No guest disk resize or
 removal of operating-system files is needed to run it.
 
 Numbers count `max(logical bytes, allocated blocks)` per file, conservatively
-charging APFS clones/hardlinks more than physical unique storage. The 24 GiB
+charging APFS clones/hardlinks more than physical unique storage. The 32 GiB
 ceiling is an admission/monitoring policy, not a kernel disk quota. A fast write
 can overshoot between samples. Other repositories, registries, SDKs, application
 data, old QA artifacts and VM disks have separate storage owners; this guard does

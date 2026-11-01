@@ -16,6 +16,7 @@ import {
   resultText,
   type ToolResponse,
 } from "./rust-action-settle-helpers.js";
+import { lateSavedWorkflowScenarios } from "./rust-saved-workflow-late.js";
 import { harness } from "./rust-workflows-harness.js";
 
 type Json = Record<string, unknown>;
@@ -533,6 +534,8 @@ try {
     scenario: "batch-expectation-no-replay",
     result: stoppedData,
   });
+  await lateSavedWorkflowScenarios({ h, a, b, workflowDir, saved });
+
   await success("record", { name: "cancelled" });
   await setName("discard me");
   assert.equal((await success("cancel")).cancelled, true);

@@ -455,9 +455,9 @@ fn present_observation(
     filter: RustObserveFilter,
     include_blockers: bool,
 ) -> CallToolResult {
+    let app_blockers = include_blockers.then(|| mcu_engine::app_blockers(&observation));
     let mut observation = PresentedObservation::from(observation);
-    if include_blockers {
-        let mut blockers = app_blockers(&observation);
+    if let Some(mut blockers) = app_blockers {
         blockers.append(&mut observation.native_blockers);
         observation.blockers = Some(blockers);
     }

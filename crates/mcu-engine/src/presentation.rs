@@ -18,6 +18,8 @@ struct Pending {
 #[derive(Default)]
 struct State {
     entries: VecDeque<Pending>,
+    // The app owns retention and disk writes; this is its latest bounded readback only.
+    retained_activity: Option<Vec<ActivityEntry>>,
     in_flight: HashMap<String, String>,
     tasks: HashMap<String, ActivityTask>,
     listeners: Vec<Sender<()>>,
@@ -180,7 +182,12 @@ impl Presentation {
                             .take(120)
                             .collect(),
                     );
-                    if r.dispatched {
+                    if r.late_action.is_some() || r.outcome.as_deref() == Some("unknown") {
+                        // The AX request was attempted, but the effect is not confirmed.
+                        // Keep only allowlisted metadata, never the AX error or target content.
+                        row.entry.effect = None;
+                        ("interrupted", "unknown")
+                    } else if r.dispatched {
                         ("finished", "delivered_unverified")
                     } else {
                         ("finished", "not_delivered")
@@ -192,6 +199,18 @@ impl Presentation {
                     } else {
                         ("finished", "unknown")
                     }
+                }
+                Ok(
+                    EngineResponse::ActionContract(value)
+                    | EngineResponse::NativeBatch(value)
+                    | EngineResponse::SavedWorkflow(value),
+                ) if value["outcome"] == "unknown"
+                    || value["lateAction"].is_object()
+                    || value["error"]["outcome"] == "unknown"
+                    || matches!(value["status"].as_str(), Some("uncertain" | "unconfirmed")) =>
+                {
+                    row.entry.effect = None;
+                    ("interrupted", "unknown")
                 }
                 Ok(_) => ("finished", "delivered_unverified"),
                 Err(error) => {

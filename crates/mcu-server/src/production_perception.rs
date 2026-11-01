@@ -36,6 +36,69 @@ fn image_result(image: PerceptionImage) -> CallToolResult {
     result
 }
 
+fn observation_image_text(image: &PerceptionImage) -> String {
+    format!(
+        "screenshot window {}: {}x{} {} from {}x{}; screen x = {} + px / {}, y = {} + py / {}",
+        image.window_id,
+        image.pixel_width,
+        image.pixel_height,
+        image.mime_type,
+        image.source_pixel_width,
+        image.source_pixel_height,
+        super::rounded(image.bounds.x),
+        image.pixels_per_point,
+        super::rounded(image.bounds.y),
+        image.pixels_per_point_y,
+    )
+}
+
+fn observation_ocr_text(ocr: &mcu_engine::OcrResult) -> String {
+    let flags = format!(
+        "{}{}",
+        if ocr.truncated { ", truncated" } else { "" },
+        if ocr.blank_capture {
+            ", blank capture"
+        } else {
+            ""
+        },
+    );
+    let mut lines = vec![format!(
+        "OCR {} ({} lines{}; screen points; ids are macos_click textIds):",
+        ocr.level,
+        ocr.lines.len(),
+        flags,
+    )];
+    for line in &ocr.lines {
+        let bounds = line.bounds;
+        lines.push(format!(
+            "[{}] @{},{} {}x{} {} {}",
+            line.id,
+            super::rounded(bounds.x),
+            super::rounded(bounds.y),
+            super::rounded(bounds.width),
+            super::rounded(bounds.height),
+            line.confidence,
+            super::quoted(&line.text),
+        ));
+        for word in &line.words {
+            let bounds = word.bounds;
+            lines.push(format!(
+                "  [{}] @{},{} {}x{} {}",
+                word.id,
+                super::rounded(bounds.x),
+                super::rounded(bounds.y),
+                super::rounded(bounds.width),
+                super::rounded(bounds.height),
+                super::quoted(&word.text),
+            ));
+        }
+    }
+    if ocr.structure.is_some() {
+        lines.push("[Document structure: use format json.]".into());
+    }
+    lines.join("\n")
+}
+
 impl MigrationServer {
     pub(super) async fn production_perception(
         &self,
@@ -89,7 +152,7 @@ impl MigrationServer {
                 options.as_object_mut().unwrap().remove(key);
             }
             options
-        } else if args["text"] == "ocr" {
+        } else if name == "macos_observe" && args["text"] == "ocr" {
             args.get("ocr").cloned().unwrap_or_else(|| json!({}))
         } else {
             Value::Null
@@ -105,6 +168,7 @@ impl MigrationServer {
         let EngineResponse::Perception(perception) = response else {
             return Err(PublicError::invalid("mismatched perception response"));
         };
+        super::production_publication::stage_perception(name, &perception);
         if name == "macos_screenshot" {
             return perception
                 .screenshot
@@ -188,6 +252,25 @@ impl MigrationServer {
                 args["includeBlockers"] == true,
             )
         };
+        let mut summarized_extras = false;
+        if name == "macos_observe" && args["format"] != "json" {
+            let summaries = [
+                perception.screenshot.as_ref().map(observation_image_text),
+                perception.ocr.as_ref().map(observation_ocr_text),
+            ]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+            if !summaries.is_empty()
+                && let Some(first) = result.content.first_mut()
+            {
+                let value = serde_json::to_value(&*first).unwrap_or_default();
+                if let Some(text) = value["text"].as_str() {
+                    *first = ContentBlock::text(format!("{text}\n{}", summaries.join("\n")));
+                    summarized_extras = true;
+                }
+            }
+        }
         let mut extras = json!({});
         if let Some(ocr) = perception.ocr {
             extras["ocr"] = serde_json::to_value(ocr).unwrap();
@@ -209,7 +292,12 @@ impl MigrationServer {
         {
             data.extend(extras.as_object().unwrap().clone());
         }
-        if !extras.as_object().unwrap().is_empty() {
+        let mut content_extras = extras;
+        if summarized_extras {
+            content_extras.as_object_mut().unwrap().remove("ocr");
+            content_extras.as_object_mut().unwrap().remove("screenshot");
+        }
+        if !content_extras.as_object().unwrap().is_empty() {
             let mut merged = false;
             if let Some(first) = result.content.first_mut() {
                 let item = serde_json::to_value(&*first).unwrap_or_default();
@@ -218,13 +306,15 @@ impl MigrationServer {
                     .and_then(|text| serde_json::from_str::<Value>(text).ok())
                     && let Some(data) = text["data"].as_object_mut()
                 {
-                    data.extend(extras.as_object().unwrap().clone());
+                    data.extend(content_extras.as_object().unwrap().clone());
                     *first = ContentBlock::text(text.to_string());
                     merged = true;
                 }
             }
             if !merged {
-                result.content.push(ContentBlock::text(extras.to_string()));
+                result
+                    .content
+                    .push(ContentBlock::text(content_extras.to_string()));
             }
         }
         Ok(result)

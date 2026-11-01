@@ -195,6 +195,7 @@ impl LocalEngine {
                 store.remove(&options.observation_id);
                 drop(store);
                 if dispatched && app.pid > 0 {
+                    self.structured.require_public_look_after(app.pid);
                     self.observation_store().retire_app(app.pid);
                 }
                 if app.pid > 0 {

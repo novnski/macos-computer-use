@@ -1,11 +1,11 @@
 // Ordered runtime scenario phase 2; the entry owns cleanup and artifacts.
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
+import { verifyRuntimeLifecycle } from "./runtime-lifecycle.js";
 
 export async function phase2(suiteContext: {
   rejected: [string, string][];
@@ -138,9 +138,22 @@ export async function phase2(suiteContext: {
   env: typeof import("./runtime.js").env;
   results: typeof import("./runtime.js").results;
   client: typeof import("./runtime.js").client;
+  transport: typeof import("./runtime.js").transport;
+  directory: typeof import("./runtime.js").directory;
 }) {
-  const { rejected, run, png, gif1, root, jpeg, env, results, client } =
-    suiteContext;
+  const {
+    rejected,
+    run,
+    png,
+    gif1,
+    root,
+    jpeg,
+    env,
+    results,
+    client,
+    transport,
+    directory,
+  } = suiteContext;
 
   for (const [name, bytes] of rejected) {
     const result = await run(`await nodeRepl.emitImage(${bytes})`);
@@ -232,66 +245,13 @@ export async function phase2(suiteContext: {
       !named.text.includes("old named output"),
   );
   assert.ok(named.text.includes("true"));
-  const identities = await run(
-    "nodeRepl.write(JSON.stringify({kernel:process.pid,supervisor:process.ppid}))",
-  );
-  const identity = JSON.parse(
-    identities.text.split("\n").find((line) => line.startsWith('{"kernel":')) ??
-      "null",
-  ) as { kernel: number; supervisor: number };
-  assert.ok(identity);
-  const children = execFileSync("ps", ["-axo", "pid=,ppid=,command="], {
-    encoding: "utf8",
-  })
-    .split("\n")
-    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/))
-    .filter(
-      (row): row is RegExpMatchArray =>
-        Boolean(row) && Number(row?.[2]) === identity.supervisor,
-    )
-    .map((row) => ({ pid: Number(row[1]), command: row[3] }));
-  const evaluator = children.find(
-    (child) =>
-      child.pid === identity.kernel && child.command.includes("repl-worker.js"),
-  );
-  const service = children.find((child) =>
-    child.command.includes("service-worker.js"),
-  );
-  assert.ok(
-    evaluator && service && evaluator.pid !== service.pid,
-    "evaluator and computer-use service are separate supervised processes",
-  );
-  await client.callTool({ name: "js_reset", arguments: {} });
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  for (let i = 0; i < 20 && (alive(evaluator.pid) || alive(service.pid)); i++)
-    await new Promise((r) => setTimeout(r, 50));
-  assert.ok(
-    !alive(evaluator.pid) && !alive(service.pid),
-    "reset terminates both old child processes",
-  );
-  const fresh = await run(
-    "nodeRepl.write(JSON.stringify({kernel:process.pid,supervisor:process.ppid}))",
-  );
-  const freshIdentity = JSON.parse(
-    fresh.text.split("\n").find((line) => line.startsWith('{"kernel":')) ??
-      "null",
-  ) as { kernel: number; supervisor: number };
-  assert.notEqual(freshIdentity.kernel, identity.kernel);
-  results.push({
-    serviceBoundary: {
-      evaluator,
-      service,
-      supervisor: identity.supervisor,
-      oldChildrenGone: true,
-      freshIdentity,
-    },
+  await verifyRuntimeLifecycle({
+    client,
+    transport,
+    env,
+    root,
+    directory,
+    results,
   });
   // docs/features/tool-loop.md, section 2b: top-level let, const and class declared again in a
   // later cell; strings and nested blocks are left alone; a class followed by "(" is not called.
@@ -315,7 +275,7 @@ export async function phase2(suiteContext: {
   const early = await run(
     "const r = 1; if (r === 1) { return 'first ' + r }\nreturn 'second'",
   );
-  assert.equal(early.text, "'first 1'", early.text);
+  assert.equal(early.text, "first 1", early.text);
   const redeclared2 = await run("const r = 2; nodeRepl.write(String(r))");
   assert.equal(redeclared2.text, "2", redeclared2.text);
 }

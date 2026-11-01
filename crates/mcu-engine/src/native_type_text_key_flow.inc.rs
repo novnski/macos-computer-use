@@ -1,3 +1,84 @@
+    fn type_text_difference(expected: &str, actual: &str) -> serde_json::Value {
+        objc2::rc::autoreleasepool(|_| {
+            const MAX_UNITS: usize = 100_000;
+            const MAX_SEGMENT_BYTES: usize = 4096;
+            let expected = NSString::from_str(expected);
+            let actual = NSString::from_str(actual);
+            if expected.length() > MAX_UNITS || actual.length() > MAX_UNITS {
+                return serde_json::json!({"unavailable":"difference_too_large"});
+            }
+            let ranges = |value: &NSString| {
+                let mut result = Vec::new();
+                let mut position = 0;
+                while position < value.length() {
+                    let range = value.rangeOfComposedCharacterSequenceAtIndex(position);
+                    if range.location != position || range.length == 0
+                        || range.location.saturating_add(range.length) > value.length() {
+                        return None;
+                    }
+                    position += range.length;
+                    result.push(range);
+                }
+                Some(result)
+            };
+            let (Some(e), Some(a)) = (ranges(&expected), ranges(&actual)) else {
+                return serde_json::json!({"unavailable":"difference_invalid"});
+            };
+            let equal = |er: objc2_foundation::NSRange, ar: objc2_foundation::NSRange| {
+                expected.substringWithRange(er).precomposedStringWithCanonicalMapping().to_string()
+                    == actual.substringWithRange(ar).precomposedStringWithCanonicalMapping().to_string()
+            };
+            let mut prefix = 0;
+            while prefix < e.len().min(a.len()) && equal(e[prefix], a[prefix]) { prefix += 1; }
+            let mut suffix = 0;
+            while suffix < e.len().min(a.len()) - prefix
+                && equal(e[e.len() - 1 - suffix], a[a.len() - 1 - suffix]) { suffix += 1; }
+            let preview = |value: &NSString, ranges: &[objc2_foundation::NSRange]| {
+                let mut text = String::new();
+                for range in ranges.iter().take(200) {
+                    let part = value.substringWithRange(*range).to_string();
+                    if text.len().saturating_add(part.len()) > MAX_SEGMENT_BYTES { break; }
+                    text.push_str(&part);
+                }
+                text
+            };
+            serde_json::json!({
+                "offset": prefix,
+                "expected": preview(&expected, &e[prefix..e.len()-suffix]),
+                "actual": preview(&actual, &a[prefix..a.len()-suffix]),
+                "expectedLength": e.len(), "actualLength": a.len(),
+            })
+        })
+    }
+
+    fn type_protected_key_stability(
+        element: &AXUIElement,
+        pid: i32,
+        expected: &str,
+        selection: TextRange,
+        focus_policy: TypeFocusPolicy,
+        prior: Option<&str>,
+        checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<TypeEditVerification, EngineError> {
+        // Existing AppKit views can apply substitutions after an initially exact read.
+        // Sample for 750 ms while the guard remains active; never repeat dispatched input.
+        let stable_until = Instant::now() + Duration::from_millis(750);
+        loop {
+            type_dispatched_checkpoint(pid, checkpoint)?;
+            let sample = type_verify_edit_result_mode(
+                element, pid, expected, selection, focus_policy, prior, (true, true),
+            )?;
+            type_dispatched_checkpoint(pid, checkpoint)?;
+            if !sample.verified || Instant::now() >= stable_until {
+                return Ok(sample);
+            }
+            std::thread::sleep(
+                Duration::from_millis(100)
+                    .min(stable_until.saturating_duration_since(Instant::now())),
+            );
+        }
+    }
+
     fn execute_type_text_keys(
         state: &StoredObservation,
         options: &TypeTextOptions,
@@ -22,7 +103,7 @@
                 before: before.as_deref(),
                 range: old_range,
                 focus_policy,
-                foreground: matches!(options.delivery, KeyDelivery::ForegroundLease),
+                foreground: typing_foreground_trusted(options.delivery),
             },
             &mut before_dispatch,
         )?;
@@ -35,7 +116,7 @@
                 range: old_range,
                 focus_policy,
                 window: Some(&window),
-                foreground: matches!(options.delivery, KeyDelivery::ForegroundLease),
+                foreground: typing_foreground_trusted(options.delivery),
             },
             &mut checkpoint,
         )?;
@@ -104,7 +185,7 @@
                     let expected = type_key_expected(current.value.as_deref(), current.range, &run.text);
                     for event in run.events {
                         let units = event.source_units;
-                        type_key_post_event(event, pid, options.delivery, &mut checkpoint)?;
+                        type_key_post_event(event, pid, typing_effective_delivery(options.delivery), &mut checkpoint)?;
                         progress.posted_utf16_units += units;
                     }
                     progress.segments_posted += 1;
@@ -120,6 +201,20 @@
                         },
                             focus_policy, Duration::from_millis(500), &mut checkpoint)? {
                             TypeFocusRead::Settled(next) => {
+                                if options.disable_substitutions {
+                                    let (Some(value), Some(range)) = (next.value.as_deref(), next.range) else {
+                                        return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));
+                                    };
+                                    let stable = type_protected_key_stability(
+                                        &next.element, pid, value, range, focus_policy,
+                                        current.value.as_deref(), &mut checkpoint,
+                                    )?;
+                                    if !stable.verified {
+                                        let mut result = finish(&progress, false, Some(if stable.changed { "substitutions_applied" } else { "text_readback_unconfirmed" }));
+                                        if stable.changed { result.difference = stable.difference; }
+                                        return Ok(result);
+                                    }
+                                }
                                 if (unsafe {
                                     CFEqual(next.element.as_CFTypeRef(), current.element.as_CFTypeRef())
                                 }) == 0 {
@@ -134,7 +229,13 @@
                             _ => return Ok(finish(&progress, false, Some("focus_unconfirmed"))),
                         }
                     } else if let Some((value, range)) = expected {
-                        let readback = type_verify_edit_result(&current.element, pid, &value, range, focus_policy, current.value.as_deref())?;
+                        let mut readback = type_verify_edit_result_mode(&current.element, pid, &value, range, focus_policy, current.value.as_deref(), (false, options.disable_substitutions))?;
+                        if readback.verified && options.disable_substitutions {
+                            readback = type_protected_key_stability(
+                                &current.element, pid, &value, range, focus_policy,
+                                current.value.as_deref(), &mut checkpoint,
+                            )?;
+                        }
                         if readback.verified {
                             progress.confirmed_utf16_units += run.source_units;
                             current.value = Some(value);
@@ -143,7 +244,9 @@
                             // element; only its immediate identity/safety recheck remains.
                             needs_focus_recheck = matches!(route, TextDeliveryRoute::KeysFields) && !last;
                         } else {
-                            return Ok(finish(&progress, false, Some(if options.disable_substitutions && readback.changed { "substitutions_applied" } else { "text_readback_unconfirmed" })));
+                            let mut result = finish(&progress, false, Some(if options.disable_substitutions && readback.changed { "substitutions_applied" } else { "text_readback_unconfirmed" }));
+                            if options.disable_substitutions && readback.changed { result.difference = readback.difference; }
+                            return Ok(result);
                         }
                     } else {
                         return Ok(finish(&progress, false, Some("text_readback_unconfirmed")));
@@ -172,7 +275,7 @@
                         }
                     }
                     let source_units = event.source_units;
-                    type_key_post_event(event, pid, options.delivery, &mut checkpoint)?;
+                    type_key_post_event(event, pid, typing_effective_delivery(options.delivery), &mut checkpoint)?;
                     progress.posted_utf16_units += source_units;
                     progress.control_keys_posted += 1;
                     match route {
@@ -180,8 +283,17 @@
                             let Some((value, range)) = type_key_expected(current.value.as_deref(), current.range, "\n") else {
                                 return Ok(finish(&progress, false, Some("control_effect_unconfirmed")));
                             };
-                            if !type_verify_edit(&current.element, pid, &value, range, focus_policy)? {
-                                return Ok(finish(&progress, false, Some("control_effect_unconfirmed")));
+                            let mut readback = type_verify_edit_result_mode(&current.element, pid, &value, range, focus_policy, current.value.as_deref(), (false, options.disable_substitutions))?;
+                            if readback.verified && options.disable_substitutions {
+                                readback = type_protected_key_stability(
+                                    &current.element, pid, &value, range, focus_policy,
+                                    current.value.as_deref(), &mut checkpoint,
+                                )?;
+                            }
+                            if !readback.verified {
+                                let mut result = finish(&progress, false, Some(if options.disable_substitutions && readback.changed { "substitutions_applied" } else { "control_effect_unconfirmed" }));
+                                if options.disable_substitutions && readback.changed { result.difference = readback.difference; }
+                                return Ok(result);
                             }
                             progress.confirmed_utf16_units += source_units;
                             current.value = Some(value);

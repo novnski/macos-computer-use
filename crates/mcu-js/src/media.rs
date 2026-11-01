@@ -202,6 +202,11 @@ pub(crate) fn install<'js>(
         )?,
     )?;
     let capture_active = active.clone();
+    let retained_active = active.clone();
+    let retained_bridge = bridge.clone();
+    let retained_output = output.clone();
+    let accept_active = active.clone();
+    let accept_bridge = bridge.clone();
     ctx.globals().set(
         "__mcuCapture",
         Function::new(
@@ -247,6 +252,67 @@ pub(crate) fn install<'js>(
         )?,
     )?;
     ctx.globals().set(
+        "__mcuEmitNativeImage",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, handle: String, commit: bool| -> rquickjs::Result<i32> {
+                let control = active_cell(&retained_active)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                if handle.is_empty() || handle.len() > 128 {
+                    return Err(throw_bridge_error(
+                        &ctx,
+                        &JsError::new("invalid_input", "invalid native image handle"),
+                    ));
+                }
+                let image = retained_bridge
+                    .capture(serde_json::json!({"nativeImageHandle":&handle}), &control)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                let (width, height, mime_type) = image_dimensions(&image.bytes)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                if mime_type != image.mime_type {
+                    return Err(throw_bridge_error(
+                        &ctx,
+                        &JsError::new(
+                            "invalid_image",
+                            "native image MIME does not match its retained bytes",
+                        ),
+                    ));
+                }
+                control
+                    .check()
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                let index = retained_output
+                    .lock()
+                    .expect("cell output")
+                    .image(JsImage {
+                        bytes: image.bytes,
+                        mime_type,
+                        metadata: serde_json::json!({"width":width,"height":height}),
+                    })
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                if commit {
+                    retained_bridge
+                        .image_delivered(&handle, &control)
+                        .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                }
+                Ok(index as i32)
+            },
+        )?,
+    )?;
+    ctx.globals().set(
+        "__mcuAcceptNativeImage",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'js>, handle: String| -> rquickjs::Result<()> {
+                let control = active_cell(&accept_active)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                accept_bridge
+                    .image_delivered(&handle, &control)
+                    .map_err(|error| throw_bridge_error(&ctx, &error))
+            },
+        )?,
+    )?;
+    ctx.globals().set(
         "__mcuEmitImage",
         Function::new(
             ctx.clone(),
@@ -268,6 +334,7 @@ pub(crate) fn install<'js>(
                         mime_type,
                         metadata: serde_json::json!({"width":width,"height":height}),
                     })
+                    .map(|_| ())
                     .map_err(|error| throw_bridge_error(&ctx, &error))
             },
         )?,

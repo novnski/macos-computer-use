@@ -1,5 +1,7 @@
 //! Additive public bindings use the same controlled engine service as direct tools.
-use super::js_native::NativeJsBridge;
+use super::js_native::{
+    NativeJsBridge, has_result_images, image_error_after_dispatch, result_observation_pair,
+};
 use mcu_engine::{EngineRequest, EngineResponse};
 use mcu_js::{JsCallContext, JsError, JsImage};
 use serde_json::{Value, json};
@@ -7,8 +9,34 @@ use std::time::Duration;
 
 pub(super) struct StoredImage {
     pub app: String,
+    pub handle: String,
     pub generation: u64,
     pub image: JsImage,
+    // Existing bounded image record carries a pending family until this image is emitted.
+    pub authority_pair: Option<(String, Option<String>)>,
+}
+
+#[derive(Default)]
+pub(super) struct ImageCache {
+    pub generation: u64,
+    pub entries: Vec<StoredImage>,
+}
+
+impl ImageCache {
+    fn admit_generation(&mut self, control: &JsCallContext) -> Result<(), JsError> {
+        control.check()?;
+        if control.generation < self.generation {
+            return Err(JsError::new(
+                "generation_invalidated",
+                "JavaScript runtime was reset",
+            ));
+        }
+        if control.generation > self.generation {
+            self.generation = control.generation;
+            self.entries.clear();
+        }
+        Ok(())
+    }
 }
 
 impl NativeJsBridge {
@@ -17,24 +45,66 @@ impl NativeJsBridge {
         mut data: Value,
         control: &JsCallContext,
     ) -> Result<Value, JsError> {
+        let pair = super::js_native::result_observation_pair(&data);
         let extracted = super::production_images::extract_js(&mut data)?;
-        let mut images = self.images.lock().expect("JS images");
-        images.retain(|image| image.generation == control.generation);
+        if let Some((_, Some(capture))) = &pair
+            && !extracted
+                .iter()
+                .any(|image| image.metadata["captureId"].as_str() == Some(capture.as_str()))
+        {
+            return Err(JsError::new(
+                "invalid_image",
+                "paired capture image was not extracted",
+            ));
+        }
+        let last = extracted.len().checked_sub(1);
+        let mut cache = self.images.lock().expect("JS images");
+        cache.admit_generation(control)?;
+        let images = &mut cache.entries;
         let mut handles = Vec::new();
-        for image in extracted {
+        for (index, image) in extracted.into_iter().enumerate() {
             let token = uuid::Uuid::new_v4().to_string();
             if images.len() >= 4 {
                 images.remove(0);
             }
             images.push(StoredImage {
                 app: token.clone(),
+                handle: token.clone(),
                 generation: control.generation,
                 image,
+                authority_pair: if Some(index) == last {
+                    pair.clone()
+                } else {
+                    None
+                },
             });
             handles.push(token);
         }
         super::production_images::handles(&mut data, &handles);
         Ok(data)
+    }
+
+    pub(super) fn prepare_result_images(
+        &self,
+        data: Value,
+        control: &JsCallContext,
+        attempted: bool,
+    ) -> Result<Value, JsError> {
+        let pair = result_observation_pair(&data);
+        let action = json!({"dispatched":data["dispatched"],"effect":data.get("effect")});
+        let mut result = self
+            .retain_result_images(data, control)
+            .map_err(|error| image_error_after_dispatch(error, &action, attempted))?;
+        control
+            .check()
+            .map_err(|error| image_error_after_dispatch(error, &action, attempted))?;
+        if let Some((observation, None)) = pair
+            && !has_result_images(&result)
+        {
+            self.remember_observation(&observation, control);
+        }
+        super::production_effects::adapt(&mut result);
+        Ok(result)
     }
 
     pub(super) fn result_image(
@@ -48,8 +118,9 @@ impl NativeJsBridge {
         self.images
             .lock()
             .expect("JS images")
+            .entries
             .iter()
-            .find(|image| image.app == token && image.generation == control.generation)
+            .find(|image| image.handle == token && image.generation == control.generation)
             .map(|image| image.image.clone())
             .ok_or_else(|| {
                 JsError::new(
@@ -139,9 +210,17 @@ impl NativeJsBridge {
             return Ok(super::production_recording::result(data, multiple));
         }
         if method == "native.pixel" {
-            let app = args["app"]
-                .as_str()
-                .ok_or_else(|| JsError::new("invalid_input", "pixel requires app"))?;
+            let app = args["app"].as_str();
+            let handle = args["nativeImageHandle"].as_str();
+            match (app, handle) {
+                (Some(_), None) | (None, Some(_)) => {}
+                _ => {
+                    return Err(JsError::new(
+                        "invalid_input",
+                        "pixel requires one image source",
+                    ));
+                }
+            }
             let x = args["x"]
                 .as_u64()
                 .and_then(|value| u32::try_from(value).ok())
@@ -156,8 +235,13 @@ impl NativeJsBridge {
                 })?;
             let images = self.images.lock().expect("JS images");
             let image = images
+                .entries
                 .iter()
-                .find(|image| image.app == app && image.generation == control.generation)
+                .find(|image| {
+                    image.generation == control.generation
+                        && (app.is_some_and(|key| image.app == key)
+                            || handle.is_some_and(|key| image.handle == key))
+                })
                 .ok_or_else(|| {
                     JsError::new(
                         "screenshot_required",
@@ -311,14 +395,8 @@ impl NativeJsBridge {
             )
             .with_details(data));
         }
-        if let Some(id) = data["observation"]["observationId"]
-            .as_str()
-            .or_else(|| data["observationId"].as_str())
-        {
-            self.remember_observation(id, control);
-        }
         // Bytes travel only through the binary capture channel, never a huge JSON number array.
-        self.retain_result_images(data, control)
+        self.prepare_result_images(data, control, operation.is_some())
     }
 
     pub(super) fn perception_capture(
@@ -333,19 +411,18 @@ impl NativeJsBridge {
         };
         let app = request["observe"]["target"].to_string();
         let response = self.extra_request(method, request, control, None)?;
-        let (image, mut metadata) = match response {
+        let (image, mut metadata, pair) = match response {
             EngineResponse::Perception(result) => {
-                self.remember_observation(&result.observation.observation_id, control);
+                let observation = result.observation.observation_id.clone();
+                let screenshot = result.screenshot.ok_or_else(|| {
+                    JsError::new("capture_unavailable", "paired capture returned no image")
+                })?;
+                let capture = screenshot.capture_id.clone();
                 let metadata =
                     json!({"observation":result.observation,"ocr":result.ocr,"marks":result.marks});
-                (
-                    result.screenshot.ok_or_else(|| {
-                        JsError::new("capture_unavailable", "paired capture returned no image")
-                    })?,
-                    metadata,
-                )
+                (screenshot, metadata, Some((observation, capture)))
             }
-            EngineResponse::Image(image) => (image, json!({})),
+            EngineResponse::Image(image) => (image, json!({}), None),
             _ => {
                 return Err(JsError::new(
                     "runtime_failure",
@@ -370,22 +447,30 @@ impl NativeJsBridge {
                 ));
             }
         };
+        let handle = uuid::Uuid::new_v4().to_string();
+        metadata["imageHandle"] = json!(&handle);
         let image = JsImage {
             bytes: image.data,
             mime_type,
             metadata,
         };
         // Retain at most four bounded images. App identity and generation both scope pixels.
-        let mut images = self.images.lock().expect("JS images");
-        images.retain(|image| image.generation == control.generation && image.app != app);
+        let mut cache = self.images.lock().expect("JS images");
+        cache.admit_generation(control)?;
+        let images = &mut cache.entries;
+        images.retain(|image| image.app != app);
         if images.len() >= 4 {
             images.remove(0);
         }
         images.push(StoredImage {
             app,
+            handle,
             generation: control.generation,
             image: image.clone(),
+            authority_pair: pair.map(|(observation, capture)| (observation, Some(capture))),
         });
+        drop(cache);
+        control.check()?;
         Ok(image)
     }
 }

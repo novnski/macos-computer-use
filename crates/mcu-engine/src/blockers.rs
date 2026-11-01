@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AppTarget, ElementFrame, Observation, RunningApplication};
+use crate::{AppTarget, ElementFrame, Observation, ObservedElement, RunningApplication};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,4 +80,187 @@ pub struct BlockerSnapshot {
     pub blocker_scan: Option<BlockerScanStatus>,
     pub checked_at: String,
     pub window_names_readable: bool,
+}
+
+/// Classify sheets and app-modal windows from an already-authorized passive observation.
+/// No Accessibility calls or actions are made here. This is shared by blocker reads and quit.
+pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
+    let by_id = observation
+        .elements
+        .iter()
+        .map(|element| (element.id.as_str(), element))
+        .collect::<std::collections::HashMap<_, _>>();
+    observation
+        .elements
+        .iter()
+        .filter(|element| {
+            element.role.as_deref() == Some("AXSheet")
+                || (element.role.as_deref() == Some("AXWindow") && element.modal == Some(true))
+        })
+        .map(|candidate| {
+            let descendants = observation
+                .elements
+                .iter()
+                .filter(|element| app_blocker_descendant_of(element, &candidate.id, &by_id))
+                .collect::<Vec<_>>();
+            let buttons = descendants
+                .iter()
+                .filter(|element| {
+                    matches!(
+                        element.role.as_deref(),
+                        Some("AXButton" | "AXPopUpButton" | "AXMenuButton")
+                    )
+                })
+                .filter(|element| {
+                    element
+                        .title
+                        .as_deref()
+                        .is_some_and(|title| !title.is_empty())
+                })
+                .take(12)
+                .copied()
+                .collect::<Vec<_>>();
+            let mut texts = descendants
+                .iter()
+                .filter(|element| element.role.as_deref() == Some("AXStaticText"))
+                .filter_map(|element| {
+                    let text = element.value.as_deref().unwrap_or_default().trim();
+                    (!text.is_empty()).then(|| text.chars().take(300).collect::<String>())
+                })
+                .take(40)
+                .collect::<Vec<_>>();
+            let sheet = candidate.role.as_deref() == Some("AXSheet");
+            let panel = candidate
+                .identifier
+                .as_deref()
+                .is_some_and(|id| matches!(id, "open-panel" | "save-panel"));
+            let original_title = candidate.title.as_deref().unwrap_or_default();
+            let style = if panel {
+                "panel"
+            } else if original_title.is_empty() && !texts.is_empty() && !buttons.is_empty() {
+                "alert"
+            } else {
+                "custom"
+            };
+            let kind = if sheet {
+                "app_sheet"
+            } else if style == "alert" {
+                "app_alert"
+            } else if style == "panel" || original_title.is_empty() {
+                "app_dialog"
+            } else {
+                "app_modal_window"
+            };
+            let mut title = original_title.chars().take(200).collect::<String>();
+            if title.is_empty() && style == "alert" && !texts.is_empty() {
+                title = texts.remove(0);
+            }
+            let message = texts.join("\n").chars().take(600).collect();
+            let parent_window = app_blocker_parent_window(candidate, &by_id, observation);
+            Blocker {
+                kind: kind.to_string(),
+                scope: if sheet { "window" } else { "app" }.to_string(),
+                owner_bundle_id: observation.app.bundle_id.clone().unwrap_or_default(),
+                owner_pid: observation.app.pid,
+                owner_name: observation.app.name.clone(),
+                window_id: app_blocker_window_id(candidate, observation),
+                parent_window_id: parent_window
+                    .and_then(|element| app_blocker_window_id(element, observation)),
+                title,
+                message,
+                buttons: buttons
+                    .iter()
+                    .map(|element| {
+                        element
+                            .title
+                            .as_deref()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(80)
+                            .collect()
+                    })
+                    .collect(),
+                button_element_ids: buttons.iter().map(|element| element.id.clone()).collect(),
+                blocks_target: sheet || candidate.modal == Some(true),
+                agent_may_dismiss: true,
+                protected: false,
+                reason: if sheet {
+                    "sheet_on_window"
+                } else {
+                    "app_modal"
+                }
+                .to_string(),
+                style: Some(style.to_string()),
+                bounds: candidate.frame,
+                has_secure_field: descendants.iter().any(|element| element.secure),
+                role: candidate.role.clone(),
+                subrole: candidate.subrole.clone(),
+                layer: None,
+                readable: true,
+                text_truncated: false,
+            }
+        })
+        .collect()
+}
+
+fn app_blocker_descendant_of(
+    element: &ObservedElement,
+    ancestor_id: &str,
+    by_id: &std::collections::HashMap<&str, &ObservedElement>,
+) -> bool {
+    let mut parent = element.parent_id.as_deref();
+    for _ in 0..64 {
+        let Some(parent_id) = parent else {
+            return false;
+        };
+        if parent_id == ancestor_id {
+            return true;
+        }
+        parent = by_id
+            .get(parent_id)
+            .and_then(|value| value.parent_id.as_deref());
+    }
+    false
+}
+
+fn app_blocker_parent_window<'a>(
+    candidate: &ObservedElement,
+    by_id: &std::collections::HashMap<&str, &'a ObservedElement>,
+    observation: &'a Observation,
+) -> Option<&'a ObservedElement> {
+    let mut parent = candidate.parent_id.as_deref();
+    for _ in 0..64 {
+        let parent_id = parent?;
+        let element = *by_id.get(parent_id)?;
+        if element.role.as_deref() == Some("AXWindow") {
+            return Some(element);
+        }
+        parent = element.parent_id.as_deref();
+    }
+    candidate.frame.and_then(|sheet| {
+        observation.elements.iter().find(|element| {
+            element.role.as_deref() == Some("AXWindow")
+                && element.id != candidate.id
+                && element.frame.is_some_and(|window| {
+                    sheet.x >= window.x - 2.0
+                        && sheet.y >= window.y - 2.0
+                        && sheet.x + sheet.width <= window.x + window.width + 2.0
+                        && sheet.y + sheet.height <= window.y + window.height + 2.0
+                })
+        })
+    })
+}
+
+fn app_blocker_window_id(element: &ObservedElement, observation: &Observation) -> Option<u32> {
+    let bounds = element.frame?;
+    let title = element.title.as_deref().unwrap_or_default();
+    observation
+        .windows
+        .iter()
+        .find(|window| {
+            (bounds.width - window.bounds.width).abs() < 2.0
+                && (bounds.height - window.bounds.height).abs() < 2.0
+                && (title.is_empty() || window.title.is_empty() || title == window.title)
+        })
+        .map(|window| window.window_id)
 }

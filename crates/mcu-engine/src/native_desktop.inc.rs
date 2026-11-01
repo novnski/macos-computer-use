@@ -22,7 +22,11 @@ pub(super) fn desktop_spawn(
                 let command = receiver.recv_timeout(Duration::from_millis(150));
                 let stop = objc2::rc::autoreleasepool(|_| match command {
                     Ok(DesktopCommand::Read(options, control, reply)) => {
-                        let _ = reply.send(owner.read_desktop(options, &control));
+                        // The desktop owner is a separate thread; carry the passive request
+                        // control into its scoped policy reads without weakening actions.
+                        let result = policy_scope(&control, true, false, false)
+                            .and_then(|_scope| owner.read_desktop(options, &control));
+                        let _ = reply.send(result);
                         false
                     }
                     Ok(DesktopCommand::Action(options, control, reply)) => {

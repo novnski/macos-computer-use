@@ -7,13 +7,17 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
+import { validateImage } from "../src/images.js";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { passiveCaptureSnapshot } from "./perception-consent-snapshot.js";
 import { buildCaptureFixture } from "./rust-capture-fixture.js";
 import { nativeMaskPixels } from "./rust-capture-mask-oracle.js";
 import { type CaptureFixture, eventually } from "./rust-capture-readiness.js";
 import { documentLayoutEvidence } from "./rust-document-layout.js";
 import { verifyPerceptionPrivacy } from "./rust-perception-privacy.js";
 import { publicRecordingEvidence } from "./rust-recording-public.js";
+import { socketPath } from "./socket-dir.js";
+import { stageTestWorker } from "./test-worker.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run via vm-e2e");
 assert.equal(
@@ -29,6 +33,9 @@ await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 const sessions: Client[] = [];
 const fixtures: CaptureFixture[] = [];
 const receipts: object[] = [];
+const consentSnapshots: object[] = [];
+const privateSocket = socketPath();
+let stagedWorker: string | undefined;
 const focus = frontmostApp();
 let outcome = "failed";
 let stderr = "";
@@ -86,20 +93,33 @@ function data<T>(reply: ToolReply): T {
   throw new Error("Tool returned no readable structured metadata");
 }
 async function session() {
+  assert.ok(stagedWorker, "The VM test worker was not staged");
   const client = new Client({ name: "rust-perception-e2e", version: "1" });
-  const transport = new StdioClientTransport({
-    ...productLaunch(root, "mcp", {
-      ...Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined,
-        ),
+  const launch = productLaunch(root, "mcp", {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] => entry[1] !== undefined,
       ),
-      MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
-      MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
-      MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
-      MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    }),
+    ),
+    MACOS_COMPUTER_USE_APP_PATH: stagedWorker,
+    MACOS_COMPUTER_USE_SOCKET_PATH: privateSocket,
+    MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+    MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+    MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+    MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
+    MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
+    MACOS_COMPUTER_USE_LOG_STDERR: "0",
+  });
+  await writeFile(
+    resolve(artifact, "runtime-identity.json"),
+    JSON.stringify(
+      { command: launch.command, worker: stagedWorker, socket: privateSocket },
+      null,
+      2,
+    ),
+  );
+  const transport = new StdioClientTransport({
+    ...launch,
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {
@@ -109,16 +129,54 @@ async function session() {
   sessions.push(client);
   return client;
 }
+async function consentSnapshot(
+  client: Client,
+  operation: string,
+  phase: "before" | "after",
+) {
+  const socket =
+    process.env.MACOS_COMPUTER_USE_ENGINE_SOCKET ?? `${privateSocket}.engine`;
+  const status = await passiveCaptureSnapshot(socket);
+  consentSnapshots.push({
+    operation,
+    phase,
+    session: sessions.indexOf(client),
+    status,
+  });
+  await writeFile(
+    resolve(artifact, "consent-snapshots.json"),
+    JSON.stringify(consentSnapshots, null, 2),
+  );
+}
 async function call(
   client: Client,
   name: string,
   args: Record<string, unknown>,
   expectedError?: string,
 ) {
-  const reply = await client.callTool(
-    { name, arguments: args },
-    { timeout: 65_000 },
-  );
+  const captureRelated =
+    [
+      "macos_screenshot",
+      "macos_zoom",
+      "macos_read_text",
+      "macos_drag",
+      "macos_click",
+      "macos_record",
+    ].includes(name) ||
+    (name === "macos_observe" &&
+      (args.includeScreenshot === true || args.text === "ocr" || !!args.marks));
+  if (captureRelated) await consentSnapshot(client, name, "before");
+  let reply: ToolReply;
+  try {
+    reply = await client.callTool(
+      { name, arguments: args },
+      { timeout: 65_000 },
+    );
+  } finally {
+    // A passive status read never replays a failed or uncertain capture or input.
+    if (captureRelated)
+      await consentSnapshot(client, name, "after").catch(() => {});
+  }
   receipts.push({
     name,
     args,
@@ -154,6 +212,7 @@ function inside(inner: Box, outer: Box) {
   );
 }
 try {
+  stagedWorker = await stageTestWorker(root);
   const fixture = await buildCaptureFixture(
     root,
     privateDirectory,
@@ -391,11 +450,39 @@ try {
   const jpegReply = await call(client, "macos_screenshot", {
     app: fixture.bundle,
     windowId,
-    image: { format: "jpeg", quality: 70, maxLongEdge: 500 },
+    format: "jpeg",
+    quality: 70,
+    maxLongEdge: 500,
   });
   const jpeg = await image(jpegReply, "native-budgeted.jpeg");
   assert.equal(jpeg.readUInt16BE(0), 0xffd8);
   const shot = data<Metadata>(jpegReply);
+  const jpegContent = jpegReply.content.find((item) => item.type === "image");
+  assert.ok(jpegContent?.type === "image");
+  assert.equal(jpegContent.mimeType, "image/jpeg");
+  assert.equal(shot.mimeType, "image/jpeg");
+  const jpegInfo = validateImage(jpeg);
+  assert.equal(jpegInfo.mimeType, "image/jpeg");
+  assert.equal(jpegInfo.width, shot.pixelWidth);
+  assert.equal(jpegInfo.height, shot.pixelHeight);
+  assert.ok(Math.max(shot.pixelWidth, shot.pixelHeight) <= 500);
+  assert.ok(shot.pixelWidth * shot.pixelHeight <= 1_150_000);
+  const jpegQueries = resolve(privateDirectory, "jpeg-queries.json");
+  await writeFile(jpegQueries, JSON.stringify({ classes: {}, regions: [] }));
+  const jpegDecoded = JSON.parse(
+    execFileSync(
+      resolve(privateDirectory, "pixel-probe"),
+      [resolve(artifact, "native-budgeted.jpeg"), jpegQueries],
+      { cwd: root, encoding: "utf8" },
+    ),
+  ) as { width: number; height: number; whole: { pixels: number } };
+  await writeFile(
+    resolve(artifact, "native-budgeted-jpeg-pixels.json"),
+    JSON.stringify(jpegDecoded, null, 2),
+  );
+  assert.equal(jpegDecoded.width, shot.pixelWidth);
+  assert.equal(jpegDecoded.height, shot.pixelHeight);
+  assert.equal(jpegDecoded.whole.pixels, shot.pixelWidth * shot.pixelHeight);
   const approve = initial.items.find((item) => item.key === "approve");
   assert.ok(approve);
   const x =

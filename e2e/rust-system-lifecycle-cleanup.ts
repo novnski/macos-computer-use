@@ -161,6 +161,16 @@ export async function fixtureCleanup(root: string, artifact: string) {
           "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture",
       },
       {
+        runPrefix: "rust-native-compatibility-",
+        binarySuffix:
+          "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture",
+      },
+      {
+        runPrefix: "cli-enrollment-",
+        binarySuffix:
+          "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture",
+      },
+      {
         runPrefix: "rust-menus-",
         binarySuffix:
           "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture",

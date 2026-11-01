@@ -1,5 +1,86 @@
 use super::*;
 impl LocalEngine {
+    /// Cross-check a complete observation against the bounded native AXWindows inventory.
+    /// This does not retroactively add a launch stamp to an earlier visual capture.
+    pub(crate) fn workflow_ocr_window_inventory(
+        &self,
+        app: &RunningApplication,
+        elements: &[ObservedElement],
+        windows: &[ObservedWindow],
+        complete: bool,
+        intervention: &InterventionStatus,
+        control: &RequestControl,
+    ) -> Result<crate::system::AppIdentity, EngineError> {
+        let incomplete = || {
+            fail(
+                "observation_incomplete",
+                "The OCR window inventory is incomplete",
+            )
+        };
+        if !complete || windows.is_empty() {
+            return Err(incomplete());
+        }
+        let roots = elements
+            .iter()
+            .filter(|row| row.parent_id.is_none() && row.role.as_deref() == Some("AXWindow"))
+            .collect::<Vec<_>>();
+        if roots.len() != windows.len() || roots.iter().any(|row| row.frame.is_none()) {
+            return Err(incomplete());
+        }
+        control.check_before_dispatch()?;
+        self.require_operator(control, app)?;
+        self.interventions.validate(intervention)?;
+        let (snapshot, identity, _) = native::system_read(
+            &SystemReadOptions::App {
+                target: AppTarget::Pid { pid: app.pid },
+            },
+            control,
+        )?;
+        let identity = identity.ok_or(EngineError::ElementIdentityUnavailable)?;
+        if snapshot.truncated
+            || snapshot.app.as_ref().is_none_or(|live| {
+                live.pid != app.pid || live.bundle_id != app.bundle_id || live.name != app.name
+            })
+            || identity.app.pid != app.pid
+            || identity.app.bundle_id != app.bundle_id
+            || identity.app.name != app.name
+            || snapshot.windows.len() != windows.len()
+        {
+            return Err(incomplete());
+        }
+        for (index, window) in windows.iter().enumerate() {
+            if windows[..index]
+                .iter()
+                .any(|other| other.window_id == window.window_id)
+            {
+                return Err(incomplete());
+            }
+            let mut matching = snapshot
+                .windows
+                .iter()
+                .filter(|other| other.window_id == Some(window.window_id));
+            let Some(other) = matching.next() else {
+                return Err(incomplete());
+            };
+            if matching.next().is_some()
+                || !matches!(other.match_strategy.as_str(), "window_id" | "frame")
+                || other.title != window.title
+                || other.quartz_bounds.is_none_or(|bounds| {
+                    (bounds.x - window.bounds.x).abs() >= 2.0
+                        || (bounds.y - window.bounds.y).abs() >= 2.0
+                        || (bounds.width - window.bounds.width).abs() >= 2.0
+                        || (bounds.height - window.bounds.height).abs() >= 2.0
+                })
+            {
+                return Err(incomplete());
+            }
+        }
+        control.check_before_dispatch()?;
+        self.require_operator(control, app)?;
+        self.interventions.validate(intervention)?;
+        Ok(identity)
+    }
+
     pub(crate) fn resolve_workflow_target(
         &self,
         step: &Value,
@@ -86,15 +167,55 @@ impl LocalEngine {
                     });
                 }
                 Err(error) => {
-                    let window_id = observation
+                    let is_ocr = text(step, "do") == "click" && !text(target, "text").is_empty();
+                    let initial_identity = if is_ocr {
+                        match self.workflow_ocr_window_inventory(
+                            &observation.app,
+                            &observation.elements,
+                            &observation.windows,
+                            !observation.truncated
+                                && !observation.truncated_by_time
+                                && observation.app_unresponsive.is_none(),
+                            &observation.intervention,
+                            control,
+                        ) {
+                            Ok(identity) => Some(identity),
+                            Err(error) => {
+                                self.observation_store().retire(&observation.observation_id);
+                                return Err(error);
+                            }
+                        }
+                    } else {
+                        None
+                    };
+                    let wanted = target["window"]
+                        .as_str()
+                        .or(target["window"]["title"].as_str())
+                        .unwrap_or("");
+                    let mut matching = observation
                         .windows
                         .iter()
-                        .find(|w| target["window"]["title"].as_str() == Some(w.title.as_str()))
-                        .or_else(|| {
-                            (observation.windows.len() == 1).then(|| &observation.windows[0])
-                        })
-                        .map(|w| w.window_id);
+                        .filter(|window| wanted.is_empty() || window.title == wanted);
+                    let first = matching.next();
+                    let ambiguous_window = matching.next().is_some();
+                    let window_fallback = first.is_none() && observation.windows.len() == 1;
+                    let window_id = if ambiguous_window {
+                        None
+                    } else {
+                        first
+                            .or_else(|| window_fallback.then(|| &observation.windows[0]))
+                            .map(|window| window.window_id)
+                    };
                     self.observation_store().retire(&observation.observation_id);
+                    if ambiguous_window
+                        && text(step, "do") == "click"
+                        && !text(target, "text").is_empty()
+                    {
+                        return Err(fail(
+                            "target_ambiguous",
+                            "Several windows match the recorded OCR window title; no input was sent",
+                        ));
+                    }
                     if !waited
                         && error.code() == "target_not_found"
                         && started.elapsed() < Duration::from_millis(timeout)
@@ -119,7 +240,10 @@ impl LocalEngine {
                         }
                         continue;
                     }
-                    if text(step, "do") == "click" && !text(target, "text").is_empty() {
+                    if is_ocr {
+                        let window_id = window_id.ok_or_else(|| {
+                            fail("window_not_found", "The recorded OCR window was not found")
+                        })?;
                         let perceived = self.guarded_perceive(
                             PerceptionOptions {
                                 observe: ObserveOptions::bounded(
@@ -129,7 +253,7 @@ impl LocalEngine {
                                     2000,
                                     32,
                                 ),
-                                window_id,
+                                window_id: Some(window_id),
                                 image: ImageOptions::default(),
                                 text: Some(TextReadOptions {
                                     level: "fast".into(),
@@ -138,9 +262,72 @@ impl LocalEngine {
                                 marks: None,
                                 include_screenshot: false,
                                 capture_authority: false,
+                                allow_missing_screenshot: false,
                             },
                             control,
                         )?;
+                        let later_identity = self.workflow_ocr_window_inventory(
+                            &perceived.observation.app,
+                            &perceived.observation.elements,
+                            &perceived.observation.windows,
+                            !perceived.observation.truncated
+                                && !perceived.observation.truncated_by_time
+                                && perceived.observation.app_unresponsive.is_none(),
+                            &perceived.observation.intervention,
+                            control,
+                        );
+                        let valid = later_identity.and_then(|later| {
+                            self.interventions.validate(&observation.intervention)?;
+                            let initial = initial_identity
+                                .as_ref()
+                                .ok_or(EngineError::ElementChanged)?;
+                            if later.app.pid != initial.app.pid
+                                || later.app.bundle_id != initial.app.bundle_id
+                                || later.app.name != initial.app.name
+                                || later.executable != initial.executable
+                                || later.launched_at != initial.launched_at
+                            {
+                                return Err(EngineError::ElementChanged);
+                            }
+                            Ok(())
+                        });
+                        if let Err(error) = valid {
+                            self.observation_store()
+                                .retire(&perceived.observation.observation_id);
+                            return Err(error);
+                        }
+                        // A second same-title window may have appeared during the paired read.
+                        // Recheck the observation that will actually authorize the OCR action.
+                        let mut matching = perceived
+                            .observation
+                            .windows
+                            .iter()
+                            .filter(|window| wanted.is_empty() || window.title == wanted);
+                        let first = matching.next();
+                        let ambiguous_window = matching.next().is_some();
+                        let window_fallback =
+                            first.is_none() && perceived.observation.windows.len() == 1;
+                        let live_window_id = if ambiguous_window {
+                            None
+                        } else {
+                            first
+                                .or_else(|| {
+                                    window_fallback.then(|| &perceived.observation.windows[0])
+                                })
+                                .map(|window| window.window_id)
+                        };
+                        if ambiguous_window || live_window_id != Some(window_id) {
+                            self.observation_store()
+                                .retire(&perceived.observation.observation_id);
+                            return Err(if ambiguous_window {
+                                fail(
+                                    "target_ambiguous",
+                                    "Several windows match the recorded OCR window title; no input was sent",
+                                )
+                            } else {
+                                fail("window_not_found", "The recorded OCR window changed")
+                            });
+                        }
                         let candidates = perceived
                             .ocr
                             .as_ref()
@@ -177,11 +364,11 @@ impl LocalEngine {
                                 element: None,
                                 strategy: "ocr".into(),
                                 cache_state,
-                                window_fallback: false,
+                                window_fallback,
                                 cache,
                                 visual_id,
                                 point: None,
-                                window_id,
+                                window_id: Some(window_id),
                             });
                         }
                         self.observation_store()

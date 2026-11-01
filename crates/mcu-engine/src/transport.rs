@@ -62,6 +62,7 @@ fn monotonic_nanos() -> Option<u64> {
 }
 
 include!("transport_types.inc.rs");
+include!("transport_progress.inc.rs");
 include!("transport_health.inc.rs");
 
 #[derive(Clone)]

@@ -3,10 +3,14 @@
   const emit = globalThis.__mcuEmit;
   const emitGuide = globalThis.__mcuEmitGuide;
   const emitState = globalThis.__mcuEmitState;
+  const emitObserved = globalThis.__mcuEmitObserved;
+  const stageObservation = globalThis.__mcuStageObservation;
   const emitDiagnostic = globalThis.__mcuEmitDiagnostic;
   const bridge = globalThis.__mcuBridge;
   const binaryCapture = globalThis.__mcuCapture;
   const binaryImage = globalThis.__mcuEmitImage;
+  const binaryNativeImage = globalThis.__mcuEmitNativeImage;
+  const binaryNativeAccept = globalThis.__mcuAcceptNativeImage;
   const now = globalThis.__mcuNow;
   const rawUtility = globalThis.__mcuUtility;
   const rawStageUpload = globalThis.__mcuStageUpload;
@@ -51,10 +55,14 @@
   delete globalThis.__mcuEmit;
   delete globalThis.__mcuEmitGuide;
   delete globalThis.__mcuEmitState;
+  delete globalThis.__mcuEmitObserved;
+  delete globalThis.__mcuStageObservation;
   delete globalThis.__mcuEmitDiagnostic;
   delete globalThis.__mcuBridge;
   delete globalThis.__mcuCapture;
   delete globalThis.__mcuEmitImage;
+  delete globalThis.__mcuEmitNativeImage;
+  delete globalThis.__mcuAcceptNativeImage;
   delete globalThis.__mcuNow;
   delete globalThis.__mcuUtility;
   delete globalThis.__mcuStageUpload;
@@ -68,7 +76,7 @@
   let pendingOwnedTasks = 0;
   let nextTimer = 0;
   let active = false;
-  let documentationText,guideInCell=false,owedDocumentation=false,entryPoint=false;
+  let bootstrapDelivered=false,bootstrapInCell=false,documentationInCell=false,bootstrapOwed=false;
   let firstRuntimeCell=true;
   let epoch = 0;
   const guardCallback = callback => {
@@ -123,7 +131,6 @@
   };
   const write = (...values) => {
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
-    if(values.length===1&&typeof documentationText==='string'&&values[0]===documentationText){guideInCell=true;emitGuide(documentationText);return;}
     let text = "",sourceBytes=0;
     for (let index = 0; index < values.length; index++){
       const value=format(values[index]);
@@ -132,7 +139,10 @@
     }
     emit(stringSlice(text, 0, 24577),undefined,sourceBytes);
   };
-  write.state=value=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");const text=format(value);emitState(text,utf8Length(typeof value==='string'?value:text));};
+  write.state=value=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");const text=format(value);return emitState(text,utf8Length(typeof value==='string'?value:text));};
+  const writeObserved=value=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");const text=format(value);return emitObserved(text,utf8Length(typeof value==='string'?value:text));};
+  const publicationIdentity=nativePublicationIdentity();
+  const stage=(observation,script,witness=-1,second=-1)=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");const value=publicationIdentity(observation);if(value)stageObservation(value.id,value.pid,script,witness,second);};
   const error = value => {
     try {
       return value && typeof value === "object" && "message" in value
@@ -201,12 +211,25 @@
     } catch {
       throw new InputError("invalid_input: binding arguments must be finite, acyclic JSON data without getters, at most 64 levels and within the method byte limit");
     }
-    const value=parse(bridge(method, json));
-    if(method==='cua.rewriteDocumentation'&&typeof value==='string')documentationText=value;
-    return value;
+    if(method!=="native.configuration"&&method!=="cua.help"&&method!=="cua.rewriteDocumentation")documentation();
+    return parse(bridge(method, json));
+  };
+  const emitDocumentation = value => {
+    if(!value||value.kind!=="documentation"||typeof value.text!=="string"||typeof value.topic!=="string"||typeof value.version!=="string")
+      throw new ErrorType("documentation_invalid: expected a typed documentation record");
+    if(!emitGuide(value.text,value.topic,value.version))
+      throw new ErrorType("documentation_output_limit: request one topic or recovery page in a fresh cell");
+    documentationInCell=true;
+  };
+  const documentation = () => {
+    if(bootstrapDelivered||bootstrapInCell)return;
+    // Probes get no initial automatic guide, but explicitly withheld documentation is owed.
+    if(!bootstrapOwed&&call("native.configuration",{}).productionCompatibility!==true)return;
+    emitDocumentation(call("cua.help",["bootstrap"]));
+    bootstrapInCell=true;
   };
   const readState = (method, args) => {
-    if (method === "cua.getState") {entryPoint=true;native.documentation();}
+    if (method === "cua.getState") native.documentation();
     const value = call(method, args);
     // The bridge validated JSON data descriptors before an options property is consulted.
     if (!args.length || descriptor(args[0], "emit")?.value !== false) write(stringify(value));
@@ -246,6 +269,8 @@
     }
     binaryImage(value, mime);
   };
+  const emitNativeImage=(handle,commit)=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");return binaryNativeImage(handle,commit);};
+  const acceptNativeImage=handle=>{if(!active)throw new ErrorType("background_work_refused: cell has ended");binaryNativeAccept(handle);};
   const trackOwnedWork = (value,transform) => {
     if (!active) throw new ErrorType("background_work_refused: cell has ended");
     const settled=settlePrivate(value);
@@ -269,13 +294,13 @@
   const modules = makeRuntimeModules(utility,runtimeInfo,runtimeBytes,guardCallback,format);
   Object.assign(globalThis,runtimeBytes,{require:modules.require,process:modules.process,URL:modules.URL,URLSearchParams:modules.URLSearchParams});
   globalThis.performance = Object.freeze({now});
-  const native = nativeBindings(call, encode, capture, emitImage, write);
+  const native = nativeBindings(call, encode, capture, emitImage, write, documentation, emitNativeImage, acceptNativeImage,stage,writeObserved);
   const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback,stageUpload,trackBrowserWork);
   globalThis.cua = Object.freeze({
     ...native.services,
     computer: native.computer,
-    call: async (method, args = {}) => call(method, args),
-    getApp: async(...args)=>{entryPoint=true;return native.getApp(...args);},
+    call: async (method, args = {}) => native.rawCall(method, args),
+    getApp: async(...args)=>native.getApp(...args),
     getActivity: native.getActivity,
     getBrowser: browsers.getBrowser,
     getTab: browsers.getTab,
@@ -286,7 +311,8 @@
     getState: async (...args) => readState("cua.getState", args),
     initialize: async (...args) => readState("cua.getState", args),
     listApps: async (...args) => readState("cua.listApps", args),
-    rewriteDocumentation: async () => {const documentation=call("cua.rewriteDocumentation",[]);write(documentation);},
+    help: async (...args) => {documentation();emitDocumentation(call("cua.help",args));},
+    rewriteDocumentation: async (...args) => {documentation();emitDocumentation(call("cua.rewriteDocumentation",args));},
   });
   globalThis.nodeRepl = Object.freeze({
     cwd:runtimeInfo.cwd,homeDir:runtimeInfo.homeDir,tmpDir:runtimeInfo.tmpDir,
@@ -321,10 +347,10 @@
   return {
     prepare, format, error, settle,
     resolveModule:modules.resolveModule,moduleSource:modules.moduleSource,requireModule:modules.require,
-    begin(afterReset) { epoch++; active = true; backgroundErrors = 0;guideInCell=false;entryPoint=false;if(firstRuntimeCell){firstRuntimeCell=false;if(afterReset)native.documentation();} },
+    begin(afterReset) { epoch++; active = true; backgroundErrors = 0;bootstrapInCell=false;documentationInCell=false;if(firstRuntimeCell){firstRuntimeCell=false;if(afterReset)documentation();} },
     finishCell(failed) {
-      if(failed){if(guideInCell)owedDocumentation=true;}
-      else if(owedDocumentation&&entryPoint){if(!guideInCell)write(documentationText);owedDocumentation=false;}
+      if(failed){if(documentationInCell){bootstrapDelivered=false;bootstrapOwed=true;}}
+      else if(bootstrapInCell){bootstrapDelivered=true;bootstrapOwed=false;}
     },
     outputsPending() {return pendingOwnedTasks;},
     finishOutputs() {

@@ -45,12 +45,26 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                 if changed{
                     if engine.lifecycle_exit_ready(){cx.quit();return;}
                     journal.update(&entries);
-                    if settings["thumbnails"]==true&&settings["enabled"]!=false{
-                        for row in entries.iter().filter(|r|r.state=="finished"&&r.app_pid.is_some()&&r.window_bounds.is_some()){
+                    engine.operator_publish_activity(journal.rows());
+                    if let Some(thumbnail_since)=journal.thumbnail_since(){
+                        for row in entries.iter().filter(|r|r.state=="finished"&&r.app_pid.is_some()&&r.window_bounds.is_some()&&r.started_ms>=thumbnail_since){
                             if !attempted.insert(row.id.clone()){continue;}let row=row.clone();let engine=engine.clone();let journal=journal.clone();
                             cx.background_executor().spawn(async move{
                                 let current=||engine.operator_activity_tasks().iter().any(|t|t.session==row.session&&t.started_ms<=row.started_ms&&t.app_pid==row.app_pid&&t.target_key==row.target_key);
-                                if !current()||!journal.thumbnail_allowed(){return;}if let (Some(pid),Some(bounds))=(row.app_pid,row.window_bounds)&&let Ok(bytes)=engine.operator_activity_thumbnail(pid,bounds)&&current(){if journal.save_thumbnail(&row.id,&bytes).is_ok(){engine.refresh_presentation();}}
+                                let allowed=||journal.thumbnail_since().is_some_and(|since|row.started_ms>=since);
+                                if !current() || !allowed() { return; }
+                                if let (Some(pid), Some(bounds)) = (row.app_pid, row.window_bounds) {
+                                    journal.note_thumbnail_attempt(row.started_ms);
+                                    match engine.operator_activity_thumbnail(pid,bounds) {
+                                        Ok(bytes) if current() && allowed() => {
+                                            let error=journal.save_thumbnail(&row.id,&bytes).err();
+                                            journal.note_thumbnail_result(row.started_ms,error.as_ref().map(|_|"thumbnail_store_failed"));
+                                        }
+                                        Ok(_) => journal.note_thumbnail_result(row.started_ms,Some("thumbnail_no_longer_allowed")),
+                                        Err(error) => journal.note_thumbnail_result(row.started_ms,Some(error.code())),
+                                    }
+                                    engine.refresh_presentation();
+                                }
                             }).detach();
                         }
                     }
@@ -58,9 +72,12 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                     cx.update_global::<crate::native_ui::NativeUi,_>(|ui,_|ui.refresh_presentation());cx.update_global::<SharedUi,_>(|s,_|s.revision=s.revision.wrapping_add(1));
                 }
                 let mut feedback=system.as_ref().map(|s|s.snapshot()).unwrap_or_else(||serde_json::json!({"statusItemVisible":false,"abortHotkey":{"registered":false},"menu":[]}));
+                if cx.global::<crate::native_ui::NativeUi>().private_test_mode()&&std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref()==Ok("1"){feedback["operatorActionProbe"]=cx.global::<crate::native_ui::NativeUi>().operator_action_probe();}
                 feedback["cursors"]=cursors.snapshot(&settings);feedback["settings"]=settings.clone();feedback["presence"]=presence.snapshot(settings["notices"]==true);feedback["setupWindowShown"]=serde_json::json!(cx.global::<crate::native_ui::NativeUi>().setup_visible());
                 feedback["activity"]=serde_json::json!({"enabled":settings["enabled"],"count":journal.count(),"entries":journal.count(),"directory":crate::activity_settings::directory(),"testDirectory":cx.global::<crate::native_ui::NativeUi>().private_test_mode(),"storageError":journal.error(),"thumbnails":settings["thumbnails"],"maxEntries":settings["maxEntries"],"maxAgeDays":settings["maxAgeDays"]});
-                feedback["reduceMotion"]=serde_json::json!({"enabled":crate::cursors::reduce_motion(),"source":"system"});engine.operator_update_feedback(feedback);
+                let (thumbnail_attempts,thumbnail_error)=journal.thumbnail_status();feedback["activity"]["thumbnailAttempts"]=serde_json::json!(thumbnail_attempts);feedback["activity"]["thumbnailError"]=serde_json::json!(thumbnail_error);
+                let motion_override=std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref()==Ok("1")&&std::env::var("MACOS_COMPUTER_USE_E2E_REDUCE_MOTION").as_deref()==Ok("1");
+                feedback["reduceMotion"]=serde_json::json!({"enabled":crate::cursors::reduce_motion(),"source":if motion_override{"test_override"}else{"system"}});engine.operator_update_feedback(feedback);
                 if system.is_some()&&!presentation_ready{engine.mark_operator_presentation_ready();presentation_ready=true;}
             });if result.is_err(){break;}
         }

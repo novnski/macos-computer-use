@@ -218,6 +218,7 @@ impl LocalEngine {
             if let Some(intervention) = &intervention {
                 self.interventions.validate(intervention)?;
             }
+            let freshness_generation = self.structured.generation();
             let (observation, ax_timed_out) = self.compatibility_wait_read(
                 &options,
                 app.as_ref(),
@@ -310,6 +311,8 @@ impl LocalEngine {
                             options.depth,
                         )
                         .passive_only(),
+                        control.session_id(),
+                        freshness_generation,
                     );
                 }
                 break;

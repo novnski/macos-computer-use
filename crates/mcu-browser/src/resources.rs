@@ -27,6 +27,10 @@ pub(crate) struct LeaseAdmission {
 }
 pub(crate) struct ServerLease {
     pub recovery: SessionResourceRecovery,
+    #[expect(
+        dead_code,
+        reason = "Retained resource task identity for lifecycle integration"
+    )]
     pub task: String,
     pub endpoint: Mutex<Option<BrowserEndpoint>>,
     admission: Mutex<LeaseAdmission>,
@@ -66,10 +70,10 @@ impl ServerLease {
                     "independent browser resource cleanup remains unconfirmed".into(),
                 ));
             }
-            if self.failed.load(Ordering::Acquire) {
-                if let Some(manager) = self.manager.upgrade() {
-                    manager.refresh(self.clone()).await;
-                }
+            if self.failed.load(Ordering::Acquire)
+                && let Some(manager) = self.manager.upgrade()
+            {
+                manager.refresh(self.clone()).await;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -221,14 +225,13 @@ impl ResourceManager {
         lease: Arc<ServerLease>,
         state: &Arc<Mutex<crate::session::State>>,
     ) {
+        let state = state.lock().expect("browser session");
         let used = state
-            .lock()
-            .expect("browser session")
             .bindings
             .values()
             .any(|b| Arc::ptr_eq(&b.resource, &lease) && !b.client.is_closed());
         if !used {
-            self.retire(lease);
+            self.retire_inner(lease, true);
         }
     }
     pub(crate) fn watch(
@@ -255,7 +258,7 @@ impl ResourceManager {
                         Ok(event) if event["method"] == "MacOSComputerUse.transportClosed" => break,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                             if let Some(manager) = manager.upgrade() {
-                                manager.uploads.clear(Some(&handle));
+                                manager.uploads.cancel(Some(&handle));
                             }
                             if client.is_closed() {
                                 break;
@@ -267,7 +270,7 @@ impl ResourceManager {
                 }
             }
             if let Some(manager) = manager.upgrade() {
-                manager.uploads.clear(Some(&handle));
+                manager.uploads.cancel(Some(&handle));
                 manager.retire_if_unused(lease, &state);
             }
         });
@@ -309,9 +312,12 @@ impl ResourceManager {
         }
     }
     pub(crate) fn retire(self: &Arc<Self>, lease: Arc<ServerLease>) {
+        self.retire_inner(lease, false);
+    }
+    fn retire_inner(self: &Arc<Self>, lease: Arc<ServerLease>, only_if_idle: bool) {
         {
             let mut a = lease.admission.lock().expect("browser resource admission");
-            if a.retired {
+            if a.retired || (only_if_idle && a.writers != 0) {
                 return;
             }
             a.retired = true;
@@ -326,7 +332,7 @@ impl ResourceManager {
             retired.push(lease.clone());
         }
         self.uploads
-            .clear_resource(lease.recovery.lease.resource_id);
+            .cancel_resource(lease.recovery.lease.resource_id);
         if let Some(path) = lease.recovery.profile_path.as_deref() {
             crate::isolated_cleanup::externally_started(path);
         }
@@ -348,11 +354,7 @@ impl ResourceManager {
                     .lock()
                     .expect("browser resource admission")
                     .writers;
-                if writers == 0
-                    && !manager
-                        .uploads
-                        .resource_busy(lease.recovery.lease.resource_id)
-                {
+                if writers == 0 && !manager.uploads.cleanup_busy() {
                     break;
                 }
                 if Instant::now() >= until {
@@ -380,6 +382,9 @@ impl ResourceManager {
                 .await;
                 match result {
                     Ok(Ok(status)) if status.phase == SessionResourcePhase::Released => {
+                        manager
+                            .uploads
+                            .clear_resource(lease.recovery.lease.resource_id);
                         lease.complete.store(true, Ordering::Release);
                         if let Some(path) = lease.recovery.profile_path.as_deref() {
                             crate::isolated_cleanup::externally_finished(path);
@@ -417,6 +422,8 @@ impl ResourceManager {
         })
         .await;
         if matches!(response,Ok(Ok(ref s))if s.phase==SessionResourcePhase::Released) {
+            self.uploads
+                .clear_resource(lease.recovery.lease.resource_id);
             lease.complete.store(true, Ordering::Release);
             lease.failed.store(false, Ordering::Release);
             if let Some(path) = lease.recovery.profile_path.as_deref() {

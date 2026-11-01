@@ -41,6 +41,7 @@ pub(super) fn coordinate_window_at_point(
     visible: bool,
 ) -> Result<ObservedWindow, EngineError> {
     let mut candidates = Vec::new();
+    let mut inside_observed_frame = false;
     for row in state
         .elements
         .iter()
@@ -52,6 +53,7 @@ pub(super) fn coordinate_window_at_point(
         if x < frame.x || y < frame.y || x >= frame.x + frame.width || y >= frame.y + frame.height {
             continue;
         }
+        inside_observed_frame = true;
         let Some(element) = wait_retained_element(state.app.pid, &row.id) else {
             continue;
         };
@@ -62,6 +64,9 @@ pub(super) fn coordinate_window_at_point(
             continue;
         }
         candidates.push(window.clone());
+    }
+    if candidates.is_empty() && !inside_observed_frame {
+        return Err(EngineError::PointerOutsideWindow);
     }
     if candidates.len() != 1 {
         return Err(EngineError::InvalidInput(

@@ -67,6 +67,8 @@ export async function verifyPerceptionPrivacy(
   );
   const measured = pixels.regions[0];
   assert.ok(measured && measured.pixels > 0);
-  assert.ok(measured.min.slice(0, 3).every((value) => value >= 124));
-  assert.ok(measured.max.slice(0, 3).every((value) => value <= 132));
+  // Rust's documented full-density privacy fill is opaque #787878. Requiring both extrema
+  // across the independently derived padded field checks every pixel, not just its average.
+  assert.deepEqual(measured.min, [120, 120, 120]);
+  assert.deepEqual(measured.max, [120, 120, 120]);
 }

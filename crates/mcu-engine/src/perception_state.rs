@@ -19,6 +19,7 @@ pub(crate) struct Retained {
 pub(crate) struct VisualAuthority {
     pub owner: String,
     pub created: Instant,
+    pub generation: u64,
     pub capture: Arc<ScreenCapture>,
     pub window: ObservedWindow,
     pub capture_space: Option<(u32, u32)>,

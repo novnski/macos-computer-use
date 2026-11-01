@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { migrationProbeEnvironment } from "./rust-environment.js";
+import { fixtureSessions } from "./rust-fixture-sessions.js";
 import {
   type DriverReply,
   driverCall,
@@ -52,6 +53,7 @@ export async function verifyRm044Transport(
   const target = { kind: "pid", pid };
   const path = ["Lifecycle", "Rename Window private-734296"];
   const records: object[] = [];
+  const sessions = fixtureSessions(lab);
   let failure: unknown;
   const fresh = (session: string) =>
     eventually(
@@ -142,6 +144,8 @@ export async function verifyRm044Transport(
         "forward",
       ] as const) {
         const session = `rm044-${method}-${fault}`;
+        // The proxy is the actual kernel peer for these requests. Enroll its process before reads.
+        await sessions.open([session]);
         const before = await lab.readFixture();
         let request: Record<string, unknown> = { method, target, path };
         let expectedX: number | undefined;
@@ -224,15 +228,65 @@ export async function verifyRm044Transport(
       }
     }
 
+    // A direct child cannot use the parent's live same-session system authority.
+    const foreignSession = "rm044-foreign-owner";
+    await sessions.open([foreignSession]);
+    const parentSnapshot = await fresh(foreignSession);
+    const parentWindow = parentSnapshot.windows.find((row) => row.actionable);
+    assert(parentWindow);
+    const beforeForeign = await lab.readFixture();
+    const foreign = driverCall(lab.root, socket, foreignSession, {
+      method: "system_action",
+      observationId: parentSnapshot.observationId,
+      action: "move",
+      windowId: parentWindow.id,
+      x: parentWindow.bounds.X + 8,
+      y: parentWindow.bounds.Y,
+    });
+    foreign.child.stdin.end();
+    const foreignReply = await foreign.reply;
+    assert.equal(foreignReply.ok, false);
+    assert.equal(foreignReply.error?.code, "session_owner_mismatch");
+    const afterForeign = await lab.readFixture();
+    assert.equal(
+      afterForeign.windows[0]?.x,
+      beforeForeign.windows[0]?.x,
+      "foreign child sent no move",
+    );
+    records.push({
+      scenario: "direct foreign child refused",
+      beforeForeign,
+      afterForeign,
+      foreignReply,
+    });
+
     const session = "rm044-saturated-system-cancel";
     await lab.command("defer-quit");
-    const snapshot = await fresh(session);
+    const sessionBaseline = await eventually(
+      async () =>
+        data<{
+          activeSessions: number;
+          recoveringSessions: number;
+          unknownSessions: number;
+        }>(await lab.call({ method: "lifecycle", action: "status" })),
+      (status) =>
+        status.recoveringSessions === 0 && status.unknownSessions === 0,
+      "earlier proxy sessions finish cleanup before direct child enrollment",
+    );
     const before = await lab.readFixture();
-    const call = driverCall(lab.root, socket, session, {
-      method: "system_action",
-      observationId: snapshot.observationId,
-      action: "quit",
-    });
+    // The direct child enrolls and reads its own system authority before the one quit request.
+    const call = driverCall(
+      lab.root,
+      socket,
+      session,
+      {
+        method: "system_action",
+        observationId: "filled-by-child-preflight",
+        action: "quit",
+      },
+      undefined,
+      pid,
+    );
     let release: (() => void) | undefined;
     let declined: Fixture | undefined;
     try {
@@ -251,7 +305,10 @@ export async function verifyRm044Transport(
           state.command === "cancel-quit",
         "native deferral self-cancels on the next main-queue turn",
       );
-      release = await saturateEngineConnections(socket);
+      const saturated = await saturateEngineConnections(socket);
+      release = saturated;
+      assert.equal(saturated.receipt.unexpectedClosures, 0);
+      assert.equal(saturated.receipt.unexpectedReplies, 0);
       const cancelledAt = performance.now();
       call.child.stdin.write("cancel\n");
       const reply = await call.reply;
@@ -262,16 +319,33 @@ export async function verifyRm044Transport(
         "active socket cancellation returns promptly",
       );
       const cancelMs = performance.now() - cancelledAt;
+      assert.equal(saturated.receipt.unexpectedClosures, 0);
+      assert.equal(saturated.receipt.unexpectedReplies, 0);
+      release?.();
+      release = undefined;
+      const settledSessions = await eventually(
+        async () =>
+          data<{ activeSessions: number; unknownSessions: number }>(
+            await lab.call({ method: "lifecycle", action: "status" }),
+          ),
+        (status) =>
+          status.activeSessions === sessionBaseline.activeSessions &&
+          status.unknownSessions === 0,
+        "direct child owner cleanup settles after cancellation",
+      );
       assert.equal(
         (await lab.readFixture()).quitRequests,
         before.quitRequests + 1,
       );
       records.push({
         scenario: "saturated system cancellation",
+        saturation: saturated.receipt,
         before,
         declined,
         reply,
         cancelMs,
+        sessionBaseline,
+        settledSessions,
         terminalTraceEvidence: {
           status: "unverified until post-shutdown trace inspection",
           path: lab.trace,
@@ -301,6 +375,11 @@ export async function verifyRm044Transport(
     failure = error;
     throw error;
   } finally {
+    try {
+      await sessions.close();
+    } catch (error) {
+      failure ??= error;
+    }
     await writeFile(
       resolve(lab.privateDirectory, "rm044-transport.json"),
       JSON.stringify(
@@ -316,4 +395,5 @@ export async function verifyRm044Transport(
       ),
     );
   }
+  if (failure) throw failure;
 }

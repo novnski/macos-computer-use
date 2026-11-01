@@ -24,10 +24,22 @@
         // The authority is consumed only after every check that can prove no input was sent. The
         // store operation is atomic, so two concurrent attempts cannot both dispatch.
         consume()?;
-        element
-            .perform_action(&native_action)
-            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.to_string()))?;
-        Ok(action_result(app, element_id, action_name, started))
+        match element.perform_action(&native_action) {
+            Ok(()) => Ok(action_result(app, element_id, action_name, started)),
+            Err(error) if matches!(action, ObservedAction::Press)
+                && precise_ax_code(&error) == kAXErrorCannotComplete => {
+                // The AX request was attempted once but its effect is unknown. Do not replay.
+                let mut result = action_result(app, element_id, action_name, started);
+                result.late_action = Some(super::LateAction {
+                    action: action_name.to_string(),
+                    ax_error: kAXErrorCannotComplete,
+                });
+                result.outcome = Some("unknown".into());
+                result.replay = Some(false);
+                Ok(result)
+            }
+            Err(error) => Err(EngineError::AccessibilityActionOutcomeUnknown(error.to_string())),
+        }
     }
 
     pub fn set_value(
@@ -35,10 +47,11 @@
         element_id: &str,
         text: &str,
         consume: impl FnOnce() -> Result<(), EngineError>,
+        checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
-        if text.chars().count() > 100_000 {
+        if text.chars().count() > crate::SET_VALUE_TEXT_MAX_LENGTH {
             return Err(EngineError::InvalidInput(
-                "text exceeds 100000 characters".to_string(),
+                format!("text exceeds {} characters", crate::SET_VALUE_TEXT_MAX_LENGTH),
             ));
         }
         let started = Instant::now();
@@ -46,11 +59,18 @@
         if target.observed.secure {
             return Err(EngineError::SecureField);
         }
+        if target.observed.role.as_deref() == Some("AXSlider") {
+            return set_slider_value(state, target, element_id, text, started, consume, checkpoint);
+        }
         if !matches!(
             target.observed.role.as_deref(),
             Some("AXTextField" | "AXTextArea")
         ) {
-            return Err(EngineError::ValueTargetUnsupported);
+            return Err(ax_primitive_error(
+                "unsupported_value_target",
+                "Only supported text fields, text areas and numeric sliders can be set; nothing was sent.",
+                false,
+            ));
         }
         let settable = target
             .element
@@ -335,6 +355,9 @@
             let window=if current.role.as_deref()==Some("AXWindow"){element.clone()}else{element.window().or_else(|_|element.top_level_ui_element()).map_err(|_|EngineError::PointerWindowUnavailable)?};
             let observed=pointer_observed_window(state,&window)?;pointer_validate_window(state,&window,observed,false)?;
         }
+        if state.batch_resize_window_check {
+            batch_validate_resized_window(state, &element, current)?;
+        }
         Ok(ValidatedTarget {
             app,
             element,
@@ -354,6 +377,9 @@
             element_id: element_id.to_string(),
             action: action.to_string(),
             dispatched: true,
+            late_action: None,
+            outcome: None,
+            replay: None,
             requires_observation: true,
             observation_id: None,
             expires_in_ms: None,
@@ -363,7 +389,9 @@
             foreground_lease: None,
             key_route: None,
             pointer_route: None,
+            hover: None,
             scroll: None,
+            slider: None,
             ax_scroll:None,
             context_menu:None,
             drag: None,
@@ -372,6 +400,7 @@
             substitutions: None,
             effect: None,
             post_read_error: None,
+            difference: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         }
     }

@@ -109,6 +109,32 @@ pub(super) fn finalize(
                         .join(" > "))
                     .unwrap_or_default()
             ),
+            "set_value" => {
+                let role = match text(&step["target"], "role") {
+                    "AXTextField" => "text field",
+                    "AXTextArea" => "text area",
+                    "AXSlider" => "slider",
+                    "AXCheckBox" => "checkbox",
+                    _ => "control",
+                };
+                format!(
+                    "Set {role} {:?} to {{{{{}}}}}",
+                    text(&step["target"], "name"),
+                    text(step, "param")
+                )
+            }
+            "type_text" | "paste" => {
+                let verb = if text(step, "do") == "paste" {
+                    "Paste"
+                } else {
+                    "Type"
+                };
+                format!(
+                    "{verb} {{{{{}}}}} into {:?}",
+                    text(step, "param"),
+                    text(&step["target"], "name")
+                )
+            }
             kind => format!("{} {}", kind, text(&step["target"], "name")),
         });
     }

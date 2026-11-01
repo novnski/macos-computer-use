@@ -110,7 +110,7 @@ export async function rustBrowserOperation(
     };
     context.active();
     if (operation === "action_poll")
-      return pollBrowserJob(params, context, (url, read) => {
+      return await pollBrowserJob(params, context, (url, read) => {
         if (!enabled) throw new Refusal("browser_policy_unavailable");
         allowedUrl(url, policy, read);
         allowedUrl(url, currentRules, read);
@@ -446,7 +446,7 @@ export async function rustBrowserOperation(
     );
     if (service) return service;
     if (operation === "events" || operation === "route")
-      return rustBrowserEvents(
+      return await rustBrowserEvents(
         operation,
         params,
         tabId,
@@ -496,7 +496,7 @@ export async function rustBrowserOperation(
       return result;
     }
     if (operation === "binding")
-      return rustBrowserBinding(
+      return await rustBrowserBinding(
         params,
         tabId,
         context,
@@ -507,7 +507,7 @@ export async function rustBrowserOperation(
         checkUrl,
       );
     if (operation === "evaluate")
-      return rustBrowserEvaluate(
+      return await rustBrowserEvaluate(
         params,
         tabId,
         context,
@@ -562,7 +562,7 @@ export async function rustBrowserOperation(
       return { ok: true, data: await send(method, data) };
     }
     if (operation === "download")
-      return collectRustDownload(
+      return await collectRustDownload(
         params,
         tabId,
         context,
@@ -605,7 +605,7 @@ export async function rustBrowserOperation(
                 [...policy, ...currentRules],
               )
             : selected;
-      return rustBrowserCapture(params, context, send, main, selected);
+      return await rustBrowserCapture(params, context, send, main, selected);
     }
     if (
       ![

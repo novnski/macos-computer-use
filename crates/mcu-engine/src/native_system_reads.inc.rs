@@ -14,6 +14,74 @@ pub(super) fn system_resolve_target(target: &AppTarget) -> Result<RunningApplica
     Ok(app)
 }
 
+/// Resolve quit targets without bypassing any normal target or operator policy. Quit has a
+/// stricter protected-app contract than read/observe and must inspect the resolved identity.
+pub(super) fn system_resolve_quit_target(
+    target: &AppTarget,
+    protected_pids: &[i32],
+) -> Result<RunningApplication, EngineError> {
+    let own_pid = i32::try_from(std::process::id()).unwrap_or(-1);
+    if let AppTarget::Pid { pid } = target {
+        if *pid == own_pid {
+            return Err(EngineError::Remote {
+                code: "invalid_target".into(),
+                message: "The computer-use worker cannot be a quit target; nothing was sent.".into(),
+                outcome: mcu_protocol::Outcome::Refused,
+            });
+        }
+        if protected_pids.contains(pid) {
+            return Err(EngineError::Remote {
+                code: "cannot_quit_self".into(),
+                message: "The target runs the calling agent; nothing was sent.".into(),
+                outcome: mcu_protocol::Outcome::Refused,
+            });
+        }
+    }
+    let app = resolve_target_candidate(target)?;
+    if app.pid == own_pid {
+        return Err(EngineError::Remote {
+            code: "invalid_target".into(),
+            message: "The computer-use worker cannot be a quit target; nothing was sent.".into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
+    }
+    if protected_pids.contains(&app.pid)
+        || app.bundle_id.as_deref() == Some(DEFAULT_SETTINGS_DOMAIN)
+    {
+        return Err(EngineError::Remote {
+            code: "cannot_quit_self".into(),
+            message: "The target runs computer use or the calling agent; nothing was sent.".into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
+    }
+    const UNQUITTABLE: &[&str] = &[
+        "com.apple.finder", "com.apple.dock", "com.apple.systemuiserver",
+        "com.apple.loginwindow", "com.apple.WindowManager", "com.apple.controlcenter",
+        "com.apple.notificationcenterui", "com.apple.Spotlight", "com.apple.TextInputMenuAgent",
+    ];
+    if app.bundle_id.as_deref().is_some_and(|bundle| {
+        UNQUITTABLE.iter().any(|protected| protected.eq_ignore_ascii_case(bundle))
+    }) {
+        return Err(EngineError::Remote {
+            code: "app_protected".into(),
+            message: "The target is protected system UI and cannot be quit; nothing was sent.".into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
+    }
+    system_allowed(&app)?;
+    Ok(app)
+}
+
+/// Private process identity captured before a potentially late AX request.
+pub(super) fn late_app_identity(app: &RunningApplication) -> Result<AppIdentity, EngineError> {
+    system_identity(app)
+}
+
+/// Revalidate the original executable and launch identity, never just the numeric PID.
+pub(super) fn validate_late_app_identity(expected: &AppIdentity) -> Result<(), EngineError> {
+    system_same_process(expected).map(|_| ())
+}
+
 fn system_allowed(app: &RunningApplication) -> Result<(), EngineError> {
     ensure_target_allowed(app)?;
     if is_system_ui_surface(app) || app.activation_policy != ActivationPolicy::Regular {
@@ -192,9 +260,10 @@ fn system_window_list(
             Err(accessibility::Error::Ax(error))
         }
     })?;
+    let complete = count == values.len();
     Some((
         values.iter().map(|value| (*value).clone()).collect(),
-        count > 64,
+        count > 64 || !complete,
     ))
 }
 

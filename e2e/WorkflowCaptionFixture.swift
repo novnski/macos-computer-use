@@ -32,6 +32,7 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
     let name = NSTextField(string: "")
     let caption = WorkflowCaption()
     var window: NSWindow!
+    var dialog: NSWindow?
     var clicks = 0
     var events: [[String: Any]] = []
     var processed = Set<String>()
@@ -61,8 +62,10 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
         name.widthAnchor.constraint(equalToConstant: 250).isActive = true
         let increment = NSButton(title: "Increment", target: self, action: #selector(press))
         increment.setAccessibilityIdentifier("batch.increment")
+        let delayed = NSButton(title: "Dialog press", target: self, action: #selector(dialogPress))
+        delayed.setAccessibilityIdentifier("batch.dialog-press")
         caption.fixture = self
-        let stack = NSStackView(views: [count, name, increment, caption])
+        let stack = NSStackView(views: [count, name, increment, delayed, caption])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 12
@@ -75,6 +78,30 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
         RunLoop.main.add(timer, forMode: .common)
     }
     @objc func press() { clicks += 1; record("increment") }
+    @objc func dialogPress() {
+        guard dialog == nil else { return }
+        let area = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
+        let dialogX = max(area.minX, min(area.maxX - 260, window.frame.maxX + 20))
+        let other = NSWindow(contentRect: NSRect(x: dialogX, y: window.frame.maxY - 180, width: 260, height: 140), styleMask: [.titled], backing: .buffered, defer: false)
+        other.title = "Workflow Late Dialog"
+        other.isReleasedWhenClosed = false
+        let dismiss = NSButton(title: "Dismiss dialog", target: self, action: #selector(dismissDialog))
+        dismiss.setAccessibilityIdentifier("batch.dismiss-dialog")
+        let content = NSStackView(views: [dismiss])
+        content.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        other.contentView = content
+        dialog = other
+        other.orderFront(nil)
+        record("dialog_opened")
+        let deadline = Date().addingTimeInterval(20)
+        while dialog != nil, Date() < deadline { RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05)) }
+        dialog?.close(); dialog = nil
+        record("dialog_press_returned")
+    }
+    @objc func dismissDialog() {
+        dialog?.close(); dialog = nil
+        record("dialog_dismissed")
+    }
     func record(_ event: String) {
         count.stringValue = "Count: \(clicks)"
         events.append(["name": event, "at": Date().timeIntervalSince1970 * 1000])
@@ -82,7 +109,7 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
     }
     func persist() {
         guard !statePath.isEmpty,
-            let data = try? JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier, "count": clicks, "name": name.stringValue, "windowTitle": window.title, "windowX": Double(window.frame.minX), "panelOpen": false, "events": events], options: [.sortedKeys]), data != previous else { return }
+            let data = try? JSONSerialization.data(withJSONObject: ["pid": ProcessInfo.processInfo.processIdentifier, "count": clicks, "name": name.stringValue, "windowTitle": window.title, "windowX": Double(window.frame.minX), "panelOpen": false, "dialogOpen": dialog != nil, "events": events], options: [.sortedKeys]), data != previous else { return }
         previous = data
         try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)
     }
@@ -93,6 +120,7 @@ final class WorkflowCaptionFixture: NSObject, NSApplicationDelegate {
         for file in ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []).filter({ $0.hasPrefix(prefix) }).sorted() where processed.insert(file).inserted {
             let command = ((try? String(contentsOfFile: directory + "/" + file, encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if command == "workflow_reset" { clicks = 0; name.stringValue = ""; titleFollowsName = false; window.title = "Workflow Caption Fixture"; record("reset") }
+            else if command == "workflow_close_dialog" { dialog?.close(); dialog = nil; record("dialog_cleanup") }
             else if command == "workflow_title_from_name" { titleFollowsName = true; window.title = name.stringValue.isEmpty ? "Workflow Caption Fixture" : name.stringValue; record("title_from_name") }
             else { record("unknown_command") }
         }

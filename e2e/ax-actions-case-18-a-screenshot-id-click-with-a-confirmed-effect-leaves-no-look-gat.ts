@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import { proveCaptureChange } from "./ax-actions-capture-proof.js";
 export async function scenario18(suiteContext: {
   clickFieldByCapture: (
     extra?: Record<string, unknown>,
@@ -14,12 +14,10 @@ export async function scenario18(suiteContext: {
 }) {
   const { clickFieldByCapture, state, ok, app, ranAfter } = suiteContext;
 
-  const click = await clickFieldByCapture();
-  assert.equal(
-    (click.effect as { kind?: string } | undefined)?.kind,
-    "changed",
-    JSON.stringify(click.effect),
-  );
+  const { click, evidence } = await proveCaptureChange({
+    clickFieldByCapture,
+    state,
+  });
   const count = (await state()).invocations.length;
   await ok("macos_menu", {
     action: "invoke",
@@ -27,5 +25,5 @@ export async function scenario18(suiteContext: {
     path: ["Actions", "Delegate Command"],
   });
   await ranAfter(count, "delegate");
-  return { effect: click.effect };
+  return { effect: click.effect, evidence };
 }

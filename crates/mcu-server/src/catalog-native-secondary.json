@@ -1,0 +1,311 @@
+[
+  {
+    "name": "macos_secondary_action",
+    "title": "Perform observed AX action",
+    "description": "Returns the next observationId (with new elements): act again without observing. Dispatched, not verified; never replay after an error. Known steps (click a field, type, Return): one macos_batch. Use an exact action listed for the element, such as AXShowMenu or AXIncrement.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "observationId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "description": "From macos_observe, an action result or a screenshot's captureId (x/y then in its pixels); single use."
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "elementId": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "exists",
+                "gone"
+              ]
+            },
+            "exact": {
+              "type": "boolean"
+            },
+            "window": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "any",
+                    "window",
+                    "sheet",
+                    "dialog"
+                  ]
+                }
+              }
+            },
+            "wait": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {}
+            },
+            "timeoutMs": {
+              "type": "number"
+            }
+          },
+          "description": "Checked after the action: elementId with value/title/state, window (new), or wait (a macos_wait condition). timeoutMs 0: met|unmet; up to 10000: met|timeout."
+        },
+        "settleMs": {
+          "description": "Full effect or expect: max quiet wait, 0-5000 ms.",
+          "type": "number"
+        },
+        "effect": {
+          "description": "Diff the whole window, with details (slower).",
+          "type": "string",
+          "const": "full"
+        },
+        "elementId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Element ID from the matching observation."
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "summary": {
+          "description": "One line for the user's activity timeline; no secrets.",
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "observationId",
+        "elementId",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "details": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "macos_select_text",
+    "title": "Select text in a field",
+    "description": "Returns the next observationId (with new elements): act again without observing. Dispatched, not verified; never replay after an error. Known steps (click a field, type, Return): one macos_batch. Select an exact unique substring, optionally disambiguated by adjacent prefix/suffix, or place the cursor before/after it.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "observationId": {
+          "type": "string",
+          "minLength": 36,
+          "maxLength": 36,
+          "description": "From macos_observe, an action result or a screenshot's captureId (x/y then in its pixels); single use."
+        },
+        "expect": {
+          "type": "object",
+          "properties": {
+            "elementId": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "exists",
+                "gone"
+              ]
+            },
+            "exact": {
+              "type": "boolean"
+            },
+            "window": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "any",
+                    "window",
+                    "sheet",
+                    "dialog"
+                  ]
+                }
+              }
+            },
+            "wait": {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {}
+            },
+            "timeoutMs": {
+              "type": "number"
+            }
+          },
+          "description": "Checked after the action: elementId with value/title/state, window (new), or wait (a macos_wait condition). timeoutMs 0: met|unmet; up to 10000: met|timeout."
+        },
+        "settleMs": {
+          "description": "Full effect or expect: max quiet wait, 0-5000 ms.",
+          "type": "number"
+        },
+        "effect": {
+          "description": "Diff the whole window, with details (slower).",
+          "type": "string",
+          "const": "full"
+        },
+        "elementId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Element ID from the matching observation."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100000
+        },
+        "prefix": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "suffix": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "selection": {
+          "default": "text",
+          "type": "string",
+          "enum": [
+            "text",
+            "cursor_before",
+            "cursor_after"
+          ]
+        },
+        "summary": {
+          "description": "One line for the user's activity timeline; no secrets.",
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "required": [
+        "observationId",
+        "elementId",
+        "text"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "data": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "details": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

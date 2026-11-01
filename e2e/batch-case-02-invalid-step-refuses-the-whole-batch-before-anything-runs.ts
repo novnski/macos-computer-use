@@ -42,6 +42,7 @@ export async function scenario2(suiteContext: {
     app: app(),
     observationId: observation.observationId,
     steps: [
+      { type: "click", elementId: increment.elementId },
       {
         type: "click",
         elementId: increment.elementId,
@@ -54,6 +55,7 @@ export async function scenario2(suiteContext: {
     app: app(),
     observationId: observation.observationId,
     steps: [
+      { type: "click", elementId: increment.elementId },
       {
         type: "click",
         elementId: increment.elementId,
@@ -66,6 +68,7 @@ export async function scenario2(suiteContext: {
     "invalid_expectation",
     JSON.stringify(badExpect),
   );
+  assert.equal(badExpect.error?.details?.index, 1);
   await Bun.sleep(300);
   const after = await readState();
   assert.equal(after.count, start.count, "nothing was sent");

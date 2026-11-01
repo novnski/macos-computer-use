@@ -36,7 +36,11 @@ impl NativeUi {
             } else {
                 "Pause computer use"
             },
-            Action::Pause,
+            if operator.paused {
+                Action::Resume
+            } else {
+                Action::Pause
+            },
         );
         f.button("operator.stop", "Stop all computer use", Action::Stop);
         f.section("1  Accessibility");

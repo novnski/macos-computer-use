@@ -85,17 +85,37 @@ impl LocalEngine {
         self.presentation.snapshot()
     }
     pub(crate) fn session_activity(&self, session: &str, limit: usize) -> Vec<ActivityEntry> {
-        self.activity_snapshot()
-            .into_iter()
-            .filter(|row| row.session == session)
-            .rev()
-            .take(limit.min(500))
+        let state = self.presentation.state.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let rows: Vec<_> = if let Some(retained) = &state.retained_activity {
+            retained.iter().rev().filter(|row| row.session == session)
+                .take(limit.min(500)).cloned().collect()
+        } else {
+            state.entries.iter().rev().map(|row| &row.entry)
+                .filter(|row| row.session == session)
+                .take(limit.min(500)).cloned().collect()
+        };
+        drop(state);
+        rows.into_iter()
             .map(|mut row| {
                 row.target = None;
                 row.window_bounds = None;
                 row
             })
             .collect()
+    }
+    /// App-only snapshot of its retained journal. No disk access or notification is performed
+    /// here; session reads still filter every row, and the app remains the sole retention owner.
+    pub fn operator_publish_activity(&self, mut rows: Vec<ActivityEntry>) {
+        if rows.len() > 5000 { rows.drain(..rows.len() - 5000); }
+        for row in &mut rows {
+            row.target = None;
+            row.window_bounds = None;
+            row.window_id = None;
+        }
+        self.presentation.state.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retained_activity = Some(rows);
     }
     pub fn operator_activity_tasks(&self) -> Vec<ActivityTask> {
         self.presentation
@@ -198,7 +218,7 @@ impl LocalEngine {
                 let stored = store
                     .active
                     .get(id)
-                    .filter(|row| row.created.elapsed() <= store.ttl)?;
+                    .filter(|row| row.owner_session == control.session_id() && row.created.elapsed() <= store.ttl)?;
                 let element = element_id
                     .and_then(|id| stored.elements.iter().find(|e| e.id == id))
                     .or_else(|| stored.elements.iter().find(|e| e.focused == Some(true)));

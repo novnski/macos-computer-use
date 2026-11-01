@@ -42,7 +42,7 @@ const hosts: ReturnType<typeof startHost>[] = [];
 let failure: unknown;
 const cleanupFailures: string[] = [];
 function startHost(index: number) {
-  const child = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
+  const child = spawn(h.buildIdentity.worker, ["--engine-host"], {
     cwd: h.root,
     env: privateEngineEnvironment(
       h.root,

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 // Tool-schema budget (docs/features/perception-budget.md). Measures the signed Rust production catalog.
 // Explicit MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline measures the source server once
 // per profile (server.ts connects stdio when it loads, so each profile needs its own process),
@@ -113,6 +114,154 @@ const results = await Promise.all([
   ...profiles.map((profile) => measure(profile)),
 ]);
 const failures: string[] = [];
+// Static compiled registry reporting: no evaluator/worker/app/permissions.
+if (productRuntime() === "rust") {
+  const report = JSON.parse(
+    execFileSync(
+      productExecutable(root, "mcu-server"),
+      ["--catalog", "--documentation", "--client", "tool-budget"],
+      {
+        env: {
+          ...getDefaultEnvironment(),
+          MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+        },
+        encoding: "utf8",
+        maxBuffer: 1_000_000,
+      },
+    ),
+  ) as {
+    documentation: {
+      registryVersion: string;
+      topics: {
+        id: string;
+        summary: string;
+        methods: string[];
+        text: string;
+        bytes: number;
+      }[];
+      pages: {
+        kind: string;
+        topic: string;
+        version: string;
+        text: string;
+        next: { after: string; version: string } | null;
+      }[];
+    };
+  };
+  const doc = report.documentation;
+  const expected = [
+    "bootstrap",
+    "native",
+    "images",
+    "browser",
+    "browser-playwright",
+    "browser-services",
+    "waits",
+    "system",
+    "workflows",
+    "scripts",
+    "runtime",
+  ];
+  if (
+    !doc ||
+    JSON.stringify(doc.topics.map((topic) => topic.id)) !==
+      JSON.stringify(expected)
+  )
+    throw new Error("Compiled documentation topic coverage changed");
+  const hash = createHash("sha256").update("mcu-documentation-registry-v1\0");
+  const methods = new Set<string>();
+  for (const topic of doc.topics) {
+    const actual = Buffer.byteLength(topic.text);
+    if (
+      actual !== topic.bytes ||
+      actual > (topic.id === "bootstrap" ? 6000 : 8000)
+    )
+      failures.push(topic.id + ": documentation byte budget/accounting failed");
+    if (topic.id === "bootstrap" && actual >= 2905)
+      failures.push(
+        "Automatic bootstrap must improve on the 2,905-byte static baseline",
+      );
+    if (new Set(topic.methods).size !== topic.methods.length)
+      failures.push(topic.id + ": duplicate callable inventory entries");
+    for (const method of topic.methods) methods.add(method);
+    for (const field of [
+      topic.id,
+      topic.summary,
+      topic.methods.join(" "),
+      topic.text,
+    ]) {
+      const length = Buffer.alloc(8);
+      length.writeBigUInt64LE(BigInt(Buffer.byteLength(field)));
+      hash.update(length);
+      hash.update(field);
+    }
+  }
+  if (hash.digest("hex") !== doc.registryVersion)
+    failures.push(
+      "Registry version must hash the entire ordered content generation",
+    );
+  for (const method of [
+    "cua.getApp",
+    "cua.getState",
+    "cua.initialize",
+    "cua.help",
+    "cua.rewriteDocumentation",
+    "cua.getBrowser",
+    "cua.listBrowsers",
+    "cua.listTabs",
+    "cua.getTab",
+    "cua.createBrowserTab",
+    "cua.workflows.run",
+    "cua.teach",
+    "cua.runScript",
+    "app.getAXState",
+    "app.setValue",
+    "app.getScreenshot",
+  ])
+    if (!methods.has(method))
+      failures.push("Undiscoverable public method: " + method);
+  if (!doc.pages.length || doc.pages.at(-1)?.next !== null)
+    failures.push("Full documentation recovery must terminate");
+  const full = doc.pages.map((page) => page.text).join("\n");
+  const seen: string[] = [];
+  for (const page of doc.pages) {
+    if (
+      page.kind !== "documentation" ||
+      page.topic !== "guide" ||
+      page.version !== doc.registryVersion ||
+      Buffer.byteLength(page.text) > 16000
+    )
+      failures.push("Recovery page metadata/budget invalid");
+    const included = doc.topics.filter((topic) =>
+      page.text.includes(topic.text),
+    );
+    seen.push(...included.map((topic) => topic.id));
+    if (
+      page.next &&
+      (page.next.version !== doc.registryVersion ||
+        page.next.after !== included.at(-1)?.id)
+    )
+      failures.push(
+        "Recovery cursor does not identify the last complete topic/generation",
+      );
+  }
+  if (JSON.stringify(seen) !== JSON.stringify(expected))
+    failures.push(
+      "Recovery must contain every whole topic once, in registry order",
+    );
+  for (const topic of doc.topics)
+    if (full.split(topic.text).length !== 2)
+      failures.push("Recovery missing/duplicate topic: " + topic.id);
+  console.log(
+    "documentation: " +
+      doc.topics.length +
+      " topics, " +
+      doc.pages.length +
+      " bounded recovery pages, registry " +
+      doc.registryVersion,
+  );
+}
+
 const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
 for (const result of results) {
   const cap = profileCaps[result.profile];

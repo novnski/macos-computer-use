@@ -1,3 +1,5 @@
+    include!("native_implicit_observe_window.inc.rs");
+
     fn capture_checkpoint(control: &RequestControl) -> Result<(), EngineError> {
         control.check_after_dispatch().map_err(|error| match error {
             EngineError::CancelledBeforeDispatch | EngineError::CancelledAfterDispatch => EngineError::CaptureCancelled,

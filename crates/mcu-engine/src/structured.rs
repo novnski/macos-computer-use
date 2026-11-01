@@ -36,9 +36,11 @@ struct State {
     active: HashMap<String, RequestControl>,
     pending: HashMap<String, Instant>,
     generation: u64,
+    generation_exhausted: bool,
     global_change: u64,
     app_changes: HashMap<i32, u64>,
-    observed: HashMap<(String, i32), u64>,
+    observed: HashMap<(String, i32), (u64, String)>,
+    session_births: HashMap<String, (uuid::Uuid, u64)>,
 }
 struct Run<'a> {
     id: String,
@@ -62,19 +64,127 @@ impl Registry {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .generation
     }
+    /// A dispatched action left this app's effect unconfirmed or changed its window context.
+    /// Every session must publish a fresh look after this generation before observation-free input.
+    pub(crate) fn require_public_look_after(&self, pid: i32) {
+        self.changed(Some(pid));
+    }
+    /// Reserve immediately after a batch mutation, before any later read, without gating a
+    /// known-completed batch. The batch activates its last token only if output is uncertain.
+    pub(crate) fn reserve_generation(&self) -> u64 {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match state.generation.checked_add(1) {
+            Some(next) if !state.generation_exhausted => {
+                state.generation = next;
+                next
+            }
+            _ => {
+                state.generation_exhausted = true;
+                state.observed.clear();
+                u64::MAX
+            }
+        }
+    }
+    pub(crate) fn require_public_look_at_least(&self, pid: i32, token: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.generation_exhausted || token == 0 || token > state.generation {
+            state.generation_exhausted = true;
+            state.observed.clear();
+            return;
+        }
+        if state.app_changes.len() >= 1024 && !state.app_changes.contains_key(&pid) {
+            let newest = state.app_changes.values().copied().max().unwrap_or(0);
+            state.global_change = state.global_change.max(token).max(newest);
+            state.app_changes.clear();
+        }
+        let entry = state.app_changes.entry(pid).or_insert(0);
+        *entry = (*entry).max(token);
+    }
+    /// Sample the birth clock atomically with canonical session enrollment. The caller holds
+    /// the session-registry mutex; the closure must only register that one canonical lease.
+    pub(crate) fn register_session_birth(
+        &self,
+        session: &str,
+        register: impl FnOnce() -> Result<uuid::Uuid, EngineError>,
+    ) -> Result<(), EngineError> {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.session_births.len() >= 1024 && !state.session_births.contains_key(session) {
+            return Err(failure(
+                "engine_session_capacity",
+                "Session freshness capacity is full; no session was enrolled.",
+                "none",
+            ));
+        }
+        let birth = state.generation;
+        let lease = register()?;
+        if !state
+            .session_births
+            .get(session)
+            .is_some_and(|(current, _)| *current == lease)
+        {
+            state.observed.retain(|(owner, _), _| owner != session);
+            state.session_births.insert(session.into(), (lease, birth));
+        }
+        Ok(())
+    }
+    pub(crate) fn forget_session(&self, session: &str) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.session_births.remove(session);
+        state.observed.retain(|(owner, _), _| owner != session);
+    }
+    /// Explicit owner-bound observation authority is checked without publishing a look.
+    pub(crate) fn require_explicit_observation(
+        &self,
+        session: &str,
+        pid: i32,
+        generation: u64,
+    ) -> Result<(), EngineError> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = state
+            .global_change
+            .max(state.app_changes.get(&pid).copied().unwrap_or(0));
+        if state.generation_exhausted
+            || !state.session_births.contains_key(session)
+            || generation < changed
+        {
+            return Err(failure(
+                "observation_required",
+                "The observation predates an unconfirmed action or window change. Observe again; nothing was sent.",
+                "none",
+            ));
+        }
+        Ok(())
+    }
     fn changed(&self, pid: Option<i32>) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if state.generation == u64::MAX {
-            state.generation = 0;
-            state.global_change = 1;
-            state.app_changes.clear();
+        let Some(generation) = state
+            .generation
+            .checked_add(1)
+            .filter(|_| !state.generation_exhausted)
+        else {
+            state.generation_exhausted = true;
             state.observed.clear();
-        }
-        state.generation += 1;
-        let generation = state.generation;
+            return;
+        };
+        state.generation = generation;
         if let Some(pid) = pid {
             if state.app_changes.len() >= 1024 {
                 state.global_change = generation;
@@ -85,18 +195,67 @@ impl Registry {
             state.global_change = generation;
         }
     }
-    pub(crate) fn observed(&self, session: &str, pid: i32, generation: u64) {
+    pub(crate) fn acknowledge_observed(
+        &self,
+        session: &str,
+        pid: i32,
+        generation: u64,
+        id: &str,
+    ) -> Result<(), EngineError> {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = state
+            .global_change
+            .max(state.app_changes.get(&pid).copied().unwrap_or(0));
+        if state.generation_exhausted
+            || !state.session_births.contains_key(session)
+            || generation < changed
+        {
+            return Err(failure(
+                "observation_required",
+                "This look predates a later action. Observe again; nothing was sent.",
+                "none",
+            ));
+        }
         // Eviction only asks an older session for another look; it never grants authority.
         if state.observed.len() >= 1024
             && let Some(key) = state.observed.keys().next().cloned()
         {
             state.observed.remove(&key);
         }
-        state.observed.insert((session.into(), pid), generation);
+        let entry = state
+            .observed
+            .entry((session.into(), pid))
+            .or_insert_with(|| (generation, id.into()));
+        if generation >= entry.0 {
+            *entry = (generation, id.into());
+        }
+        Ok(())
+    }
+    /// Hidden automatic refresh requires a genuine accepted look; session birth only permits
+    /// an initial exact app-menu command and never authorizes an unseen focused target.
+    pub(crate) fn published_look_id(&self, session: &str, pid: i32) -> Result<String, EngineError> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let changed = state
+            .global_change
+            .max(state.app_changes.get(&pid).copied().unwrap_or(0));
+        let current = state.observed.get(&(session.into(), pid));
+        if state.generation_exhausted
+            || !state.session_births.contains_key(session)
+            || current.is_none_or(|(generation, _)| *generation < changed)
+        {
+            return Err(failure(
+                "observation_required",
+                "Explicitly read the app before an automatic refresh. Nothing was sent.",
+                "none",
+            ));
+        }
+        Ok(current.expect("checked published look").1.clone())
     }
     pub(crate) fn require_fresh_observation(
         &self,
@@ -110,15 +269,23 @@ impl Registry {
         let changed = state
             .global_change
             .max(state.app_changes.get(&pid).copied().unwrap_or(0));
+        let Some((_, birth)) = state.session_births.get(session) else {
+            return Err(failure(
+                "observation_required",
+                "The session is not enrolled for freshness; nothing was sent.",
+                "none",
+            ));
+        };
+        let birth = *birth;
         let observed = state
             .observed
             .get(&(session.into(), pid))
-            .copied()
-            .unwrap_or(0);
-        if observed < changed {
+            .map_or(0, |(generation, _)| *generation)
+            .max(birth);
+        if state.generation_exhausted || observed < changed {
             return Err(failure(
                 "observation_required",
-                "A script or shortcut ran since this app was observed. Observe the app before another command. Nothing was sent.",
+                "The app may have changed since it was last observed. Observe the app before another command. Nothing was sent.",
                 "none",
             ));
         }

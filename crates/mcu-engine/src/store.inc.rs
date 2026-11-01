@@ -1,5 +1,17 @@
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ObservationAuthorityKind {
+    Observation,
+    Capture,
+}
+
 #[derive(Clone)]
 struct StoredObservation {
+    owner_session: String,
+    publicly_exposed: bool,
+    freshness_generation: u64,
+    authority_family: String,
+    authority_kind: ObservationAuthorityKind,
+    capture_space: Option<(u32, u32)>,
     created: Instant,
     app: RunningApplication,
     options: ObserveOptions,
@@ -12,12 +24,63 @@ struct StoredObservation {
     background_modifier: BackgroundModifier,
     structural_scroll_target:Option<String>,
     allow_unnamed_focused:bool,
+    // Private resize refreshes recheck their live owner window before input.
+    batch_resize_window_check: bool,
 }
+// Identity fields are bounded metadata, not a launch or provenance claim.
+const MAX_RETIRED_APP_IDENTITY_FIELD_BYTES: usize = 1024;
+struct RetiredAppIdentity {
+    name: String,
+    bundle_id: Option<String>,
+}
+impl RetiredAppIdentity {
+    fn from_app(app: &RunningApplication) -> Option<Self> {
+        if app.name.len() > MAX_RETIRED_APP_IDENTITY_FIELD_BYTES
+            || app.bundle_id.as_ref().is_some_and(|id| id.len() > MAX_RETIRED_APP_IDENTITY_FIELD_BYTES)
+            || (app.name.trim().is_empty()
+                && app.bundle_id.as_deref().is_none_or(|id| id.trim().is_empty()))
+        {
+            return None;
+        }
+        Some(Self { name: app.name.clone(), bundle_id: app.bundle_id.clone() })
+    }
+    fn matches(&self, app: &RunningApplication) -> bool {
+        self.name == app.name && self.bundle_id == app.bundle_id
+    }
+}
+struct RetiredObservation {
+    _retired_at: Instant,
+    owner_session: String,
+    app_pid: i32,
+    app_identity: Option<RetiredAppIdentity>,
+    publicly_exposed: bool,
+    published_replacement: Option<String>,
+}
+impl RetiredObservation {
+    fn matches_app(&self, app: &RunningApplication) -> bool {
+        self.app_pid == app.pid && self.app_identity.as_ref().is_some_and(|id| id.matches(app))
+    }
+}
+
+// A transient diagnostic snapshot: never stores elements or creates authority.
+struct PublishedReplacement {
+    app: RunningApplication,
+    intervention: InterventionStatus,
+    created: Instant,
+    freshness_generation: u64,
+}
+
+enum StaleGuidance {
+    Unknown,
+    Known,
+    PublishedReplacement(String, PublishedReplacement),
+}
+
 struct ObservationStore {
     ttl: Duration,
     active: HashMap<String, StoredObservation>,
     active_order: VecDeque<String>,
-    retired: HashMap<String, Instant>,
+    retired: HashMap<String, RetiredObservation>,
     retired_order: VecDeque<String>,
 }
 
@@ -32,7 +95,7 @@ impl ObservationStore {
         }
     }
 
-    fn insert(&mut self, id: String, observation: &Observation, options: ObserveOptions) {
+    fn insert(&mut self, id: String, observation: &Observation, options: ObserveOptions, owner_session: &str, freshness_generation: u64) {
         self.prune();
         let pid = observation.app.pid;
         let replaced = self
@@ -50,9 +113,16 @@ impl ObservationStore {
             self.retire(&oldest);
         }
         self.active_order.push_back(id.clone());
+        let authority_family = id.clone();
         self.active.insert(
             id,
             StoredObservation {
+                owner_session: owner_session.to_owned(),
+                publicly_exposed: false,
+                freshness_generation,
+                authority_family,
+                authority_kind: ObservationAuthorityKind::Observation,
+                capture_space: None,
                 created: Instant::now(),
                 app: observation.app.clone(),
                 options,
@@ -64,6 +134,7 @@ impl ObservationStore {
                 background_modifier: BackgroundModifier::Auto,
                 structural_scroll_target:None,
                 allow_unnamed_focused:false,
+                batch_resize_window_check:false,
                 selector_tree_complete: !observation.truncated
                     && !observation.truncated_by_time
                     && observation.app_unresponsive.is_none(),
@@ -71,17 +142,54 @@ impl ObservationStore {
         );
     }
 
-    fn get(&mut self, id: &str) -> Result<StoredObservation, EngineError> {
-        self.prune();
-        self.active
-            .get(id)
-            .cloned()
-            .ok_or(EngineError::StaleObservation)
+    fn mark_batch_resize_window_check(&mut self, id: &str, owner: &str) -> Result<(), EngineError> {
+        let row = self.active.get_mut(id).ok_or(EngineError::StaleObservation)?;
+        if row.owner_session != owner || row.authority_kind != ObservationAuthorityKind::Observation {
+            return Err(EngineError::StaleObservation);
+        }
+        row.batch_resize_window_check = true;
+        Ok(())
     }
 
-    fn consume(&mut self, id: &str) -> bool {
+    fn get(&mut self, id: &str) -> Result<StoredObservation, EngineError> {
         self.prune();
-        if self.active.contains_key(id) {
+        let stored = self.active
+            .get(id)
+            .cloned()
+            .ok_or(EngineError::StaleObservation)?;
+        if stored.authority_kind == ObservationAuthorityKind::Capture {
+            return Err(EngineError::StaleObservation);
+        }
+        Ok(stored)
+    }
+
+    /// Only pixel-coordinate paths may request the private AX state of a capture ID.
+    fn get_for_pixel(&mut self, id: &str, owner_session: &str) -> Result<StoredObservation, EngineError> {
+        self.prune();
+        let stored = self.active.get(id).cloned().ok_or(EngineError::StaleObservation)?;
+        if stored.owner_session != owner_session {
+            return Err(EngineError::StaleObservation);
+        }
+        Ok(stored)
+    }
+
+    fn mark_capture_only(&mut self, id: &str, owner_session: &str, size: (u32, u32)) -> Result<(), EngineError> {
+        self.prune();
+        let stored = self.active.get_mut(id).ok_or(EngineError::StaleObservation)?;
+        if stored.owner_session != owner_session
+            || stored.authority_kind != ObservationAuthorityKind::Observation
+        {
+            return Err(EngineError::StaleObservation);
+        }
+        stored.authority_kind = ObservationAuthorityKind::Capture;
+        stored.publicly_exposed = false;
+        stored.capture_space = Some(size);
+        Ok(())
+    }
+
+    fn consume(&mut self, id: &str, owner_session: &str) -> bool {
+        self.prune();
+        if self.active.get(id).is_some_and(|stored| stored.owner_session == owner_session) {
             self.retire(id);
             true
         } else {
@@ -89,12 +197,51 @@ impl ObservationStore {
         }
     }
 
+    /// Attach a pixel-only alias to a paired AX look without duplicating the visual capture.
+    /// Both records share the same creation time, owner and one-use authority family.
+    fn add_capture_alias(&mut self, id: &str, alias: String, owner_session: &str, size: (u32, u32)) -> Result<(), EngineError> {
+        let original = self.get(id)?;
+        if original.owner_session != owner_session {
+            return Err(EngineError::StaleObservation);
+        }
+        if alias == id || self.active.contains_key(&alias) || self.retired.contains_key(&alias) {
+            return Err(EngineError::StaleObservation);
+        }
+        if self.active.len() >= MAX_ACTIVE_OBSERVATIONS {
+            let oldest = self.active_order.iter().find(|candidate| {
+                self.active.get(*candidate).is_some_and(|value| {
+                    value.authority_family != original.authority_family
+                })
+            }).cloned().ok_or(EngineError::StaleObservation)?;
+            self.retire(&oldest);
+        }
+        let source = self.active.get(id).ok_or(EngineError::StaleObservation)?;
+        if source.owner_session != owner_session
+            || source.authority_family != original.authority_family
+            || source.authority_kind != ObservationAuthorityKind::Observation
+        {
+            return Err(EngineError::StaleObservation);
+        }
+        let mut capture = original;
+        capture.authority_kind = ObservationAuthorityKind::Capture;
+        capture.publicly_exposed = false;
+        capture.capture_space = Some(size);
+        self.active_order.push_back(alias.clone());
+        self.active.insert(alias, capture);
+        Ok(())
+    }
+
     /// A batch consumes its public authority once and keeps a private, one-use authority for
     /// the first step. Later steps use the successor returned by the preceding native action.
-    fn begin_sequence(&mut self, id: &str) -> Result<String, EngineError> {
-        let stored = self.get(id)?;
+    fn begin_sequence(&mut self, id: &str, owner_session: &str) -> Result<String, EngineError> {
+        let mut stored = self.get(id)?;
+        if stored.owner_session != owner_session {
+            return Err(EngineError::StaleObservation);
+        }
         self.retire(id);
         let private_id = Uuid::new_v4().to_string();
+        stored.authority_family = private_id.clone();
+        stored.publicly_exposed = false;
         self.active_order.push_back(private_id.clone());
         self.active.insert(private_id.clone(), stored);
         Ok(private_id)
@@ -112,6 +259,10 @@ impl ObservationStore {
         for id in expired {
             self.retire(&id);
         }
+        self.trim_retired();
+    }
+
+    fn trim_retired(&mut self) {
         while self.retired.len() > MAX_RETIRED_OBSERVATIONS {
             let Some(oldest) = self.retired_order.pop_front() else {
                 break;
@@ -120,12 +271,85 @@ impl ObservationStore {
         }
     }
 
-    fn retire(&mut self, id: &str) {
-        if self.active.remove(id).is_some() {
-            self.active_order.retain(|entry| entry != id);
-            self.retired.insert(id.to_string(), Instant::now());
-            self.retired_order.push_back(id.to_string());
+    /// Called only after the exact ID has passed the server's publication acknowledgement.
+    /// A capture ACK marks that capture as exposed, but never publishes its private AX tree.
+    fn mark_published(&mut self, id: &str, owner_session: &str) {
+        let Some(stored) = self.active.get_mut(id).filter(|row| row.owner_session == owner_session) else {
+            return;
+        };
+        stored.publicly_exposed = true;
+        if stored.authority_kind != ObservationAuthorityKind::Observation {
+            return;
         }
+        for retired in self.retired.values_mut() {
+            if retired.publicly_exposed && retired.owner_session == owner_session && retired.matches_app(&stored.app) {
+                retired.published_replacement = Some(id.to_owned());
+            }
+        }
+    }
+
+    fn stale_guidance(&mut self, id: &str, owner_session: &str) -> StaleGuidance {
+        self.prune();
+        if let Some(active) = self.active.get(id) {
+            return if active.owner_session == owner_session && active.publicly_exposed {
+                StaleGuidance::Known
+            } else {
+                StaleGuidance::Unknown
+            };
+        }
+        let Some(old) = self.retired.get(id).filter(|row|
+            row.owner_session == owner_session && row.publicly_exposed
+        ) else {
+            return StaleGuidance::Unknown;
+        };
+        let Some(replacement) = old.published_replacement.as_ref() else {
+            return StaleGuidance::Known;
+        };
+        match self.active.get(replacement) {
+            Some(current) if current.owner_session == owner_session
+                && old.matches_app(&current.app)
+                && current.publicly_exposed
+                && current.authority_kind == ObservationAuthorityKind::Observation =>
+                    StaleGuidance::PublishedReplacement(replacement.clone(), PublishedReplacement {
+                        app: current.app.clone(),
+                        intervention: current.intervention.clone(),
+                        created: current.created,
+                        freshness_generation: current.freshness_generation,
+                    }),
+            _ => StaleGuidance::Known,
+        }
+    }
+
+    fn forget_session(&mut self, owner_session: &str) {
+        self.active.retain(|_, row| row.owner_session != owner_session);
+        let active = &self.active;
+        self.active_order.retain(|id| active.contains_key(id));
+        self.retired.retain(|_, row| row.owner_session != owner_session);
+        let retired = &self.retired;
+        self.retired_order.retain(|id| retired.contains_key(id));
+    }
+
+    fn retire(&mut self, id: &str) {
+        let Some(family) = self.active.get(id).map(|value| value.authority_family.clone()) else {
+            return;
+        };
+        let ids = self.active.iter().filter_map(|(id, value)| {
+            (value.authority_family == family).then_some(id.clone())
+        }).collect::<Vec<_>>();
+        for id in ids {
+            let Some(stored) = self.active.remove(&id) else { continue; };
+            self.active_order.retain(|entry| entry != &id);
+            self.retired.insert(id.clone(), RetiredObservation {
+                _retired_at: Instant::now(),
+                owner_session: stored.owner_session,
+                app_pid: stored.app.pid,
+                app_identity: RetiredAppIdentity::from_app(&stored.app),
+                publicly_exposed: stored.publicly_exposed,
+                published_replacement: None,
+            });
+            self.retired_order.push_back(id);
+        }
+        self.trim_retired();
     }
 
     fn retire_app(&mut self,pid:i32){

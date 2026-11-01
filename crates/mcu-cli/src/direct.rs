@@ -5,7 +5,7 @@ use crate::{
 };
 use mcu_engine::{
     AppTarget, EngineRequest, EngineResponse, Observation, ObserveOptions, ObservedElement,
-    ObservedWindow,
+    ObservedWindow, SetValueOptions,
 };
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
@@ -15,6 +15,17 @@ pub fn target(app: &str) -> AppTarget {
         || AppTarget::Query { query: app.into() },
         |pid| AppTarget::Pid { pid },
     )
+}
+pub(crate) fn role_name(role: &str) -> String {
+    if role.starts_with("AX") {
+        role.into()
+    } else {
+        format!(
+            "AX{}{}",
+            role.chars().next().unwrap_or(' ').to_uppercase(),
+            role.chars().skip(1).collect::<String>()
+        )
+    }
 }
 pub fn observe(worker: &Worker, app: &str, args: &Arguments) -> Result<Observation> {
     match worker.request(
@@ -46,15 +57,7 @@ pub fn matches(element: &ObservedElement, args: &Arguments) -> bool {
         })
     };
     if let Some(role) = args.text("role") {
-        let normalized = if role.starts_with("AX") {
-            role.into()
-        } else {
-            format!(
-                "AX{}{}",
-                role.chars().next().unwrap_or(' ').to_uppercase(),
-                role.chars().skip(1).collect::<String>()
-            )
-        };
+        let normalized = role_name(role);
         if element.role.as_deref() != Some(normalized.as_str()) {
             return false;
         }
@@ -271,7 +274,19 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 json!({"path":path,"bytes":capture.png.len(),"width":capture.pixel_width,"height":capture.pixel_height,"windowId":capture.window_id,"captureEngine":capture.capture_engine}),
             )
         }
-        "click" | "scroll" | "set" => {
+        "set" => {
+            let observation = observe(&worker, app, args)?;
+            let element = selected(&observation, args)?;
+            worker.value(
+                EngineRequest::SetValue(SetValueOptions {
+                    observation_id: observation.observation_id.clone(),
+                    element_id: element.id.clone(),
+                    text: args.positional[1].clone(),
+                }),
+                true,
+            )
+        }
+        "click" | "scroll" => {
             let observation = observe(&worker, app, args)?;
             if let Some((x, y)) = args.coordinates()? {
                 let window = observation.windows.first().ok_or_else(|| {
@@ -294,11 +309,8 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 return worker.value(typed_request(json!({"method":"compatibility_action","observationId":observation.observation_id,"target":{"kind":"point","x":origin_x+x,"y":origin_y+y,"windowId":window_id},"operation":operation}))?,true);
             }
             let element = selected(&observation, args)?;
-            let mut request = json!({"method":if args.command=="set"{"set_value"}else{args.command.as_str()},"observationId":observation.observation_id,"elementId":element.id});
+            let mut request = json!({"method":args.command.as_str(),"observationId":observation.observation_id,"elementId":element.id});
             match args.command.as_str() {
-                "set" => {
-                    request["text"] = json!(args.positional[1]);
-                }
                 "click" => {
                     request["button"] = json!(args.selection("button")?);
                     request["count"] = json!(args.number("count")?);
@@ -318,7 +330,8 @@ pub fn run(args: &Arguments) -> Result<Value> {
             let request = if args.command == "type" {
                 json!({"method":"type_text","observationId":observation.observation_id,"text":args.positional[1],"textRoute":"auto","delivery":delivery})
             } else {
-                json!({"method":"press_key","observationId":observation.observation_id,"key":args.positional[1],"durationMs":0,"delivery":delivery})
+                // Match the public focused-key path, including its verified Select All route.
+                json!({"method":"compatibility_action","observationId":observation.observation_id,"target":{"kind":"focused"},"operation":{"kind":"key","key":args.positional[1],"durationMs":0,"delivery":delivery}})
             };
             worker.value(typed_request(request)?, true)
         }

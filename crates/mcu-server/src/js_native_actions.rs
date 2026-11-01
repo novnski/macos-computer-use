@@ -12,6 +12,8 @@ use serde_json::Value;
 
 use super::js_native::NativeJsBridge;
 
+include!("set_value_contract.inc.rs");
+
 #[derive(Deserialize)]
 #[serde(
     tag = "operation",
@@ -58,11 +60,7 @@ enum NativeAction {
         #[serde(default)]
         delivery: KeyDelivery,
     },
-    SetValue {
-        observation_id: String,
-        element_id: String,
-        text: String,
-    },
+    SetValue(NativeSetValueOptions),
     SelectText {
         observation_id: String,
         element_id: String,
@@ -125,12 +123,12 @@ impl NativeAction {
             | Self::Scroll { observation_id, .. } => observation_id,
             Self::Press { observation_id, .. }
             | Self::Click { observation_id, .. }
-            | Self::SetValue { observation_id, .. }
             | Self::SelectText { observation_id, .. }
             | Self::InsertText { observation_id, .. }
             | Self::AxAction { observation_id, .. }
             | Self::PressKey { observation_id, .. }
             | Self::TypeText { observation_id, .. } => observation_id,
+            Self::SetValue(options) => &options.observation_id,
         }
     }
 
@@ -210,18 +208,7 @@ impl NativeAction {
                 }),
                 "click",
             ),
-            Self::SetValue {
-                observation_id,
-                element_id,
-                text,
-            } => (
-                EngineRequest::SetValue(SetValueOptions {
-                    observation_id,
-                    element_id,
-                    text,
-                }),
-                "set_value",
-            ),
+            Self::SetValue(options) => (EngineRequest::SetValue(options.into()), "set_value"),
             Self::SelectText {
                 observation_id,
                 element_id,
@@ -344,9 +331,18 @@ impl NativeJsBridge {
         })?;
         self.take_observation(action.observation_id(), control)?;
         let (request, operation) = action.request();
-        let request: EngineRequest = serde_json::from_value(
-            serde_json::json!({"method":"action_contract","request":request,"options":shared}),
-        )
+        let request: EngineRequest = if operation == "set_value" {
+            serde_json::from_value(shared).map(|options| {
+                EngineRequest::ActionContract(mcu_engine::ActionContractOptions {
+                    request: Box::new(request),
+                    options,
+                })
+            })
+        } else {
+            serde_json::from_value(
+                serde_json::json!({"method":"action_contract","request":request,"options":shared}),
+            )
+        }
         .map_err(|error| {
             JsError::new("invalid_input", format!("invalid action contract: {error}"))
         })?;
@@ -358,10 +354,7 @@ impl NativeJsBridge {
         )?;
         let result = match response {
             EngineResponse::ActionContract(result) => {
-                if let Some(id) = result["observationId"].as_str() {
-                    self.remember_observation(id, control);
-                }
-                return self.retain_result_images(result, control);
+                return self.prepare_result_images(result, control, true);
             }
             EngineResponse::Drag(result)
             | EngineResponse::Press(result)

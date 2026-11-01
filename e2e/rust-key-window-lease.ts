@@ -22,6 +22,7 @@ import {
   privateEngineEnvironment,
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import { prepareSessionInputProbe } from "./session-input-probe.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -129,6 +130,7 @@ const originalFront = frontmostApp();
 let userFixture: BackgroundApp | undefined;
 let targetFixture: BackgroundApp | undefined;
 let app: ChildProcessWithoutNullStreams | undefined;
+let finishSessionInputProbe: (() => Promise<void>) | undefined;
 let appStderr = "";
 let serverStderr = "";
 const client = new Client({ name: "rust-key-window-lease", version: "1" });
@@ -248,11 +250,39 @@ try {
       { timeout: 30_000, signal },
     );
 
-  const normal = await lease(await observe());
+  assert.ok(app.pid);
+  const sessionProbe = await prepareSessionInputProbe({
+    root,
+    artifact,
+    label: "key",
+    workerPid: app.pid,
+    targetFixturePid: targetFixture.pid,
+    previousFixturePid: userFixture.pid,
+  });
+  finishSessionInputProbe = sessionProbe.finish;
+  const normalObservation = await observe();
+  const normal = await sessionProbe.run(() => lease(normalObservation));
   const normalText =
     normal.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(normal.isError, false, normalText);
   const normalResult = JSON.parse(normalText) as LeaseResult;
+  // Preserve the exact restoration gate even if a following assertion fails.
+  await writeFile(
+    resolve(artifact, "initial-key-lease-evidence.json"),
+    `${JSON.stringify(
+      {
+        baseline: {
+          pid: fullScreenUser.pid,
+          active: fullScreenUser.active,
+          secondaryWindowWasKey: fullScreenUser.keyWindow === "User Secondary",
+          secondaryFullScreen: fullScreenUser.secondaryFullScreen,
+        },
+        foregroundLease: normalResult.foregroundLease ?? null,
+      },
+      null,
+      2,
+    )}\n`,
+  );
   assert.equal(normalResult.foregroundLease?.previousPid, userFixture.pid);
   assert.equal(normalResult.foregroundLease?.restored, true);
   assert.equal(normalResult.foregroundLease?.previousWindowCaptured, true);
@@ -316,6 +346,7 @@ try {
   assert.equal(hostExit, 0);
   assert.equal(existsSync(socketPath), false);
 } finally {
+  await finishSessionInputProbe?.();
   await client.close().catch(() => {});
   if (app && app.exitCode === null) app.kill("SIGTERM");
   userFixture?.kill();

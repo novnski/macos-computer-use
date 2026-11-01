@@ -111,10 +111,21 @@ export async function rustDocumentRuntime(
   const path = params.frame;
   if (path !== undefined && (!Array.isArray(path) || path.length > 12))
     throw new Refusal("invalid_frame_scope");
-  for (const raw of (path ?? []) as Record<string, unknown>[]) {
+  for (const [pathIndex, raw] of (
+    (path ?? []) as Record<string, unknown>[]
+  ).entries()) {
     if (!raw || typeof raw !== "object")
       throw new Refusal("invalid_frame_scope");
-    const candidates: Tree[] = [];
+    // A frame ID from a browser event can name the root itself. Include it only for
+    // the first exact-ID deep lookup; selector-based paths must still select children.
+    const candidates: Tree[] =
+      pathIndex === 0 &&
+      raw.deep === true &&
+      raw.id === tree.frame.id &&
+      raw.selector === undefined &&
+      raw.owner === undefined
+        ? [tree]
+        : [];
     const collect = (node: Tree) => {
       for (const child of node.childFrames ?? []) {
         candidates.push(child);

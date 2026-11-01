@@ -87,7 +87,26 @@ try {
   assert.deepEqual(javascript.inputSchema.required, ["code"]);
   assert.deepEqual(
     Object.keys(javascript.inputSchema.properties ?? {}).sort(),
-    ["code", "timeout_ms"],
+    ["code", "timeout_ms", "title"],
+  );
+  // RustJsParams has an optional String title; retain exact keys/required/extra-field checks.
+  type PrimitiveSchema = { type?: string | string[] };
+  const titleSchema = javascript.inputSchema.properties
+    ?.title as PrimitiveSchema & {
+    anyOf?: PrimitiveSchema[];
+    oneOf?: PrimitiveSchema[];
+  };
+  assert(titleSchema, "optional title schema is published");
+  const titleTypes = (
+    titleSchema.anyOf ??
+    titleSchema.oneOf ?? [titleSchema]
+  ).flatMap((schema) =>
+    typeof schema.type === "string" ? [schema.type] : (schema.type ?? []),
+  );
+  assert.deepEqual(
+    [...new Set(titleTypes.filter((type) => type !== "null"))],
+    ["string"],
+    "optional title accepts string data, not a new arbitrary payload type",
   );
   assert.equal(javascript.inputSchema.additionalProperties, false);
   assert.ok(catalog.tools.some((tool) => tool.name === "mcu_rust_js_reset"));

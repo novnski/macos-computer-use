@@ -142,6 +142,41 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
         quiet,
         conditions,
     } = plan;
+    if !args.options.contains_key("condition")
+        && conditions
+            .iter()
+            .all(|condition| condition["kind"] == "element")
+    {
+        // The shared wait owner performs passive reads. Publishing an observation on every
+        // poll would retire a concurrent client's fresh action authority for this same app.
+        let mut selectors = conditions.clone();
+        for condition in &mut selectors {
+            let role = condition["match"]["role"].as_str().map(direct::role_name);
+            if let Some(role) = role {
+                condition["match"]["role"] = json!(role);
+            }
+        }
+        let request: EngineRequest = serde_json::from_value(json!({
+            "method": "compatibility_wait",
+            "target": app.map(direct::target),
+            "conditions": selectors,
+            "mode": if args.flag("all") { "all" } else { "any" },
+            "timeoutMs": timeout,
+            "recheckMs": 75,
+            "observe": false,
+            "limit": args.number("limit")?,
+            "depth": args.number("depth")?,
+        }))?;
+        let result = worker.value(request, false)?;
+        if result["matched"] == true {
+            return Ok(result);
+        }
+        return Err(Failure::new(
+            "wait_timeout",
+            format!("No matching condition within {timeout} ms"),
+            1,
+        ));
+    }
     let started = Instant::now();
     let mut baseline_windows = None;
     let mut baseline_rows = std::collections::BTreeMap::new();

@@ -7,7 +7,16 @@ async fn main() -> ExitCode {
     if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--catalog")){
         let client=arguments.iter().position(|arg|arg==std::ffi::OsStr::new("--client")).and_then(|index|arguments.get(index+1)).and_then(|name|name.to_str()).unwrap_or("tool-budget");
         return match production_catalog::Catalog::from_env().and_then(|catalog|production_shape::ResultShape::from_env().map(|shape|catalog.list(shape.single_form(client)))){
-            Ok(tools)=>{println!("{}",serde_json::json!({"tools":tools}));ExitCode::SUCCESS},
+            Ok(tools)=>{
+                let mut report=serde_json::json!({"tools":tools});
+                if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--documentation")){
+                    match native_documentation::manifest(){
+                        Ok(documentation)=>report["documentation"]=documentation,
+                        Err(error)=>{eprintln!("documentation manifest: {}",error.message);return ExitCode::from(78);}
+                    }
+                }
+                println!("{report}");ExitCode::SUCCESS
+            },
             Err(error)=>{eprintln!("mcu-server catalog configuration: {error}");ExitCode::from(78)},
         };
     }
@@ -58,8 +67,22 @@ async fn main() -> ExitCode {
 }
 
 async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
-    let stdin=LifetimeStdin{inner:tokio::io::stdin(),lifetime:server.lifetime.clone()};
-    let initialization=server.clone().serve((stdin,tokio::io::stdout()));tokio::pin!(initialization);
+    // The native-host framing helpers duplicate pipe/socket descriptors into Tokio's reactor.
+    // Reuse that proven transport boundary so an output abort can wake a blocked MCP writer.
+    // Other stdio descriptor types keep the legacy transport and suppress progress explicitly.
+    let reactor=stdio_is_reactor_compatible();
+    type StdioStreams = (Box<dyn tokio::io::AsyncRead+Unpin+Send>, Box<dyn tokio::io::AsyncWrite+Unpin+Send>);
+    let streams:Result<StdioStreams,String>=if reactor{
+        (||Ok((mcu_browser::native::stdin_transport().map_err(|_|"MCP stdin reactor setup failed".to_string())?,
+         mcu_browser::native::stdout_transport().map_err(|_|"MCP stdout reactor setup failed".to_string())?)))()
+    }else{Ok((Box::new(tokio::io::stdin()),Box::new(tokio::io::stdout())))};
+    let (input,output)=match streams{Ok(streams)=>streams,Err(error)=>{server.lifetime.cancel();runtime_session::cleanup(server).await?;return Err(error);}};
+    server.mcp_progress_supported.store(reactor,std::sync::atomic::Ordering::Release);
+    let stdin=LifetimeStdin{inner:input,lifetime:server.lifetime.clone()};
+    let stdout=AbortableMcpOutput::new(output,server.mcp_abort.clone(),server.lifetime.clone(),server.telemetry.clone());
+    let inner=rmcp::transport::async_rw::AsyncRwTransport::<rmcp::RoleServer,_,_>::new(stdin,stdout);
+    let transport=mcp_progress_transport::TrackedMcpTransport{inner,registry:server.progress_registry.clone(),abort:server.mcp_abort.clone(),lifetime:server.lifetime.clone(),gate:Arc::new(mcp_progress_transport::WriteGate::default()),telemetry:server.telemetry.clone()};
+    let initialization=server.clone().serve(transport);tokio::pin!(initialization);
     let service=tokio::select!{
         result=&mut initialization=>result.map_err(|error|error.to_string()),
         _=runtime_session::stop_signal()=>Err("MCP initialization interrupted".into()),
@@ -67,11 +90,102 @@ async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
     let service=match service{Ok(service)=>service,Err(error)=>{server.lifetime.cancel();runtime_session::cleanup(server).await?;return Err(error);}};
     let cancellation=service.cancellation_token();let lifetime=server.lifetime.clone();
     let signal=tokio::spawn(async move{runtime_session::stop_signal().await;lifetime.cancel();cancellation.cancel();});
-    let outcome=service.waiting().await.map_err(|error|error.to_string());signal.abort();
-    server.lifetime.cancel();runtime_session::cleanup(server).await?;outcome.map(|_|())
+    let abort=server.mcp_abort.clone();let abort_cancellation=service.cancellation_token();let abort_lifetime=server.lifetime.clone();
+    let abort_task=tokio::spawn(async move{abort.cancelled().await;abort_lifetime.cancel();abort_cancellation.cancel();});
+    let outcome=service.waiting().await.map_err(|error|error.to_string());signal.abort();abort_task.abort();
+    let aborted=server.mcp_abort.is_cancelled();
+    server.lifetime.cancel();runtime_session::cleanup(server).await?;
+    if aborted{Err("MCP session aborted; observe before deciding and do not replay".into())}else{outcome.map(|_|())}
 }
 
-struct LifetimeStdin{inner:tokio::io::Stdin,lifetime:CancellationToken}
+fn stdio_is_reactor_compatible()->bool{
+    [libc::STDIN_FILENO,libc::STDOUT_FILENO].into_iter().all(|fd|{
+        let mut stat=std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: fstat writes exactly one stat object and neither changes the descriptor.
+        if unsafe{libc::fstat(fd,stat.as_mut_ptr())}!=0{return false;}
+        // SAFETY: the successful fstat initialized the complete structure.
+        let kind=unsafe{stat.assume_init()}.st_mode&libc::S_IFMT;
+        kind==libc::S_IFIFO||kind==libc::S_IFSOCK
+    })
+}
+
+struct AbortableMcpOutput{
+    inner:Box<dyn tokio::io::AsyncWrite+Unpin+Send>,
+    abort:std::pin::Pin<Box<dyn std::future::Future<Output=()>+Send>>,
+    abort_token:CancellationToken,
+    lifetime:CancellationToken,
+    telemetry:Telemetry,
+    boundary:bool,
+    partial:Option<PartialProgress>,
+}
+struct PartialProgress{ticket:Arc<mcp_progress_transport::ProgressTicket>,remaining:usize,deadline:std::pin::Pin<Box<tokio::time::Sleep>>}
+impl AbortableMcpOutput{
+    fn new(inner:Box<dyn tokio::io::AsyncWrite+Unpin+Send>,abort:CancellationToken,lifetime:CancellationToken,telemetry:Telemetry)->Self{
+        Self{inner,abort:Box::pin(abort.clone().cancelled_owned()),abort_token:abort,lifetime,telemetry,boundary:true,partial:None}
+    }
+    fn canceled(&mut self,cx:&mut std::task::Context<'_>)->bool{
+        self.abort.as_mut().poll(cx).is_ready()
+    }
+}
+impl tokio::io::AsyncWrite for AbortableMcpOutput{
+    fn poll_write(mut self:std::pin::Pin<&mut Self>,cx:&mut std::task::Context<'_>,bytes:&[u8])->std::task::Poll<std::io::Result<usize>>{
+        if self.canceled(cx){return std::task::Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe,"MCP output aborted")));}
+        if let Some(partial)=&mut self.partial{
+            if partial.deadline.as_mut().poll(cx).is_ready(){
+                self.telemetry.event(Level::Warn,"mcp_progress_partial_aborted",None).emit();
+                self.abort_token.cancel();self.lifetime.cancel();
+                return std::task::Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"partial MCP progress write timed out")));
+            }
+            let remaining=partial.remaining;
+            let result=std::pin::Pin::new(&mut self.inner).poll_write(cx,&bytes[..bytes.len().min(remaining)]);
+            if let std::task::Poll::Ready(Ok(count))=&result{
+                if *count==0{return result;}
+                let partial=self.partial.as_mut().expect("partial progress");partial.remaining-=*count;
+                if partial.remaining==0{partial.ticket.finished();self.partial=None;self.boundary=true;}
+            }
+            return result;
+        }
+        // `FramedWrite.send` encodes a full newline-terminated message before polling this
+        // writer. Restrict each poll to one frame, including any earlier SDK error bytes.
+        let length=bytes.iter().position(|byte|*byte==b'\n').map_or(bytes.len(),|end|end+1);
+        let frame=&bytes[..length];
+        if self.boundary&&let Some(ticket)=mcp_progress_transport::writing_progress()
+            &&ticket.matches(bytes)==Some(length){
+            let Some(start_guard)=ticket.start_guard() else{
+                self.abort_token.cancel();self.lifetime.cancel();
+                return std::task::Poll::Ready(Err(std::io::Error::other("MCP progress start lock unavailable")));
+            };
+            if ticket.is_suppressed(){ticket.dropped();return std::task::Poll::Ready(Ok(length));}
+            match ticket.start(){
+                Ok(true)=>{},
+                // Suppression won the compare-exchange before any byte of this exact frame
+                // started. Consume only this optional frame; terminal output remains safe.
+                Ok(false)=>{ticket.dropped();return std::task::Poll::Ready(Ok(length));},
+                Err(())=>{self.abort_token.cancel();self.lifetime.cancel();return std::task::Poll::Ready(Err(std::io::Error::other("invalid MCP progress writer state")));}
+            }
+            let result=match std::pin::Pin::new(&mut self.inner).poll_write(cx,frame){
+                std::task::Poll::Pending=>{ticket.dropped();std::task::Poll::Ready(Ok(length))},
+                std::task::Poll::Ready(Ok(count)) if count==length=>{self.telemetry.event(Level::Debug,"mcp_progress_frame_started",None).emit();ticket.finished();self.boundary=true;std::task::Poll::Ready(Ok(count))},
+                std::task::Poll::Ready(Ok(count)) if count>0=>{self.telemetry.event(Level::Debug,"mcp_progress_frame_started",None).emit();self.telemetry.event(Level::Debug,"mcp_progress_partial_started",None).emit();ticket.partial();self.boundary=false;self.partial=Some(PartialProgress{ticket:ticket.clone(),remaining:length-count,deadline:Box::pin(tokio::time::sleep(Duration::from_secs(1)))});std::task::Poll::Ready(Ok(count))},
+                other=>{self.abort_token.cancel();self.lifetime.cancel();other}
+            };
+            drop(start_guard);return result;
+        }
+        let result=std::pin::Pin::new(&mut self.inner).poll_write(cx,frame);
+        if let std::task::Poll::Ready(Ok(count))=&result&&*count>0{self.boundary=frame[*count-1]==b'\n';}
+        result
+    }
+    fn poll_flush(mut self:std::pin::Pin<&mut Self>,cx:&mut std::task::Context<'_>)->std::task::Poll<std::io::Result<()>>{
+        if self.canceled(cx){return std::task::Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe,"MCP output aborted")));}
+        std::pin::Pin::new(&mut self.inner).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self:std::pin::Pin<&mut Self>,cx:&mut std::task::Context<'_>)->std::task::Poll<std::io::Result<()>>{
+        if self.canceled(cx){return std::task::Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe,"MCP output aborted")));}
+        std::pin::Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+struct LifetimeStdin{inner:Box<dyn tokio::io::AsyncRead+Unpin+Send>,lifetime:CancellationToken}
 impl tokio::io::AsyncRead for LifetimeStdin{
     fn poll_read(self:std::pin::Pin<&mut Self>,context:&mut std::task::Context<'_>,buffer:&mut tokio::io::ReadBuf<'_>)->std::task::Poll<std::io::Result<()>>{
         let this=self.get_mut();let before=buffer.filled().len();let had_capacity=buffer.remaining()>0;

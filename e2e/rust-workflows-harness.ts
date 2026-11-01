@@ -18,6 +18,10 @@ import {
   resultText,
   type ToolResponse,
 } from "./rust-action-settle-helpers.js";
+import {
+  harnessFileDigest,
+  verifiedHarnessBuild,
+} from "./rust-build-identity.js";
 import { migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
@@ -49,6 +53,7 @@ export async function harness(
     suite?:
       | "rust-workflows"
       | "rust-js-app"
+      | "rust-late-ax-negatives"
       | "rust-presentation"
       | "rust-session-owner-crash"
       | "rust-saved-workflows";
@@ -64,12 +69,37 @@ export async function harness(
   const binary = resolve(fixtureDir, "Contents/MacOS/workflows-fixture");
   const statePath = resolve(privateDir, "fixture.json");
   const bundleId = "dev.novnski.macos-computer-use.fixture.rust-workflows";
-  const buildManifest = JSON.parse(
-    await readFile(resolve(root, "dist/rust-build-manifest.json"), "utf8"),
-  ) as { sourceCommit?: unknown };
-  assert.equal(typeof buildManifest.sourceCommit, "string");
-  assert.match(buildManifest.sourceCommit as string, /^[0-9a-f]{40,64}$/);
-  const revision = buildManifest.sourceCommit as string;
+  await mkdir(artifact, { recursive: true, mode: 0o700 });
+  const fixtureSource = options.fixtureSource ?? "e2e/BatchFixture.swift";
+  let buildIdentity: ReturnType<typeof verifiedHarnessBuild>;
+  let testSources: { harness: string; fixturePath: string; fixture: string };
+  try {
+    buildIdentity = verifiedHarnessBuild(root);
+    testSources = {
+      harness: harnessFileDigest(
+        resolve(root, "e2e/rust-workflows-harness.ts"),
+      ),
+      fixturePath: fixtureSource,
+      fixture: harnessFileDigest(resolve(root, fixtureSource)),
+    };
+  } catch (error) {
+    await writeFile(
+      resolve(artifact, "report.json"),
+      JSON.stringify(
+        {
+          version: 1,
+          suite,
+          passed: false,
+          phase: "build-identity",
+          error: String(error),
+        },
+        null,
+        2,
+      ),
+    );
+    throw error;
+  }
+  const revision = buildIdentity.source.commit;
   await mkdir(resolve(fixtureDir, "Contents/MacOS"), { recursive: true });
   await mkdir(privateDir, { recursive: true, mode: 0o700 });
   await chmod(privateDir, 0o700);
@@ -81,7 +111,7 @@ export async function harness(
       "5",
       "-framework",
       "AppKit",
-      options.fixtureSource ?? "e2e/BatchFixture.swift",
+      fixtureSource,
       "-o",
       binary,
     ],
@@ -114,7 +144,7 @@ export async function harness(
     });
     clients.push(client);
     const transport = new StdioClientTransport({
-      command: resolve(root, "dist/mcu-server"),
+      command: buildIdentity.serverAlias,
       env: migrationProbeEnvironment({
         ...processEnv(),
         TMPDIR: tmp,
@@ -244,13 +274,15 @@ export async function harness(
     fixture.kill();
     await writeFile(
       resolve(artifact, "report.json"),
-      `${JSON.stringify({ version: 1, suite, passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision, scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, suite, passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision, buildIdentity, testSources, scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
     );
     await writeFile(resolve(privateDir, "stderr.log"), stderr);
     if (outcome !== error) throw outcome;
   }
   return {
     artifact,
+    buildIdentity,
+    testSources,
     root,
     privateDir,
     connect,

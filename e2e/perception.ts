@@ -154,23 +154,19 @@ export function ocr(path: string): { text: string; box: Box }[] {
 export async function connect(
   serverPath: string,
   env: Record<string, string> = {},
-  options: { name?: string; command?: string } = {},
+  options: { name?: string; kind?: "mcp" | "gateway" } = {},
 ) {
   const client = new Client({
     name: options.name ?? "perception-e2e",
     version: "1",
   });
   const transport = new StdioClientTransport({
-    ...productLaunch(
-      resolve(serverPath, "../.."),
-      serverPath.endsWith("gateway.js") ? "gateway" : "mcp",
-      {
-        ...process.env,
-        MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
-        MACOS_COMPUTER_USE_SOCKET_PATH: testSocket,
-        ...env,
-      } as Record<string, string>,
-    ),
+    ...productLaunch(resolve(serverPath, "../.."), options.kind ?? "mcp", {
+      ...process.env,
+      MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+      MACOS_COMPUTER_USE_SOCKET_PATH: testSocket,
+      ...env,
+    } as Record<string, string>),
     stderr: "pipe",
   });
   let stderr = "";

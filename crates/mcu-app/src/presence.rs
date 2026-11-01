@@ -15,6 +15,20 @@ struct Notice {
     panel: Retained<NSPanel>,
     expires: Instant,
     text: String,
+    kind: &'static str,
+    session: String,
+    client: String,
+}
+impl Notice {
+    fn snapshot(&self, visible: bool) -> Value {
+        serde_json::json!({
+            "kind":self.kind,"session":self.session,"client":self.client,
+            "text":self.text,"windowId":self.panel.windowNumber(),"visible":visible,
+            "nonActivating":self.panel.styleMask().contains(NSWindowStyleMask::NonactivatingPanel)
+                && !self.panel.isKeyWindow() && !self.panel.isMainWindow(),
+            "ignoresMouse":self.panel.ignoresMouseEvents()
+        })
+    }
 }
 impl Drop for Notice {
     fn drop(&mut self) {
@@ -26,10 +40,20 @@ pub struct Presence {
     panels: Vec<Notice>,
     announced: HashSet<(String, u64, i32)>,
     tasks: HashMap<String, ActivityTask>,
+    recent: Vec<Value>,
 }
 impl Presence {
     pub fn snapshot(&self, enabled: bool) -> Value {
-        serde_json::json!({"enabled":enabled,"visible":self.panels.iter().filter(|p|p.panel.isVisible()).map(|p|serde_json::json!({"text":p.text,"windowId":p.panel.windowNumber()})).collect::<Vec<_>>()})
+        let announced = self.announced.iter().fold(
+            HashMap::<&str, Vec<i32>>::new(),
+            |mut rows, (session, _, pid)| {
+                rows.entry(session).or_default().push(*pid);
+                rows
+            },
+        );
+        serde_json::json!({"enabled":enabled,"stopHint":"Stop all computer use in the menu bar",
+            "visible":self.panels.iter().filter(|p|p.panel.isVisible()).map(|p|p.snapshot(true)).collect::<Vec<_>>(),
+            "recent":self.recent,"announced":announced})
     }
     pub fn update(
         &mut self,
@@ -44,10 +68,22 @@ impl Presence {
             self.panels.clear();
             self.announced.clear();
             self.tasks.clear();
+            self.recent.clear();
             return false;
         }
         let now = Instant::now();
-        self.panels.retain(|p| p.expires > now);
+        let recent = &mut self.recent;
+        self.panels.retain(|p| {
+            if p.expires > now {
+                true
+            } else {
+                recent.push(p.snapshot(false));
+                false
+            }
+        });
+        if self.recent.len() > 32 {
+            self.recent.drain(..self.recent.len() - 32);
+        }
         if operator.paused || operator.stopped_all {
             self.panels.clear();
             self.announced.clear();
@@ -77,10 +113,12 @@ impl Presence {
             {
                 self.show(
                     &format!(
-                        "Computer use finished in {}",
+                        "{} finished using {}",
+                        old.client,
                         old.app_name.as_deref().unwrap_or("the app")
                     ),
-                    old.app_pid,
+                    "finish",
+                    &old,
                     entries,
                     settings,
                 );
@@ -94,11 +132,12 @@ impl Presence {
             if self.announced.insert(key) {
                 self.show(
                     &format!(
-                        "{} is using {}. Stop from the menu bar.",
+                        "{} is using {} · Stop all computer use in the menu bar",
                         task.client,
                         task.app_name.as_deref().unwrap_or("an app")
                     ),
-                    Some(pid),
+                    "start",
+                    task,
                     entries,
                     settings,
                 );
@@ -110,12 +149,23 @@ impl Presence {
         self.tasks = current;
         !self.panels.is_empty()
     }
-    fn show(&mut self, text: &str, pid: Option<i32>, entries: &[ActivityEntry], settings: &Value) {
+    fn show(
+        &mut self,
+        text: &str,
+        kind: &'static str,
+        task: &ActivityTask,
+        entries: &[ActivityEntry],
+        settings: &Value,
+    ) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         if self.panels.len() >= 3 {
-            self.panels.remove(0);
+            let old = self.panels.remove(0);
+            self.recent.push(old.snapshot(false));
+            if self.recent.len() > 32 {
+                self.recent.remove(0);
+            }
         }
         let screens = NSScreen::screens(mtm);
         let primary = screens
@@ -125,7 +175,7 @@ impl Presence {
         let target = entries
             .iter()
             .rev()
-            .find(|r| r.app_pid == pid)
+            .find(|r| r.app_pid == task.app_pid)
             .and_then(|r| r.window_bounds);
         let screen = screens
             .iter()
@@ -186,8 +236,16 @@ impl Presence {
         announce(&panel, text);
         self.panels.push(Notice {
             panel,
-            expires: Instant::now() + Duration::from_secs(4),
+            expires: Instant::now()
+                + if kind == "start" {
+                    Duration::from_secs(4)
+                } else {
+                    Duration::from_millis(2500)
+                },
             text: text.into(),
+            kind,
+            session: task.session.clone(),
+            client: task.client.clone(),
         });
     }
 }

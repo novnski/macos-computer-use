@@ -38,6 +38,7 @@ type Result = {
 };
 const h = await axHarness();
 let failure: unknown;
+let enrolled = false;
 const row = (observation: Observation, match: (row: Row) => boolean) => {
   const found = observation.elements.find(match);
   assert.ok(found, "fixture element is observable");
@@ -75,6 +76,9 @@ async function menu(path?: string[], method = "auto") {
   }).reply;
 }
 try {
+  const connected = await h.wire({ method: "session_connected" }).reply;
+  assert.equal(connected.ok, true, JSON.stringify(connected));
+  enrolled = true;
   const seen = await h.observe(h.scroll.pid);
   const target = area(seen);
   const invalid = await h.wire({
@@ -371,6 +375,15 @@ try {
 } catch (error) {
   failure = error;
 } finally {
+  if (enrolled) {
+    try {
+      const disconnected = await h.wire({ method: "session_disconnected" })
+        .reply;
+      assert.equal(disconnected.ok, true, JSON.stringify(disconnected));
+    } catch (error) {
+      failure ??= error;
+    }
+  }
   await h.finish(failure);
 }
 if (failure) throw failure;

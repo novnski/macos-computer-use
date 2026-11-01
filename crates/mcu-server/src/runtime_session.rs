@@ -78,8 +78,8 @@ impl SessionFactory {
                 client_label: client_label.clone(),
             },
             runtime: tokio::runtime::Handle::current(),
-            observations: Mutex::new(std::collections::VecDeque::new()),
-            images: Mutex::new(Vec::new()),
+            observations: Mutex::new(Default::default()),
+            images: Mutex::new(Default::default()),
             production_compatibility: !self.migration_probe,
             browser: mcu_browser::BrowserSession::new(session_id.clone(), self.socket.as_deref()),
         });
@@ -93,6 +93,9 @@ impl SessionFactory {
             catalog: self.catalog.clone(),
             result_shape,
             client_label,
+            progress_registry: Arc::new(super::mcp_progress_transport::ProgressRegistry::default()),
+            mcp_abort: CancellationToken::new(),
+            mcp_progress_supported: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             lifetime,
             session_id,
         })
@@ -102,6 +105,16 @@ impl SessionFactory {
 pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
     server.lifetime.cancel();
     server.javascript.reset();
+    server
+        .javascript
+        .wait_publication_drain(std::time::Instant::now() + Duration::from_secs(2))
+        .await
+        .map_err(|error| {
+            format!(
+                "JavaScript publication drain did not settle: {}",
+                error.message
+            )
+        })?;
     server
         .javascript
         .wait_for_idle(Duration::from_secs(10))

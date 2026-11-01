@@ -71,7 +71,17 @@ pub fn activity_today_ms() -> u64 {
         .unwrap_or_else(now_ms)
 }
 pub fn activity_entry_json(entry: &ActivityEntry) -> Value {
-    let mut value = json!({"id":entry.id,"session":entry.session,"client":entry.client,"method":entry.operation,"operation":entry.operation,"time":activity_timestamp(entry.started_ms),"t":entry.started_ms,"durationMs":entry.duration_ms,"outcome":match entry.state.as_str(){"finished"=>"success","waiting"|"acting"=>"pending","interrupted"=>"unknown",_=>"error"},"state":entry.state,"delivery":entry.delivery});
+    let outcome = if entry.delivery == "unknown" {
+        "unknown"
+    } else {
+        match entry.state.as_str() {
+            "finished" => "success",
+            "waiting" | "acting" => "pending",
+            "interrupted" => "unknown",
+            _ => "error",
+        }
+    };
+    let mut value = json!({"id":entry.id,"session":entry.session,"client":entry.client,"method":entry.operation,"operation":entry.operation,"time":activity_timestamp(entry.started_ms),"t":entry.started_ms,"durationMs":entry.duration_ms,"outcome":outcome,"state":entry.state,"delivery":entry.delivery});
     if let Some(name) = &entry.app_name {
         value["app"] = json!(name);
     }

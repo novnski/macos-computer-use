@@ -138,6 +138,7 @@ export async function phase3(suiteContext: {
     const reply = await pending;
     await Bun.sleep(1500);
     const events = await eventsSince(t, [
+      "menu_right_down",
       "menu_open",
       "menu_close",
       "menu_choose",
@@ -161,6 +162,28 @@ export async function phase3(suiteContext: {
     };
     menuInputTable.push(row);
     assert.equal(reply.ok, false, `never a success: ${JSON.stringify(row)}`);
+    assert.equal(
+      events.filter((event) => event.kind === "menu_right_down").length,
+      1,
+      JSON.stringify(row),
+    );
+    assert.equal(
+      events.filter((event) => event.kind === "menu_open").length,
+      1,
+      JSON.stringify(row),
+    );
+    assert.doesNotMatch(
+      reply.error?.message ?? "",
+      /nothing was sent|before dispatch/i,
+      JSON.stringify(row),
+    );
+    assert.equal(reply.error?.details?.outcome, "unknown", JSON.stringify(row));
+    assert.equal(
+      reply.error?.details?.requiresObservation,
+      true,
+      JSON.stringify(row),
+    );
+    assert.equal(reply.error?.details?.replay, false, JSON.stringify(row));
     assert.ok(
       interruptions.includes(String(reply.error?.code)),
       JSON.stringify(row),

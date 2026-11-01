@@ -373,6 +373,11 @@ impl SessionRegistry {
         let Some(lease) = self.sessions.get(parent) else {
             return Vec::new();
         };
+        // A task guardian must quiesce the extension before isolated-profile recovery can
+        // terminate Chrome. CleanupAck removes the task and wakes recovery admission again.
+        let closing_browser_tasks = lease.resources.values().any(|resource| {
+            resource.kind == SessionResourceKind::BrowserTask && resource.close_requested
+        });
         let resources: Vec<_> = lease
             .resources
             .iter()
@@ -380,6 +385,8 @@ impl SessionRegistry {
                 resource.close_requested
                     && resource.guardian.is_none()
                     && !resource.recovery_started
+                    && !(closing_browser_tasks
+                        && resource.kind == SessionResourceKind::IsolatedBrowser)
             })
             .map(|(id, _)| *id)
             .take(available)

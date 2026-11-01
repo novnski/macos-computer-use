@@ -51,14 +51,23 @@ impl MigrationServer {
         args: Value,
         cancellation: CancellationToken,
     ) -> PublicResult<CallToolResult> {
+        if name == "macos_set_value" {
+            // production_call has already applied the published schema's stripping and bounds.
+            let options = serde_json::from_value(args.clone()).map_err(|error| {
+                PublicError::invalid(format!("invalid set-value fields: {error}"))
+            })?;
+            return Ok(success(
+                self.public_typed_action_data(
+                    mcu_engine::EngineRequest::SetValue(options),
+                    &args,
+                    cancellation,
+                )
+                .await?,
+            ));
+        }
         let observation = args["observationId"].clone();
         let mut fields = json!({"observationId":observation});
         let method = match name {
-            "macos_set_value" => {
-                fields["elementId"] = args["elementId"].clone();
-                fields["text"] = args["text"].clone();
-                "set_value"
-            }
             "macos_select_text" => {
                 for key in ["elementId", "text", "prefix", "suffix", "selection"] {
                     if let Some(value) = args.get(key) {
@@ -155,9 +164,97 @@ impl MigrationServer {
                 "compatibility_action"
             }
         };
-        Ok(success(
-            self.public_action_data(method, fields, &args, cancellation)
-                .await?,
-        ))
+        let mut data = self.public_action_data(method, fields, &args, cancellation)
+            .await.map_err(|mut error| {
+                if error.code == "no_focused_element" && args["target"] != "focused" {
+                    let missing = match name {
+                        "macos_type_text" => Some(("no_text_focus", "Nothing has text focus; no text was sent. Focus a text control and observe again.")),
+                        "macos_press_key" => Some(("no_key_focus", "Nothing has key focus; no key was sent. Focus a control and observe again.")),
+                        _ => None,
+                    };
+                    if let Some((code, message)) = missing {
+                        error.code = code.into();
+                        error.message = message.into();
+                    }
+                }
+                error
+            })?;
+        if name == "macos_type_text"
+            && let Some(previous) = data.pointer("/typing/replaced/compatibility").cloned()
+        {
+            if let Some(replaced) = data
+                .pointer_mut("/typing/replaced")
+                .and_then(Value::as_object_mut)
+            {
+                replaced.remove("compatibility");
+            }
+            data["replaced"] = previous;
+        }
+        let partial = data["postReadError"].as_str().filter(|code| {
+            matches!(
+                *code,
+                "substitutions_applied" | "secure_field" | "focus_unconfirmed" | "focus_not_moved"
+            )
+        });
+        if name == "macos_type_text"
+            && let Some(code) = partial
+        {
+            // The edit was already dispatched. Preserve its non-replayable delivery and
+            // recovery report rather than presenting a changed value as verified success.
+            return Err(PublicError {
+                code: code.into(),
+                message: "Typing stopped after dispatch; observe the field before deciding what to do and do not replay the action.".into(),
+                details: json!({
+                    "outcome": "unknown",
+                    "replay": false,
+                    "dispatched": data["dispatched"],
+                    "requiresObservation": true,
+                    "typing": data.get("typing"),
+                    "substitutions": data.get("substitutions"),
+                    "difference": data.get("difference"),
+                }),
+            });
+        }
+        // Legacy `submitted: return` meant the terminal key was posted, not that the app
+        // accepted a submission. Publish it only when exact progress proves that post, while
+        // retaining the engine's explicitly unconfirmed/no-replay outcome.
+        let terminal_return_posted = name == "macos_type_text"
+            && args["text"].as_str().is_some_and(|text| {
+                let terminal_units = if text.ends_with("\r\n") {
+                    2
+                } else if text.ends_with('\r') || text.ends_with('\n') {
+                    1
+                } else {
+                    return false;
+                };
+                let units = text.encode_utf16().count();
+                let typing = &data["typing"];
+                data["dispatched"] == true
+                    && data["requiresObservation"] == true
+                    && data["postReadError"] == "control_effect_unconfirmed"
+                    && typing["route"] == "keys_fields"
+                    && typing["verified"] == false
+                    && typing["controlKeysPosted"]
+                        .as_u64()
+                        .is_some_and(|count| count > 0)
+                    && typing["totalUtf16Units"].as_u64() == u64::try_from(units).ok()
+                    && typing["postedUtf16Units"].as_u64() == u64::try_from(units).ok()
+                    && typing["confirmedUtf16Units"].as_u64()
+                        == u64::try_from(units - terminal_units).ok()
+            });
+        if terminal_return_posted {
+            data["submitted"] = json!("return");
+            data["submissionVerified"] = json!(false);
+            data["outcome"] = json!("unknown");
+            data["replay"] = json!(false);
+            let notice = "Return was posted; submission is unconfirmed. Observe before deciding what to do; do not replay.";
+            let previous = data["message"].as_str().unwrap_or("");
+            data["message"] = json!(if previous.is_empty() {
+                notice.to_owned()
+            } else {
+                format!("{previous} {notice}")
+            });
+        }
+        Ok(success(data))
     }
 }

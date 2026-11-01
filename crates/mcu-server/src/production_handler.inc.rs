@@ -6,8 +6,11 @@ impl ServerHandler for MigrationServer {
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
-        if self.migration_probe { Self::tool_router().get(name).cloned() }
-        else { self.catalog.tool(name) }
+        if self.migration_probe {
+            Self::tool_router().get(name).cloned()
+        } else {
+            self.catalog.tool(name)
+        }
     }
 
     async fn list_tools(
@@ -15,12 +18,23 @@ impl ServerHandler for MigrationServer {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
-        *self.client_label.lock().expect("client label")=context.peer.peer_info().map(|info|info.client_info.name.clone());
+        *self.client_label.lock().expect("client label") = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone());
         if self.migration_probe {
-            return Ok(rmcp::model::ListToolsResult::with_all_items(Self::tool_router().list_all()));
+            return Ok(rmcp::model::ListToolsResult::with_all_items(
+                Self::tool_router().list_all(),
+            ));
         }
-        let name = context.peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
-        Ok(rmcp::model::ListToolsResult::with_all_items(self.catalog.list(self.result_shape.single_form(&name))))
+        let name = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone())
+            .unwrap_or_default();
+        Ok(rmcp::model::ListToolsResult::with_all_items(
+            self.catalog.list(self.result_shape.single_form(&name)),
+        ))
     }
 
     async fn call_tool(
@@ -28,53 +42,231 @@ impl ServerHandler for MigrationServer {
         request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
-        *self.client_label.lock().expect("client label")=context.peer.peer_info().map(|info|info.client_info.name.clone());
+        *self.client_label.lock().expect("client label") = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone());
         let trace = incoming_request_trace(&request, &context);
         if self.migration_probe {
             let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-            return REQUEST_TRACE.scope(trace, Self::tool_router().call(call)).await;
+            return REQUEST_TRACE
+                .scope(trace, Self::tool_router().call(call))
+                .await;
         }
         if self.catalog.tool(&request.name).is_none() {
-            return Err(rmcp::ErrorData::invalid_params(format!("unknown tool: {}", request.name), None));
+            return Err(rmcp::ErrorData::invalid_params(
+                format!("unknown tool: {}", request.name),
+                None,
+            ));
         }
-        let name = context.peer.peer_info().map(|info| info.client_info.name.clone()).unwrap_or_default();
+        let name = context
+            .peer
+            .peer_info()
+            .map(|info| info.client_info.name.clone())
+            .unwrap_or_default();
         let cancellation = context.ct.clone();
-        let span=self.telemetry.span(SafeLabel::new(format!("mcp.{}",request.name)).expect("known production tool label"),trace.clone());
-        let progress_token=context.meta.get("progressToken").and_then(|value|serde_json::from_value::<rmcp::model::ProgressToken>(value.clone()).ok());
-        let recognizing=request.name=="macos_read_text"||request.arguments.as_ref().is_some_and(|args|args.get("text")==Some(&serde_json::json!("ocr")));
-        let tool_name=request.name.to_string();
-        let call=REQUEST_TRACE.scope(trace.child(), self.production_call(
-            &request.name,
-            serde_json::Value::Object(request.arguments.unwrap_or_default()),
-            cancellation,
-        ));
+        let span = self.telemetry.span(
+            SafeLabel::new(format!("mcp.{}", request.name)).expect("known production tool label"),
+            trace.clone(),
+        );
+        let mut progress_reservation=if self.mcp_progress_supported.load(std::sync::atomic::Ordering::Acquire){
+            context.meta.get("progressToken")
+                .and_then(|value|serde_json::from_value::<rmcp::model::ProgressToken>(value.clone()).ok())
+                .and_then(|token|self.progress_registry.reserve(&context.id,token,self.mcp_abort.clone(),self.lifetime.clone()))
+        }else{None};
+        let progress_token=progress_reservation.as_ref().map(|reservation|reservation.token.clone());
+        let batch_progress=if request.name=="macos_batch"&&progress_token.is_some(){
+            Some(Arc::new(std::sync::Mutex::new(None)))
+        }else{None};
+        let batch_limit=batch_progress.as_ref().and_then(|_|mcu_engine::workflow_request_budget_ms(&EngineRequest::NativeBatch(
+            serde_json::Value::Object(request.arguments.clone().unwrap_or_default())
+        ))).map(Duration::from_millis);
+        let recognizing = request.name == "macos_read_text"
+            || request
+                .arguments
+                .as_ref()
+                .is_some_and(|args| args.get("text") == Some(&serde_json::json!("ocr")));
+        let tool_name = request.name.to_string();
+        let publication = production_publication::new_stage();
+        let call = REQUEST_TRACE.scope(
+            trace.child(),
+            REQUEST_BATCH_PROGRESS.scope(batch_progress.clone(), production_publication::scoped(
+                publication.clone(),
+                self.production_call(
+                    &request.name,
+                    serde_json::Value::Object(request.arguments.unwrap_or_default()),
+                    cancellation.clone(),
+                ),
+            )),
+        );
         tokio::pin!(call);
+        let started=std::time::Instant::now();
         let mut interval=tokio::time::interval(Duration::from_secs(1));interval.tick().await;
         let mut progress=0.0;
-        let result=loop{tokio::select!{
-            result=&mut call=>break result,
+        let mut sent=0usize;
+        let mut last_sent_at:Option<std::time::Instant>=None;
+        let (result,publications,notice_reserved)='response:loop{tokio::select!{
+            result=&mut call=>break 'response result,
             _=interval.tick(),if progress_token.is_some()=>{
-                progress+=1.0;
+                if context.ct.is_cancelled(){continue;}
                 if let Some(token)=&progress_token{
-                    let mut note=rmcp::model::ProgressNotificationParam::new(token.clone(),progress);
-                    note.message=Some(format!("{tool_name}: {}",if recognizing{"recognizing text; awaiting native result"}else{"waiting for native reply"}));
-                    let _=context.peer.notify_progress(note).await;
+                    let note=if let Some(slot)=&batch_progress{
+                        let elapsed=started.elapsed();
+                        if elapsed<Duration::from_secs(1)||sent>=300||batch_limit.is_some_and(|limit|elapsed>limit.saturating_add(Duration::from_secs(10))){continue;}
+                        let minimum=if elapsed>=Duration::from_secs(30){Duration::from_secs(5)}else{Duration::from_secs(1)};
+                        if last_sent_at.is_some_and(|last|last.elapsed()<minimum){continue;}
+                        let entry=slot.try_lock().ok().and_then(|value|*value);
+                        let Some((entry,at))=entry else{continue;};
+                        let running=at.elapsed().as_secs_f64();
+                        let value=f64::from(entry.index)+(running/(running+2.0)).min(0.99);
+                        if value<=progress||value>f64::from(entry.total){continue;}
+                        progress=value;sent+=1;last_sent_at=Some(std::time::Instant::now());
+                        let mut note=rmcp::model::ProgressNotificationParam::new(token.clone(),progress);
+                        note.total=Some(f64::from(entry.total));
+                        note.message=Some(format!("macos_batch: step {} of {} ({}) last entered",entry.index+1,entry.total,entry.kind.as_str()));
+                        note
+                    }else{
+                        progress+=1.0;
+                        let mut note=rmcp::model::ProgressNotificationParam::new(token.clone(),progress);
+                        note.message=Some(format!("{tool_name}: {}",if recognizing{"recognizing text; awaiting native result"}else{"waiting for native reply"}));
+                        note
+                    };
+                    // The SDK can queue a notification after its waiter is dropped. Its typed
+                    // transport must first capture this exact ticket before it can be suppressed.
+                    let Some(ticket)=progress_reservation.as_mut().and_then(|reservation|reservation.notification_started()) else{continue;};
+                    let notify=context.peer.notify_progress(note);tokio::pin!(notify);
+                    let notify_deadline=tokio::time::sleep(Duration::from_millis(100));tokio::pin!(notify_deadline);
+                    // A known terminal suppresses an unstarted note before its SDK future is polled.
+                    let mut complete=None;
+                    let mut sent:Result<bool,()>=tokio::select!{
+                        value=&mut notify=>value.map(|_|true).map_err(|_|()),
+                        result=&mut call=>{let _=ticket.suppress();complete=Some(result);Ok(false)},
+                        _=&mut notify_deadline=>Ok(false),
+                    };
+                    if matches!(sent,Ok(false)){
+                        // A completed call can win the first select before notify has ever
+                        // been polled. Keep polling it while awaiting the transport handoff;
+                        // otherwise waiting for an event that was never enqueued aborts a
+                        // healthy terminal. The handoff retains one absolute deadline.
+                        let seen_deadline=tokio::time::sleep(Duration::from_secs(1));tokio::pin!(seen_deadline);
+                        let mut seen=false;
+                        while !seen && matches!(sent,Ok(false)){
+                            tokio::select!{
+                                value=&mut notify=>{sent=value.map(|_|true).map_err(|_|());},
+                                _=ticket.wait_seen()=>{seen=true;},
+                                result=&mut call,if complete.is_none()=>{let _=ticket.suppress();complete=Some(result);},
+                                _=&mut seen_deadline=>{sent=Err(());},
+                            }
+                        }
+                        if seen && ticket.suppress().is_some(){
+                            sent=Ok(true);
+                        }else if seen{
+                            // At least one byte may have escaped. Drain that exact note before
+                            // returning a terminal, or close the session on a bounded timeout.
+                            sent=if complete.is_some(){
+                                match tokio::time::timeout(Duration::from_secs(1),&mut notify).await{Ok(Ok(()))=>Ok(true),_=>Err(())}
+                            }else{
+                                tokio::select!{
+                                    value=tokio::time::timeout(Duration::from_secs(1),&mut notify)=>match value{Ok(Ok(()))=>Ok(true),_=>Err(())},
+                                    result=&mut call=>{let _=ticket.suppress();complete=Some(result);match tokio::time::timeout(Duration::from_secs(1),&mut notify).await{Ok(Ok(()))=>Ok(true),_=>Err(())}}
+                                }
+                            };
+                        }
+                    }
+                    if sent.is_err(){
+                        // A partial note or stalled SDK handoff cannot be reordered safely.
+                        self.telemetry.event(Level::Warn,"mcp_progress_output_aborted",Some(&trace)).emit();
+                        self.mcp_abort.cancel();self.lifetime.cancel();
+                        if complete.is_none(){let _=tokio::time::timeout(Duration::from_secs(5),&mut call).await;}
+                        return Err(rmcp::ErrorData::internal_error("MCP progress output is unavailable; observe before deciding and do not replay",None));
+                    }
+                    if ticket.is_suppressed(){self.telemetry.event(Level::Debug,"mcp_progress_output_suppressed",Some(&trace)).emit();}
+                    if let Some(reservation)=&mut progress_reservation{reservation.notification_finished();}
+                    if let Some(result)=complete{break 'response result;}
                 }
             }
         }};
-        let error_code=result.structured_content.as_ref().and_then(|result|result["error"]["code"].as_str()).and_then(SafeLabel::new);
-        let outcome=if context.ct.is_cancelled(){Outcome::Cancelled}else if result.is_error==Some(true){
-            result.structured_content.as_ref().and_then(|result|serde_json::from_value::<Outcome>(result["error"]["details"]["outcome"].clone()).ok()).unwrap_or(Outcome::Error)
-        }else{Outcome::Success};
-        span.finish(outcome,error_code);
-        Ok(self.result_shape.apply(&name,&tool_name, result).into())
+        // Only the known batch envelope is parsed; arbitrary JS/user text is never an outcome.
+        let content_report = if tool_name == "macos_batch" && result.structured_content.is_none() {
+            result.content.first().and_then(|item| item.as_text())
+                .and_then(|item| serde_json::from_str::<serde_json::Value>(&item.text).ok())
+        } else { None };
+        let report = result.structured_content.as_ref().or(content_report.as_ref());
+        let unknown = report.is_some_and(|value| value["data"]["outcome"] == "unknown"
+            || value["data"]["lateAction"]["axError"] == -25204
+            || value["error"]["outcome"] == "unknown"
+            || value["error"]["details"]["outcome"] == "unknown"
+            || value["data"]["error"]["outcome"] == "unknown");
+        let error_code = report.and_then(|value| value["error"]["code"].as_str()).and_then(SafeLabel::new)
+            .or_else(|| unknown.then(|| SafeLabel::from_static("action_unconfirmed")));
+        let outcome = if unknown { Outcome::Unknown }
+            else if context.ct.is_cancelled() { Outcome::Cancelled }
+            else if result.is_error == Some(true) {
+                report.and_then(|value| serde_json::from_value::<Outcome>(value["error"]["details"]["outcome"].clone()).ok()).unwrap_or(Outcome::Error)
+            } else { Outcome::Success };
+        let pending = production_publication::pending(&tool_name, &result, &publication);
+        let (mut shaped, delivery) = self.result_shape.apply(&name, &tool_name, result);
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        if let Some(id) = pending.as_ref().and_then(|pending| {
+            production_publication::exposed(pending, &shaped, &delivery, &self.result_shape)
+        }) && self
+            .commit_observation_publication(id, trace.child(), cancellation.clone(), deadline)
+            .await
+            .is_err()
+        {
+            production_publication::publication_unconfirmed(&mut shaped, true);
+        }
+        if !publications.is_empty() {
+            let mut missing_witness = false;
+            let publications = publications
+                .into_iter()
+                .filter(|publication| {
+                    let available = match publication.exposure {
+                        js_output_shape::JsPublicationExposure::ScriptAccepted => true,
+                        js_output_shape::JsPublicationExposure::OutputContent(index) => self
+                            .result_shape
+                            .source_available(&shaped, &delivery, index),
+                        js_output_shape::JsPublicationExposure::OutputContents(first, second) => {
+                            self.result_shape
+                                .source_available(&shaped, &delivery, first)
+                                && self
+                                    .result_shape
+                                    .source_available(&shaped, &delivery, second)
+                        }
+                    };
+                    missing_witness |= !available;
+                    available
+                })
+                .collect();
+            if !self
+                .commit_js_publications(publications, trace.child(), cancellation, deadline)
+                .await
+                || missing_witness
+            {
+                production_publication::publication_unconfirmed(&mut shaped, notice_reserved);
+            }
+        }
+        span.finish(outcome, error_code);
+        if let Some(reservation)=progress_reservation.take(){reservation.handoff(context.ct.is_cancelled());}
+        Ok(shaped.into())
     }
 
-    async fn list_resources(&self,_request:Option<rmcp::model::PaginatedRequestParams>,_context:rmcp::service::RequestContext<rmcp::RoleServer>)->Result<rmcp::model::ListResourcesResult,rmcp::ErrorData>{
-        serde_json::from_value(self.result_shape.resources.list()).map_err(|error|rmcp::ErrorData::internal_error(error.to_string(),None))
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, rmcp::ErrorData> {
+        serde_json::from_value(self.result_shape.resources.list())
+            .map_err(|error| rmcp::ErrorData::internal_error(error.to_string(), None))
     }
-    async fn read_resource(&self,request:rmcp::model::ReadResourceRequestParams,_context:rmcp::service::RequestContext<rmcp::RoleServer>)->Result<rmcp::model::ReadResourceResponse,rmcp::ErrorData>{
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
         let value=self.result_shape.resources.read(&request.uri).ok_or_else(||rmcp::ErrorData::resource_not_found("Resource has expired or never existed in this MCP session. Read fresh state instead of replaying an action.",None))?;
-        serde_json::from_value::<rmcp::model::ReadResourceResult>(value).map(Into::into).map_err(|error|rmcp::ErrorData::internal_error(error.to_string(),None))
+        serde_json::from_value::<rmcp::model::ReadResourceResult>(value)
+            .map(Into::into)
+            .map_err(|error| rmcp::ErrorData::internal_error(error.to_string(), None))
     }
 }

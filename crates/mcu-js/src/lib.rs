@@ -21,6 +21,7 @@ pub use effects::JsEffect;
 mod media;
 mod module_loader;
 mod output;
+mod publication;
 mod utilities;
 mod utility_fs;
 use isolate::Isolate;
@@ -113,6 +114,11 @@ pub trait JsBridge: Send + Sync + 'static {
         ))
     }
 
+    /// Called only after a retained native image was added to this cell's output.
+    fn image_delivered(&self, _handle: &str, control: &JsCallContext) -> Result<(), JsError> {
+        control.check()
+    }
+
     /// Stage browser upload bytes in the owning session's private Rust-managed files.
     fn stage_upload(
         &self,
@@ -175,6 +181,24 @@ pub struct JsResult {
     pub read_app_content: bool,
     pub guide_bytes: usize,
     pub protected_output_indices: Vec<usize>,
+    /// Private per-cell candidates; output indices refer to `output`, never public metadata.
+    pub explicit_observations: Vec<ExplicitObservation>,
+    /// Cancels when this cell's JavaScript generation is reset or invalidated.
+    pub publication_reset: Option<CancellationToken>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExplicitObservation {
+    pub observation_id: String,
+    pub app_pid: i32,
+    pub exposure: ObservationExposure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObservationExposure {
+    ScriptAccepted,
+    OutputItem(usize),
+    OutputPair(usize, usize),
 }
 
 struct Job {
@@ -192,6 +216,7 @@ struct SessionInner {
     thread: Option<std::thread::JoinHandle<()>>,
     generation: Arc<AtomicU64>,
     reset_token: Arc<Mutex<CancellationToken>>,
+    publication_gate: Arc<tokio::sync::Mutex<()>>,
     lifetime: CancellationToken,
     bridge: Arc<dyn JsBridge>,
 }
@@ -222,6 +247,7 @@ impl JsSession {
         let (sender, receiver) = mpsc::sync_channel::<Command>(32);
         let generation = Arc::new(AtomicU64::new(1));
         let reset_token = Arc::new(Mutex::new(CancellationToken::new()));
+        let publication_gate = Arc::new(tokio::sync::Mutex::new(()));
         let lifecycle_bridge = bridge.clone();
         let active = Arc::new(Mutex::new(None::<JsCallContext>));
         let thread_active = active.clone();
@@ -251,6 +277,8 @@ impl JsSession {
                             read_app_content: job.control.app_content.load(Ordering::Relaxed),
                             guide_bytes: 0,
                             protected_output_indices: vec![],
+                            explicit_observations: vec![],
+                            publication_reset: None,
                         });
                         continue;
                     }
@@ -276,6 +304,8 @@ impl JsSession {
                                         .load(Ordering::Relaxed),
                                     guide_bytes: 0,
                                     protected_output_indices: vec![],
+                                    explicit_observations: vec![],
+                                    publication_reset: None,
                                 });
                                 continue;
                             }
@@ -315,6 +345,7 @@ impl JsSession {
                 thread: Some(thread),
                 generation,
                 reset_token,
+                publication_gate,
                 lifetime,
                 bridge: lifecycle_bridge,
             }),
@@ -427,6 +458,8 @@ impl JsSession {
             read_app_content: false,
             guide_bytes: 0,
             protected_output_indices: vec![],
+            explicit_observations: vec![],
+            publication_reset: None,
         };
         if code.len() > CODE_LIMIT {
             return fail(JsError::new(

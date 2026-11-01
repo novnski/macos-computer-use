@@ -9,10 +9,12 @@
   },
   "scripts": {
     "vm": "bun scripts/vm.ts",
-    "build": "bun scripts/build.ts",
+    "build": "bun run check:set-value-contract && bun scripts/build.ts",
     "build:rust": "python3 scripts/cargo.py build --workspace --locked",
     "build:status": "python3 scripts/cargo.py --status",
     "build:gc": "python3 scripts/cargo.py --gc",
+    "generate:set-value-contract": "bun scripts/generate-set-value-contract.ts --write",
+    "check:set-value-contract": "bun scripts/generate-set-value-contract.ts --check",
     "check": "bun run check:source && bun run check:catalog",
     "check:rust": "python3 scripts/cargo.py fmt --all -- --check && python3 scripts/cargo.py clippy --workspace --all-targets --locked -- -D warnings",
     "check:staged-size": "bun scripts/check-staged-file-size.ts",
@@ -78,7 +80,7 @@
     "e2e:rust-read-budget": "bun e2e/rust-read-budget.ts",
     "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts",
     "e2e:rust-blocklist": "bun e2e/rust-blocklist.ts",
-    "check:source": "tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
+    "check:source": "bun run check:set-value-contract && tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
     "check:catalog": "bun scripts/check-tool-budget.ts"
   },
   "dependencies": {

@@ -96,7 +96,26 @@ fn focused_target_id_inner(state: &StoredObservation) -> Result<String, EngineEr
     if code != 0 || pid != app.pid {
         return Err(EngineError::ElementChanged);
     }
+    focused.set_messaging_timeout(0.2).map_err(|_| {
+        EngineError::AccessibilityRead("focused role timeout could not be set".into())
+    })?;
+    let role = focused.role().map_err(|_| {
+        EngineError::AccessibilityRead("focused role could not be read".into())
+    })?.to_string();
     let id = stable_element_id(app.pid, &focused);
+    if matches!(role.as_str(), "AXWindow" | "AXApplication") {
+        // Never send input to the root. An observed focused control might have lost focus,
+        // including when AX also marked the window focused, so keep that outcome stale.
+        let had_control = state.elements.iter().any(|row| {
+            row.focused == Some(true)
+                && !matches!(row.role.as_deref(), Some("AXWindow" | "AXApplication"))
+        });
+        return Err(if had_control {
+            EngineError::ElementChanged
+        } else {
+            EngineError::NoFocusedElement
+        });
+    }
     if !state
         .elements
         .iter()

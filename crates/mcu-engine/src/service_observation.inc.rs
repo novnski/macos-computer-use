@@ -1,3 +1,6 @@
+include!("service_capture_only_successor.inc.rs");
+include!("service_capture_guard.inc.rs");
+include!("service_observation_refresh.inc.rs");
 struct SuccessorRead<'a> {
     before: Option<&'a [ObservedElement]>,
     settle_cap: Duration,
@@ -19,30 +22,6 @@ impl LocalEngine {
         Ok(())
     }
 
-    fn guarded_capture(
-        &self,
-        options: CaptureOptions,
-        control: &RequestControl,
-    ) -> Result<ScreenCapture, EngineError> {
-        self.operator.require_allowed(control.session_id(), None)?;
-        let app = native::resolve_target(&options.target)?;
-        self.require_operator(control, &app)?;
-        self.focus_guard.note_read_target(control.session_id(), &app);
-        let generation = self.structured.generation();
-        let capture = native::capture(
-            &CaptureOptions {
-                target: AppTarget::Pid { pid: app.pid },
-                window_id: options.window_id,
-            },
-            control,
-        )?;
-        self.require_operator(control, &app)?;
-        control.check_before_dispatch()?;
-        self.structured
-            .observed(control.session_id(), app.pid, generation);
-        Ok(capture)
-    }
-
     fn action_successor(
         &self,
         stored: &StoredObservation,
@@ -50,6 +29,9 @@ impl LocalEngine {
         control: &RequestControl,
         lease: Option<&foreground::ForegroundLease>,
     ) -> Result<ActionResult, EngineError> {
+        if stored.authority_kind == ObservationAuthorityKind::Capture {
+            return Ok(self.capture_only_successor(stored, result, control, lease));
+        }
         self.action_successor_for(
             &stored.app,
             stored.options.limit,
@@ -72,6 +54,9 @@ impl LocalEngine {
         control: &RequestControl,
         lease: Option<&foreground::ForegroundLease>,
     ) -> Result<ActionResult, EngineError> {
+        if stored.authority_kind == ObservationAuthorityKind::Capture {
+            return Ok(self.capture_only_successor(stored, result, control, lease));
+        }
         self.action_successor_for(
             &stored.app,
             stored.options.limit,
@@ -146,6 +131,7 @@ impl LocalEngine {
             intervention,
             lease,
         } = read;
+        let freshness_generation = self.structured.generation();
         let settle_cap = action_contract::settle_cap(settle_cap);
         let mut next_options = ObserveOptions::bounded(
             AppTarget::Pid { pid: app.pid },
@@ -321,6 +307,8 @@ impl LocalEngine {
                 observation.observation_id.clone(),
                 &observation,
                 next_options,
+                control.session_id(),
+                freshness_generation,
             );
             if let Err(error) =
                 self.successor_checkpoint(control, app, &observation.intervention, lease)
@@ -357,10 +345,14 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         control.check_before_dispatch()?;
         self.require_operator(control, &stored.app)?;
+        if stored.owner_session != control.session_id() {
+            return Err(EngineError::StaleObservation);
+        }
         self.structured
-            .require_fresh_observation(control.session_id(), stored.app.pid)?;
+            .require_explicit_observation(control.session_id(), stored.app.pid, stored.freshness_generation)?;
         self.interventions.validate(&stored.intervention)?;
-        if self.observation_store().consume(observation_id) {
+        self.revalidate_capture_for_dispatch(stored, control)?;
+        if self.observation_store().consume(observation_id, control.session_id()) {
             self.distractions.note_action(
                 control.session_id(),
                 stored.app.pid,
@@ -376,6 +368,16 @@ impl LocalEngine {
         &self,
         options: ObserveOptions,
         control: &RequestControl,
+    ) -> Result<Observation, EngineError> {
+        self.guarded_observe_at_generation(options, control, None, None)
+    }
+
+    fn guarded_observe_at_generation(
+        &self,
+        options: ObserveOptions,
+        control: &RequestControl,
+        prior_generation: Option<u64>,
+        source: Option<RefreshSource>,
     ) -> Result<Observation, EngineError> {
         self.operator.require_allowed(control.session_id(), None)?;
         let observation_id = Uuid::new_v4().to_string();
@@ -396,18 +398,25 @@ impl LocalEngine {
         let mut options=if request_web_accessibility{options}else{options.passive_only()};
         options.include_menu_bar=include_menu_bar;options.window_id=window_id;
         let intervention_read = self.interventions.begin(resolved.pid);
-        let structured_generation = self.structured.generation();
+        let structured_generation = prior_generation.unwrap_or_else(|| self.structured.generation());
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
                 self.attach_distractions(control.session_id(), &mut observation);
-                self.observation_store().insert(
+                if let Some(source) = &source {
+                    self.check_refresh_source(source, control)?;
+                }
+                let mut store = self.observation_store();
+                if let Some(source) = &source {
+                    self.check_refresh_source_locked(source, &mut store, control)?;
+                }
+                store.insert(
                     observation.observation_id.clone(),
                     &observation,
                     options,
+                    control.session_id(),
+                    structured_generation,
                 );
-                self.structured
-                    .observed(control.session_id(), resolved.pid, structured_generation);
                 Ok(observation)
             }
             Err(error) => {

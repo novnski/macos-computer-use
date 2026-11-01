@@ -18,13 +18,24 @@ fn finish_engine_span(
         Ok(
             EngineResponse::Lifecycle(_)
             | EngineResponse::SessionConnected
+            | EngineResponse::ObservationPublished
             | EngineResponse::SessionResource(_),
         ) => span.finish(Outcome::Success, None),
         Ok(EngineResponse::FocusGuard(_)) => span.finish(Outcome::Success, None),
+        Ok(EngineResponse::NativeBatch(batch) | EngineResponse::SavedWorkflow(batch)) => span.finish(
+            if batch["status"] == "unconfirmed"
+                || batch["status"] == "uncertain"
+                || batch["outcome"] == "unknown"
+                || batch["error"]["outcome"] == "unknown"
+            {
+                Outcome::Unknown
+            } else {
+                Outcome::Success
+            },
+            None,
+        ),
         Ok(
-            EngineResponse::SavedWorkflow(_)
-            | EngineResponse::NativeBatch(_)
-            | EngineResponse::Teach(_)
+            EngineResponse::Teach(_)
             | EngineResponse::TeachControl(_)
             | EngineResponse::DemonstrationControl(_),
         ) => span.finish(Outcome::Success, None),
@@ -33,9 +44,12 @@ fn finish_engine_span(
             | EngineResponse::ScrollTo(result)
             | EngineResponse::ContextMenu(result),
         ) => finish_action_span(span, telemetry, trace, result),
+        Ok(EngineResponse::ActionContract(value)) => span.finish(
+            if value["outcome"] == "unknown" { Outcome::Unknown } else { Outcome::Success },
+            if value["outcome"] == "unknown" { Some(SafeLabel::from_static("action_unconfirmed")) } else { None },
+        ),
         Ok(
-            EngineResponse::ActionContract(_)
-            | EngineResponse::PlacementStatus(_)
+            EngineResponse::PlacementStatus(_)
             | EngineResponse::StartApp(_)
             | EngineResponse::QuitApp(_),
         ) => span.finish(Outcome::Success, None),
@@ -64,6 +78,10 @@ fn finish_engine_span(
         }
         Ok(EngineResponse::Applications(applications)) => {
             span.count("applications", applications.running.len() as u64);
+            span.finish(Outcome::Success, None);
+        }
+        Ok(EngineResponse::ApplicationInventory(inventory)) => {
+            span.count("applications", inventory.entries.len() as u64);
             span.finish(Outcome::Success, None);
         }
         Ok(

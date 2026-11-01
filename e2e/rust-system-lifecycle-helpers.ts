@@ -74,7 +74,7 @@ export async function eventually<T>(
 }
 
 export async function setup(
-  options: { suite?: string; expected?: number } = {},
+  options: { suite?: string; expected?: number; bundleId?: string } = {},
 ) {
   const suite = options.suite ?? "rust-system-lifecycle";
   if (
@@ -94,7 +94,13 @@ export async function setup(
   let cleanup: Awaited<ReturnType<typeof fixtureCleanup>> | undefined;
   try {
     cleanup = await fixtureCleanup(root, artifact);
-    return await setupInVM(root, artifact, privateDirectory, cleanup);
+    return await setupInVM(
+      root,
+      artifact,
+      privateDirectory,
+      cleanup,
+      options.bundleId,
+    );
   } catch (error) {
     let cleanupFailure: unknown;
     try {
@@ -131,6 +137,7 @@ async function setupInVM(
   artifact: string,
   privateDirectory: string,
   fixture: Awaited<ReturnType<typeof fixtureCleanup>>,
+  bundleIdOverride?: string,
 ) {
   const bundlePath = resolve(artifact, "Rust System Lifecycle Fixture.app");
   const binary = resolve(
@@ -145,6 +152,7 @@ async function setupInVM(
   const trace = resolve(privateDirectory, "trace.jsonl");
   const settingsDomain = `dev.novnski.macos-computer-use.lifecycle.${process.pid}.${Date.now()}`;
   const bundleId =
+    bundleIdOverride ??
     "dev.novnski.macos-computer-use.fixture.rust-system-lifecycle";
   await mkdir(resolve(bundlePath, "Contents/MacOS"), { recursive: true });
   await mkdir(resolve(bundlePath, "Contents/Resources"), { recursive: true });
@@ -372,8 +380,27 @@ async function setupInVM(
     });
     return reply;
   }
-  const readFixture = async () =>
-    JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
+  const readFixture = async (): Promise<Fixture> => {
+    const deadline = Date.now() + 8_000;
+    for (;;) {
+      try {
+        return JSON.parse(await readFile(fixturePath, "utf8")) as Fixture;
+      } catch (error) {
+        // Launch acknowledgement may precede the fixture's first atomic state write.
+        // Retry only the missing readback file, never an input or a malformed state.
+        if (
+          !(
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "ENOENT"
+          ) ||
+          Date.now() >= deadline
+        )
+          throw error;
+        await Bun.sleep(25);
+      }
+    }
+  };
   const deferredQuitCommands: Record<string, unknown>[] = [];
   async function command(value: string) {
     const before = value === "cancel-quit" ? await readFixture() : undefined;

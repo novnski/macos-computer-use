@@ -69,7 +69,8 @@
                 &mut depth_skipped,
                 &mut checkpoint,
             )? {
-                if item.enabled().ok().is_some_and(|enabled| !bool::from(enabled)) {
+                let enabled = item.enabled().map_err(|_| EngineError::MenuSearchIncomplete)?;
+                if !bool::from(enabled) {
                     return Err(EngineError::MenuItemDisabled(path.join(" > ")));
                 }
                 let front_before = super::focus::frontmost_pid();
@@ -96,22 +97,18 @@
         prepared: PreparedMenuKey,
         before_dispatch: impl FnOnce() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
-        if menu_role(&prepared.item).as_deref() != Some(kAXMenuItemRole)
+        // A shortcut can be rebound to a different command while retaining the same key.
+        // Compare the exact retained leaf title before issuing the one AXPress.
+        let title = prepared.item.title().map_err(|_| EngineError::MenuSearchIncomplete)?.to_string();
+        if prepared.path.last() != Some(&title)
+            || menu_role(&prepared.item).as_deref() != Some(kAXMenuItemRole)
             || menu_submenu(&prepared.item).is_some()
-            || !menu_shortcut_matches(
-                &prepared.item,
-                &menu_title(&prepared.item),
-                &prepared.shortcut,
-            )
+            || !menu_shortcut_matches(&prepared.item, &title, &prepared.shortcut)
         {
             return Err(EngineError::MenuChanged);
         }
-        if prepared
-            .item
-            .enabled()
-            .ok()
-            .is_some_and(|enabled| !bool::from(enabled))
-        {
+        let enabled = prepared.item.enabled().map_err(|_| EngineError::MenuSearchIncomplete)?;
+        if !bool::from(enabled) {
             return Err(EngineError::MenuItemDisabled(prepared.path.join(" > ")));
         }
         before_dispatch()?;

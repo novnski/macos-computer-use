@@ -1,8 +1,40 @@
 //! Adapt nested native observations while preserving surrounding batch/wait report fields.
 use serde_json::{Value, json};
 
+/// Consume the engine's private per-response hint before exposing the direct MCP result.
+pub(super) fn prioritize_action_additions(data: &mut Value) {
+    use std::collections::HashSet;
+
+    let Some(ids) = data
+        .as_object_mut()
+        .and_then(|object| object.remove("__mcuNewElementIds"))
+    else {
+        return;
+    };
+    let Some(ids) = ids.as_array() else {
+        return;
+    };
+    let priorities = ids.iter().filter_map(Value::as_str).collect::<HashSet<_>>();
+    if priorities.len() != ids.len() || priorities.is_empty() {
+        return;
+    }
+    if let Some(elements) = data.get_mut("elements").and_then(Value::as_array_mut) {
+        // Stable partition changes presentation only, preserving order within each group.
+        elements.sort_by_key(|element| {
+            !element["id"]
+                .as_str()
+                .is_some_and(|id| priorities.contains(id))
+        });
+    }
+}
+
 pub fn adapt(value: &mut Value) {
-    if value.get("observationId").is_some() {
+    let observation = value.get("observationId").is_some()
+        || value.get("observedAt").and_then(Value::as_str).is_some()
+            && value.get("app").is_some_and(Value::is_object)
+            && value.get("windows").is_some_and(Value::is_array)
+            && value.get("elements").is_some_and(Value::is_array);
+    if observation {
         if let Some(elements) = value.get_mut("elements").and_then(Value::as_array_mut) {
             for row in elements {
                 if let Some(row) = row.as_object_mut() {

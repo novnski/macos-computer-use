@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import type { Page } from "playwright-core";
+import { eventually } from "./rust-action-settle-helpers.js";
 import {
   browserFileMarkup,
   browserFileResponse,
@@ -52,6 +55,7 @@ export async function browserCompatScenarios(
   cell: BrowserCompatCell,
   rootUrl: string,
   artifact: string,
+  page: Page,
 ) {
   await cell(
     `var pw=tab.playwright; if(await pw.locator('label').filter({has:pw.locator('#name')}).count()!==1)throw new Error('has scope'); if(await pw.locator('label').filter({hasNot:pw.locator('#name')}).count()!==1)throw new Error('hasNot scope'); if(await pw.getByRole('button',{name:/Increm/}).count()!==1)throw new Error('regex'); if(await pw.locator('body').locator('button').first().textContent()!=='Increment')throw new Error('chain');`,
@@ -59,13 +63,46 @@ export async function browserCompatScenarios(
   await cell(
     `if((await pw.locator('#name').getAttribute('aria-label'))!=='Name')throw new Error('attribute'); if(!(await pw.locator('#increment').boundingBox()))throw new Error('geometry');`,
   );
+  await page.evaluate(() => {
+    (window as unknown as { privacyProbe: number }).privacyProbe = 0;
+  });
   await cell(
-    `await pw.evaluate(()=>document.querySelector('input[type=password]').value)`,
+    `var privacyError; try { await pw.evaluate(()=>{window.privacyProbe++; return document.querySelector('input[type=password]').value}); } catch(error) { privacyError={code:error.code,delivery:error.details?.delivery}; throw error; }`,
     /secure_field/,
+  );
+  await cell(
+    `if(privacyError.code!=='browser_error'||privacyError.delivery!=='not_delivered')throw new Error('privacy refusal delivery');`,
+  );
+  assert.equal(
+    await page.evaluate(
+      () => (window as unknown as { privacyProbe: number }).privacyProbe,
+    ),
+    0,
+    "the refused evaluation never entered page code",
   );
   const url = new URL("/compat", rootUrl).href;
   await cell(
     `var compatTab=await browser.tabs.new({url:${JSON.stringify(url)}});var cpw=compatTab.playwright;await cpw.waitForURL(${JSON.stringify(url)});await cpw.waitForLoadState();`,
+  );
+  const compatPage = await eventually(
+    async () =>
+      page
+        .context()
+        .pages()
+        .find((candidate) => candidate.url() === url),
+    Boolean,
+    "compatibility fixture page is observable",
+  );
+  assert(compatPage);
+  await cell(
+    `var partialEvalError;try{await cpw.evaluate(()=>{window.partialEvalRuns=(window.partialEvalRuns??0)+1;throw new Error('secure_field')});}catch(error){partialEvalError={message:String(error),delivery:error.details?.delivery};}if(!partialEvalError||!partialEvalError.message.includes('evaluation_failed')||partialEvalError.message.includes('secure_field')||partialEvalError.delivery!=='unknown')throw new Error('partial evaluation classification');`,
+  );
+  assert.equal(
+    await compatPage.evaluate(
+      () => (window as unknown as { partialEvalRuns: number }).partialEvalRuns,
+    ),
+    1,
+    "a page exception can follow one delivered effect and is not reclassified as secure_field",
   );
   await cell(
     `if(await cpw.getByTestId('row').filter({hasText:/Alpha/}).getByRole('button').textContent()!=='Add Alpha')throw new Error('regex chain');if(await cpw.getByTestId('row').filter({hasNotText:'Alpha'}).count()!==1)throw new Error('hasNotText');if(await cpw.getByRole('button',{name:'Shadow action'}).count()!==1)throw new Error('shadow');await cpw.getByTestId('row').nth(0).getByRole('button').click();if(await cpw.evaluate(()=>window.count)!==1)throw new Error('evaluate');`,
@@ -93,7 +130,7 @@ export async function browserCompatScenarios(
     /frame_not_found/,
   );
   await verifyBrowserSnapshotScenarios(cell, rootUrl, artifact);
-  await verifyBrowserFileScenarios(cell, url, artifact);
+  await verifyBrowserFileScenarios(cell, url, artifact, compatPage, page);
   await verifyBrowserHandleScenarios(cell, rootUrl, artifact);
   await cell(`await compatTab.close();`);
 }

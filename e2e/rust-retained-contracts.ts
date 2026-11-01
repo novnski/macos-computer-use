@@ -5,6 +5,7 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { fixtureSessions } from "./rust-fixture-sessions.js";
 import {
   data,
   eventually,
@@ -24,8 +25,12 @@ type Result = {
   screenshot?: { data: string; mimeType: string; windowId: number };
   screenshotError?: unknown;
   status?: string;
+  outcome?: string;
+  dispatched?: boolean | null;
+  replay?: boolean;
 };
 const lab = await setup();
+const sessions = fixtureSessions(lab);
 const originalFocus = frontmostApp();
 const passed: string[] = [];
 const results: Record<string, unknown> = {};
@@ -52,6 +57,7 @@ const observe = async (pid: number) =>
     }),
   );
 try {
+  await sessions.open(["system-a"]);
   const invalid = await lab.call({
     method: "start_app",
     app: lab.bundlePath,
@@ -75,14 +81,21 @@ try {
     "fixture launch",
   );
   pass("absolute app bundle path launches in background");
-  refused(
-    await lab.call({
-      method: "quit_app",
-      app: lab.bundleId,
-      protectedPids: [pid],
-    }),
-    "cannot_quit_self",
-  );
+  const beforeProtectedQuit = (await lab.readFixture()).quitRequests;
+  for (const force of [false, true]) {
+    refused(
+      await lab.call({
+        method: "quit_app",
+        app: lab.bundleId,
+        protectedPids: [pid],
+        force,
+      }),
+      "cannot_quit_self",
+    );
+    await Bun.sleep(200);
+    assert.equal((await lab.readFixture()).quitRequests, beforeProtectedQuit);
+    process.kill(pid, 0);
+  }
   pass("calling agent PID protection refuses quit before dispatch");
   const beforeReopen = (await lab.readFixture()).reopenRequests;
   const reopened = data<Result>(
@@ -224,6 +237,9 @@ try {
     }),
   );
   assert.equal(quit.status, "quit_timeout");
+  assert.equal(quit.outcome, "unknown");
+  assert.equal(quit.replay, false);
+  assert.ok(quit.dispatched === true || quit.dispatched === null);
   assert.equal((await lab.readFixture()).quitRequests, beforeQuit + 1);
   results.quit = quit;
   pass("graceful quit honors timeout without retrying the request");
@@ -244,7 +260,11 @@ try {
     resolve(lab.artifact, "retained-contracts.json"),
     `${JSON.stringify({ passed, results }, null, 2)}\n`,
   );
-  await lab.close();
+  try {
+    await sessions.close();
+  } finally {
+    await lab.close();
+  }
 }
 assert.equal(passed.length, 13);
 console.log(`retained native contracts passed: ${lab.artifact}`);

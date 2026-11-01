@@ -74,9 +74,11 @@ impl NativeUi {
                     Err(e) => self.error = Some(e),
                 }
                 let journal = self.journal.clone();
+                let engine = self.engine.clone();
                 cx.background_executor()
                     .spawn(async move {
                         let _ = journal.reload();
+                        engine.refresh_presentation();
                     })
                     .detach();
                 match self.worker.request() {
@@ -135,14 +137,17 @@ impl NativeUi {
                 }),
             Action::Setting(key, value) => self.save(&key, value, cx),
             Action::Pause => {
-                let paused = self.engine.operator_overview().paused;
-                self.engine.apply_operator_command(if paused {
-                    OperatorCommand::Resume
-                } else {
-                    OperatorCommand::Pause
-                });
+                self.engine.apply_operator_command(OperatorCommand::Pause);
+                self.record_operator_action("pause");
             }
-            Action::Stop => self.engine.apply_operator_command(OperatorCommand::StopAll),
+            Action::Resume => {
+                self.engine.apply_operator_command(OperatorCommand::Resume);
+                self.record_operator_action("resume");
+            }
+            Action::Stop => {
+                self.engine.apply_operator_command(OperatorCommand::StopAll);
+                self.record_operator_action("stop");
+            }
             Action::StopTarget(key, name) => self
                 .engine
                 .apply_operator_command(OperatorCommand::StopTarget { key, name }),

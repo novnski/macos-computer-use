@@ -21,7 +21,7 @@ type Structure = {
   available: boolean;
   engine: string;
   paragraphs: { text: string; lineIds: string[] }[];
-  lists: { items: { marker: string; text: string }[] }[];
+  lists: { items: { marker: string; text: string; lineIds: string[] }[] }[];
   tables: {
     rowCount: number;
     columnCount: number;
@@ -103,7 +103,14 @@ export async function documentLayoutEvidence(
   );
   assert.notEqual(reply.isError, true, JSON.stringify(reply));
   const data = (
-    reply.structuredContent as { data: { ocr: { structure: Structure } } }
+    reply.structuredContent as {
+      data: {
+        ocr: {
+          structure: Structure;
+          lines: { id: string; text: string; bounds: Box }[];
+        };
+      };
+    }
   ).data;
   const structure = data.ocr.structure;
   assert.equal(structure.available, true);
@@ -156,6 +163,66 @@ export async function documentLayoutEvidence(
   );
   assert.ok(paragraph && paragraph.lineIds.length >= 3);
   assert.match(normalized(paragraph.text), /original order/);
+  const nativeParagraph = native.regions.find(
+    (region) => region.kind === "paragraph",
+  );
+  assert.ok(nativeParagraph?.text);
+  assert.equal(normalized(paragraph.text), normalized(nativeParagraph.text));
+  const paragraphRect = nativeParagraph.rect;
+  assert.equal(new Set(paragraph.lineIds).size, paragraph.lineIds.length);
+  const centerInside = (bounds: Box, rect: Box) => {
+    const x = bounds.x + bounds.width / 2,
+      y = bounds.y + bounds.height / 2;
+    return (
+      x >= rect.x &&
+      x <= rect.x + rect.width &&
+      y >= rect.y &&
+      y <= rect.y + rect.height
+    );
+  };
+  const paragraphLines = paragraph.lineIds.map((id) =>
+    data.ocr.lines.find((line) => line.id === id),
+  );
+  assert.ok(
+    paragraphLines.every(
+      (line) => line && centerInside(line.bounds, paragraphRect),
+    ),
+    "each paragraph line must be a real Vision line inside the drawn paragraph",
+  );
+  assert.ok(
+    paragraphLines.every(
+      (line, index) =>
+        index === 0 ||
+        (line?.bounds.y ?? 0) >= (paragraphLines[index - 1]?.bounds.y ?? 0),
+    ),
+    "paragraph IDs remain in reading order",
+  );
+  const sideRegion = native.regions.find(
+    (region) => region.kind === "sideLabel",
+  );
+  assert.ok(sideRegion?.text);
+  const sideText = sideRegion.text,
+    sideRect = sideRegion.rect;
+  const sideLine = data.ocr.lines.find(
+    (line) => normalized(line.text) === normalized(sideText),
+  );
+  assert.ok(
+    sideLine && centerInside(sideLine.bounds, sideRect),
+    "side label is an independent Vision line",
+  );
+  const sideGroup = structure.paragraphs.find((group) =>
+    group.lineIds.includes(sideLine.id),
+  );
+  assert.ok(
+    sideGroup && !paragraph.lineIds.includes(sideLine.id),
+    "nearby non-list text remains outside the paragraph",
+  );
+  assert.deepEqual(
+    sideGroup.lineIds,
+    [sideLine.id],
+    "the side label is not merged into another group",
+  );
+  assert.equal(normalized(sideGroup.text), normalized(sideText));
   assert.ok(
     structure.lists.some(
       (list) =>
@@ -167,6 +234,29 @@ export async function documentLayoutEvidence(
         ),
     ),
   );
+  const list = structure.lists.find(
+    (candidate) =>
+      candidate.items.length === 2 &&
+      candidate.items.some((item) => item.marker === "1."),
+  );
+  const drawnItems = native.regions.filter(
+    (region) => region.kind === "numberedItem",
+  );
+  assert.equal(drawnItems.length, 2);
+  for (const drawn of drawnItems) {
+    assert.ok(drawn.text);
+    const [marker, ...words] = drawn.text.split(" ");
+    const item = list?.items.find((value) => value.marker === marker);
+    assert.ok(item && normalized(item.text) === normalized(words.join(" ")));
+    assert.ok(item.lineIds.length > 0);
+    assert.ok(
+      item.lineIds.every((id) => {
+        const line = data.ocr.lines.find((candidate) => candidate.id === id);
+        return line && centerInside(line.bounds, drawn.rect);
+      }),
+      "list IDs must resolve to real Vision lines inside the drawn item",
+    );
+  }
   assert.ok(
     structure.ambiguousRegions.some(
       (region) => region.reason === "incomplete_grid_outer_border",

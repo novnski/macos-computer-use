@@ -1,5 +1,7 @@
 // Ordered native-actions scenario phase 1; the entry owns cleanup and artifacts.
 
+import assert from "node:assert/strict";
+import { productRuntime } from "../scripts/product-entrypoints.js";
 import { launchInBackground } from "./focus-guard.js";
 import { scenario1 } from "./native-actions-case-01-scenario.js";
 import { scenario2 } from "./native-actions-case-02-a-key-the-user-changes-during-the-suspension-is-preserved.js";
@@ -25,6 +27,7 @@ import { scenario21 } from "./native-actions-case-21-scenario.js";
 import { scenario22 } from "./native-actions-case-22-drag-follows-a-multi-point-path.js";
 import { scenario23 } from "./native-actions-case-23-drag-path-validation.js";
 import { scenario24 } from "./native-actions-case-24-a-point-refused-outside-the-app-names-the-screen-point-its-scree.js";
+import { replacementAuthority } from "./native-actions-replacement-authority.js";
 export async function phase1(suiteContext: {
   writeFixturePreferences: typeof import("./native-actions.js").writeFixturePreferences;
   client: typeof import("./native-actions.js").client;
@@ -33,6 +36,7 @@ export async function phase1(suiteContext: {
   blocked: typeof import("./native-actions.js").blocked;
   fixture: typeof import("./native-actions.js").fixture;
   fixtureApp: typeof import("./native-actions.js").fixtureApp;
+  workerApp: typeof import("./native-actions.js").workerApp;
   statePath: typeof import("./native-actions.js").statePath;
   state: typeof import("./native-actions.js").state;
   until: typeof import("./native-actions.js").until;
@@ -44,6 +48,8 @@ export async function phase1(suiteContext: {
   fixtureCommand: typeof import("./native-actions.js").fixtureCommand;
   observe: typeof import("./native-actions.js").observe;
   call: typeof import("./native-actions.js").call;
+  calls: typeof import("./native-actions.js").calls;
+  connectIndependent: typeof import("./native-actions.js").connectIndependent;
   probeText: typeof import("./native-actions.js").probeText;
   fieldValue: typeof import("./native-actions.js").fieldValue;
   classify: typeof import("./native-actions.js").classify;
@@ -54,6 +60,7 @@ export async function phase1(suiteContext: {
   workerPid: typeof import("./native-actions.js").workerPid;
   killWorker: typeof import("./native-actions.js").killWorker;
   nextWorker: typeof import("./native-actions.js").nextWorker;
+  stopAfterRecoveryFailure: typeof import("./native-actions.js").stopAfterRecoveryFailure;
   refused: typeof import("./native-actions.js").refused;
   find: typeof import("./native-actions.js").find;
   fixtureTime: typeof import("./native-actions.js").fixtureTime;
@@ -67,6 +74,7 @@ export async function phase1(suiteContext: {
     transport,
     ok,
     fixtureApp,
+    workerApp,
     statePath,
     state,
     until,
@@ -77,6 +85,8 @@ export async function phase1(suiteContext: {
     fixtureCommand,
     observe,
     call,
+    calls,
+    connectIndependent,
     probeText,
     fieldValue,
     classify,
@@ -87,6 +97,7 @@ export async function phase1(suiteContext: {
     workerPid,
     killWorker,
     nextWorker,
+    stopAfterRecoveryFailure,
     refused,
     find,
     fixtureTime,
@@ -124,6 +135,47 @@ export async function phase1(suiteContext: {
     detail: { userPrior, flags: (await state()).followFlags },
   });
 
+  // Run the clean no-focus contract before the matrix first focuses WebKit. Keep the
+  // inconsistent/stale-focus safety case later after those cross-framework interactions.
+  await check(
+    "target focused without a focused element is refused",
+    async () => {
+      await fixtureCommand("focus none");
+      const before = await state();
+      const o = await observe();
+      const focusedControls = o.elements.filter(
+        (item) =>
+          item.focused && !["AXWindow", "AXApplication"].includes(item.role),
+      );
+      assert.equal(
+        focusedControls.length,
+        0,
+        `fixture must expose no focused content before input: ${JSON.stringify({ fixtureFocus: before.focus, focusedControls })}`,
+      );
+      const reply = await call("macos_press_key", {
+        observationId: o.observationId,
+        key: "k",
+        target: "focused",
+      });
+      await Bun.sleep(200);
+      const after = await state();
+      assert.equal(
+        after.canvasKeys,
+        before.canvasKeys,
+        "unfocused input is not dispatched",
+      );
+      const context = JSON.stringify({
+        error: reply.error,
+        fixtureFocus: before.focus,
+        observedFocused: o.elements
+          .filter((item) => item.focused)
+          .map(({ elementId, role }) => ({ elementId, role })),
+      });
+      assert.equal(reply.ok, false, `expected no_focused_element: ${context}`);
+      assert.equal(reply.error?.code, "no_focused_element", context);
+      return reply.error;
+    },
+  );
   // ---- 1. Substitution matrix: field × route × disableSubstitutions ----
   for (const field of ["follow", "explicit", "field", "web-ta", "web-ce"])
     for (const route of ["accessibility", "keys", "value"])
@@ -149,6 +201,26 @@ export async function phase1(suiteContext: {
               journals,
             }),
         );
+  await check("protected keys report Unicode grapheme differences", async () =>
+    scenario1({
+      fixtureCommand,
+      field: "follow",
+      until,
+      state,
+      observe,
+      call,
+      probeText: `e\u0301 👩‍💻 ${probeText}`,
+      route: "keys",
+      protect: true,
+      requireDifference: true,
+      fieldValue,
+      classify,
+      domainState,
+      userPrior,
+      substitutionTable,
+      journals,
+    }),
+  );
   await focusKept("substitution matrix");
 
   // ---- 2. Restoration after a concurrent user change, a worker kill and an owner kill ----
@@ -162,6 +234,8 @@ export async function phase1(suiteContext: {
         until,
         domainState,
         domain,
+        writeFixturePreferences,
+        journals,
         userPrior,
       }),
   );
@@ -180,6 +254,8 @@ export async function phase1(suiteContext: {
         killWorker,
         userPrior,
         nextWorker,
+        state,
+        calls,
       }),
   );
 
@@ -197,6 +273,10 @@ export async function phase1(suiteContext: {
         domain,
         killWorker,
         nextWorker,
+        stopAfterRecoveryFailure,
+        workerApp,
+        state,
+        calls,
         userPrior,
       }),
   );
@@ -204,11 +284,23 @@ export async function phase1(suiteContext: {
 
   // ---- 3. Replace mode and the overwrite guard ----
   await check(
-    "replace refuses a non-empty field and returns its text",
+    "replace refuses a non-empty field and preserves its contents",
     async () => scenario5({ fixtureCommand, observe, refused, state }),
   );
-  await check("replace with overwrite returns the previous text", async () =>
-    scenario6({ fixtureCommand, observe, ok, until, state }),
+  await check(
+    "replacement preview stays with the observation owner",
+    async () =>
+      replacementAuthority({
+        fixtureCommand,
+        observe,
+        call,
+        state,
+        connectIndependent,
+      }),
+  );
+  await check(
+    "replace with overwrite reports prior metadata and updates the field",
+    async () => scenario6({ fixtureCommand, observe, ok, until, state }),
   );
   await check("replace on an empty field needs no overwrite", async () =>
     scenario7({ fixtureCommand, observe, ok, until, state }),
@@ -242,9 +334,8 @@ export async function phase1(suiteContext: {
     "a line break before the end of the text into a one-line field is refused before typing",
     async () => scenario13({ fixtureCommand, observe, refused, state }),
   );
-  await check(
-    "replace returns at most 500 characters of long content",
-    async () => scenario14({ fixtureCommand, observe, ok, until, state }),
+  await check("replace reports bounded metadata for long content", async () =>
+    scenario14({ fixtureCommand, observe, ok, until, state }),
   );
   await check("replace in a WebKit textarea", async () =>
     scenario15({ fixtureCommand, until, state, observe, call }),
@@ -274,9 +365,19 @@ export async function phase1(suiteContext: {
   // AXPress refused or unsupported means the press did not happen: the click goes to the element's
   // centre with the pointer instead of failing (smoke-2 878dd2c5, Disk Utility -25205).
   await check(
-    "a click on an element that refuses AXPress lands with the pointer",
+    productRuntime() === "rust"
+      ? "a failed AXPress reports unknown and never replays as a pointer click"
+      : "a click on an element that refuses AXPress lands with the pointer",
     async () =>
-      scenario20({ fixtureTime, observe, find, ok, until, eventsSince }),
+      scenario20({
+        fixtureTime,
+        observe,
+        find,
+        ok,
+        refused,
+        until,
+        eventsSince,
+      }),
   );
   // The fallback clicks only the element itself (review of 354cadd): not another element lying
   // over its centre, and not a disabled one; both keep the refusal.
@@ -291,15 +392,39 @@ export async function phase1(suiteContext: {
     );
   }
   await check(
-    "target focused without a focused element is refused",
+    "a focused control that loses focus after observation is refused as changed",
     async () => {
-      await fixtureCommand("focus none");
+      await fixtureCommand("focus canvas");
+      const before = await state();
       const o = await observe();
-      return await refused(
-        "macos_press_key",
-        { observationId: o.observationId, key: "k", target: "focused" },
-        "no_focused_element",
+      assert.equal(
+        find(o, "Canvas").focused,
+        true,
+        "canvas was focused in the observation",
       );
+      await fixtureCommand("focus none");
+      const moved = await state();
+      const reply = await call("macos_press_key", {
+        observationId: o.observationId,
+        key: "k",
+        target: "focused",
+      });
+      await Bun.sleep(200);
+      const after = await state();
+      assert.equal(
+        after.canvasKeys,
+        before.canvasKeys,
+        "stale focus receives no input",
+      );
+      assert.equal(reply.ok, false, JSON.stringify(reply));
+      assert.equal(
+        reply.error?.code,
+        "element_changed",
+        JSON.stringify({ error: reply.error, fixtureFocus: moved.focus }),
+      );
+      assert.equal(reply.error?.details?.outcome, "refused");
+      assert.equal(reply.error?.details?.replay, false);
+      return { error: reply.error, fixtureFocus: moved.focus };
     },
   );
   await check("type_text target focused refuses a secure field", async () => {
@@ -317,7 +442,15 @@ export async function phase1(suiteContext: {
     scenario22({ observe, find, fixtureTime, ok, until, eventsSince }),
   );
   await check("drag path validation", async () =>
-    scenario23({ observe, call, find, refused, center }),
+    scenario23({
+      observe,
+      call,
+      find,
+      refused,
+      center,
+      fixtureTime,
+      eventsSince,
+    }),
   );
   await focusKept("drag");
 

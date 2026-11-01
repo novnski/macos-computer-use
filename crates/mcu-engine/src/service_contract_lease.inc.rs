@@ -15,10 +15,8 @@ impl LocalEngine {
         {
             return Ok(None);
         }
-        let id = wire["observationId"].as_str().ok_or_else(|| {
-            EngineError::InvalidInput("foreground delivery requires an observation".into())
-        })?;
-        let stored = self.observation_store().get(id)?;
+        let stored = self.contract_observation(options.request.as_ref(), control)?
+            .ok_or_else(|| EngineError::InvalidInput("foreground delivery requires an observation".into()))?;
         if let Some(expect) = options.options.expect.clone() {
             contract_expectation::Expectation::parse(expect, &stored)?;
         }

@@ -5,6 +5,7 @@ fn cancellation_can_mutate(request: &EngineRequest) -> bool {
         EngineRequest::Snapshot
             | EngineRequest::Permissions
             | EngineRequest::Applications
+            | EngineRequest::ApplicationInventory { .. }
             | EngineRequest::BrowserPolicy { .. }
             | EngineRequest::SystemRead(_)
             | EngineRequest::Observe(_)
@@ -23,6 +24,7 @@ async fn cancelled_local_engine_call(
     mutating: bool,
     telemetry: &Telemetry,
     trace: &TraceContext,
+    read_timeout_message: &'static str,
 ) -> Result<EngineResponse, EngineError> {
     tokio::time::timeout(Duration::from_secs(5), task)
         .await
@@ -38,7 +40,7 @@ async fn cancelled_local_engine_call(
                     outcome: Outcome::Unknown,
                 })
             } else {
-                ("engine_transport_failed", "error", EngineError::Transport("cancelled local engine call did not return its terminal outcome".into()))
+                ("engine_transport_failed", "error", EngineError::Transport(read_timeout_message.into()))
             };
             telemetry.event(Level::Warn, "engine_cancellation_wait_expired", Some(trace))
                 .label("errorCode", SafeLabel::from_static(code))

@@ -20,16 +20,11 @@ impl LocalEngine {
             return Err(EngineError::AccessibilityNotAllowed);
         }
         self.operator.require_allowed(control.session_id(), None)?;
-        let app = native::system_resolve_target(&AppTarget::Query {
-            query: options.app.clone(),
-        })?;
-        if options.protected_pids.contains(&app.pid) {
-            return Err(EngineError::Remote {
-                code: "cannot_quit_self".into(),
-                message: "The target runs the calling agent; nothing was sent.".into(),
-                outcome: Outcome::Refused,
-            });
-        }
+        let target = options.app.parse::<i32>().ok().filter(|pid| *pid > 0).map_or_else(
+            || AppTarget::Query { query: options.app.clone() },
+            |pid| AppTarget::Pid { pid },
+        );
+        let app = native::system_resolve_quit_target(&target, &options.protected_pids)?;
         self.require_operator(control, &app)?;
         let intervention = self
             .interventions

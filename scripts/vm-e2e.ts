@@ -138,6 +138,9 @@ function configuredDisplay(): [number, number] {
 async function run(selected: string[]) {
   const [displayWidth, displayHeight] = configuredDisplay();
   const names = selected.length ? selected : ordinarySuites();
+  const rustForegroundSuites =
+    productRuntime() === "rust" &&
+    names.some((name) => name === "native-actions" || name === "system-ui");
   for (const name of names)
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -168,11 +171,29 @@ async function run(selected: string[]) {
   const dir = await terminal(
     stamp,
     [
-      // The VM is disposable test hardware: the foreground policy is opened up here only.
-      "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
+      // Legacy baseline keeps its existing guest-only setting; Rust uses a private file below.
+      ...(productRuntime() === "legacy-baseline"
+        ? [
+            "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
+          ]
+        : []),
+      ...(rustForegroundSuites
+        ? [
+            `mcu_fg_dir=$(mktemp -d "\${TMPDIR:-/tmp}/mcu-e2e-foreground.XXXXXXXX") || { touch ${logs}/DONE; exit 1; }`,
+            `trap 'rm -rf -- "$mcu_fg_dir"' EXIT`,
+            `chmod 700 "$mcu_fg_dir" && [[ "$(stat -f %u "$mcu_fg_dir")" == "$(id -u)" ]] || { touch ${logs}/DONE; exit 1; }`,
+            `for suite in native-actions system-ui; do mcu_fg_file="$mcu_fg_dir/$suite.json"; (umask 077; print -r -- '{"mode":"always","idleSeconds":30}' > "$mcu_fg_file") && chmod 600 "$mcu_fg_file" || { touch ${logs}/DONE; exit 1; }; done`,
+          ]
+        : []),
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL === "1"
+        ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL=1"]
+        : []),
+      ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP === "1"
+        ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP=1"]
+        : []),
       ...artifactPolicyEnvironment(),
       `export MCU_VM_E2E_ARTIFACTS=${logs}`,
       `export MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT="${shared}/out/${stamp}/lifecycle-pre-fresh.json"`,
@@ -189,8 +210,13 @@ async function run(selected: string[]) {
         (name) =>
           // Terminal stands in for the user's app: macOS 14 leaves no app in front once a
           // suite's fixture quits, and suites check that the user's app keeps the foreground.
-          `open -a Terminal; sleep 1; start=$(date +%s); ${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
+          `open -a Terminal; sleep 1; start=$(date +%s); ${rustForegroundSuites && (name === "native-actions" || name === "system-ui") ? `MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE="$mcu_fg_dir/${name}.json" ` : ""}${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
       ),
+      ...(rustForegroundSuites
+        ? [
+            `if rm -rf -- "$mcu_fg_dir" && [[ ! -e "$mcu_fg_dir" ]]; then print -r -- 0 > ${logs}/foreground-policy-cleanup.exit; else print -r -- 1 > ${logs}/foreground-policy-cleanup.exit; fi`,
+          ]
+        : []),
       `bun scripts/vm-artifacts.ts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
       "pkill -f 'vm-helpers/approve/helper watch'",
     ],
@@ -290,7 +316,15 @@ async function run(selected: string[]) {
       );
     }
   }
+  const foregroundPolicyCleanup = rustForegroundSuites
+    ? (
+        await Bun.file(resolve(dir, "foreground-policy-cleanup.exit"))
+          .text()
+          .catch(() => "missing")
+      ).trim()
+    : "0";
   const complete =
+    foregroundPolicyCleanup === "0" &&
     artifactExportExit === 0 &&
     !artifactVerificationError &&
     results.length === names.length &&
@@ -340,6 +374,9 @@ async function run(selected: string[]) {
         fullOrdinaryMatrix,
         scope: acceptedReleaseScope,
         complete,
+        foregroundPolicyCleanup: rustForegroundSuites
+          ? foregroundPolicyCleanup
+          : "not_applicable",
         artifactExportExit: Number.isFinite(artifactExportExit)
           ? artifactExportExit
           : null,

@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -7,6 +8,10 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import type { FixtureState } from "./native-actions.js";
+import {
+  concurrentAliases,
+  missingVisualMapping,
+} from "./native-actions-capture-alias-extra.js";
 import { scenario28 } from "./native-actions-case-28-a-background-click-in-an-app-that-reads-the-real-pointer-is-refu.js";
 import { scenario29 } from "./native-actions-case-29-a-click-on-its-text-field-focuses-the-field-through-accessibilit.js";
 import { scenario30 } from "./native-actions-case-30-a-foreground-click-there-moves-the-real-pointer-to-the-point-and.js";
@@ -18,6 +23,10 @@ import { scenario35 } from "./native-actions-case-35-an-action-that-opens-a-shee
 import { scenario36 } from "./native-actions-case-36-an-action-screenshot-s-captureid-authorizes-a-click-in-that-imag.js";
 import { scenario37 } from "./native-actions-case-37-an-action-with-a-paired-read-s-captureid-also-uses-up-its-observ.js";
 import { scenario38 } from "./native-actions-case-38-a-paired-read-leaves-out-a-control-that-vanished-during-it.js";
+import {
+  pairedMarks,
+  pairedSource,
+} from "./native-actions-paired-capture-sources.js";
 import { signForTests } from "./sign.js";
 export async function phase4(suiteContext: {
   root: typeof import("./native-actions.js").root;
@@ -42,6 +51,8 @@ export async function phase4(suiteContext: {
   eventsSince: typeof import("./native-actions.js").eventsSince;
   focusKept: typeof import("./native-actions.js").focusKept;
   client: typeof import("./native-actions.js").client;
+  connectIndependent: typeof import("./native-actions.js").connectIndependent;
+  stopAfterRecoveryFailure: typeof import("./native-actions.js").stopAfterRecoveryFailure;
 }) {
   const {
     root,
@@ -66,6 +77,8 @@ export async function phase4(suiteContext: {
     eventsSince,
     focusKept,
     client,
+    connectIndependent,
+    stopAfterRecoveryFailure,
   } = suiteContext;
 
   // ---- 7b. Pointer input by app toolkit (docs/features/native-actions.md, section 11) ----
@@ -127,14 +140,40 @@ export async function phase4(suiteContext: {
       (reply.data?.content as { type: string; text?: string }[] | undefined) ??
       []
     ).find((item) => item.type === "text")?.text;
-    const meta = (
-      reply.data?.captureId ? reply.data : JSON.parse(text ?? "{}")
-    ) as {
+    assert.equal(
+      reply.ok,
+      true,
+      `screenshot refused for app ${identity}, window ${windowId}: ${JSON.stringify(reply.error ?? text)}`,
+    );
+    // Screenshot image results carry metadata in the text success envelope when there is no
+    // structuredContent. Unwrap the envelope before interpreting its image coordinates.
+    const decoded = reply.data?.captureId
+      ? reply
+      : (JSON.parse(text ?? "{}") as typeof reply);
+    assert.equal(decoded.ok, true, JSON.stringify(decoded.error));
+    const meta = decoded.data as {
       captureId: string;
       pixelWidth: number;
       pixelHeight: number;
       bounds: { x: number; y: number; width: number; height: number };
     };
+    assert.ok(
+      meta &&
+        typeof meta.captureId === "string" &&
+        meta.captureId.length > 0 &&
+        Number.isFinite(meta.pixelWidth) &&
+        meta.pixelWidth > 0 &&
+        Number.isFinite(meta.pixelHeight) &&
+        meta.pixelHeight > 0 &&
+        meta.bounds &&
+        Number.isFinite(meta.bounds.x) &&
+        Number.isFinite(meta.bounds.y) &&
+        Number.isFinite(meta.bounds.width) &&
+        meta.bounds.width > 0 &&
+        Number.isFinite(meta.bounds.height) &&
+        meta.bounds.height > 0,
+      `screenshot metadata missing or invalid: ${JSON.stringify({ captureId: meta?.captureId, bounds: meta?.bounds, pixelWidth: meta?.pixelWidth, pixelHeight: meta?.pixelHeight })}`,
+    );
     const pixel = (point: { x: number; y: number }) => ({
       x: ((point.x - meta.bounds.x) * meta.pixelWidth) / meta.bounds.width,
       y: ((point.y - meta.bounds.y) * meta.pixelHeight) / meta.bounds.height,
@@ -211,9 +250,9 @@ export async function phase4(suiteContext: {
           name,
           until,
           gtk,
-          observe,
+          dir,
+          client,
           center,
-          find,
           shot,
           refused,
         }),
@@ -244,36 +283,67 @@ export async function phase4(suiteContext: {
   // An action's own screenshot (docs/features/tool-loop.md, section 15).
   await check(
     "an action with includeScreenshot returns the window image and a usable next observation",
-    async () => scenario34({ observe, find, client, ok }),
+    async () => scenario34({ observe, find, client, ok, state, until, dir }),
   );
   // A sheet the action opened comes last in tree order, after the window's 45 rows: its controls
   // are listed first, and a cut list says so (tool-loop.md, section 15).
   await check(
     "an action that opens a sheet lists the sheet's controls with its screenshot",
     async () =>
-      scenario35({ fixtureCommand, until, state, observe, find, client }),
+      scenario35({
+        fixtureCommand,
+        until,
+        state,
+        client,
+        dir,
+        stopAfterRecoveryFailure,
+      }),
   );
+  const aliasContext = {
+    observe,
+    find,
+    center,
+    call,
+    fixtureCommand,
+    fixtureTime,
+    eventsSince,
+    until,
+    state,
+    app,
+    connectIndependent,
+    stopAfterRecoveryFailure,
+  };
   // The action screenshot's captureId works as a macos_screenshot captureId: x/y are that image's
   // pixels (smoke-2 3c1ab04a: the model got stale_observation with it).
   await check(
     "an action screenshot's captureId authorizes a click in that image's pixels",
-    async () =>
-      scenario36({
-        observe,
-        find,
-        client,
-        center,
-        fixtureTime,
-        ok,
-        until,
-        eventsSince,
-      }),
+    async () => scenario36(aliasContext),
   );
   // One paired read hands out two tokens (its observationId and its captureId); an action with
   // either uses up both (review of 354cadd, finding 4).
   await check(
     "an action with a paired read's captureId also uses up its observationId",
-    async () => scenario37({ observe, find, ok, center, refused }),
+    async () => scenario37(aliasContext),
+  );
+  await check(
+    "concurrent AX and screenshot aliases dispatch at most one fixture action",
+    async () => concurrentAliases(aliasContext),
+  );
+  await check(
+    "a capture alias without visual mapping cannot fall back to screen coordinates",
+    async () => missingVisualMapping(aliasContext),
+  );
+  for (const source of ["observe", "batch-capture", "batch-final"] as const) {
+    for (const direction of ["pixel", "screen"] as const) {
+      await check(
+        `${source} paired ${direction} action invalidates its sibling`,
+        async () => pairedSource(aliasContext, source, direction),
+      );
+    }
+  }
+  await check(
+    "paired observe keeps mark targets on its AX observation",
+    async () => pairedMarks(aliasContext),
   );
   // A control destroyed during the paired read is left out of it, not an incomplete read
   // (smoke-2 5649b5ef: Obsidian replaced the button it clicked).

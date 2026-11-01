@@ -27,6 +27,7 @@ import {
   prepareMenuFixture,
   verifyMenuFailureArtifacts,
 } from "./rust-menu-artifacts.js";
+import { verifyMenuProbeFreshness } from "./rust-menu-freshness-probe.js";
 import {
   eventually,
   type MenuProbeState,
@@ -371,6 +372,17 @@ async function exerciseMenus() {
     readState,
     call,
     resultText,
+    refuse,
+    invoke,
+    records,
+  });
+  await verifyMenuProbeFreshness({
+    client,
+    root,
+    engineSocket: socketPath,
+    primaryPid: transport.pid,
+    app: bundleId,
+    readState,
     refuse,
     invoke,
     records,

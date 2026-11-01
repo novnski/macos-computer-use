@@ -18,7 +18,8 @@ Failure inventory before implementation:
 The retained path reads the exact handle's bundle URL and a fresh regular Info.plist, capped at one
 MiB, through public CoreFoundation property-list parsing. `Ok(None)` means a valid dictionary has
 no category; read/parse/type/budget failures are unavailable evidence. Enabled finance/developer
-rules refuse that evidence as `user_blocked`. Known explicit/hardcoded blocks run first, and both
+rules refuse unavailable evidence as `policy_category_unavailable`; known blocked categories
+return the policy refusal `consent_denied`. Known explicit/hardcoded blocks run first, and both
 category rules disabled skip metadata reads. The legacy lookup retains its existing optional
 category semantics. The shared cache's domain and one-second refresh behavior are unchanged; its
 implementation is extracted from `native_base.inc.rs` to stay under the authored-file size limit.

@@ -126,6 +126,7 @@ export function suiteSurface(name: string, runtime: string) {
     ![
       "rust-browser-api",
       "rust-browser-transport",
+      "rust-native-batch-transport",
       "rust-browser-extension",
       "rust-perception",
       "rust-distribution",
@@ -136,6 +137,7 @@ export function suiteSurface(name: string, runtime: string) {
       "rust-operator-ui",
       "rust-native-compatibility",
       "rust-desktop-surfaces",
+      "rust-dock-role-policy",
       "rust-structured-actions",
       "rust-saved-workflows",
       "rust-telemetry",

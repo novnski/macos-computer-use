@@ -1,4 +1,4 @@
-// Rust observed AXValue mutation E2E. Runs only in the SSD-backed test VM against the existing
+// Probe regression plus production public AXValue E2Es. Runs only in the test VM against the existing
 // Native Actions Fixture. A secure-field refusal must send nothing and leave the same observation
 // usable for a plain field; the fixture independently proves what changed.
 import assert from "node:assert/strict";
@@ -16,8 +16,14 @@ import {
 } from "./focus-guard.js";
 import { migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import { productionPaths } from "./rust-set-value-public.js";
 import { signForTests } from "./sign.js";
 
+assert.equal(
+  process.env.MACOS_COMPUTER_USE_E2E_VM,
+  "1",
+  "run via the VM workflow",
+);
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-set-value-${Date.now()}`);
 const privateDirectory = resolve(artifact, "private");
@@ -105,6 +111,7 @@ let setResult!: ActionResult;
 let secureRefusal = "";
 let replayText = "";
 let stderr = "";
+let traceEvents = 0;
 try {
   fixture = await launchInBackground(
     fixtureDirectory,
@@ -217,61 +224,98 @@ try {
   assert.match(replayText, /stale_observation/);
   assert.equal((await readState()).prefilled, replacement);
   assertUserFocusKept(userFront, "Rust set value");
+  await client.close();
+  const traceText = await readFile(traceFile, "utf8");
+  assert.ok(
+    !traceText.includes(replacement),
+    "telemetry excludes the replacement value",
+  );
+  assert.ok(
+    !traceText.includes(refusedSecret),
+    "telemetry excludes the refused secure value",
+  );
+  const trace = traceText
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+  const setSpans = trace.filter(
+    (event) =>
+      event.event === "span_end" &&
+      (event.fields as Record<string, unknown>)?.operation ===
+        "engine.set_value",
+  );
+  assert.equal(
+    setSpans.filter(
+      (event) =>
+        (event.fields as Record<string, unknown>)?.outcome === "success",
+    ).length,
+    1,
+  );
+  assert.equal(
+    setSpans.filter(
+      (event) =>
+        (event.fields as Record<string, unknown>)?.outcome === "refused",
+    ).length,
+    2,
+  );
+  traceEvents = trace.length;
+  assert.equal(stderr, "", `Rust server stderr was not quiet: ${stderr}`);
+  await writeFile(
+    resolve(artifact, "probe-result.json"),
+    JSON.stringify({
+      outcome: "passed",
+      scope: "migration-probe",
+      traceEvents,
+    }),
+  );
+  await productionPaths({
+    root,
+    artifact,
+    privateDirectory,
+    readState,
+    eventually,
+    userFront,
+    refusedSecret,
+  });
 } finally {
-  await client.close().catch(() => {});
-  fixture?.kill();
-  await Promise.race([
-    fixture?.exited ?? Promise.resolve(),
-    new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
-  ]);
+  try {
+    await writeFile(
+      resolve(artifact, "probe-partial.json"),
+      JSON.stringify({
+        scope: "migration-probe",
+        observation,
+        setResult,
+        secureRefusal,
+        replayText,
+        fixture: await readState().catch(() => undefined),
+      }),
+    );
+  } finally {
+    await client.close().catch(() => {});
+    fixture?.kill();
+    await Promise.race([
+      fixture?.exited ?? Promise.resolve(),
+      new Promise((resolveWait) => setTimeout(resolveWait, 5_000)),
+    ]);
+  }
 }
 
-const traceText = await readFile(traceFile, "utf8");
-assert.ok(
-  !traceText.includes(replacement),
-  "telemetry excludes the replacement value",
-);
-assert.ok(
-  !traceText.includes(refusedSecret),
-  "telemetry excludes the refused secure value",
-);
-const trace = traceText
-  .trim()
-  .split("\n")
-  .map((line) => JSON.parse(line) as Record<string, unknown>);
-const setSpans = trace.filter(
-  (event) =>
-    event.event === "span_end" &&
-    (event.fields as Record<string, unknown>)?.operation === "engine.set_value",
-);
-assert.equal(
-  setSpans.filter(
-    (event) => (event.fields as Record<string, unknown>)?.outcome === "success",
-  ).length,
-  1,
-);
-assert.equal(
-  setSpans.filter(
-    (event) => (event.fields as Record<string, unknown>)?.outcome === "refused",
-  ).length,
-  2,
-);
 await writeFile(
   resolve(artifact, "result.json"),
   `${JSON.stringify(
     {
       outcome: "passed",
+      coverage: { probe: "passed", production: "see public-result.json" },
       fixturePid: fixture?.pid,
       observation,
       secureRefusal,
       setResult,
       replayText,
       fixture: await readState(),
-      traceEvents: trace.length,
+      traceEvents,
     },
     null,
     2,
   )}\n`,
 );
-assert.equal(stderr, "", `Rust server stderr was not quiet: ${stderr}`);
 console.log(`rust set value passed: ${artifact}`);

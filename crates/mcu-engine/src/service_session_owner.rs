@@ -71,7 +71,10 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         let owner = control.owner_identity()?;
         self.with_watched_session_owner(&owner, |state| {
-            state.register(control.session_id(), &owner).map(|_| ())
+            self.structured
+                .register_session_birth(control.session_id(), || {
+                    state.register(control.session_id(), &owner)
+                })
         })
     }
     fn session_owner_ended(
@@ -120,6 +123,8 @@ impl LocalEngine {
         Ok(())
     }
     fn begin_engine_session_cleanup(&self, session: &str) {
+        self.observation_store().forget_session(session);
+        self.structured.forget_session(session);
         self.presentation.stop(Some(session), None);
         self.stop_start_placements(session);
         self.recordings.cancel_session(session);
@@ -145,6 +150,10 @@ impl LocalEngine {
         else {
             return;
         };
+        // Forget owner-bound observation metadata even if the cleanup worker cannot start.
+        if first {
+            self.observation_store().forget_session(session);
+        }
         let engine = self.clone();
         let id = session.to_owned();
         if std::thread::Builder::new()

@@ -62,6 +62,21 @@ export async function phase3(suiteContext: {
     });
   else {
     await settings({ thumbnails: true });
+    const thumbnailEnabled = await until(
+      () => feedback(agentA),
+      (value) =>
+        value.settings.thumbnails === true &&
+        (value.activity as { thumbnails?: boolean }).thumbnails === true,
+      5000,
+    );
+    // Old actions must never acquire screenshots retroactively when the user opts in.
+    await sleep(1200);
+    const oldFiles = await readdir(resolve(store, "thumbnails"));
+    check(
+      "enabling thumbnails does not capture earlier actions",
+      thumbnailEnabled.ok && oldFiles.length === 0,
+      { settings: thumbnailEnabled.value.settings, files: oldFiles },
+    );
     await press(agentA, "Press A", "Presses A with thumbnails on");
     const entryId = String(
       (
@@ -91,24 +106,43 @@ export async function phase3(suiteContext: {
       Number(size.match(/pixelHeight: (\d+)/)?.[1]),
     ];
     if (appeared.ok) await copyFile(thumbnail, resolve(dir, "thumbnail.jpg"));
+    const thumbnailStatus = (await feedback(agentA)).activity;
     check(
       "with thumbnails on, a low-resolution 0600 JPEG of the target window is saved",
       appeared.ok &&
         Math.max(width, height) <= 320 &&
         width > 0 &&
         (await mode(thumbnail)) === 0o600,
-      { width, height, mode: (await mode(thumbnail)).toString(8) },
+      {
+        width,
+        height,
+        mode: (await mode(thumbnail)).toString(8),
+        activity: thumbnailStatus,
+      },
     );
-    const listed = (await activity(agentA)).entries.find(
-      (entry) => entry.summary === "Presses A with thumbnails on",
-    );
+    const listed = (
+      await until(
+        async () =>
+          (
+            await activity(agentA)
+          ).entries.find(
+            (entry) => entry.summary === "Presses A with thumbnails on",
+          ),
+        (entry) => entry?.thumbnail === `thumbnails/${entryId}.jpg`,
+      )
+    ).value;
     check(
       "macos_activity names the thumbnail file",
       listed?.thumbnail === `thumbnails/${entryId}.jpg`,
       listed,
     );
     await settings({ thumbnails: false });
-    await workerRequest("activity", { operation: "status" });
+    const thumbnailDisabled = await until(
+      () => feedback(agentA),
+      (value) =>
+        value.settings.thumbnails === false &&
+        (value.activity as { thumbnails?: boolean }).thumbnails === false,
+    );
     const remaining = (
       await until(
         () => readdir(resolve(store, "thumbnails")),
@@ -116,16 +150,28 @@ export async function phase3(suiteContext: {
         3000,
       )
     ).value;
+    const removedFromReadback = await until(
+      async () =>
+        (await activity(agentA)).entries.find(
+          (entry) => entry.summary === "Presses A with thumbnails on",
+        ),
+      (entry) => !!entry && entry.thumbnail === undefined,
+    );
     check(
-      "turning thumbnails off deletes them",
-      remaining.length === 0,
-      remaining,
+      "turning thumbnails off deletes files and removes their session readback",
+      thumbnailDisabled.ok && remaining.length === 0 && removedFromReadback.ok,
+      { remaining, entry: removedFromReadback.value },
     );
   }
 
   // ---------- keep-awake ----------
   const own = () =>
     assertions().filter((item) => item.pid === suiteContext.workerPid);
+  await press(agentA, "Press A", "Keeps the activity task active");
+  await until(
+    () => own(),
+    (items) => items.some((item) => item.type === "PreventUserIdleSystemSleep"),
+  );
   const during = own();
   const awake = (await feedback(agentA)).keepAwake;
   evidence.assertionsDuring = during;
@@ -157,6 +203,10 @@ export async function phase3(suiteContext: {
     refused.text.slice(-300),
   );
   await settings({ displayAwakeAllowed: true });
+  await until(
+    () => feedback(agentA),
+    (value) => value.settings.displayAwakeAllowed === true,
+  );
   const allowed = await call(agentA, "js", {
     code: "nodeRepl.write(JSON.stringify(await cua.keepDisplayAwake(true)))",
   });
@@ -167,8 +217,20 @@ export async function phase3(suiteContext: {
       displayOn.some((item) => item.type === "PreventUserIdleDisplaySleep"),
     { text: allowed.text.slice(-300), displayOn },
   );
+  await press(agentB, "Press B", "Keeps session B active");
   await call(agentA, "turn_ended", { hook_event_name: "Stop" });
-  const afterA = await feedback(agentB);
+  const afterA = (
+    await until(
+      () => feedback(agentB),
+      (value) =>
+        value.presence.visible.some(
+          (notice) => notice.kind === "finish" && notice.session === sessionA,
+        ) &&
+        !value.cursors.some((cursor) => cursor.session === sessionA) &&
+        value.cursors.some((cursor) => cursor.session === sessionB) &&
+        !value.keepAwake.displaySleepPrevented,
+    )
+  ).value;
   const finishA = afterA.presence.visible.find(
     (notice) => notice.kind === "finish" && notice.session === sessionA,
   );
@@ -198,7 +260,15 @@ export async function phase3(suiteContext: {
     released.value,
   );
   await press(agentA, "Press A", "Starts a new task");
-  const newTask = await feedback(agentA);
+  const newTask = (
+    await until(
+      () => feedback(agentA),
+      (value) =>
+        value.presence.visible.some(
+          (notice) => notice.kind === "start" && notice.session === sessionA,
+        ) && value.keepAwake.systemSleepPrevented,
+    )
+  ).value;
   check(
     "a new task shows a new notice and takes the assertion again",
     newTask.presence.visible.some(
@@ -220,11 +290,11 @@ export async function phase3(suiteContext: {
     idle.value,
   );
   await press(agentA, "Press A", "Acts after the idle release");
-  check(
-    "the next action takes the assertion again",
-    own().some((item) => item.type === "PreventUserIdleSystemSleep"),
-    own(),
+  const retaken = await until(
+    () => own(),
+    (items) => items.some((item) => item.type === "PreventUserIdleSystemSleep"),
   );
+  check("the next action takes the assertion again", retaken.ok, retaken.value);
 
   // ---------- Timeline window (test transport: behind other windows, no activation) ----------
   const frontBefore = frontmostApp();

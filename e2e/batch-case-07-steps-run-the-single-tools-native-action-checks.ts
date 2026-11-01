@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Json } from "./batch.js";
 export async function scenario7(suiteContext: {
   readState: typeof import("./batch.js").readState;
@@ -10,6 +12,7 @@ export async function scenario7(suiteContext: {
   element: typeof import("./batch.js").element;
   command: typeof import("./batch.js").command;
   eventually: typeof import("./batch.js").eventually;
+  dir: typeof import("./batch.js").dir;
 }) {
   const {
     readState,
@@ -21,6 +24,7 @@ export async function scenario7(suiteContext: {
     element,
     command,
     eventually,
+    dir,
   } = suiteContext;
 
   const results: Record<string, unknown> = {};
@@ -40,6 +44,16 @@ export async function scenario7(suiteContext: {
       { type: "click", target: "focused" },
     ],
   });
+  if (focused.error?.code === "successor_read_incomplete") {
+    const interrupted = focused.data.steps[2];
+    assert.equal(interrupted.status, "dispatched");
+    assert.equal(interrupted.dispatched, true);
+    assert.equal(interrupted.error?.outcome, "unknown");
+    for (const step of focused.data.steps.slice(0, 3)) {
+      assert.equal(step.result?.focusedTarget?.role, "AXTextField");
+      assert.equal("value" in step.result.focusedTarget, false);
+    }
+  }
   ok(focused, "focused steps");
   for (const step of focused.data.steps)
     assert.equal(
@@ -134,14 +148,66 @@ export async function scenario7(suiteContext: {
     observationId: observation.observationId,
     steps: [{ type: "drag", points: path }],
   });
-  ok(drag, "drag path");
+  const dragArtifact = resolve(dir, "batch-case07-drag.json");
+  const dragEvidence: Record<string, unknown> = {
+    path,
+    reply: drag,
+    fixtureAtResponse: await readState(),
+  };
+  await writeFile(dragArtifact, JSON.stringify(dragEvidence, null, 2));
+  if (drag.ok) {
+    assert.equal(drag.data.status, "completed", JSON.stringify(drag.data));
+    assert.equal(drag.data.steps[0]?.status, "dispatched");
+    assert.equal(drag.data.steps[0]?.dispatched, true);
+  } else {
+    // A drawn canvas can change pixels without an AX change. A healthy cap confirms
+    // dispatch but grants no successor and never makes this drag safe to replay.
+    assert.equal(
+      drag.error?.code,
+      "successor_read_incomplete",
+      JSON.stringify(drag.error),
+    );
+    assert.equal(drag.data.status, "stopped");
+    assert.equal(drag.data.stoppedAt, 0);
+    assert.equal(drag.data.steps.length, 1);
+    assert.equal(drag.data.steps[0].status, "dispatched");
+    assert.equal(drag.data.steps[0].dispatched, true);
+    assert.equal(drag.data.steps[0].error?.outcome, "unknown");
+    assert.match(String(drag.data.steps[0].error?.message), /do not replay/i);
+    assert.equal(drag.data.steps[0].error?.details?.effectKind, "unknown");
+    assert.equal(drag.data.steps[0].error?.details?.effectSettled, false);
+    assert.equal(drag.data.steps[0].error?.details?.postReadError, null);
+    assert.equal(drag.data.steps[0].error?.details?.hasObservationId, false);
+    assert.equal(drag.data.steps[0].error?.details?.hasElements, false);
+  }
+  assert.equal(drag.data.requiresObservation, true);
+  assert.ok(drag.data.observationId == null);
   const delivered = await eventually(
     async () => since(at, ["canvas_click", "canvas_drag", "canvas_up"]),
     (events) => events.some((item) => item.name === "canvas_up"),
     "drag delivered",
   );
-  const down = delivered.find((item) => item.name === "canvas_click");
-  const up = delivered.find((item) => item.name === "canvas_up");
+  await Bun.sleep(300);
+  const finalDragEvents = await since(at, [
+    "canvas_click",
+    "canvas_drag",
+    "canvas_up",
+  ]);
+  dragEvidence.events = finalDragEvents;
+  dragEvidence.fixture = await readState();
+  await writeFile(dragArtifact, JSON.stringify(dragEvidence, null, 2));
+  assert.equal(
+    finalDragEvents.filter((item) => item.name === "canvas_click").length,
+    1,
+    "one drag down",
+  );
+  assert.equal(
+    finalDragEvents.filter((item) => item.name === "canvas_up").length,
+    1,
+    "one drag up",
+  );
+  const down = finalDragEvents.find((item) => item.name === "canvas_click");
+  const up = finalDragEvents.find((item) => item.name === "canvas_up");
   assert.ok(down && up, JSON.stringify(delivered));
   const near = (item: Json, point: { x: number; y: number }, tolerance = 3) =>
     Math.abs(Number(item.x) - Number(down?.x) - (point.x - path[0].x)) <=
@@ -157,14 +223,16 @@ export async function scenario7(suiteContext: {
       12 &&
     Math.abs(Number(item.y) - Number(down?.y) + (path[1].y - path[0].y)) <= 4;
   assert.ok(
-    delivered.some(
+    finalDragEvents.some(
       (item) => item.name === "canvas_drag" && throughMiddle(item),
     ),
-    JSON.stringify(delivered),
+    JSON.stringify(finalDragEvents),
   );
   results.drag = {
-    route: drag.data.steps[0].result?.drag,
-    events: delivered.length,
+    status: drag.data.status,
+    error: drag.error,
+    events: finalDragEvents.length,
+    evidence: "batch-case07-drag.json",
   };
 
   // Invalid combinations refuse the whole batch before anything runs.

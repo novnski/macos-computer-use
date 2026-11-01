@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import type { Json } from "./batch.js";
 import { gatewayDir } from "./socket-dir.js";
 export async function scenario19(suiteContext: {
@@ -30,8 +30,7 @@ export async function scenario19(suiteContext: {
 
   await reset();
   const start = await readState();
-  // Executor's path: every call is a fresh stdio client of dist/gateway.js, which keeps the
-  // session's server in its daemon, on this run's private socket directory.
+  // Executor's path: every call opens the selected product gateway on a private daemon.
   const gatewayEnv = {
     ...env,
     MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir(),
@@ -44,9 +43,7 @@ export async function scenario19(suiteContext: {
     const front = new Client({ name: "batch-gateway-e2e", version: "1" });
     await front.connect(
       new StdioClientTransport({
-        command: "node",
-        args: [resolve(root, "dist/gateway.js")],
-        env: gatewayEnv,
+        ...productLaunch(root, "gateway", gatewayEnv),
         stderr: "pipe",
       }),
     );
@@ -116,8 +113,9 @@ export async function scenario19(suiteContext: {
       await gatewayCall("session_close", { session_id: sessionId }).catch(
         () => {},
       );
-    spawnSync("node", [resolve(root, "dist/gateway.js"), "--stop"], {
-      env: gatewayEnv,
+    const gateway = productLaunch(root, "gateway", gatewayEnv);
+    spawnSync(gateway.command, [...gateway.args, "--stop"], {
+      env: gateway.env,
       timeout: 10000,
     });
   }

@@ -120,9 +120,61 @@ export async function phase1(suiteContext: {
     (s) => s.presses?.[0] === 1 && s.presses?.[1] === 1,
   );
   check("fixture saw one press in each window", presses.ok, presses.value);
-  const sessionA = (await activity(agentA)).session;
-  const sessionB = (await activity(agentB)).session;
-  const both = await feedback(agentA);
+  const rowsA = (
+    await until(
+      async () => (await activity(agentA)).entries,
+      (rows) =>
+        rows.some(
+          (entry) => entry.summary === "Presses A for the activity test",
+        ),
+    )
+  ).value;
+  const rowsB = (
+    await until(
+      async () => (await activity(agentB)).entries,
+      (rows) =>
+        rows.some(
+          (entry) => entry.summary === "Presses B for the activity test",
+        ),
+    )
+  ).value;
+  const sessionA = rowsA.find(
+    (entry) => entry.summary === "Presses A for the activity test",
+  )?.session;
+  const sessionB = rowsB.find(
+    (entry) => entry.summary === "Presses B for the activity test",
+  )?.session;
+  check(
+    "each connection has a distinct session and sees its own action",
+    typeof sessionA === "string" &&
+      typeof sessionB === "string" &&
+      sessionA.length > 0 &&
+      sessionB.length > 0 &&
+      sessionA !== sessionB &&
+      rowsA.every((entry) => entry.session === sessionA) &&
+      rowsB.every((entry) => entry.session === sessionB),
+    { sessionA, sessionB, rowsA, rowsB },
+  );
+  if (
+    typeof sessionA !== "string" ||
+    typeof sessionB !== "string" ||
+    !sessionA ||
+    !sessionB ||
+    sessionA === sessionB
+  )
+    throw new Error("Cannot associate independent Activity sessions");
+  const both = (
+    await until(
+      () => feedback(agentA),
+      (value) =>
+        value.cursors.filter(
+          (cursor) =>
+            (cursor.session === sessionA || cursor.session === sessionB) &&
+            cursor.visible &&
+            cursor.motion.startsWith("thinking"),
+        ).length === 2,
+    )
+  ).value;
   const cursorA = both.cursors.find((cursor) => cursor.session === sessionA);
   const cursorB = both.cursors.find((cursor) => cursor.session === sessionB);
   evidence.cursors = both.cursors;
@@ -213,14 +265,37 @@ export async function phase1(suiteContext: {
       /to stop$/.test(both.presence.stopHint),
     both.presence.stopHint,
   );
-  await press(agentA, "Press A", "Presses A again in the same task");
-  const glided = (await feedback(agentA)).cursors.find(
-    (cursor) => cursor.session === sessionA,
-  );
+  const initialPanel = list.find((row) => row.id === cursorA?.windowId);
+  const movedAction = await press(agentA, "Press B", "Moves A's cursor to B");
+  const glided = (
+    await until(
+      () => feedback(agentA),
+      (value) =>
+        value.cursors.some(
+          (cursor) =>
+            cursor.session === sessionA &&
+            cursor.targetWindowId === windowB &&
+            cursor.visible &&
+            cursor.lastMove === (systemReduceMotion ? "jump" : "glide"),
+        ),
+    )
+  ).value.cursors.find((cursor) => cursor.session === sessionA);
+  const movedPanel = (
+    await until(
+      () => windowList().find((row) => row.id === glided?.windowId),
+      (row) =>
+        !!row && !!initialPanel && row.bounds.X - initialPanel.bounds.X > 300,
+    )
+  ).value;
   check(
-    "a shown cursor glides to the next target after the action (jumps under Reduce Motion)",
-    glided?.lastMove === (systemReduceMotion ? "jump" : "glide"),
-    glided?.lastMove,
+    "a shown cursor moves to the other real window (glides unless Reduce Motion)",
+    movedAction.ok &&
+      glided?.targetWindowId === windowB &&
+      glided.lastMove === (systemReduceMotion ? "jump" : "glide") &&
+      !!initialPanel &&
+      !!movedPanel &&
+      movedPanel.bounds.X - initialPanel.bounds.X > 300,
+    { initialPanel, movedPanel, cursor: glided },
   );
   const repeat = await feedback(agentA);
   const startsForA = [...repeat.presence.visible, ...repeat.presence.recent]

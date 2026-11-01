@@ -85,13 +85,16 @@ real menu/readback/pixel assertions in `rust-app`, locator/download assertions i
 (source `4afcce75a62a8ab2d61c62522a62e2ba8f7a21bdfa02feb977da75d09c23d44b`).
 Later refactors require their own gate; remaining API/installation parity is still open.
 
-`getAXState({emit:false})` returns a full compact text tree. Rows carry a displayed numeric
-index and a snapshot-qualified `@<observation>:<native-id>` ref. Each action consumes the
-wrapper's observation; explicitly observe before the next action, even after a refusal.
+`getAXState({emit:false,disableDiffing:true})` returns a full compact text tree. Rows carry
+a displayed numeric index and a snapshot-qualified `@<observation>:<native-id>` ref. In
+migration-probe mode, each action consumes the wrapper's observation; explicitly observe
+before the next action, even after a refusal.
 It never guesses a replacement target, auto-refreshes a ref or replays a failed cell. The
 engine revalidates the original authority at dispatch. `getLastResult` exposes a copy of
 the last successful result; a successor is not silently substituted for previously seen refs.
-`disableDiffing` is accepted but this candidate always returns the full tree.
+In production compatibility mode, a read with no previous formatted tree returns the full
+tree; later reads normally return a diff. Set `disableDiffing:true` to request the full tree.
+Migration-probe mode always formats the full tree.
 
 The lower-level `cua.call("native.observe", {app, limit?, max_depth?, includeBlockers?})`
 returns structured passive AX evidence. `cua.call("native.action", {...})` accepts only the
@@ -105,6 +108,16 @@ spans. Native exceptions expose `code` and bounded `details` including the nativ
 outcome and delivery classification. A failed cell reports up to 64 attempted actions using
 metadata only, including earlier actions that completed before a later JavaScript exception.
 Delivered input is not a claim of application-level persistence. Never replay the cell.
+
+For an action that requests a screenshot, image-output failure preserves the original
+output error and reports the known delivery status, `requiresObservation: true` and
+`replay: false`. The cached app object requires an explicit fresh read before its next
+action, and `getLastResult()` preserves the action outcome without exposing the undelivered
+observation or image IDs. A failed screenshot emission does not clear that requirement;
+`getScreenshot({emit:false})` returns the bytes to the caller and is an explicit read.
+This safeguard belongs to that cached app object, rather than imposing a session-wide ban
+on observation-free raw calls or other app objects. Engine ownership and one-use checks
+still apply to every authority, and callers must not replay an uncertain action.
 
 `waitForInputMs` opts an action into at most 5000 ms of input-lock contention waiting, still
 bounded by the cell deadline. The default remains immediate `action_busy`. At most four

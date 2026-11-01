@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 export async function scenario25(suiteContext: {
   observe: typeof import("./native-actions.js").observe;
   find: typeof import("./native-actions.js").find;
@@ -40,6 +41,14 @@ export async function scenario25(suiteContext: {
   );
   const mine = events.filter((event) => event.view === label);
   const hover = data.hover as Record<string, unknown>;
+  assert.ok(hover && Array.isArray(hover.appeared), JSON.stringify(data));
+  assert.equal(hover.appearanceStatus, "observed");
+  assert.equal(hover.route, "per_process");
+  assert.equal(hover.confirmation, "unverified");
+  if (label === "Tool tip button") {
+    // Independent expected text comes from the fixture's toolTip, not the request.
+    assert.equal(hover.help, "Fixture tool tip text");
+  }
   const row = {
     pass,
     target: label,

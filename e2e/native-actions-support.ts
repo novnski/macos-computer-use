@@ -8,6 +8,7 @@ export type Element = {
   value: string;
   description: string;
   actions: string[];
+  focused?: boolean;
   bounds?: { x: number; y: number; width: number; height: number };
 };
 export type Observation = { observationId: string; elements: Element[] };
@@ -23,6 +24,7 @@ export type FixtureState = {
   events: FixtureEvent[];
   alertShown: boolean;
   formWindow?: boolean;
+  detailsSheet?: boolean;
   row?: string[];
   replacer?: boolean;
   replaced?: boolean;

@@ -48,6 +48,10 @@ pub(super) fn route_native(state: &State, packet: Value) {
             return;
         }
         if message.get("result").is_none() && !message["error"].is_object() {
+            state
+                .telemetry
+                .event(Level::Debug, "browser_reply_invalid", None)
+                .emit();
             client.stopped.cancel();
             return;
         }
@@ -61,6 +65,10 @@ pub(super) fn route_native(state: &State, packet: Value) {
         return;
     }
     // A slow peer cannot retain unbounded response/event content or silently lose an event.
+    state
+        .telemetry
+        .event(Level::Debug, "browser_reply_queue_failed", None)
+        .emit();
     client.stopped.cancel();
 }
 

@@ -1,10 +1,8 @@
-// E2E fixture for macos_batch, action effects and expectations (e2e/batch.ts). Every control records
-// what it received, with wall-clock time, in <state> (JSON) so the suite checks real delivery
-// independently of the worker. Commands arrive as files "<state>.cmd.<seq>" (tab-separated).
+// Native batch fixture: records delivery and times to JSON. Commands use "<state>.cmd.<seq>".
 import AppKit
 import Foundation
 
-/// Custom-drawn content with no accessibility element: clicks change pixels that AX cannot see.
+/// Custom-drawn content: clicks change pixels that AX cannot see.
 final class Canvas: NSView {
     var dots: [NSPoint] = []
     weak var fixture: BatchFixture?
@@ -31,7 +29,7 @@ final class Canvas: NSView {
     }
 }
 
-/// A solid magenta button: AX sees a button titled "Target"; the suite finds it in images by color.
+/// A magenta button that AX and screenshot tests can both find.
 final class Swatch: NSView {
     weak var fixture: BatchFixture?
     var width: CGFloat = 90
@@ -191,7 +189,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         swatch = view
     }
 
-    @objc func increment() { clicks += 1; count.stringValue = "Count: \(clicks)"; record("increment", ["count": clicks]) }
+    @objc func increment() { clicks += 1; count.stringValue = "Count: \(clicks)"; record("increment", ["count": clicks, "fieldValue": name.stringValue]) }
     @objc func workflowGrow() { increment(); openNow() }
     @objc func noop() { record("noop") }
     @objc func nameSubmitted() { record("name_submitted", ["value": name.stringValue]) }
@@ -229,7 +227,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     }
     /// Busy for 7 s inside the press, longer than an AX request waits: AXPress answers -25204
     /// although the press happens (docs/features/tool-loop.md, section 11j).
-    @objc func slowPress() { Thread.sleep(forTimeInterval: 7); record("slow_pressed") }
+    @objc func slowPress() { record("slow_started"); Thread.sleep(forTimeInterval: 7); record("slow_pressed") }
     @objc func closePanel() { panel?.close(); panel = nil; record("panel_closed") }
     /// Shows a dialog and keeps the press running until it is dismissed (8 s at most), as Script
     /// Editor's Run button does for `display dialog` (round 3, 8887a199): AXPress answers -25204
@@ -266,6 +264,10 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         var entry = extra
         entry["name"] = name
         entry["at"] = Date().timeIntervalSince1970 * 1000
+        if name.hasPrefix("window_") {
+            entry["appHidden"] = NSApp.isHidden; entry["visible"] = window.isVisible
+            entry["minimized"] = window.isMiniaturized; entry["windowId"] = window.windowNumber
+        }
         events.append(entry)
         guard !statePath.isEmpty else { return }
         let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive, "events": events, "count": clicks,
@@ -341,17 +343,18 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             window.layoutIfNeeded()
             record("target_widened")
         case "hide_window":
-            // No window on screen for a while (an app between windows): the app hides, which never
-            // changes the user's front app, and comes back without activating after <ms>; 0 keeps
-            // it hidden until show_window.
+            // Hide the app without activating; 0 keeps it hidden.
             NSApp.hide(nil)
             record("window_hidden")
             if let ms = Double(parts.count > 1 ? parts[1] : "0"), ms > 0 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) { NSApp.unhideWithoutActivation(); self.record("window_shown") }
+                DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) {
+                    NSApp.unhideWithoutActivation(); self.perform(["widen_target"])
+                    self.window.displayIfNeeded(); self.record("window_shown", ["source": "scheduled"])
+                }
             }
         case "show_window":
             NSApp.unhideWithoutActivation()
-            record("window_shown")
+            record("window_shown", ["source": "cleanup"])
         case "qt_stand_in":
             // A file mapped at a Qt framework's path, as a Qt app maps QtCore (native/QtApps.swift).
             let fd = open(parts.count > 1 ? parts[1] : "", O_RDONLY)

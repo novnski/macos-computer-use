@@ -1,3 +1,28 @@
+fn validate_batch_expectation(
+    raw: &serde_json::Value,
+    initial: &StoredObservation,
+) -> Result<(), EngineError> {
+    let expectation = contract_expectation::Expectation::parse(raw.clone(), initial)?;
+    if let Some(wait) = expectation.wait {
+        let condition = serde_json::from_value(wait)
+            .map_err(|error| EngineError::InvalidExpectation(error.to_string()))?;
+        // Validate only the condition here. Its edge baseline is still taken immediately before
+        // the relevant action, not while the entire batch is being admitted.
+        validate_compatibility_wait(&CompatibilityWaitOptions {
+            target: Some(AppTarget::Pid { pid: initial.app.pid }),
+            conditions: vec![condition],
+            mode: WaitMode::Any,
+            timeout_ms: expectation.timeout_ms.ceil() as u64,
+            recheck_ms: 50,
+            observe: false,
+            limit: 1_200,
+            depth: 30,
+        })
+        .map_err(|error| EngineError::InvalidExpectation(error.to_string()))?;
+    }
+    Ok(())
+}
+
 fn validate_batch_declaration(
     step: &serde_json::Value,
     initial: &StoredObservation,
@@ -83,7 +108,7 @@ fn validate_batch_declaration(
         ));
     }
     for (key, max, empty) in match kind {
-        "set_value" => vec![("text", 100000, true)],
+        "set_value" => vec![("text", crate::SET_VALUE_TEXT_MAX_LENGTH, true)],
         "type_text" => vec![("text", 100000, false)],
         "press_key" => vec![("key", 100, false)],
         _ => Vec::new(),
@@ -224,11 +249,12 @@ fn validate_batch_target(
         )
     };
     let id = if let Some(old) = selector {
-        let row = current
-            .elements
-            .iter()
-            .find(|r| r.identity_hash == old.identity_hash)
-            .ok_or_else(|| stale("vanished"))?;
+        // IDs derive from CFEqual; a hash by itself is not a unique native identity.
+        let mut matches = current.elements.iter().filter(|row|
+            row.id == old.id && row.identity_hash == old.identity_hash
+        );
+        let row = matches.next().ok_or_else(|| stale("vanished"))?;
+        if matches.next().is_some() { return Err(stale("changed")); }
         if row.role != old.role || row.title != old.title {
             return Err(stale("changed"));
         }

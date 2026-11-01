@@ -50,6 +50,9 @@ final class Fixture: NSObject, NSApplicationDelegate {
             "pid": Int(getpid()),
             "active": NSApp.isActive,
             "keyWindow": NSApp.keyWindow?.title ?? "",
+            "keyWindowId": NSApp.keyWindow?.windowNumber ?? 0,
+            "primaryWindowId": primary.windowNumber,
+            "secondaryWindowId": secondary.windowNumber,
             "secondaryFullScreen": secondary.styleMask.contains(.fullScreen),
             "hardwarePointer": hardwarePointer(),
         ]

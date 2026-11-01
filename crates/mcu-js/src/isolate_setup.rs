@@ -31,9 +31,15 @@ pub(crate) fn install<'js>(
     let guide = output.clone();
     ctx.globals().set(
         "__mcuEmitGuide",
-        Function::new(ctx.clone(), move |text: String| {
-            guide.lock().expect("cell output").guide(text)
-        })?,
+        Function::new(
+            ctx.clone(),
+            move |text: String, topic: String, version: String| {
+                guide
+                    .lock()
+                    .expect("cell output")
+                    .guide(text, topic, version)
+            },
+        )?,
     )?;
     let state = output.clone();
     ctx.globals().set(
@@ -45,6 +51,50 @@ pub(crate) fn install<'js>(
                     .lock()
                     .expect("cell output")
                     .state_counted(text, source_bytes.0)
+            },
+        )?,
+    )?;
+    let observed = output.clone();
+    ctx.globals().set(
+        "__mcuEmitObserved",
+        Function::new(
+            ctx.clone(),
+            move |text: String, source_bytes: Opt<usize>| {
+                observed
+                    .lock()
+                    .expect("cell output")
+                    .observed_text(text, source_bytes.0)
+            },
+        )?,
+    )?;
+    let observation_output = output.clone();
+    let observation_control = active.clone();
+    ctx.globals().set(
+        "__mcuStageObservation",
+        Function::new(
+            ctx.clone(),
+            move |ctx: Ctx<'_>,
+                  id: String,
+                  pid: i32,
+                  script: bool,
+                  witness: i32,
+                  second: i32|
+                  -> rquickjs::Result<()> {
+                let control = observation_control
+                    .lock()
+                    .expect("cell control")
+                    .clone()
+                    .ok_or_else(|| {
+                        Exception::throw_message(&ctx, "background_work_refused: no active cell")
+                    })?;
+                control
+                    .check()
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
+                observation_output
+                    .lock()
+                    .expect("cell output")
+                    .stage_observation(id, pid, script, witness, second);
+                Ok(())
             },
         )?,
     )?;
@@ -121,7 +171,7 @@ pub(crate) fn install<'js>(
                         "runtime_failure: binding result is not JSON",
                     )
                 })?;
-                let reply_limit=match method.as_str(){"native.observe"|"native.perceive"=>16*1024*1024,_=>limit};
+                let reply_limit=match method.as_str(){"native.observe"|"native.refresh"|"native.perceive"=>16*1024*1024,_=>limit};
                 if text.len() > reply_limit {
                     return Err(Exception::throw_message(
                         &ctx,

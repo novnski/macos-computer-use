@@ -1,6 +1,11 @@
 import { rm } from "node:fs/promises";
+import { productRuntime } from "../scripts/product-entrypoints.js";
 import { launchInBackground } from "./focus-guard.js";
+import { applicationInventoryEvidence } from "./system-ui-app-inventory.js";
+import { verifyInflightDesktopReadCancellation } from "./system-ui-inflight-cancel.js";
 export async function phase1(suiteContext: {
+  root: typeof import("./system-ui.js").root;
+  dir: typeof import("./system-ui.js").dir;
   client: typeof import("./system-ui.js").client;
   expect: typeof import("./system-ui.js").expect;
   ok: typeof import("./system-ui.js").ok;
@@ -49,6 +54,30 @@ export async function phase1(suiteContext: {
   );
   const permissions = await ok("macos_permissions");
   records.push({ userFront, foreground });
+  if (
+    foreground &&
+    productRuntime() === "rust" &&
+    process.env.MACOS_COMPUTER_USE_E2E_VM === "1"
+  ) {
+    const feedback = await ok("macos_feedback");
+    const policy = feedback.foregroundPolicy as
+      | { mode?: string; allowedNow?: boolean; persistent?: boolean }
+      | undefined;
+    const ready =
+      policy?.mode === "always" &&
+      policy.allowedNow === true &&
+      policy.persistent === true;
+    records.push({ foregroundPolicyReadback: policy });
+    expect(
+      "the Rust foreground VM engine uses its isolated Always policy",
+      ready,
+      policy,
+    );
+    if (!ready)
+      throw new Error(
+        "Rust foreground policy was not established; no foreground action was sent",
+      );
+  }
   if (permissions.accessibility !== true) {
     suiteContext.outcome = "blocked";
     throw new Error(
@@ -65,6 +94,35 @@ export async function phase1(suiteContext: {
   );
   suiteContext.fixturePid = launched.pid;
   let state = await fixtureState();
+  const beforePassive = state;
+  const unchangedFixture = (before: typeof state, after: typeof state) =>
+    after.menuOpens === before.menuOpens &&
+    after.menuCloses === before.menuCloses &&
+    after.buttonPresses === before.buttonPresses &&
+    after.activations === before.activations &&
+    after.isActive === before.isActive &&
+    after.menuOpen === before.menuOpen &&
+    JSON.stringify(after.selections) === JSON.stringify(before.selections);
+  type PolicyCache = {
+    parked?: boolean;
+    activeConsumers?: number;
+    activePins?: number;
+    preferenceReads?: number;
+  };
+  let cacheBefore: PolicyCache | undefined;
+  if (productRuntime() === "rust") {
+    await until(
+      async () => (await ok("macos_permissions")).policyCache as PolicyCache,
+      (cache) =>
+        cache?.parked === true &&
+        cache.activeConsumers === 0 &&
+        cache.activePins === 0,
+      4000,
+    );
+    // The policy cache age is one second; permissions readback does not refresh it.
+    await Bun.sleep(1300);
+    cacheBefore = (await ok("macos_permissions")).policyCache as PolicyCache;
+  }
   const ready = await until(
     () => fixtureItems(fixtureId),
     (value) => value.menu !== undefined && value.action !== undefined,
@@ -75,6 +133,74 @@ export async function phase1(suiteContext: {
     ready.menu !== undefined && ready.action !== undefined,
     ready.items,
   );
+  if (productRuntime() === "rust") {
+    const cacheAfter = (await ok("macos_permissions"))
+      .policyCache as PolicyCache;
+    records.push({
+      desktopPolicyRefresh: { before: cacheBefore, after: cacheAfter },
+    });
+    expect(
+      "expired parked policy refreshes within desktop-owner read",
+      cacheBefore?.parked === true &&
+        cacheBefore.activeConsumers === 0 &&
+        cacheBefore.activePins === 0 &&
+        typeof cacheBefore.preferenceReads === "number" &&
+        typeof cacheAfter?.preferenceReads === "number" &&
+        cacheAfter.preferenceReads > cacheBefore.preferenceReads,
+      { before: cacheBefore, after: cacheAfter },
+    );
+  }
+  if (productRuntime() === "rust") {
+    expect(
+      "targeted passive fixture list is complete and actionable",
+      ready.data.actionable === true &&
+        ready.data.truncated === false &&
+        Array.isArray(ready.data.errors) &&
+        ready.data.errors.length === 0,
+      ready.data,
+    );
+    expect(
+      "passive fixture rows report uninspected menu presence as unknown",
+      ready.menu?.hasAttachedMenu === null &&
+        ready.action?.hasAttachedMenu === null,
+      ready.items,
+    );
+  } else {
+    expect(
+      "legacy fixture reports its attached-menu shape",
+      ready.menu?.hasAttachedMenu === true &&
+        ready.action?.hasAttachedMenu === false,
+      ready.items,
+    );
+  }
+  await Bun.sleep(250);
+  state = await fixtureState();
+  expect(
+    "targeted passive listing causes no fixture effects",
+    unchangedFixture(beforePassive, state),
+    { beforePassive, after: state },
+  );
+
+  if (
+    foreground &&
+    productRuntime() === "rust" &&
+    process.env.MACOS_COMPUTER_USE_E2E_VM === "1"
+  ) {
+    const inventory = await applicationInventoryEvidence({
+      root: suiteContext.root,
+      dir: suiteContext.dir,
+      fixturePid: launched.pid,
+      fixtureId,
+      fixtureApp,
+      client,
+    });
+    records.push({ appInventoryArtifact: inventory.artifact });
+    expect(
+      "public app inventory matches real running and installed fixtures",
+      inventory.passed,
+      inventory.checks.filter((item) => !item.passed),
+    );
+  }
 
   // Background-app inventory: default output unchanged; opt-in adds kind.
   const defaultApps = (await ok("macos_list_apps")).apps as Record<
@@ -146,6 +272,22 @@ export async function phase1(suiteContext: {
       displays: wide.data.displays,
     },
   });
+  const wideErrors = wide.data.errors;
+  const wideTruncated = wide.data.truncated;
+  if (productRuntime() === "rust") {
+    expect(
+      "system-wide list authority matches complete accounting",
+      Array.isArray(wideErrors) &&
+        typeof wideTruncated === "boolean" &&
+        typeof wide.data.actionable === "boolean" &&
+        wide.data.actionable === (!wideTruncated && wideErrors.length === 0),
+      {
+        errors: wideErrors,
+        truncated: wideTruncated,
+        actionable: wide.data.actionable,
+      },
+    );
+  }
   expect(
     "system-wide list includes both fixture items",
     wide.menu !== undefined && wide.action !== undefined,
@@ -169,9 +311,12 @@ export async function phase1(suiteContext: {
     Object.fromEntries(owners),
   );
   expect(
-    "fixture menu item has an attached menu, action item has none",
-    wide.menu?.hasAttachedMenu === true &&
-      wide.action?.hasAttachedMenu === false,
+    "system-wide passive rows report menu presence for their runtime contract",
+    productRuntime() === "rust"
+      ? wide.menu?.hasAttachedMenu === null &&
+          wide.action?.hasAttachedMenu === null
+      : wide.menu?.hasAttachedMenu === true &&
+          wide.action?.hasAttachedMenu === false,
   );
   expect(
     "fixture items have a visible frame on a display",
@@ -185,12 +330,61 @@ export async function phase1(suiteContext: {
     Number(wide.data.elapsedMs) < 3000,
     wide.data.elapsedMs,
   );
+  await Bun.sleep(250);
   state = await fixtureState();
   expect(
-    "listing without includeMenus runs no menu-update code",
-    state.menuOpens === 0,
-    state,
+    "listing without includeMenus runs no menu-update code or fixture action",
+    unchangedFixture(beforePassive, state),
+    { before: beforePassive, after: state },
   );
+  if (productRuntime() === "rust") {
+    const beforePartial = state;
+    const partial = await ok("macos_menu_extras", {
+      operation: "list",
+      app: fixtureId,
+      includeMenus: false,
+      limit: 1,
+    });
+    const partialItems = partial.items as { itemId?: string }[];
+    expect(
+      "limited fixture list is incomplete and non-actionable",
+      partial.truncated === true &&
+        partial.actionable === false &&
+        Array.isArray(partialItems) &&
+        partialItems.length === 1 &&
+        typeof partialItems[0]?.itemId === "string" &&
+        typeof partial.listId === "string",
+      partial,
+    );
+    if (
+      !Array.isArray(partialItems) ||
+      !partialItems[0]?.itemId ||
+      typeof partial.listId !== "string"
+    ) {
+      throw new Error(
+        `partial-list evidence unavailable: ${JSON.stringify(partial)}`,
+      );
+    }
+    await refused(
+      "partial list cannot authorize its actual item",
+      "macos_menu_extras",
+      {
+        operation: "select",
+        listId: partial.listId,
+        itemId: partialItems[0].itemId,
+        route: "attached_menu",
+        path: ["Record Beta"],
+      },
+      "stale_observation",
+    );
+    await Bun.sleep(250);
+    const afterPartial = await fixtureState();
+    expect(
+      "partial-list refusal has no fixture effect",
+      unchangedFixture(beforePartial, afterPartial),
+      { before: beforePartial, after: afterPartial, partial },
+    );
+  }
   await refused(
     "includeMenus without one app is refused",
     "macos_menu_extras",
@@ -201,6 +395,12 @@ export async function phase1(suiteContext: {
   // Attached menu read for one exact owner (no menu is shown).
   const attached = await fixtureItems(fixtureId, true);
   const attachedMenu = attached.menu?.attachedMenu ?? [];
+  expect(
+    "explicit attached-menu read resolves real menu presence",
+    attached.menu?.hasAttachedMenu === true &&
+      attached.action?.hasAttachedMenu === false,
+    attached.items,
+  );
   const more = attachedMenu.find((row) => row.title === "More");
   expect(
     "attached menu lists items, submenu and disabled state",
@@ -214,6 +414,20 @@ export async function phase1(suiteContext: {
   state = await fixtureState();
   records.push({ menuOpensAfterAttachedRead: state.menuOpens });
   expect("attached read leaves no menu open", state.menuOpen === false, state);
+
+  if (productRuntime() === "rust") {
+    state = await verifyInflightDesktopReadCancellation({
+      fixtureState,
+      statePath,
+      until,
+      fixturePid: () => suiteContext.fixturePid,
+      expect,
+      fixtureItems,
+      fixtureId,
+      unchangedFixture,
+      records,
+    });
+  }
 
   // attached_menu route: choose entries without opening any menu (no menu tracking).
   const beforeDirect = await fixtureState();

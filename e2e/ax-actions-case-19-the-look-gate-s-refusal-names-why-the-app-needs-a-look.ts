@@ -7,17 +7,24 @@ export async function scenario19(suiteContext: {
   refused: typeof import("./ax-actions.js").refused;
   app: typeof import("./ax-actions.js").app;
   observe: typeof import("./ax-actions.js").observe;
+  state: typeof import("./ax-actions.js").state;
 }) {
-  const { clickFieldByCapture, refused, app, observe } = suiteContext;
+  const { clickFieldByCapture, refused, app, observe, state } = suiteContext;
 
-  await clickFieldByCapture({}, 450);
+  const click = await clickFieldByCapture({}, 450);
+  assert.equal(click.dispatched, true);
+  assert.equal(click.requiresObservation, true);
+  assert.equal((click.effect as { kind?: string }).kind, "unknown");
+  const count = (await state()).invocations.length;
   const error = await refused(
     "macos_menu",
     { action: "invoke", app: app(), path: ["Actions", "Delegate Command"] },
     "observation_required",
   );
-  assert.match(String(error?.message), /screenshot's captureId/);
+  assert.match(String(error?.message), /observe.*before another command/i);
+  assert.match(String(error?.message), /nothing was sent/i);
   assert.doesNotMatch(String(error?.message), /failed after sending/);
+  assert.equal((await state()).invocations.length, count);
   await observe();
   return error;
 }

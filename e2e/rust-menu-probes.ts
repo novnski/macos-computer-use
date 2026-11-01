@@ -299,14 +299,15 @@ export async function runMenuProbes(context: ProbeContext) {
     (state) => state.menuProbeStarted,
     "second invoke read entered fault",
   );
-  // The actual invoke owns one connection; seven unfinished peers block the separate cancel
-  // frame. Only closure of the invoke's own socket can deliver cancellation to the host.
+  // Hold enough private peers to reach the real connection gate. Only closure of the
+  // invoke's own socket can cancel when a separate cancel connection is refused.
   const releaseConnections = await saturateEngineConnections(
     context.engineSocket,
   );
   const evidence: Record<string, unknown> = {
     scenario: "saturated menu cancellation through the active socket",
     requestStartedAt,
+    saturation: releaseConnections.receipt,
     tracePath: context.tracePath,
     traceEvidence: {
       status: "unverified: requires clean shutdown and complete trace",
@@ -321,12 +322,24 @@ export async function runMenuProbes(context: ProbeContext) {
         lockHeldBeforeAbort,
         "native stalled invoke still owns the action lock",
       );
-      evidence.nativeAtAbort = await readState();
+      const nativeAtAbort = await readState();
+      evidence.nativeAtAbort = nativeAtAbort;
+      assert.equal(
+        nativeAtAbort.menuProbeCompleted,
+        false,
+        "native callback remains stalled at saturation",
+      );
+      assert.equal(releaseConnections.receipt.unexpectedClosures, 0);
+      assert.equal(releaseConnections.receipt.unexpectedReplies, 0);
       evidence.cancelledAt = Date.now();
       const cancelStarted = performance.now();
       cancelled.abort();
       const cancelledReply = await pending;
       evidence.cancellation = cancelledReply;
+      assert(
+        "error" in cancelledReply,
+        "SDK cancellation must beat the native terminal",
+      );
       await eventually(
         actionLockAvailable,
         Boolean,
@@ -343,6 +356,8 @@ export async function runMenuProbes(context: ProbeContext) {
         "native engine released mutation authority before the stalled callback returned",
       );
       assert.ok(cancelMs < 1_000, `engine cancelled promptly: ${cancelMs}ms`);
+      assert.equal(releaseConnections.receipt.unexpectedClosures, 0);
+      assert.equal(releaseConnections.receipt.unexpectedReplies, 0);
       return { cancelledReply, cancelMs };
     } finally {
       releaseConnections();

@@ -28,46 +28,155 @@ impl MigrationServer {
     )]
     async fn rust_js(
         &self,
-        Parameters(RustJsParams { code, timeout_ms, title: _title }): Parameters<RustJsParams>,
+        parameters: Parameters<RustJsParams>,
         cancellation: CancellationToken,
     ) -> CallToolResult {
+        let (mut result, publications, notice_reserved) = self
+            .rust_js_with_publication(parameters, cancellation.clone())
+            .await;
+        // Probe results bypass ResultShape, so the JS output-shaping boundary is final here.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        if !self
+            .commit_js_publications(publications, request_trace(), cancellation, deadline)
+            .await
+        {
+            production_publication::publication_unconfirmed(&mut result, notice_reserved);
+        }
+        result
+    }
+
+    pub(crate) async fn rust_js_with_publication(
+        &self,
+        Parameters(RustJsParams {
+            code,
+            timeout_ms,
+            title: _title,
+        }): Parameters<RustJsParams>,
+        cancellation: CancellationToken,
+    ) -> (CallToolResult, Vec<js_output_shape::JsPublication>, bool) {
         let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_js"), trace.clone());
-        let result = self.javascript.execute_traced(
-            code,
-            Duration::from_millis(timeout_ms.unwrap_or(30_000)),
-            cancellation,
-            trace,
-        ).await;
-        let mut prefix=Vec::new();let mut suffix=Vec::new();
-        if result.read_app_content&&!self.migration_probe{prefix.push(format!("[macOS Computer Use] {}",self.result_shape.app_notice()));}
-        let failed=if let Some(error)=result.error{
-            span.finish(js_error_outcome(error.code),Some(SafeLabel::from_static(error.code)));
-            suffix.push(format!("{}: {}",error.code,error.message));
-            if !result.effects.is_empty(){let effects=result.effects.iter().map(|effect|format!("{}: {}",effect.operation,effect.delivery)).collect::<Vec<_>>().join(", ");suffix.push(format!("Native actions attempted before this cell failed: {effects}. Observe before deciding what to do; do not replay the cell automatically."));}
+        let result = self
+            .javascript
+            .execute_traced(
+                code,
+                Duration::from_millis(timeout_ms.unwrap_or(30_000)),
+                cancellation,
+                trace,
+            )
+            .await;
+        let mut prefix = Vec::new();
+        let mut suffix = Vec::new();
+        let invalidated = result.error.as_ref().is_some_and(|error| {
+            matches!(
+                error.code,
+                "timeout"
+                    | "cancelled"
+                    | "generation_invalidated"
+                    | "runtime_failure"
+                    | "background_work_refused"
+            )
+        });
+        if invalidated
+            && self
+                .javascript
+                .wait_publication_drain(std::time::Instant::now() + Duration::from_secs(2))
+                .await
+                .is_err()
+        {
+            suffix.push(
+                "reset_unconfirmed: a prior JavaScript publication is still draining".to_owned(),
+            );
+        }
+        if result.read_app_content && !self.migration_probe {
+            prefix.push(format!(
+                "[macOS Computer Use] {}",
+                self.result_shape.app_notice()
+            ));
+        }
+        let failed = if let Some(error) = result.error {
+            span.finish(
+                js_error_outcome(error.code),
+                Some(SafeLabel::from_static(error.code)),
+            );
+            suffix.push(format!("{}: {}", error.code, error.message));
+            if !result.effects.is_empty() {
+                let effects = result
+                    .effects
+                    .iter()
+                    .map(|effect| format!("{}: {}", effect.operation, effect.delivery))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                suffix.push(format!("Native actions attempted before this cell failed: {effects}. Observe before deciding what to do; do not replay the cell automatically."));
+            }
             true
-        }else{span.finish(Outcome::Success,None);false};
-        let mut content=js_output_shape::content(result.output,result.protected_output_indices,result.guide_bytes,prefix,suffix);
-        if content.is_empty(){content.push(ContentBlock::text("(no output)"));}
-        if failed{CallToolResult::error(content)}else{CallToolResult::success(content)}
+        } else {
+            span.finish(Outcome::Success, None);
+            false
+        };
+        let notice_reserved = !failed && !result.explicit_observations.is_empty();
+        let (mut content, publications) = js_output_shape::content(
+            result.output,
+            result.protected_output_indices,
+            prefix,
+            suffix,
+            js_output_shape::PublicationInputs {
+                observations: result.explicit_observations,
+                notice_reserved,
+                generation: result.generation,
+                reset_cancellation: result.publication_reset,
+            },
+        );
+        if content.is_empty() {
+            content.push(ContentBlock::text("(no output)"));
+        }
+        (
+            if failed {
+                CallToolResult::error(content)
+            } else {
+                CallToolResult::success(content)
+            },
+            if failed { vec![] } else { publications },
+            notice_reserved,
+        )
     }
 
     #[tool(
         name = "mcu_rust_js_reset",
         description = "Reset this connection's Rust JavaScript session. Immediately invalidate its running and queued cells; the next cell gets fresh bindings. Migration probe only."
     )]
-    fn rust_js_reset(
+    async fn rust_js_reset(
         &self,
         Parameters(MigrationStatusParams {}): Parameters<MigrationStatusParams>,
-    ) -> String {
+    ) -> CallToolResult {
         let trace = request_trace();
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_js_reset"), trace);
         let generation = self.javascript.reset();
-        span.finish(Outcome::Success, None);
-        format!("JavaScript runtime reset (generation {generation}); running and queued cells discarded")
+        match self
+            .javascript
+            .wait_publication_drain(std::time::Instant::now() + Duration::from_secs(2))
+            .await
+        {
+            Ok(()) => {
+                span.finish(Outcome::Success, None);
+                CallToolResult::success(vec![ContentBlock::text(format!(
+                    "JavaScript runtime reset (generation {generation}); running and queued cells discarded"
+                ))])
+            }
+            Err(error) => {
+                span.finish(
+                    Outcome::Error,
+                    Some(SafeLabel::from_static("reset_unconfirmed")),
+                );
+                CallToolResult::error(vec![ContentBlock::text(format!(
+                    "reset_unconfirmed: {} (generation {generation})",
+                    error.message
+                ))])
+            }
+        }
     }
 }

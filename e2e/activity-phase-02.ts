@@ -124,39 +124,77 @@ export async function phase2(suiteContext: {
     key: "x",
     summary: "Presses one key",
   });
-  // Field B is untouched, so the selection fails on the missing text and consumes the observation.
+  // A known pre-dispatch refusal leaves the observation usable; a dispatched click consumes it.
   await sleep(300);
   state = await observe(agentA);
+  const beforeSelect = await fixtureState();
   const select = await call(agentA, "macos_select_text", {
     observationId: state.observationId,
     elementId: field(state.elements, "B"),
     text: missingCanary,
     summary: "Selects text that is not there",
   });
-  const stale = await call(agentA, "macos_click", {
-    observationId: state.observationId,
-    elementId: byTitle(state.elements, "Press A"),
-    summary: "Clicks with a consumed observation",
-  });
+  const afterSelect = await fixtureState();
+  const preflightSafe =
+    select.error?.code === "text_not_found" &&
+    JSON.stringify(afterSelect.values) ===
+      JSON.stringify(beforeSelect.values) &&
+    JSON.stringify(afterSelect.presses) ===
+      JSON.stringify(beforeSelect.presses);
+  const preserved = preflightSafe
+    ? await call(agentA, "macos_click", {
+        observationId: state.observationId,
+        elementId: byTitle(state.elements, "Press A"),
+        summary: "Clicks using authority preserved by refusal",
+      })
+    : undefined;
+  const afterClick = await until(
+    fixtureState,
+    (value) => value.presses?.[0] === (beforeSelect.presses?.[0] ?? -1000) + 1,
+    2000,
+  );
+  // Only retry the old authority after a known successful dispatch, never after an uncertain result.
+  const stale = preserved?.ok
+    ? await call(agentA, "macos_click", {
+        observationId: state.observationId,
+        elementId: byTitle(state.elements, "Press A"),
+        summary: "Clicks with a consumed observation",
+      })
+    : undefined;
+  await sleep(200);
+  const afterStale = await fixtureState();
   const js = await call(agentA, "js", {
-    code: `var app = await cua.getApp(${JSON.stringify(fixtureId)}); await app.setValue(${Number(fieldA)}, ${JSON.stringify(`${canary}-js`)}, {summary: "Sets field A through cua"}); var mine = await cua.getActivity({emit:false}); nodeRepl.write(JSON.stringify({sessions: [...new Set(mine.map(e => e.session))], summaries: mine.map(e => e.summary)}));`,
+    code: `var app = await cua.getApp(${JSON.stringify(fixtureId)}); var tree = await app.getAXState({emit:false,disableDiffing:true}); var line = tree.split('\\n').find(row => row.includes('AXTextField') && row.includes(${JSON.stringify(canary)})); if (!line) throw Error('field A missing from JS observation'); var index = Number(line.match(/\\[(\\d+)\\]/)[1]); await app.setValue(index, ${JSON.stringify(`${canary}-js`)}, {summary: "Sets field A through cua"}); var mine = await cua.getActivity({emit:false}); nodeRepl.write(JSON.stringify({sessions: [...new Set(mine.map(e => e.session))], summaries: mine.map(e => e.summary)}));`,
   });
   evidence.actions = redact({
     setValue: setValue.error ?? "ok",
     typed: typed.error ?? "ok",
     key: key.error ?? "ok",
     select: select.error ?? "ok",
-    stale: stale.error ?? "ok",
+    preserved: preserved?.error ?? (preserved?.ok ? "ok" : "not attempted"),
+    stale: stale?.error ?? (stale?.ok ? "ok" : "not attempted"),
   });
   check(
     "set_value with the canary dispatched",
     setValue.ok && valueAfterSet === canary,
   );
   check(
-    "select_text of an absent string and a consumed observation fail",
-    select.error?.code === "text_not_found" &&
-      stale.error?.code === "stale_observation",
-    { select: select.error?.code, stale: stale.error?.code },
+    "an absent selection preserves authority; dispatch consumes it and blocks a duplicate",
+    preflightSafe &&
+      preserved?.ok === true &&
+      afterClick.ok &&
+      stale?.error?.code === "stale_observation" &&
+      JSON.stringify(afterStale.presses) ===
+        JSON.stringify(afterClick.value.presses),
+    {
+      select: select.error?.code,
+      preserved: preserved?.error,
+      stale: stale?.error?.code,
+      before: beforeSelect,
+      afterSelect,
+      afterClick: afterClick.value,
+      afterStale,
+    },
   );
   // Timeline writes are batched off the action path: wait for the last action's line.
   const entries = (
@@ -176,7 +214,7 @@ export async function phase2(suiteContext: {
       setEntry.app === "Activity Fixture" &&
       setEntry.bundleId === fixtureId &&
       setEntry.operation === "set_value" &&
-      setEntry.outcome === "ok",
+      setEntry.outcome === "success",
     setEntry,
   );
   check(
@@ -202,7 +240,8 @@ export async function phase2(suiteContext: {
   check(
     "cua actions carry their summary into the same session",
     summaryOf("Sets field A through cua")?.operation === "set_value" &&
-      js.text.includes(`"sessions":["${sessionA}"]`),
+      js.text.includes(`"sessions":["${sessionA}"]`) &&
+      (await fixtureState()).values?.[0] === `${canary}-js`,
     js.text.slice(-400),
   );
   const leaks = await secretsOnDisk(store);
@@ -214,7 +253,12 @@ export async function phase2(suiteContext: {
   check(
     "expired seed entries and the torn line were pruned",
     !entries.some((entry) => String(entry.id).startsWith("expired-")) &&
-      entries.some((entry) => entry.id === "recent-0") &&
+      entries.some(
+        (entry) =>
+          entry.id === "recent-0" &&
+          entry.outcome === "success" &&
+          entry.state === "finished",
+      ) &&
       !(await readFile(resolve(store, "timeline.jsonl"), "utf8")).includes(
         "torn",
       ),

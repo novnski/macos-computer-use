@@ -1,3 +1,33 @@
+impl EngineRequest {
+    /// The input observation only; never inspect a result or mint replacement authority.
+    pub fn diagnostic_observation_id(&self) -> Option<&str> {
+        match self {
+            Self::ActionContract(options) => options.request.diagnostic_observation_id(),
+            Self::ObservationPublished { observation_id }
+            | Self::ObservationMenu { observation_id, .. } => Some(observation_id),
+            Self::ObserveRefresh { observation_id, .. } => observation_id.as_deref(),
+            Self::CompatibilityAction(options) => Some(&options.observation_id),
+            Self::Press(options) => Some(&options.observation_id),
+            Self::PressKey(options) => options.observation_id.as_deref(),
+            Self::Click(options) => Some(&options.observation_id),
+            Self::MovePointer(options) => Some(&options.observation_id),
+            Self::Scroll(options) => Some(&options.observation_id),
+            Self::Drag(options) => Some(&options.observation_id),
+            Self::AxAction(options) => Some(&options.observation_id),
+            Self::SecondaryAction(options) => Some(&options.observation_id),
+            Self::ScrollTo(options) => Some(&options.observation_id),
+            Self::ContextMenu(options) => Some(&options.observation_id),
+            Self::SetValue(options) => Some(&options.observation_id),
+            Self::SelectText(options) => Some(&options.observation_id),
+            Self::InsertText(options) => Some(&options.observation_id),
+            Self::TypeText(options) => Some(&options.observation_id),
+            Self::Batch(options) | Self::Workflow(options) => Some(&options.observation_id),
+            Self::NativeBatch(options) => options.get("observationId").and_then(serde_json::Value::as_str),
+            _ => None,
+        }
+    }
+}
+
 pub trait EngineService: Send + Sync {
     fn handle_controlled(
         &self,
@@ -5,6 +35,17 @@ pub trait EngineService: Send + Sync {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError>;
+
+    /// Public transport adapters may add passive, session-bound diagnostics after all
+    /// internal EngineError matching has finished. This hook never grants authority.
+    fn decorate_public_error(
+        &self,
+        _observation_id: Option<&str>,
+        _control: &RequestControl,
+        error: EngineError,
+    ) -> EngineError {
+        error
+    }
 
     fn handle(
         &self,

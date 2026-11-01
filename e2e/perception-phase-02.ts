@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { validateImage } from "../src/images.js";
 import { queryWorker } from "../src/native.js";
 import type { Content, ImageMeta, Structured } from "./perception.js";
@@ -111,10 +112,9 @@ export async function phase2(suiteContext: {
     MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
     MACOS_COMPUTER_USE_SOCKET_PATH: gatewaySocket,
   };
-  const gatewayScript = resolve(root, "dist/gateway.js");
-  const gateway = await connect(gatewayScript, gatewayEnv, {
+  const gateway = await connect(server, gatewayEnv, {
     name: "executor",
-    command: "node",
+    kind: "gateway",
   });
   try {
     const opened = JSON.parse(
@@ -202,8 +202,12 @@ export async function phase2(suiteContext: {
   } finally {
     await gateway.client.close().catch(() => {});
     try {
-      execFileSync("node", [gatewayScript, "--stop"], {
-        env: { ...process.env, ...gatewayEnv },
+      const control = productLaunch(root, "gateway", {
+        ...process.env,
+        ...gatewayEnv,
+      });
+      execFileSync(control.command, [...control.args, "--stop"], {
+        env: control.env,
       });
     } catch {}
     await rm(gatewayDir, { recursive: true, force: true });
@@ -228,7 +232,11 @@ export async function phase2(suiteContext: {
   const fullMeta = metaOf<ImageMeta>(fullShot.reply);
   check(
     "full-density option returns the capture unscaled",
-    fullMeta.pixelWidth === fullMeta.sourcePixelWidth &&
+    Number.isInteger(fullMeta.pixelWidth) &&
+      Number.isInteger(fullMeta.pixelHeight) &&
+      fullMeta.pixelWidth > 0 &&
+      fullMeta.pixelHeight > 0 &&
+      fullMeta.pixelWidth === fullMeta.sourcePixelWidth &&
       fullMeta.pixelHeight === fullMeta.sourcePixelHeight,
     fullMeta,
   );
@@ -267,13 +275,45 @@ export async function phase2(suiteContext: {
     format: "jpeg",
     quality: 70,
   });
-  const jpegInfo = validateImage(imageOf(jpegReply).bytes);
+  const jpegImage = imageOf(jpegReply);
+  const jpegInfo = validateImage(jpegImage.bytes);
+  const jpegMeta = metaOf<ImageMeta>(jpegReply);
+  const jpegPath = resolve(dir, "after-jpeg-quality70.jpg");
+  const decodedPath = resolve(dir, "after-jpeg-quality70-decoded.png");
+  await writeFile(jpegPath, jpegImage.bytes);
+  // Ask macOS to decode the actual JPEG, then fully validate its re-encoded PNG pixels.
+  const decoderOutput = execFileSync(
+    "/usr/bin/sips",
+    ["-s", "format", "png", jpegPath, "--out", decodedPath],
+    { encoding: "utf8" },
+  );
+  await writeFile(
+    resolve(dir, "after-jpeg-quality70-decode.txt"),
+    decoderOutput,
+  );
+  const decodedInfo = validateImage(await readFile(decodedPath));
   check(
-    "jpeg is a valid JPEG within the limits and smaller than the full-density PNG",
+    "jpeg decodes within the image limits and matches its metadata",
     jpegInfo.mimeType === "image/jpeg" &&
+      jpegImage.image.mimeType === "image/jpeg" &&
+      jpegMeta.mimeType === "image/jpeg" &&
+      decodedInfo.mimeType === "image/png" &&
+      jpegInfo.width === jpegMeta.pixelWidth &&
+      jpegInfo.height === jpegMeta.pixelHeight &&
+      decodedInfo.width === jpegInfo.width &&
+      decodedInfo.height === jpegInfo.height &&
       Math.max(jpegInfo.width, jpegInfo.height) <= 1568 &&
-      imageOf(jpegReply).bytes.length < imageOf(fullShot.reply).bytes.length,
-    { jpegInfo, jpegBytes: imageOf(jpegReply).bytes.length },
+      jpegInfo.width * jpegInfo.height <= 1_150_000 &&
+      jpegInfo.width <= jpegMeta.sourcePixelWidth &&
+      jpegInfo.height <= jpegMeta.sourcePixelHeight &&
+      jpegImage.bytes.length <= 16 * 1024 * 1024,
+    {
+      jpegInfo,
+      decodedInfo,
+      jpegMeta,
+      jpegBytes: jpegImage.bytes.length,
+      fullPngBytes: imageOf(fullShot.reply).bytes.length,
+    },
   );
   for (const bad of [{ scale: 0 }, { maxLongEdge: 10 }, { quality: 101 }]) {
     const refused = await fails(after, "macos_screenshot", {

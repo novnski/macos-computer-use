@@ -123,9 +123,9 @@ impl LocalEngine {
                 }
             }
         }
-        let direct = duration_ms == 0
-            && matches!(delivery, KeyDelivery::Background)
-            && focus::frontmost_pid() == Some(stored.app.pid);
+        let direct = matches!(delivery, KeyDelivery::Background)
+            && (foreground_auto_direct()
+                || (duration_ms == 0 && focus::frontmost_pid() == Some(stored.app.pid)));
         self.press_key_with_stored(
             stored,
             observation_id,

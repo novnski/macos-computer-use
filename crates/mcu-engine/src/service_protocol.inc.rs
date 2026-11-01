@@ -14,6 +14,10 @@ pub enum EngineRequest {
     },
     Lifecycle(LifecycleRequest),
     SessionConnected,
+    ObservationPublished {
+        #[serde(rename = "observationId")]
+        observation_id: String,
+    },
     SessionResource(SessionResourceRequest),
     FocusGuard(FocusGuardOptions),
     SecondaryAction(SecondaryActionOptions),
@@ -54,6 +58,10 @@ pub enum EngineRequest {
         recheck_screen_capture: bool,
     },
     Applications,
+    ApplicationInventory {
+        #[serde(default)]
+        probe: Option<ApplicationInventoryProbe>,
+    },
     BrowserPolicy {
         browser_pid: i32,
     },
@@ -63,6 +71,11 @@ pub enum EngineRequest {
     SystemRead(SystemReadOptions),
     SystemAction(SystemActionOptions),
     Observe(ObserveOptions),
+    ObserveRefresh {
+        options: ObserveOptions,
+        #[serde(default, rename = "observationId")]
+        observation_id: Option<String>,
+    },
     Blockers(BlockerOptions),
     Capture(CaptureOptions),
     Perceive(Box<PerceptionOptions>),
@@ -128,6 +141,7 @@ pub enum EngineResponse {
     KeepAwake(KeepAwakeStatus),
     Lifecycle(LifecycleStatus),
     SessionConnected,
+    ObservationPublished,
     SessionResource(SessionResourceStatus),
     FocusGuard(serde_json::Value),
     SecondaryAction(ActionResult),
@@ -151,6 +165,7 @@ pub enum EngineResponse {
     CaptureProbe(CaptureProbeResult),
     WorkerPermissions(serde_json::Value),
     Applications(ApplicationSnapshot),
+    ApplicationInventory(ApplicationInventory),
     BrowserPolicy(BrowserPolicy),
     DesktopRead(serde_json::Value),
     DesktopAction(serde_json::Value),

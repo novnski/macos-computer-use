@@ -33,6 +33,7 @@ const artifact = resolve(
 const privateDirectory = resolve(artifact, "private");
 const traceFile = resolve(privateDirectory, "trace.jsonl");
 const domain = `dev.novnski.macos-computer-use.confirmation.e2e.${process.pid}`;
+const observerDomain = `${domain}.readiness`;
 const bundleId = "dev.novnski.macos-computer-use.fixture.confirmation-capture";
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
@@ -218,6 +219,24 @@ try {
   };
   await first.close();
   let restarted = await client();
+  // A new process must not turn an unreadable protected tree into absence or dispatch SCK
+  // merely because no explicit permissions check preceded its first capture request.
+  const immediateRefusal = await capture(restarted);
+  assert.equal(
+    immediateRefusal.isError,
+    true,
+    JSON.stringify(immediateRefusal.content),
+  );
+  assert.match(
+    JSON.stringify(immediateRefusal.content),
+    /screen_recording_consent_required/,
+  );
+  assert.equal(
+    immediateRefusal.content.some((item) => item.type === "image"),
+    false,
+  );
+  assert.equal(pendingMarker(), true);
+  evidence.restartCaptureBeforeStatus = immediateRefusal.content;
   const recovered = await permissions(restarted);
   assert.equal(recovered.screenCapture.recoveredPending, true);
   assert.equal(recovered.screenCapture.unresolved, true);
@@ -277,17 +296,37 @@ try {
     observed.recoveredNativeReceipt = await receipt();
   }
 
+  // Keep the marker through restart. This fresh explicit request must conduct its own passive
+  // scan, without depending on a caller to ask for permissions before the capture.
+  await restarted.close();
+  assert.equal(pendingMarker(), true);
   await mode("unrelated");
-  let absent = await permissions(restarted);
+  // A separate worker/domain waits for the native environment to settle. It cannot clear the
+  // tested domain's marker or establish state inside the new capture worker.
+  const observer = await server(root, observerDomain, traceFile);
+  clients.push(observer);
   await until(async () => {
-    absent = await permissions(restarted);
-    return absent.screenCapture.prompt === "absent";
-  }, "a complete native read did not establish prompt absence");
+    const status = await permissions(observer);
+    return status.screenCapture.prompt === "absent";
+  }, "a complete independent scan did not establish prompt absence");
+  await observer.close();
+  assert.equal(pendingMarker(), true);
+  restarted = await client();
+  const fresh = await capture(restarted);
+  assert.equal(fresh.isError, false, JSON.stringify(fresh.content));
+  const recoveredImage = fresh.content.find((item) => item.type === "image");
+  assert.ok(recoveredImage && recoveredImage.type === "image");
+  await writeFile(
+    resolve(artifact, "recovered-direct-capture.png"),
+    Buffer.from(recoveredImage.data, "base64"),
+  );
+  const absent = await permissions(restarted);
+  assert.equal(absent.screenCapture.recoveredPending, true);
+  assert.equal(absent.screenCapture.prompt, "absent");
   assert.equal(absent.screenCapture.unresolved, false);
   assert.equal(absent.screenCapture.userChoice, "unverified");
   assert.equal(pendingMarker(), false);
-  const fresh = await capture(restarted);
-  assert.equal(fresh.isError, false);
+  assert.equal(absent.screenCapture.lastCapture, "succeeded");
   evidence.absenceIsUnverified = absent;
   evidence.freshExplicitCapture = await permissions(restarted);
   await mode("hidden");
@@ -362,10 +401,12 @@ try {
     outcome = "failed";
     failure ??= String(error);
   } finally {
-    try {
-      execFileSync("defaults", ["delete", domain], { stdio: "ignore" });
-    } catch {
-      /* isolated domain may not have been created */
+    for (const testDomain of [domain, observerDomain]) {
+      try {
+        execFileSync("defaults", ["delete", testDomain], { stdio: "ignore" });
+      } catch {
+        /* isolated domain may not have been created */
+      }
     }
     await writeFile(
       resolve(artifact, "result.json"),

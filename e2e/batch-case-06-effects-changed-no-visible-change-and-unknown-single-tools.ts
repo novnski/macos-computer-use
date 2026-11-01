@@ -28,6 +28,12 @@ export async function scenario6(suiteContext: {
     changed.data.effect.summary,
     new RegExp(`Count: ${start.count + 1}`),
   );
+  assert.ok(changed.data.effect.summary.includes(`Count: ${start.count}`));
+  await eventually(
+    readState,
+    (value) => value.count === start.count + 1,
+    "increment reached fixture",
+  );
   observation = await observe();
   const quiet = await call("macos_click", {
     observationId: observation.observationId,
@@ -55,6 +61,25 @@ export async function scenario6(suiteContext: {
   assert.ok(
     full.data.effect.details?.changes?.values?.length,
     JSON.stringify(full.data.effect),
+  );
+  const values = full.data.effect.details.changes.values;
+  assert.ok(values.length <= 8, "value differences are bounded");
+  assert.ok(
+    values.some(
+      (change: { role?: string; from?: unknown; to?: unknown }) =>
+        change.role === "AXStaticText" &&
+        change.from === `Count: ${start.count + 1}` &&
+        change.to === `Count: ${start.count + 2}`,
+    ),
+  );
+  assert.ok(
+    full.data.effect.summary.length <= 160 &&
+      !/[\r\n\u2028\u2029]/.test(full.data.effect.summary),
+  );
+  await eventually(
+    readState,
+    (value) => value.count === start.count + 2,
+    "full-effect increment reached fixture",
   );
   // A canvas click changes pixels that accessibility cannot see: unknown, never "no change".
   const beforeCanvas = await observe();

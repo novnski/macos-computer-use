@@ -39,6 +39,7 @@ pub enum Action {
     Status(u64, Box<Result<crate::status::Status, String>>, Permissions),
     Setting(String, Value),
     Pause,
+    Resume,
     Stop,
     StopTarget(String, String),
     Privacy(&'static str),
@@ -92,6 +93,8 @@ pub struct NativeUi {
     table_view: Option<Retained<objc2_app_kit::NSTableView>>,
     test_mode: bool,
     settings_revision: u64,
+    operator_action_revision: u64,
+    operator_action_last: Option<&'static str>,
 }
 impl Global for NativeUi {}
 pub fn install(
@@ -127,6 +130,8 @@ pub fn install(
         table_view: None,
         test_mode,
         settings_revision: 0,
+        operator_action_revision: 0,
+        operator_action_last: None,
     });
     cx.spawn(async move |cx| {
         while let Some(action) = receiver.next().await {
@@ -142,6 +147,15 @@ pub fn install(
     sender
 }
 impl NativeUi {
+    fn record_operator_action(&mut self, action: &'static str) {
+        if self.test_mode && std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") {
+            self.operator_action_revision = self.operator_action_revision.wrapping_add(1);
+            self.operator_action_last = Some(action);
+        }
+    }
+    pub fn operator_action_probe(&self) -> Value {
+        json!({"revision":self.operator_action_revision,"last":self.operator_action_last})
+    }
     pub fn settings_revision(&self) -> u64 {
         self.settings_revision
     }

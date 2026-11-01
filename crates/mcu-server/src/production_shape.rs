@@ -17,6 +17,29 @@ pub struct ResultShape {
     notice_given: AtomicBool,
 }
 
+// One original content block can become two blocks (a text/resource pair or an image/error
+// pair). Keep its origin until the final positions are known.
+struct ContentSegment {
+    source_index: usize,
+    blocks: Vec<ContentBlock>,
+    original_text: bool,
+    original_image: bool,
+    split_text: bool,
+}
+
+enum TextAccess {
+    Inline,
+    Resource(String),
+    File { path: PathBuf, bytes: u64 },
+}
+
+/// Per-call delivery witness; it contains positions only and retains no result data.
+pub(super) struct ShapeDelivery {
+    text_sources: Vec<(usize, TextAccess)>,
+    pub image_positions: Vec<usize>,
+    pub source_positions: Vec<usize>,
+}
+
 fn choice(name: &str, allowed: &[&str]) -> Result<String, String> {
     let value = std::env::var(name).unwrap_or_default();
     let value = if value.is_empty() {
@@ -204,56 +227,193 @@ impl ResultShape {
         Ok(path)
     }
 
-    pub fn apply(&self, name: &str, tool_name: &str, mut result: CallToolResult) -> CallToolResult {
+    pub(super) fn apply(
+        &self,
+        name: &str,
+        tool_name: &str,
+        mut result: CallToolResult,
+    ) -> (CallToolResult, ShapeDelivery) {
         self.label(tool_name, &mut result);
-        result.content=result.content.into_iter().flat_map(|item|{
-            let value=serde_json::to_value(&item).unwrap_or_default();
-            let Some(text)=value["text"].as_str() else{return vec![item];};
-            if tool_name=="js"||self.resources.threshold==0||text.encode_utf16().count()<=self.resources.threshold{return vec![item];}
-            let head=result_head(text);
-            let stored=if self.file_images(name){self.save_text(text).map(|file|{
-                let pointer=format!("in the file {} ({} bytes, kept {} s)",file["path"].as_str().unwrap_or(""),file["bytes"],file["expiresInSeconds"]);
-                (pointer,ContentBlock::text(json!({"resultFile":file}).to_string()))
-            })}else{self.resources.store(text,&format!("{tool_name} result")).and_then(|resource|{
-                let pointer=format!("at {} (read it with your client's MCP resource reader)",resource["uri"].as_str().unwrap_or(""));
-                serde_json::from_value(resource).map(|resource|(pointer,resource)).map_err(|error|error.to_string())
-            })};
-            match stored{
-                Ok((pointer,resource))=>vec![ContentBlock::text(format!("{head}\n…[{} of {} characters shown. The whole text is {pointer}; or narrow the request instead: filter \"interactive\", macos_find, windowId or a lower limit.]",head.encode_utf16().count(),text.encode_utf16().count())),resource],
-                Err(error)=>vec![item,ContentBlock::text(json!({"resultLinkError":format!("The large result could not be stored ({error}); it is returned inline.")}).to_string())],
-            }
-        }).collect();
-        if self.file_images(name) {
-            result.content = result
-                .content
-                .into_iter()
-                .flat_map(|item| {
-                    let value = serde_json::to_value(&item).unwrap_or_default();
-                    if value["type"] != "image" {
-                        return vec![item];
-                    }
-                    match self.save(
-                        value["data"].as_str().unwrap_or(""),
-                        value["mimeType"].as_str().unwrap_or(""),
-                    ) {
-                        Ok(file) => vec![ContentBlock::text(file.to_string())],
-                        Err(error) => vec![
-                            item,
-                            ContentBlock::text(json!({"imageFileError":error}).to_string()),
-                        ],
-                    }
-                })
-                .collect();
+        let file_images = self.file_images(name);
+        let mut segments = Vec::with_capacity(result.content.len());
+        for (source, item) in result.content.into_iter().enumerate() {
+            let value = serde_json::to_value(&item).unwrap_or_default();
+            let original_text = value["type"] == "text";
+            let original_image = value["type"] == "image";
+            let blocks = if original_image && file_images {
+                match self.save(
+                    value["data"].as_str().unwrap_or(""),
+                    value["mimeType"].as_str().unwrap_or(""),
+                ) {
+                    Ok(file) => vec![ContentBlock::text(file.to_string())],
+                    Err(error) => vec![
+                        item,
+                        ContentBlock::text(json!({"imageFileError":error}).to_string()),
+                    ],
+                }
+            } else {
+                vec![item]
+            };
+            segments.push(ContentSegment {
+                source_index: source,
+                blocks,
+                original_text,
+                original_image,
+                split_text: false,
+            });
         }
+
+        // Adding contentIndex can itself cross the text-link threshold. Splits only add blocks,
+        // so recalculate until no additional split is needed before storing the complete text.
+        let (positions, source_positions) = loop {
+            let mut positions = Vec::new();
+            let mut source_positions = Vec::new();
+            let mut offset = 0;
+            for segment in &segments {
+                source_positions.push(offset);
+                if segment.original_image {
+                    positions.push(offset);
+                }
+                offset += segment.blocks.len() + usize::from(segment.split_text);
+            }
+            let mut changed = false;
+            for segment in &mut segments {
+                if !segment.original_text {
+                    continue;
+                }
+                if tool_name != "js" {
+                    assign_content_indices(&mut segment.blocks[0], &positions);
+                }
+                let value = serde_json::to_value(&segment.blocks[0]).unwrap_or_default();
+                let split = tool_name != "js"
+                    && self.resources.threshold != 0
+                    && value["text"]
+                        .as_str()
+                        .is_some_and(|text| text.encode_utf16().count() > self.resources.threshold);
+                if split && !segment.split_text {
+                    segment.split_text = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break (positions, source_positions);
+            }
+        };
+        if tool_name != "js"
+            && let Some(output) = result.structured_content.as_mut()
+            && let Some(data) = output.get_mut("data")
+        {
+            super::production_images::content_indices(data, &positions);
+        }
+        let mut text_sources = Vec::new();
+        let mut content = Vec::new();
+        for segment in segments {
+            if segment.split_text {
+                let (blocks, access) = self.shorten_text(
+                    name,
+                    tool_name,
+                    segment.blocks.into_iter().next().expect("text segment"),
+                );
+                if segment.original_text {
+                    text_sources.push((segment.source_index, access));
+                }
+                content.extend(blocks);
+            } else {
+                if segment.original_text {
+                    text_sources.push((segment.source_index, TextAccess::Inline));
+                }
+                content.extend(segment.blocks);
+            }
+        }
+        result.content = content;
         if self.single_form(name) {
             result.structured_content = None;
         }
-        result
+        // shorten_text either publishes the exact source via a private file/resource or
+        // retains it inline on failure. Each original text segment therefore remains readable.
+        (
+            result,
+            ShapeDelivery {
+                text_sources,
+                image_positions: positions,
+                source_positions,
+            },
+        )
+    }
+
+    fn shorten_text(
+        &self,
+        name: &str,
+        tool_name: &str,
+        item: ContentBlock,
+    ) -> (Vec<ContentBlock>, TextAccess) {
+        let value = serde_json::to_value(&item).unwrap_or_default();
+        let Some(text) = value["text"].as_str() else {
+            return (vec![item], TextAccess::Inline);
+        };
+        let head = result_head(text);
+        let stored = if self.file_images(name) {
+            self.save_text(text).map(|file| {
+                let path = PathBuf::from(file["path"].as_str().unwrap_or(""));
+                let bytes = file["bytes"].as_u64().unwrap_or(0);
+                let pointer = format!(
+                    "in the file {} ({} bytes, kept {} s)",
+                    file["path"].as_str().unwrap_or(""),
+                    file["bytes"],
+                    file["expiresInSeconds"]
+                );
+                (
+                    pointer,
+                    ContentBlock::text(json!({"resultFile":file}).to_string()),
+                    TextAccess::File { path, bytes },
+                )
+            })
+        } else {
+            self.resources
+                .store(text, &format!("{tool_name} result"))
+                .and_then(|resource| {
+                    let pointer = format!(
+                        "at {} (read it with your client's MCP resource reader)",
+                        resource["uri"].as_str().unwrap_or("")
+                    );
+                    let uri = resource["uri"].as_str().unwrap_or("").to_owned();
+                    serde_json::from_value(resource)
+                        .map(|resource| (pointer, resource, TextAccess::Resource(uri)))
+                        .map_err(|error| error.to_string())
+                })
+        };
+        match stored {
+            Ok((pointer, resource, access)) => (vec![ContentBlock::text(format!("{head}\n…[{} of {} characters shown. The whole text is {pointer}; or narrow the request instead: filter \"interactive\", macos_find, windowId or a lower limit.]", head.encode_utf16().count(), text.encode_utf16().count())), resource], access),
+            Err(error) => (vec![item, ContentBlock::text(json!({"resultLinkError":format!("The large result could not be stored ({error}); it is returned inline.")}).to_string())], TextAccess::Inline),
+        }
     }
 
     fn save_text(&self, text: &str) -> Result<serde_json::Value, String> {
         let path = self.private_file(text.as_bytes(), "txt")?;
         Ok(json!({"path":path,"bytes":text.len(),"expiresInSeconds":1800}))
+    }
+}
+
+include!("production_shape_delivery.inc.rs");
+
+fn assign_content_indices(block: &mut ContentBlock, positions: &[usize]) {
+    let value = serde_json::to_value(&*block).unwrap_or_default();
+    let Some(text) = value["text"].as_str() else {
+        return;
+    };
+    let Ok(mut output) = serde_json::from_str::<serde_json::Value>(text) else {
+        return;
+    };
+    if output
+        .get("ok")
+        .and_then(serde_json::Value::as_bool)
+        .is_none()
+    {
+        return;
+    }
+    if let Some(data) = output.get_mut("data") {
+        super::production_images::content_indices(data, positions);
+        *block = ContentBlock::text(output.to_string());
     }
 }
 

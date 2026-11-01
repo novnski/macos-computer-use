@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import type { Json } from "./batch.js";
 export async function scenario14(suiteContext: {
   reset: typeof import("./batch.js").reset;
@@ -10,6 +12,7 @@ export async function scenario14(suiteContext: {
   ok: typeof import("./batch.js").ok;
   eventually: typeof import("./batch.js").eventually;
   app: typeof import("./batch.js").app;
+  dir: typeof import("./batch.js").dir;
 }) {
   const {
     reset,
@@ -21,6 +24,7 @@ export async function scenario14(suiteContext: {
     ok,
     eventually,
     app,
+    dir,
   } = suiteContext;
 
   await reset();
@@ -43,12 +47,13 @@ export async function scenario14(suiteContext: {
     JSON.stringify(met.data.expectation),
   );
   results.elementMet = met.data.expectation;
-  // unmet: the panel opens 600 ms later; timeoutMs 0 checks once after the settle.
+  // Unmet is an impossible window title. The real panel may appear during Rust's
+  // adaptive settle, so verify that separate fixture effect without assuming its timing.
   observation = await observe();
   const unmet = await call("macos_click", {
     observationId: observation.observationId,
     elementId: element(observation, "AXButton", "Open panel").elementId,
-    expect: { window: { title: "Batch Panel" } },
+    expect: { window: { title: "Never shown" } },
   });
   ok(unmet, "unmet");
   assert.equal(
@@ -59,24 +64,78 @@ export async function scenario14(suiteContext: {
   results.windowUnmet = unmet.data.expectation;
   await eventually(readState, (value) => value.panelOpen, "panel opened later");
   await reset();
-  // met: a macos_wait edge condition whose baseline was taken before the action.
+  // met: the edge baseline is taken before input. The action's adaptive settle may
+  // already include the fixture delay, so measure the independent fixture events.
+  const beforeCreated = await readState();
   observation = await observe();
+  const createdStartedAt = Date.now();
   const created = await call("macos_click", {
     observationId: observation.observationId,
     elementId: element(observation, "AXButton", "Open panel").elementId,
     expect: { wait: { kind: "window", event: "created" }, timeoutMs: 3000 },
   });
+  const createdReturnedAt = Date.now();
+  await writeFile(
+    resolve(dir, "batch-window-expectation.json"),
+    JSON.stringify(
+      { createdStartedAt, createdReturnedAt, response: created, beforeCreated },
+      null,
+      2,
+    ),
+  );
+  const createdFixture = await eventually(
+    readState,
+    (value) =>
+      value.events
+        .slice(beforeCreated.events.length)
+        .some((event) => event.name === "panel_opened"),
+    "created panel fixture event",
+  );
+  const edgeEvents = createdFixture.events.slice(beforeCreated.events.length);
+  const requested = edgeEvents.filter(
+    (event) => event.name === "open_panel_requested",
+  );
+  const opened = edgeEvents.filter((event) => event.name === "panel_opened");
+  const edgeEvidence = {
+    createdStartedAt,
+    createdReturnedAt,
+    expectation: created.data.expectation,
+    response: created,
+    requested,
+    opened,
+    fixture: createdFixture,
+  };
+  await writeFile(
+    resolve(dir, "batch-window-expectation.json"),
+    JSON.stringify(edgeEvidence, null, 2),
+  );
   ok(created, "wait met");
   assert.equal(
     created.data.expectation.result,
     "met",
     JSON.stringify(created.data.expectation),
   );
+  assert.equal(requested.length, 1, JSON.stringify(edgeEvents));
+  assert.equal(opened.length, 1, JSON.stringify(edgeEvents));
   assert.ok(
-    created.data.expectation.elapsedMs >= 200,
-    "matched only once the panel opened",
+    requested[0].at >= createdStartedAt - 20,
+    "fixture request belongs to this action",
   );
-  results.waitMet = created.data.expectation;
+  assert.ok(
+    opened[0].at - requested[0].at >= 550,
+    "fixture opened after its real delayed transition",
+  );
+  assert.ok(
+    opened[0].at <= createdReturnedAt + 20,
+    "result was not returned before the window opened",
+  );
+  assert.equal(createdFixture.panelOpen, true);
+  results.waitMet = {
+    expectation: created.data.expectation,
+    requestedAt: requested[0].at,
+    openedAt: opened[0].at,
+    returnedAt: createdReturnedAt,
+  };
   await reset();
   // timeout: nothing ever shows that title.
   observation = await observe();
@@ -149,7 +208,7 @@ export async function scenario14(suiteContext: {
       {
         type: "click",
         elementId: element(observation, "AXButton", "Open panel").elementId,
-        expect: { window: { title: "Batch Panel" } },
+        expect: { window: { title: "Never shown" } },
       },
       {
         type: "click",
@@ -157,6 +216,10 @@ export async function scenario14(suiteContext: {
       },
     ],
   });
+  await writeFile(
+    resolve(dir, "batch-window-expectation.json"),
+    JSON.stringify({ ...edgeEvidence, batch, before }, null, 2),
+  );
   assert.equal(
     batch.error?.code,
     "expectation_unmet",
@@ -166,9 +229,45 @@ export async function scenario14(suiteContext: {
     batch.data.steps.map((step: Json) => step.status),
     ["dispatched", "not_executed"],
   );
-  await Bun.sleep(800);
+  const batchFixture = await eventually(
+    readState,
+    (value) =>
+      value.events
+        .slice(before.events.length)
+        .some((event) => event.name === "panel_opened"),
+    "the actual panel still opened after the unmet expectation",
+  );
+  const batchEvents = batchFixture.events.slice(before.events.length);
+  await writeFile(
+    resolve(dir, "batch-window-expectation.json"),
+    JSON.stringify({ ...edgeEvidence, batch, before, batchFixture }, null, 2),
+  );
   assert.equal(
-    (await readState()).count,
+    batchEvents.filter((event) => event.name === "open_panel_requested").length,
+    1,
+  );
+  assert.equal(
+    batchEvents.filter((event) => event.name === "panel_opened").length,
+    1,
+  );
+  await Bun.sleep(300);
+  const batchFinal = await readState();
+  await writeFile(
+    resolve(dir, "batch-window-expectation.json"),
+    JSON.stringify(
+      {
+        ...edgeEvidence,
+        batch,
+        before,
+        batchFixture,
+        batchFinal,
+      },
+      null,
+      2,
+    ),
+  );
+  assert.equal(
+    batchFinal.count,
     before.count,
     "the step after the unmet expectation never ran",
   );

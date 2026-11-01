@@ -1,3 +1,60 @@
+    /// Compatibility-only prior-text preview. All reads are passive, bounded and made only
+    /// after the caller has checked observation ownership. Secure values never leave this worker.
+    pub(super) fn compatibility_previous_text(
+        state: &StoredObservation,
+        element_id: &str,
+        control: &RequestControl,
+    ) -> Result<super::CompatibilityPreviousText, EngineError> {
+        let state = state.clone();
+        let element_id = element_id.to_owned();
+        system_passive_read(control, Duration::from_millis(1500), move |control| {
+            let target = validated_target(&state, &element_id)?;
+            if target.observed.secure { return Err(EngineError::SecureField); }
+            if target.observed.focused != Some(true) { return Err(EngineError::ElementChanged); }
+            let ensure_non_secure = || match type_key_secure(&target.element) {
+                TypeSecureStatus::Secure => Err(EngineError::SecureField),
+                TypeSecureStatus::Unreadable => Err(EngineError::AccessibilityRead("text security status unavailable".into())),
+                TypeSecureStatus::NonSecure => Ok(()),
+            };
+            ensure_non_secure()?;
+            type_key_focus_matches(&target.element, target.app.pid)?;
+            let value = type_read_value(&target.element).ok_or(EngineError::ReplaceUnsupported)?;
+            ensure_non_secure()?;
+            if target.observed.value_fingerprint != Some(type_value_fingerprint(&value)) {
+                return Err(EngineError::ElementChanged);
+            }
+            objc2::rc::autoreleasepool(|_| {
+                let value = NSString::from_str(&value);
+                let mut position = 0;
+                let mut count = 0;
+                let mut text = String::new();
+                let mut truncated = false;
+                while position < value.length() {
+                    if count % 128 == 0 { control.check_before_dispatch()?; }
+                    let range = value.rangeOfComposedCharacterSequenceAtIndex(position);
+                    if range.location != position || range.length == 0
+                        || range.location.saturating_add(range.length) > value.length() {
+                        return Err(EngineError::AccessibilityRead("invalid composed text range".into()));
+                    }
+                    if !truncated && count < 500 {
+                        let part = value.substringWithRange(range).to_string();
+                        if text.len().saturating_add(part.len()) <= 4096 {
+                            text.push_str(&part);
+                        } else { truncated = true; }
+                    } else { truncated = true; }
+                    position += range.length;
+                    count += 1;
+                }
+                control.check_before_dispatch()?;
+                Ok(super::CompatibilityPreviousText {
+                    previous_text: text,
+                    previous_length: count,
+                    previous_truncated: truncated,
+                })
+            })
+        })
+    }
+
     pub(super) struct PreparedAxTypeText {
         started: Instant,
         focused_id: String,
@@ -209,13 +266,14 @@
             _ => return Err(EngineError::TypeTextOutcomeUnknown),
         }
         // A timed-out AX set may arrive later. Poll only; never replay or switch route.
-        let readback = type_verify_edit_result(
+        let readback = type_verify_edit_result_mode(
             &target.element,
             target.app.pid,
             &expected,
             expected_range,
             TypeFocusPolicy::AppFocusedElement,
             Some(&before),
+            (false, options.disable_substitutions),
         )?;
         let verified = readback.verified;
         let mut result = action_result(target.app, &focused_id, "TypeText", started);
@@ -232,13 +290,15 @@
             focus_transitions: 0,
             replaced: (options.mode == TypeTextMode::Replace).then_some(ReplacedTextResult {
                 previous_length: previous_units,
+                compatibility: None,
             }),
         });
         if !verified {
             result.requires_observation = true;
             // A positive, changed readback proves this did not insert the requested value.
-            // No actual/expected text leaves this process in the error or guard metadata.
+            // Only a bounded, non-secure difference may leave through the requested result.
             let substituted = options.disable_substitutions && text_write_attempted && readback.changed;
+            if substituted { result.difference = readback.difference; }
             result.post_read_error = Some(if substituted {
                 "substitutions_applied"
             } else if write_ok {

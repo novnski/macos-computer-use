@@ -37,7 +37,26 @@ export async function scenario8(suiteContext: {
   menuTable.push(row);
   if (item.ran) {
     assert.deepEqual(ran, [item.ran]);
-    assert.equal((report as Record<string, unknown>).route, "menu");
+    const expected: Record<string, string[]> = {
+      "cmd+j": ["Actions", "Delegate Command"],
+      "ctrl+cmd+right": ["Actions", "Arrow Command"],
+      "cmd+alt+n": ["Actions", "More", "Nested Command"],
+      "cmd+shift+k": ["Actions", "Upper Key Command"],
+    };
+    const result = report as {
+      dispatched?: boolean;
+      keyRoute?: {
+        route?: string;
+        menuPath?: string[];
+        targetWasBackground?: boolean;
+        frontmostChanged?: boolean;
+      };
+    };
+    assert.equal(result.dispatched, true);
+    assert.equal(result.keyRoute?.route, "menu");
+    assert.deepEqual(result.keyRoute?.menuPath, expected[item.key]);
+    assert.equal(result.keyRoute?.targetWasBackground, true);
+    assert.equal(result.keyRoute?.frontmostChanged, false);
   } else assert.deepEqual(ran, []);
   assert.equal(row.fieldChanged, false);
   return row;

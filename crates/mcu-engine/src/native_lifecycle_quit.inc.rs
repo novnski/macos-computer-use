@@ -80,6 +80,13 @@ pub(super) fn quit_application(
     }
     let terminated = native.isTerminated() || process_missing(app.pid);
     let mut report = serde_json::json!({"status":if terminated {"terminated"} else {"quit_timeout"},"app":{"pid":app.pid,"name":current.name,"bundleId":current.bundle_id,"isRunning":!terminated,"isFrontmost":false},"forced":options.force,"method":method,"elapsedMs":started.elapsed().as_millis() as u64,"requiresObservation":true});
+    if !terminated {
+        // The quit request has already been attempted. A failed AX press is uncertain,
+        // not proof that nothing was sent; neither timeout nor a blocker is replayable.
+        report["outcome"] = serde_json::json!("unknown");
+        report["dispatched"] = serde_json::json!(dispatch_problem.is_none().then_some(true));
+        report["replay"] = serde_json::json!(false);
+    }
     if let Some(problem) = dispatch_problem {
         report["dispatchProblem"] = serde_json::json!(problem);
     }
@@ -92,10 +99,21 @@ pub(super) fn quit_application(
             super::DEFAULT_OBSERVATION_TTL,
             Some(control),
         ) {
-            if !blockers.blockers.is_empty() {
+            let mut found = if let Some(mut observation) = blockers.observation {
+                let mut found = super::app_blockers(&observation);
+                found.append(&mut observation.native_blockers);
+                found
+            } else {
+                blockers.blockers
+            };
+            // This report does not return observation authority for individual buttons.
+            for blocker in &mut found {
+                blocker.button_element_ids.clear();
+            }
+            if found.iter().any(|blocker| blocker.blocks_target) {
                 report["status"] = serde_json::json!("quit_blocked");
             }
-            report["blockers"] = serde_json::json!(blockers.blockers);
+            report["blockers"] = serde_json::json!(found);
         }
     Ok(report)
 }

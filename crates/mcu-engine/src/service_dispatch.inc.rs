@@ -21,6 +21,10 @@ impl LocalEngine {
                 self.connect_owned_session(control)?;
                 Ok(EngineResponse::SessionConnected)
             }
+            EngineRequest::ObservationPublished { observation_id } => {
+                self.acknowledge_public_observation(&observation_id, control)?;
+                Ok(EngineResponse::ObservationPublished)
+            }
             EngineRequest::SessionResource(request) => self
                 .handle_session_resource(request, control)
                 .map(EngineResponse::SessionResource),
@@ -98,6 +102,7 @@ impl LocalEngine {
                 native::permissions_with_confirmation(),
             )),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
+            EngineRequest::ApplicationInventory { probe } => native::application_inventory(control, probe).map(EngineResponse::ApplicationInventory),
             EngineRequest::BrowserPolicy { browser_pid } => self
                 .browser_policy(browser_pid, control)
                 .map(EngineResponse::BrowserPolicy),
@@ -109,6 +114,9 @@ impl LocalEngine {
                 .map(EngineResponse::SystemAction),
             EngineRequest::Observe(options) => self
                 .guarded_observe(options, control)
+                .map(EngineResponse::Observe),
+            EngineRequest::ObserveRefresh { options, observation_id } => self
+                .guarded_refresh_observe(options, observation_id, control)
                 .map(EngineResponse::Observe),
             EngineRequest::Blockers(options) => self
                 .guarded_blockers(options, control)

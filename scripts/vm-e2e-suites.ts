@@ -4,6 +4,7 @@ import {
 } from "./retained-suite-coverage.js";
 // These lanes require explicit compiler shares, paired builds or a native display topology.
 export const explicitSuites = new Set([
+  "inventory-identity-census",
   "bench",
   "rust-action-perf-main",
   "rust-action-perf",
@@ -31,6 +32,7 @@ export const allSuites: Record<string, string> = {
   // The folder is cleared first: a previous run's fixture-state.json named a dead fixture pid.
   bench:
     "rm -rf artifacts/bench-vm && MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
+  "inventory-identity-census": "bun e2e/inventory-identity-census.ts",
   native: "bun run e2e",
   "native-daemon": "bun run e2e:native",
   paste: "bun e2e/paste.ts",
@@ -52,6 +54,7 @@ export const allSuites: Record<string, string> = {
   "chromium-input": "bun e2e/chromium-input.ts",
   "setup-ui-preview": "bun e2e/rust-operator-ui.ts",
   runtime: "bun run e2e:runtime",
+  documentation: "bun e2e/documentation.ts",
   cancellation: "bun run e2e:cancellation --native",
   "browser-host": "bun e2e/rust-browser-transport.ts",
   gateway: "bun e2e/gateway.ts --native",
@@ -63,6 +66,8 @@ export const allSuites: Record<string, string> = {
   "rust-browser-extension": "bun e2e/rust-browser-extension.ts",
   "rust-browser-transport": "bun e2e/rust-browser-transport.ts",
   "rust-browser-api": "bun e2e/rust-browser-api.ts",
+  "rust-browser-resource-lifecycle":
+    "bun e2e/rust-browser-resource-lifecycle.ts",
   "rust-foundation": "bun e2e/rust-foundation.ts",
   "rust-js": "bun e2e/rust-js.ts",
   "rust-js-images": "bun e2e/rust-js-images.ts",
@@ -82,7 +87,10 @@ export const allSuites: Record<string, string> = {
   "rust-capture-perf-contract": "bun e2e/rust-capture-perf-contract.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-system-lifecycle": "bun e2e/rust-system-lifecycle.ts",
+  "rust-late-ax-negatives": "bun e2e/rust-late-ax-negatives.ts",
+  "rust-native-batch-transport": "bun e2e/rust-native-batch-transport.ts",
   "rust-retained-contracts": "bun e2e/rust-retained-contracts.ts",
+  "rust-quit-protected": "bun e2e/rust-quit-protected.ts",
   "rust-desktop-surfaces": "bun e2e/rust-desktop-surfaces.ts",
   "rust-desktop-space-guard":
     "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
@@ -95,6 +103,10 @@ export const allSuites: Record<string, string> = {
   "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",
   "rust-press": "bun e2e/rust-press.ts",
   "rust-workflows": "bun e2e/rust-workflows.ts",
+  "rust-saved-workflows": "bun e2e/rust-saved-workflows.ts",
+  "rust-structured-actions": "bun e2e/rust-structured-actions.ts",
+  "rust-native-compatibility": "bun e2e/rust-native-compatibility.ts",
+  "rust-ax-primitives": "bun e2e/rust-ax-primitives.ts",
   "rust-values": "bun e2e/rust-values.ts",
   "rust-actions": "bun e2e/rust-actions.ts",
   "rust-set-value": "bun e2e/rust-set-value.ts",
@@ -120,6 +132,7 @@ export const allSuites: Record<string, string> = {
   "rust-operator-state": "bun e2e/rust-operator-state.ts",
   "rust-focus-guard": "bun e2e/rust-focus-guard.ts",
   "rust-foreground-policy": "bun e2e/rust-foreground-policy.ts",
+  "rust-dock-role-policy": "bun e2e/rust-dock-role-policy.ts",
   "rust-foreground-lease": "bun e2e/rust-foreground-lease.ts",
   "rust-key-window-lease": "bun e2e/rust-key-window-lease.ts",
   "rust-key-routing": "bun e2e/rust-key-routing.ts",
@@ -141,6 +154,7 @@ export const allSuites: Record<string, string> = {
     "bun e2e/retained-contracts.ts --only target-stop && bun e2e/rust-browser-api.ts",
   batch: "bun run e2e:batch",
   perception: "bun run e2e:perception",
+  "perception-fingerprint": "bun e2e/perception-fingerprint.ts",
   "native-actions": "bun run e2e:native-actions",
   consent: "bun run e2e:consent",
   activity: "bun run e2e:activity",

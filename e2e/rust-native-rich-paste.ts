@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { appBinary } from "./rust-environment.js";
 import {
   data,
   eventually,
@@ -25,11 +25,9 @@ export async function verifyClipboardNewOwner(
   clipboard: Clipboard,
   pass: Pass,
 ) {
-  const child = spawn(
-    resolve(lab.root, "dist/mcu-app"),
-    ["--pasteboard-lease-child"],
-    { stdio: ["pipe", "pipe", "pipe"] },
-  );
+  const child = spawn(appBinary(lab.root), ["--pasteboard-lease-child"], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   let events = "";
   child.stdout.on("data", (chunk) => {
     events += chunk;

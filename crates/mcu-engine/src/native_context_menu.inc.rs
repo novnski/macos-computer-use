@@ -1,3 +1,36 @@
+// Ordinary clicks release synthetic focus before returning; a menu retains it for cleanup.
+pub fn click(
+    state: &StoredObservation,
+    options: &ClickOptions,
+    previous_pointer: Option<CGPoint>,
+    expect_pointer: impl Fn(CGPoint),
+    consume: impl FnOnce() -> Result<(), EngineError>,
+    checkpoint: impl FnMut() -> Result<(), EngineError>,
+) -> Result<ActionResult, EngineError> {
+    click_with_retained_focus(state, options, previous_pointer, expect_pointer, consume, checkpoint, None)
+}
+
+// Pre-dispatch error variants can also surface at checkpoints after the menu opener.
+// Do not carry their "nothing was sent" claim into an unknown-outcome result.
+fn context_menu_after_opener_reason(error: &EngineError) -> String {
+    match error {
+        EngineError::UserInteractionActive(wait_ms) => format!(
+            "External input interrupted the context-menu operation; wait at least {wait_ms} ms, then observe again."
+        ),
+        EngineError::UserInterventionRequiresObservation =>
+            "External input interrupted the context-menu operation; observe again.".into(),
+        _ => {
+            let message = error.to_string();
+            let lower = message.to_ascii_lowercase();
+            if lower.contains("nothing was sent") || lower.contains("before dispatch") {
+                format!("The context-menu operation stopped with {}.", error.code())
+            } else {
+                message
+            }
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn context_menu(
     state: &StoredObservation,
@@ -61,6 +94,8 @@ pub(super) fn context_menu(
     let pointer_before = hardware_pointer_location()?;
     let started = Instant::now();
     let mut opener_uncertain = false;
+    // Dropped after menu cleanup, including on error returns.
+    let mut opener_focus = None;
     let mut result = if let Some(target) = target {
         target
             .element
@@ -95,19 +130,26 @@ pub(super) fn context_menu(
             pointer_route: PointerRouteRequest::Auto,
             delivery: options.delivery,
         };
-        match self::click(
+        match self::click_with_retained_focus(
             state,
             &click,
             previous_pointer,
             expect_pointer,
             consume,
             &mut checkpoint,
+            Some(&mut opener_focus),
         ) {
             Ok(result) => result,
             Err(error) => {
                 let (closed, close_error) =
                     context_cleanup(&state.app, &before, None, Duration::ZERO);
-                let mut failure = ax_primitive_error(error.code(), error.to_string(), true);
+                let mut failure = ax_primitive_error(
+                    error.code(),
+                    format!("{} The context-menu opener may have been dispatched; observe before deciding what happened and do not replay it. The context-menu cleanup {}.",
+                        context_menu_after_opener_reason(&error),
+                        if closed { "completed" } else { "could not confirm closure" }),
+                    true,
+                );
                 if let EngineError::Structured { details, .. } = &mut failure {
                     details["contextMenu"] =
                         serde_json::json!({"closed":closed,"closeError":close_error,"chosen":null});
@@ -189,8 +231,8 @@ pub(super) fn context_menu(
         let mut failure = ax_primitive_error(
             error.code(),
             format!(
-                "{} The context menu cleanup {}. Do not replay this action.",
-                error,
+                "{} The context-menu opener may have been dispatched. The context menu cleanup {}. Observe before deciding what happened; do not replay this action.",
+                context_menu_after_opener_reason(&error),
                 if closed {
                     "completed"
                 } else {

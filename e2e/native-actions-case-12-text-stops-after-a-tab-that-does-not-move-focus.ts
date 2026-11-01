@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { productRuntime } from "../scripts/product-entrypoints.js";
 export async function scenario12(suiteContext: {
   fixtureCommand: typeof import("./native-actions.js").fixtureCommand;
   observe: typeof import("./native-actions.js").observe;
@@ -16,6 +17,11 @@ export async function scenario12(suiteContext: {
     { observationId: o.observationId, text: "ab\tcd" },
     "focus_not_moved",
   );
+  if (productRuntime() === "rust") {
+    assert.equal(error?.details?.outcome, "unknown");
+    assert.equal(error?.details?.replay, false);
+    assert.equal(error?.details?.dispatched, true);
+  }
   await Bun.sleep(300);
   const s = await state();
   assert.ok(

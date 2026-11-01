@@ -71,11 +71,32 @@ pub enum TypingVerification {
     Unconfirmed,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompatibilityPreviousText {
+    pub previous_text: String,
+    pub previous_length: usize,
+    pub previous_truncated: bool,
+}
+
+impl std::fmt::Debug for CompatibilityPreviousText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CompatibilityPreviousText")
+            .field("previous_text", &"[REDACTED]")
+            .field("previous_length", &self.previous_length)
+            .field("previous_truncated", &self.previous_truncated)
+            .finish()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacedTextResult {
-    /// Metadata only. The prior text remains in the observation and never enters telemetry.
+    /// The direct Rust interface reports the prior UTF-16 length only.
     pub previous_length: usize,
+    /// Populated only by the public compatibility route after non-secure validation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility: Option<CompatibilityPreviousText>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

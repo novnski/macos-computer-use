@@ -51,6 +51,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import {
+  type PassiveCaptureStatus,
+  passiveCaptureSnapshot,
+} from "./perception-consent-snapshot.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker, waitForConsentSettled } from "./test-worker.js";
 
@@ -123,11 +127,37 @@ export async function connect(name: string) {
   );
   return next;
 }
+const capturePermissionDiagnostics: {
+  operation: string;
+  before: PassiveCaptureStatus | null;
+  after: PassiveCaptureStatus | null;
+}[] = [];
+const captureEngineSocket =
+  env.MACOS_COMPUTER_USE_ENGINE_SOCKET ??
+  `${env.MACOS_COMPUTER_USE_SOCKET_PATH}.engine`;
 export async function call(
   name: string,
   args: Record<string, unknown> = {},
   signal?: AbortSignal,
 ): Promise<Result> {
+  const captureBearing =
+    name === "macos_screenshot" ||
+    (name === "macos_batch" &&
+      (Boolean(args.finalCapture) ||
+        (Array.isArray(args.steps) &&
+          args.steps.some(
+            (step) =>
+              step &&
+              typeof step === "object" &&
+              "type" in step &&
+              step.type === "capture",
+          ))));
+  const before =
+    captureBearing &&
+    capturePermissionDiagnostics.length === 0 &&
+    !signal?.aborted
+      ? await passiveCaptureSnapshot(captureEngineSocket)
+      : undefined;
   const started = Date.now();
   let result: Awaited<ReturnType<Client["callTool"]>>;
   try {
@@ -151,6 +181,7 @@ export async function call(
     text?: string;
     data?: string;
     mimeType?: string;
+    uri?: string;
   }[];
   const structured = result.structuredContent as
     | { ok: boolean; data?: Json; error?: Result["error"] }
@@ -165,6 +196,30 @@ export async function call(
     try {
       parsed = JSON.parse(content[0].text ?? "");
     } catch {}
+  }
+  if (!parsed) {
+    const link = content.find(
+      (item) => item.type === "resource_link" && item.uri,
+    );
+    if (link?.uri) {
+      const resource = await client.readResource({ uri: link.uri });
+      const whole = resource.contents.find((item) => "text" in item);
+      if (whole && "text" in whole) parsed = JSON.parse(whole.text);
+    }
+  }
+  const consentRefused =
+    parsed?.error?.code === "screen_recording_consent_required" ||
+    parsed?.data?.error?.code === "screen_recording_consent_required" ||
+    parsed?.data?.finalCapture?.error?.code ===
+      "screen_recording_consent_required" ||
+    (Array.isArray(parsed?.data?.steps) &&
+      parsed.data.steps.some(
+        (step: Json) =>
+          step.error?.code === "screen_recording_consent_required",
+      ));
+  if (before !== undefined && consentRefused) {
+    const after = await passiveCaptureSnapshot(captureEngineSocket);
+    capturePermissionDiagnostics.push({ operation: name, before, after });
   }
   return {
     ok: parsed?.ok ?? !result.isError,
@@ -181,6 +236,7 @@ export async function call(
     ms: Date.now() - started,
     structured: structured !== undefined,
     text,
+    content,
   };
 }
 
@@ -224,7 +280,7 @@ export async function observe(extra: Record<string, unknown> = {}) {
   }
 }
 
-/** A window screenshot's metadata (its text item; the image carries no structured content). */
+/** A window screenshot's validated metadata from the normalized response. */
 export async function windowShot() {
   // Small enough that the window's screen points lie beyond the image's pixels.
   const shot = await call("macos_screenshot", {
@@ -232,12 +288,39 @@ export async function windowShot() {
     maxLongEdge: 400,
   });
   ok(shot, "screenshot");
-  return JSON.parse((shot.text ?? "").split("\n")[0]) as {
+  const metadata = shot.data as {
     captureId: string;
     pixelWidth: number;
     pixelHeight: number;
     bounds: { x: number; y: number; width: number; height: number };
   };
+  assert.equal(
+    typeof metadata.captureId,
+    "string",
+    "screenshot captureId is present",
+  );
+  assert.match(
+    metadata.captureId,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  );
+  assert.ok(Number.isInteger(metadata.pixelWidth) && metadata.pixelWidth > 0);
+  assert.ok(Number.isInteger(metadata.pixelHeight) && metadata.pixelHeight > 0);
+  assert.ok(
+    metadata.bounds &&
+      [
+        metadata.bounds.x,
+        metadata.bounds.y,
+        metadata.bounds.width,
+        metadata.bounds.height,
+      ].every(Number.isFinite),
+  );
+  assert.ok(metadata.bounds.width > 0 && metadata.bounds.height > 0);
+  assert.equal(shot.images.length, 1, "screenshot includes one real image");
+  const png = Buffer.from(shot.images[0].data, "base64");
+  assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(png.readUInt32BE(16), metadata.pixelWidth);
+  assert.equal(png.readUInt32BE(20), metadata.pixelHeight);
+  return metadata;
 }
 /** The wait step a cancellation case interrupts: long enough to cancel inside it, short enough
  * that proving the next step never ran costs little. */
@@ -316,6 +399,8 @@ export async function writeImage(name: string, data: string) {
 export let outcome = "failed";
 try {
   await phase1({
+    root,
+    env,
     get client() {
       return client;
     },
@@ -327,6 +412,7 @@ try {
     cases,
     bundle,
     state,
+    dir,
     readState,
     get pid() {
       return pid;
@@ -348,6 +434,7 @@ try {
     observe,
     windowShot,
     call,
+    connect,
     app,
     get client() {
       return client;
@@ -429,6 +516,7 @@ try {
       {
         outcome,
         counts,
+        capturePermissionDiagnostics,
         evidence:
           "Real MCP server, private signed worker daemon and own AppKit fixture recording delivered input; external input is OS-delivered from another process, not physical input",
         macOS: execFileSync("sw_vers", ["-productVersion"], {

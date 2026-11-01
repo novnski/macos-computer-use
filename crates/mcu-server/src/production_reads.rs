@@ -2,6 +2,7 @@ use super::{
     MigrationServer,
     production::{PublicError, PublicResult, refuse_options, success, target, text},
 };
+use mcu_engine::{EngineRequest, EngineResponse};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -25,19 +26,20 @@ impl MigrationServer {
                 .await?,
             )),
             "macos_list_apps" => {
-                let mut result = self
-                    .public_data("applications", json!({}), cancellation)
+                let response = self
+                    .public_engine_request(
+                        EngineRequest::ApplicationInventory { probe: None },
+                        cancellation,
+                    )
                     .await?;
-                let apps = result["running"]
-                    .as_array_mut()
-                    .map(|apps| {
-                        if args["includeBackground"] != true {
-                            apps.retain(|app| app["activationPolicy"] == "regular");
-                        }
-                        std::mem::take(apps)
-                    })
-                    .unwrap_or_default();
-                Ok(success(json!({"apps":apps})))
+                let EngineResponse::ApplicationInventory(inventory) = response else {
+                    return Err(PublicError::invalid(
+                        "application inventory response was mismatched",
+                    ));
+                };
+                Ok(success(
+                    json!({"apps":inventory.public_rows(args["includeBackground"] == true)}),
+                ))
             }
             "macos_activity" => {
                 let entries = self
@@ -130,10 +132,17 @@ impl MigrationServer {
                         json!({"kind":"menu_extras","target":args["app"].as_str().map(target),"includeMenus":args["includeMenus"],"limit":args["limit"]}),
                     )
                 } else {
-                    (
-                        "desktop_action",
-                        json!({"listId":args["listId"],"itemId":args["itemId"],"operation":operation,"action":args["action"],"route":args["route"],"path":args["path"]}),
-                    )
+                    let mut request = json!({
+                        "listId": args["listId"],
+                        "itemId": args["itemId"],
+                        "operation": operation,
+                        "action": args["action"].as_str().unwrap_or("AXPress"),
+                        "route": args["route"].as_str().unwrap_or("open_menu"),
+                    });
+                    if let Some(path) = args.get("path").filter(|value| !value.is_null()) {
+                        request["path"] = path.clone();
+                    }
+                    ("desktop_action", request)
                 };
                 Ok(success(
                     self.public_data(method, request, cancellation).await?,
@@ -210,13 +219,54 @@ impl MigrationServer {
                     request["target"] = target(app.as_str().unwrap_or(""));
                 }
                 request.as_object_mut().unwrap().remove("format");
-                let data = self
-                    .public_data("compatibility_wait", request, cancellation)
+                let response = self
+                    .public_request("compatibility_wait", request, cancellation)
                     .await?;
+                let EngineResponse::CompatibilityWait(mut wait) = response else {
+                    return Err(PublicError::invalid("mismatched wait response"));
+                };
+                super::production_publication::stage_wait(&wait);
+                let mut data = serde_json::to_value(&wait)
+                    .map_err(|error| PublicError::invalid(error.to_string()))?;
+                super::production_observations::adapt(&mut data);
+                super::production_windows::adapt(&mut data);
                 if data["matched"] == false {
                     return Err(PublicError{code:"wait_timeout".into(),message:"No requested condition held within the wait deadline; nothing was changed".into(),details:data});
                 }
-                Ok(success(data))
+                let formatted = wait.observation.take().map(|observation| {
+                    let observation = super::PresentedObservation::from(observation);
+                    if args["format"] == "json" {
+                        let mut compact = serde_json::to_value(&observation)
+                            .expect("presented observation is JSON serializable");
+                        compact["elements"] = Value::Array(
+                            observation
+                                .elements
+                                .iter()
+                                .map(super::compact_element)
+                                .collect(),
+                        );
+                        let mut output = data.clone();
+                        output["observation"] = compact;
+                        json!({"ok":true,"data":output}).to_string()
+                    } else {
+                        let mut output = data.clone();
+                        if let Some(object) = output.as_object_mut() {
+                            object.remove("observation");
+                        }
+                        format!(
+                            "{}\nobservation:\n{}",
+                            json!({"ok":true,"data":output}),
+                            super::observation_text(&observation, super::RustObserveFilter::All),
+                        )
+                    }
+                });
+                let mut result = success(data);
+                if let Some(formatted) = formatted
+                    && let Some(first) = result.content.first_mut()
+                {
+                    *first = rmcp::model::ContentBlock::text(formatted);
+                }
+                Ok(result)
             }
             "macos_record" => {
                 let (method, request, multiple) = super::production_recording::request(&args)?;

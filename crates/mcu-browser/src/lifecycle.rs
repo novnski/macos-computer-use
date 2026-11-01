@@ -21,7 +21,7 @@ impl BrowserSession {
                 .remove(handle)
                 .ok_or_else(|| BrowserError::Scope("unknown browser handle".into()))?
         };
-        self.uploads.clear(Some(handle));
+        self.uploads.cancel(Some(handle));
         binding.client.close();
         Ok(json!({"closed":true}))
     }
@@ -32,6 +32,13 @@ impl BrowserSession {
                 .state()
                 .as_object()
                 .expect("upload state")
+                .clone(),
+        );
+        value.as_object_mut().expect("resource state").extend(
+            self.resources
+                .state()
+                .as_object()
+                .expect("browser resource state")
                 .clone(),
         );
         value["profileStorageMonitors"] = json!(crate::profile_budget::monitors());
@@ -62,6 +69,9 @@ impl BrowserSession {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         self.uploads.retry_cleanup()?;
+        self.resources
+            .wait(until.saturating_duration_since(Instant::now()))
+            .await?;
         Ok(self.resource_state())
     }
     pub async fn shutdown(&self) -> Result<Value, BrowserError> {
@@ -73,13 +83,18 @@ impl BrowserSession {
     }
 
     pub async fn turn_ended(&self) -> Result<Value, BrowserError> {
-        self.uploads.clear(None);
+        self.uploads.cancel(None);
         self.uploads.retry_cleanup()?;
-        let (clients, profiles) = {
+        let (clients, profiles, isolated_leases) = {
             let mut state = self.state.lock().expect("browser session");
             let mut clients = HashMap::new();
+            let mut isolated_leases = HashMap::new();
             state.bindings.retain(|_, binding| {
                 if binding.endpoint.isolated.is_some() {
+                    isolated_leases.insert(
+                        binding.resource.recovery.lease.resource_id,
+                        binding.resource.clone(),
+                    );
                     binding.client.close();
                     false
                 } else {
@@ -96,11 +111,18 @@ impl BrowserSession {
                 .drain()
                 .map(|(_, profile)| profile)
                 .collect::<Vec<_>>();
-            (clients, profiles)
+            (clients, profiles, isolated_leases)
         };
         let until = Instant::now() + Duration::from_secs(10);
         let mut endpoints = 0;
         let mut failed = 0;
+        for lease in isolated_leases.into_values() {
+            self.resources.retire_if_unused(lease.clone(), &self.state);
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || lease.wait(remaining).await.is_err() {
+                failed += 1;
+            }
+        }
         for client in clients.values() {
             let remaining = until.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -133,12 +155,13 @@ impl BrowserSession {
                 failed += 1;
             }
         }
-        self.uploads.wait(Duration::from_secs(10)).await?;
         if failed > 0 {
             return Err(BrowserError::Uncertain(format!(
                 "turn cleanup completed {endpoints} browser endpoints and {closed} isolated profiles; {failed} resources need readback"
             )));
         }
+        self.uploads.clear(None);
+        self.uploads.wait(Duration::from_secs(10)).await?;
         Ok(
             json!({"browserEndpoints":endpoints,"isolatedProfilesClosed":closed,"ordinaryHandlesPreserved":true}),
         )

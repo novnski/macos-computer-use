@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import { captureMetadata } from "./ax-actions-capture-metadata.js";
 import { scenario8 } from "./ax-actions-case-08-scenario.js";
 import { scenario9 } from "./ax-actions-case-09-a-menu-command-runs-with-app-and-no-observation-and-returns-the-.js";
 import { scenario10 } from "./ax-actions-case-10-a-placeholder-observationid-with-app-counts-as-none.js";
@@ -87,49 +89,50 @@ export async function phase2(suiteContext: {
     "a menu command runs with app and no observation, and returns the next one",
     async () => scenario9({ state, ok, app, ranAfter }),
   );
-  await check("a placeholder observationId with app counts as none", async () =>
-    scenario10({ state, ok, app, ranAfter }),
+  await check(
+    "a stale placeholder observationId refuses before a valid menu call",
+    async () => scenario10({ state, ok, refused, app, ranAfter }),
   );
   await check(
     "a menu command's shortcut runs with app and no observation",
     async () => scenario11({ state, ok, app, ranAfter }),
   );
-  // Only a session that never looked at the app needs an observe for a plain key (BENCHMARK
-  // item 103): a second client is a new session.
+  // The public app-only route accepts menu shortcuts; a plain key needs explicit authority.
   await check(
-    "a plain key in a session that never looked at the app is refused before sending",
-    async () => scenario12({ connectSession, state, callOn, app }),
+    "an app-only plain key refuses; a fresh explicit observation allows one key",
+    async () =>
+      scenario12({ connectSession, state, fixtureCommand, callOn, app }),
   );
-  // Only a look the model saw counts (review of 354cadd): a refused command's implicit read does not.
+  // A refused menu lookup does not grant authority for an app-only plain key.
   await check(
-    "a refused observation-free command's own read is no look for a plain key",
-    async () => scenario13({ connectSession, callOn, app }),
+    "a refused menu read does not authorize an app-only plain key",
+    async () =>
+      scenario13({ connectSession, callOn, fixtureCommand, state, app }),
   );
-  // A window that moved (or opened) since the look takes the key where the model did not see it.
+  // Observe the moved window explicitly before sending a focused key.
   await check(
-    "a plain key waits for a look when the focused window moved since the last one",
-    async () => scenario14({ observe, state, fixtureCommand, refused, app }),
+    "a moved window still requires an explicit observation for a plain key",
+    async () =>
+      scenario14({ observe, state, fixtureCommand, refused, call, app }),
   );
-  // After an earlier look and a confirmed action, the key runs on a fresh implicit observation
-  // (smoke-3 0810415c: LibreOffice ctrl+2 right after a menu command).
+  // A confirmed prior click does not turn an app-only plain key into an explicit observation.
   await check(
-    "a plain key after an earlier look and a confirmed action runs on a fresh implicit observation",
+    "a plain key after a confirmed click uses a fresh explicit observation",
     async () =>
       scenario15({
         fixtureCommand,
         clickFieldByCapture,
-        ok,
+        refused,
+        call,
         app,
-        until,
         state,
       }),
   );
-  // A plain key with only the app runs on the look the session just took (BENCHMARK item 103:
-  // smoke-3 0a2e43bf pressed Return, fbb548ca Escape, right after a screenshot).
+  // A screenshot has a capture ID; it does not silently authorize an app-only plain key.
   await check(
-    "a plain key with only the app runs on the screenshot just taken",
+    "a screenshot alone does not authorize an app-only plain key",
     async () =>
-      scenario16({ fixtureCommand, observe, call, app, ok, until, state }),
+      scenario16({ fixtureCommand, observe, call, refused, app, state }),
   );
   // A screenshot's captureId authorizes one action and brings back no next observation. A click
   // on the field moves keyboard focus to it (a confirmed change), so the field gives up focus
@@ -139,24 +142,20 @@ export async function phase2(suiteContext: {
     extra: Record<string, unknown> = {},
     right = 0,
   ) {
-    if (right === 0) await fixtureCommand("blur");
+    if (right === 0) {
+      await fixtureCommand("blur");
+      assert.equal(
+        (await state()).fieldFocused,
+        false,
+        "fixture field was blurred before capture",
+      );
+    }
     const o = await observe();
     const field = find(o, (item) => item.role === "AXTextField", "field");
     const windowId = (o as unknown as { windows: { windowId: number }[] })
       .windows[0].windowId;
     const reply = await call("macos_screenshot", { app: app(), windowId });
-    const text = (
-      (reply.data?.content as { type: string; text?: string }[] | undefined) ??
-      []
-    ).find((item) => item.type === "text")?.text;
-    const shot = (
-      reply.data?.captureId ? reply.data : JSON.parse(text ?? "{}")
-    ) as {
-      captureId: string;
-      pixelWidth: number;
-      pixelHeight: number;
-      bounds: { x: number; y: number; width: number; height: number };
-    };
+    const shot = captureMetadata(reply);
     const bounds = field.bounds as NonNullable<typeof field.bounds>;
     return ok("macos_click", {
       observationId: shot.captureId,
@@ -191,7 +190,8 @@ export async function phase2(suiteContext: {
   );
   await check(
     "the look gate's refusal names why the app needs a look",
-    async () => scenario19({ clickFieldByCapture, refused, app, observe }),
+    async () =>
+      scenario19({ clickFieldByCapture, refused, app, observe, state }),
   );
   // includeScreenshot's paired read is that look (docs/features/tool-loop.md, section 15).
   await check(
@@ -205,16 +205,36 @@ export async function phase2(suiteContext: {
   // Electron writes a chord an NSMenu cannot hold into the title (BENCHMARK item 105: VS Code's
   // "Color Theme [⌘K ⌘T]"): the path names the item without it, and the chord is its shortcut.
   await check(
-    "a menu path names an item without the chord its title carries",
+    "a menu path requires the full exact title including its chord",
     async () => {
       const count = (await state()).invocations.length;
+      const error = await refused(
+        "macos_menu",
+        {
+          action: "invoke",
+          app: app(),
+          path: ["Actions", "Chord Command"],
+        },
+        "menu_item_not_found",
+      );
+      await Bun.sleep(300);
+      assert.equal(
+        (await state()).invocations.length,
+        count,
+        "inexact title sent no command",
+      );
       const data = await ok("macos_menu", {
         action: "invoke",
         app: app(),
-        path: ["Actions", "Chord Command"],
+        path: ["Actions", "Chord Command [⌘K ⌘J]"],
       });
-      await ranAfter(count, "chord");
-      return data.menu;
+      const ran = await ranAfter(count, "chord");
+      assert.deepEqual(
+        ran.map((item) => item.name),
+        ["chord"],
+      );
+      assert.equal(data.dispatched, true);
+      return { error, data, ran };
     },
   );
   await check(
@@ -225,7 +245,7 @@ export async function phase2(suiteContext: {
   // is not activated and the command runs as an AX press (review of f6158fc).
   await check(
     "an observation-free shortcut presses its menu command, also with delivery foreground",
-    async () => scenario23({ state, ok, app, ranAfter }),
+    async () => scenario23({ state, ok, refused, app, ranAfter }),
   );
   // The item the chord matched, not its title: an Option alternate shares its primary's title
   // (Keynote's two "New…"; review of e51d009).

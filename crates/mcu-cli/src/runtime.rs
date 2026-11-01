@@ -202,6 +202,7 @@ pub struct Worker {
     session: SessionLease,
     owner: Value,
     launched: bool,
+    activity_summary: Option<String>,
 }
 impl Worker {
     /// App readiness for transport bootstrap only. Passive lifecycle controls use their
@@ -241,6 +242,7 @@ impl Worker {
             session,
             owner,
             launched,
+            activity_summary: args.text("summary").map(str::to_owned),
         })
     }
     pub fn request(&self, request: EngineRequest, mutation: bool) -> Result<EngineResponse> {
@@ -248,6 +250,12 @@ impl Worker {
             Duration::from_secs(120),
             self.session.id().to_owned(),
         );
+        // Activity is caller-provided metadata only; retain the admitted session and deadline.
+        let control = if mutation {
+            control.with_activity(Some("mcu"), self.activity_summary.as_deref())
+        } else {
+            control
+        };
         self.client.handle_controlled(request,TraceContext::root().with_benchmark_env(),control).map_err(|error| {
             let unknown=error.outcome()==Outcome::Unknown || (mutation && error.code()=="engine_transport_failed");
             let mut failure = Failure::new(if unknown {"outcome_unknown"}else{error.code()},if unknown {format!("{error}. The action may have happened; observe before deciding and never replay automatically.")}else{error.to_string()},if unknown{3}else{1});

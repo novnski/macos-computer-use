@@ -103,7 +103,18 @@ export async function scenario1(suiteContext: {
   );
   const effects = data.steps.map((step: Json) => step.effect?.kind ?? null);
   assert.equal(effects[0], "changed", JSON.stringify(data.steps[0].effect));
-  assert.match(data.steps[0].effect.summary, /Count: 1|Count: \d+/);
+  assert.ok(data.steps[0].effect.summary.includes(`Count: ${start.count}`));
+  assert.ok(data.steps[0].effect.summary.includes(`Count: ${start.count + 1}`));
+  assert.ok(data.steps[0].effect.summary.length <= 160);
+  assert.ok(!/[\r\n\u2028\u2029]/.test(data.steps[0].effect.summary));
+  assert.ok(
+    data.steps[0].effect.details?.changes?.values?.some(
+      (change: Json) =>
+        change.elementId === label.elementId &&
+        change.from === `Count: ${start.count}` &&
+        change.to === `Count: ${start.count + 1}`,
+    ),
+  );
   assert.equal(data.steps[0].expectation.result, "met");
   assert.equal(effects[1], "changed", JSON.stringify(data.steps[1].effect));
   assert.equal(data.steps[1].expectation.result, "met");
@@ -121,7 +132,26 @@ export async function scenario1(suiteContext: {
   const mid = data.steps[4];
   assert.equal(mid.observationValid, false);
   assert.equal(mid.capture.coherence.mode, "validated_before_after");
-  assert.equal(mid.capture.screenshot.contentIndex, 1);
+  assert.equal(
+    mid.capture.screenshot.contentIndex,
+    result.content?.findIndex((item) => item.type === "image"),
+  );
+  assert.equal(
+    result.content?.[mid.capture.screenshot.contentIndex]?.type,
+    "image",
+  );
+  assert.equal(
+    result.content?.[mid.capture.screenshot.contentIndex]?.data,
+    result.images[0].data,
+  );
+  assert.equal(
+    result.content?.[data.finalCapture.screenshot.contentIndex]?.type,
+    "image",
+  );
+  assert.equal(
+    result.content?.[data.finalCapture.screenshot.contentIndex]?.data,
+    result.images[1].data,
+  );
   assert.ok(data.finalCapture.observationId);
   assert.equal(data.observationId, data.finalCapture.observationId);
   assert.equal(data.requiresObservation, false);

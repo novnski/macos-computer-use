@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { productLaunch } from "../scripts/product-entrypoints.js";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import {
   type BackgroundApp,
   foregroundTests,
@@ -13,6 +17,7 @@ import { phase1 } from "./run-phase-01.js";
 import { phase2 } from "./run-phase-02.js";
 import { phase3 } from "./run-phase-03.js";
 import { phase4 } from "./run-phase-04.js";
+import { privateEngineEnvironment } from "./rust-environment.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -250,8 +255,14 @@ export async function scrollDirections() {
       wheel.every((event) => event.towardEnd * sign >= 0),
       `every delivered ${direction} wheel delta points ${direction}: ${JSON.stringify(results.at(-1))}`,
     );
+    if (productRuntime() === "rust")
+      assert.equal(
+        scroll.direction,
+        direction,
+        "scroll result preserves the requested axis direction",
+      );
     assert.equal(
-      scroll.direction,
+      productRuntime() === "rust" ? scroll.effectDirection : scroll.direction,
       "requested",
       `${direction} result reports the observed direction: ${JSON.stringify(scroll)}`,
     );
@@ -268,17 +279,36 @@ export async function wrongWayScroll(measured: Record<string, unknown>) {
     name: "macos-computer-use-e2e-wrong-way",
     version: "0.1.0",
   });
-  await forced.connect(
-    new StdioClientTransport({
-      ...productLaunch(root, "mcp", {
-        ...process.env,
-        MACOS_COMPUTER_USE_WORKER_MODE: "stdio",
-        MACOS_COMPUTER_USE_WHEEL_INVERTED: inverted ? "0" : "1",
-      } as Record<string, string>),
-      stderr: "pipe",
-    }),
-  );
+  // Rust reads the override in the app-owned engine, not in the MCP process.
+  // Give this VM-only comparison its own private headless engine and socket.
+  const controlSocket =
+    productRuntime() === "rust" ? socketPath("inverse.sock") : undefined;
+  const engineSocket = controlSocket ? `${controlSocket}.engine` : undefined;
+  const stopFile = controlSocket
+    ? resolve(directory, "inverse-engine.stop")
+    : undefined;
+  const forcedEnv = {
+    ...process.env,
+    MACOS_COMPUTER_USE_WORKER_MODE: "stdio",
+    MACOS_COMPUTER_USE_WHEEL_INVERTED: inverted ? "0" : "1",
+    ...(controlSocket
+      ? {
+          MACOS_COMPUTER_USE_SOCKET_PATH: controlSocket,
+          MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+          MACOS_COMPUTER_USE_STOP_FILE: stopFile,
+        }
+      : {}),
+  };
+  const selectedEnv = controlSocket
+    ? privateEngineEnvironment(root, forcedEnv, "engine-host")
+    : (forcedEnv as Record<string, string>);
   try {
+    await forced.connect(
+      new StdioClientTransport({
+        ...productLaunch(root, "mcp", selectedEnv),
+        stderr: "pipe",
+      }),
+    );
     await fixtureCommand("scroll 300 600\nclearevents");
     const start = await eventually(
       fixtureState,
@@ -338,11 +368,26 @@ export async function wrongWayScroll(measured: Record<string, unknown>) {
         wheel.some((delta) => delta < 0),
         `the forced wheel really went up: ${detail}`,
       );
-    assert.equal(scroll.direction, "requested", detail);
+    if (productRuntime() === "rust")
+      assert.equal(scroll.direction, "down", detail);
+    assert.equal(
+      productRuntime() === "rust" ? scroll.effectDirection : scroll.direction,
+      "requested",
+      detail,
+    );
     assert.ok(Number(settled.scrollY) > Number(start.scrollY), detail);
     return result;
   } finally {
     await forced.close();
+    if (stopFile && engineSocket) {
+      // Stop only this test's private engine and prove its endpoint was removed.
+      await Bun.write(stopFile, "stop\n");
+      await eventually(
+        async () => existsSync(engineSocket),
+        (exists) => !exists,
+        "forced engine stopped",
+      );
+    }
     // The other worker's wheel is external input to this session's intervention monitor, which
     // requires a fresh read after 750 ms without target input before the next action.
     await Bun.sleep(1000);

@@ -95,12 +95,14 @@ case "axwindows":
     // Window titles through AX: CGWindowList names of other apps need Screen Recording.
     let root = AXUIElementCreateApplication(pid_t(args[2]) ?? 0)
     AXUIElementSetMessagingTimeout(root, 2)
-    let rows = (attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? []).map { window -> [String: Any] in
+    var value: CFTypeRef?
+    let axStatus = AXUIElementCopyAttributeValue(root, kAXWindowsAttribute as CFString, &value)
+    let rows = (value as? [AXUIElement] ?? []).map { window -> [String: Any] in
         let rect = frame(window) ?? .zero
         return ["title": attribute(window, kAXTitleAttribute) as? String ?? "", "subrole": attribute(window, kAXSubroleAttribute) as? String ?? "",
                 "frame": ["x": Double(rect.minX), "y": Double(rect.minY), "width": Double(rect.width), "height": Double(rect.height)]]
     }
-    json(["windows": rows])
+    json(["windows": rows, "axStatus": Int(axStatus.rawValue), "hasValue": value != nil])
 case "frame":
     guard let item = find(pid_t(args[2]) ?? 0, args[3]), let rect = frame(item) else { json(["found": false]) }
     json(["found": true, "frame": ["x": Double(rect.minX), "y": Double(rect.minY), "width": Double(rect.width), "height": Double(rect.height)]])

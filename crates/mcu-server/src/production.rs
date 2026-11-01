@@ -1,5 +1,5 @@
 use super::MigrationServer;
-use mcu_engine::{EngineRequest, EngineResponse};
+use mcu_engine::{ActionContractOptions, EngineRequest, EngineResponse};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
@@ -38,6 +38,7 @@ impl PublicError {
 
 pub fn success(mut data: Value) -> CallToolResult {
     use base64::Engine as _;
+    super::production_effects::adapt(&mut data);
     let images = super::production_images::extract(&mut data);
     let output = json!({"ok":true,"data":data});
     let mut result = CallToolResult::success(vec![ContentBlock::text(output.to_string())]);
@@ -52,6 +53,7 @@ pub fn success(mut data: Value) -> CallToolResult {
             }
         }
         Err(error) => {
+            super::production_publication::output_failed();
             result.is_error = Some(true);
             result.content.push(ContentBlock::text(format!(
                 "{}: {}; preserve action result and never replay",
@@ -153,6 +155,14 @@ impl MigrationServer {
             serde_json::from_value(Value::Object(args)).map_err(|error| {
                 PublicError::invalid(format!("unsupported {method} arguments: {error}"))
             })?;
+        self.public_engine_request(request, cancellation).await
+    }
+
+    pub(super) async fn public_engine_request(
+        &self,
+        request: EngineRequest,
+        cancellation: CancellationToken,
+    ) -> PublicResult<EngineResponse> {
         self.cancellable_engine_call(request, super::request_trace(), cancellation)
             .await
             .map_err(|error| {
@@ -176,15 +186,28 @@ impl MigrationServer {
         cancellation: CancellationToken,
     ) -> PublicResult<Value> {
         let response = self.public_request(method, args, cancellation).await?;
-        let mut response = serde_json::to_value(response)
-            .map_err(|error| PublicError::invalid(error.to_string()))?;
-        let mut data = response
-            .get_mut("data")
-            .map(Value::take)
-            .unwrap_or_else(|| json!({}));
-        super::production_observations::adapt(&mut data);
-        super::production_windows::adapt(&mut data);
-        Ok(data)
+        public_response_data(response)
+    }
+
+    pub(super) async fn public_typed_action_data(
+        &self,
+        request: EngineRequest,
+        source: &Value,
+        cancellation: CancellationToken,
+    ) -> PublicResult<Value> {
+        let options = serde_json::from_value(public_action_options(source)).map_err(|error| {
+            PublicError::invalid(format!("unsupported action_contract arguments: {error}"))
+        })?;
+        let response = self
+            .public_engine_request(
+                EngineRequest::ActionContract(ActionContractOptions {
+                    request: Box::new(request),
+                    options,
+                }),
+                cancellation,
+            )
+            .await?;
+        public_response_data(response)
     }
 
     pub(super) async fn public_action_data(
@@ -196,25 +219,7 @@ impl MigrationServer {
     ) -> PublicResult<Value> {
         let mut request = fields;
         request["method"] = json!(method);
-        let mut options = json!({});
-        for key in [
-            "expect",
-            "settleMs",
-            "effect",
-            "includeScreenshot",
-            "leaseIdleMs",
-            "leaseTimeoutMs",
-            "waitForInputMs",
-            "summary",
-            "foregroundAuto",
-        ] {
-            if let Some(value) = source.get(key) {
-                options[key] = value.clone();
-            }
-        }
-        if source["delivery"] == "foreground" && source["foreground"] != "lease" {
-            options["foregroundAuto"] = json!(true);
-        }
+        let options = public_action_options(source);
         self.public_data(
             "action_contract",
             json!({"request":request,"options":options}),
@@ -228,15 +233,19 @@ impl MigrationServer {
         name: &str,
         args: Value,
         cancellation: CancellationToken,
-    ) -> CallToolResult {
+    ) -> (
+        CallToolResult,
+        Vec<super::js_output_shape::JsPublication>,
+        bool,
+    ) {
         let args = match self.catalog.normalize(name, args) {
             Ok(args) => args,
-            Err(error) => return PublicError::invalid(error).result(),
+            Err(error) => return (PublicError::invalid(error).result(), vec![], false),
         };
-        match name {
-            "js" => {
-                let code = args["code"].as_str().unwrap_or("").to_owned();
-                self.rust_js(
+        if name == "js" {
+            let code = args["code"].as_str().unwrap_or("").to_owned();
+            return self
+                .rust_js_with_publication(
                     super::Parameters(super::RustJsParams {
                         code,
                         timeout_ms: args["timeout_ms"].as_u64(),
@@ -244,19 +253,33 @@ impl MigrationServer {
                     }),
                     cancellation,
                 )
-                .await
-            }
+                .await;
+        }
+        let result = match name {
             "js_reset" => {
                 self.javascript.reset();
-                CallToolResult::success(vec![ContentBlock::text(
-                    "JavaScript runtime reset. Existing apps and browser tabs remain open.",
-                )])
+                match self
+                    .javascript
+                    .wait_publication_drain(
+                        std::time::Instant::now() + std::time::Duration::from_secs(2),
+                    )
+                    .await
+                {
+                    Ok(()) => CallToolResult::success(vec![ContentBlock::text(
+                        "JavaScript runtime reset. Existing apps and browser tabs remain open.",
+                    )]),
+                    Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
+                        "reset_unconfirmed: {}",
+                        error.message
+                    ))]),
+                }
             }
             _ => match self.production_native(name, args, cancellation).await {
                 Ok(result) => super::production_observations::compact_successor(result),
                 Err(error) => error.result(),
             },
-        }
+        };
+        (result, vec![], false)
     }
 
     pub(super) async fn production_native(
@@ -283,4 +306,41 @@ impl MigrationServer {
         }
         self.production_read(name, args, cancellation).await
     }
+}
+
+fn public_response_data(response: EngineResponse) -> PublicResult<Value> {
+    super::production_publication::stage_response(&response);
+    let mut response =
+        serde_json::to_value(response).map_err(|error| PublicError::invalid(error.to_string()))?;
+    let mut data = response
+        .get_mut("data")
+        .map(Value::take)
+        .unwrap_or_else(|| json!({}));
+    super::production_observations::prioritize_action_additions(&mut data);
+    super::production_observations::adapt(&mut data);
+    super::production_windows::adapt(&mut data);
+    Ok(data)
+}
+
+fn public_action_options(source: &Value) -> Value {
+    let mut options = json!({});
+    for key in [
+        "expect",
+        "settleMs",
+        "effect",
+        "includeScreenshot",
+        "leaseIdleMs",
+        "leaseTimeoutMs",
+        "waitForInputMs",
+        "summary",
+        "foregroundAuto",
+    ] {
+        if let Some(value) = source.get(key) {
+            options[key] = value.clone();
+        }
+    }
+    if source["delivery"] == "foreground" && source["foreground"] != "lease" {
+        options["foregroundAuto"] = json!(true);
+    }
+    options
 }

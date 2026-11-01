@@ -1,6 +1,11 @@
 //! Authentication, scoped WebSocket lifetime, and disconnect cleanup.
 use super::*;
 
+enum Admission {
+    Upgrade(Vec<u8>, Handshake),
+    Cleanup(mcu_engine::SessionResourceRecovery),
+}
+
 pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
     let handshake = tokio::time::timeout(Duration::from_secs(5), async {
         let mut bytes = Vec::new();
@@ -32,6 +37,12 @@ pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
             socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
             return Ok(None);
         }
+        if request.path == Some("/resource-cleanup") && header("upgrade").is_none() {
+            let recovery = resource::decode(header("x-macos-computer-use-resource")
+                .ok_or_else(|| io::Error::other("resource required"))?)
+                .map_err(|_| io::Error::other("invalid resource"))?;
+            return Ok(Some(Admission::Cleanup(recovery)));
+        }
         let path = request.path.unwrap_or("");
         let tab_id = if path == "/cdp" { None }
             else if let Some(tab) = path.strip_prefix("/cdp?tabId=") {
@@ -61,10 +72,67 @@ pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
             if state.policy.as_ref().and_then(|policy|policy.identity()).as_deref()!=Some(requested){return Err(io::Error::other("engine identity mismatch"));}
             requested.to_owned()
         }else{String::new()};
-        Ok::<_, io::Error>(Some((bytes.clone(), Handshake { task_id: task_id.into(), tab_id, content, operator_session:operator_session.into(),authority_identity })))
+        let resource = if content {
+            Some(resource::decode(header("x-macos-computer-use-resource")
+                .ok_or_else(|| io::Error::other("resource required"))?)
+                .map_err(|_| io::Error::other("invalid resource"))?)
+        } else { None };
+        Ok::<_, io::Error>(Some(Admission::Upgrade(bytes.clone(), Handshake { task_id: task_id.into(), tab_id, content, operator_session:operator_session.into(),authority_identity,resource })))
     }).await;
-    let Ok(Ok(Some((bytes, scope)))) = handshake else {
+    let Ok(Ok(Some(admission))) = handshake else {
         return;
+    };
+    let (bytes, scope, lease) = match admission {
+        Admission::Cleanup(recovery) => {
+            let result = async {
+                let lease = resource::register(&state, recovery, None, None)
+                    .await
+                    .map_err(|_| io::Error::other("resource unavailable"))?;
+                resource::start(&state, &lease);
+                if resource::wait(&lease).await {
+                    Ok(())
+                } else {
+                    Err(io::Error::other("cleanup unconfirmed"))
+                }
+            };
+            let done = matches!(
+                tokio::time::timeout(Duration::from_secs(20), result).await,
+                Ok(Ok(()))
+            );
+            let reply = if done {
+                b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
+            } else {
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".as_slice()
+            };
+            let _ = socket.write_all(reply).await;
+            return;
+        }
+        Admission::Upgrade(bytes, scope) => {
+            let lease = if let Some(recovery) = scope.resource.clone() {
+                let admitted = async {
+                    let lease = resource::register(
+                        &state,
+                        recovery,
+                        Some(&scope.task_id),
+                        Some(&scope.operator_session),
+                    )
+                    .await?;
+                    resource::admit(&state, &lease).await?;
+                    Ok::<_, crate::BrowserError>(lease)
+                }
+                .await;
+                match admitted {
+                    Ok(lease) => Some(lease),
+                    Err(_) => {
+                        let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                        return;
+                    }
+                }
+            } else {
+                None
+            };
+            (bytes, scope, lease)
+        }
     };
     let stream = PrefixedStream {
         prefix: std::io::Cursor::new(bytes),
@@ -93,7 +161,9 @@ pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
     let stopped = state.stopped.child_token();
     {
         let mut clients = state.clients.lock().expect("browser clients lock");
-        if clients.len() >= MAX_CLIENTS {
+        if clients.len() >= MAX_CLIENTS
+            || lease.as_ref().is_some_and(|value| resource::closing(value))
+        {
             return;
         }
         clients.insert(
@@ -106,6 +176,7 @@ pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
                 task_id: scope.task_id.clone(),
                 operator_session: scope.operator_session.clone(),
                 authority_identity: scope.authority_identity.clone(),
+                resource_id: lease.as_ref().map(|value| resource::id(value)),
             },
         );
     }
@@ -119,31 +190,38 @@ pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
     if let Some(tab_id) = scope.tab_id {
         scope_packet["tabId"] = json!(tab_id);
     }
-    if state.native.try_send(scope_packet).is_ok() {
+    if let Some(lease) = &lease {
+        scope_packet["resource"] = resource::scope(lease);
+    }
+    let close_reason = if state.native.try_send(scope_packet).is_ok() {
         loop {
             tokio::select! {
                 biased;
-                _ = stopped.cancelled() => break,
+                _ = stopped.cancelled() => break "stopped",
                 message = incoming.recv() => {
-                    let Some(message) = message else { break };
-                    if !matches!(tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Text(message.text.into()))).await, Ok(Ok(()))) { break; }
+                    let Some(message) = message else { break "outgoing_closed" };
+                    if !matches!(tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Text(message.text.into()))).await, Ok(Ok(()))) { break "outgoing_failed"; }
                 }
                 message = socket.next() => match message {
                     Some(Ok(Message::Text(text))) => {
-                        if !receive_client(&state, &client_id, &scope, &text) { break; }
+                        if !receive_client(&state, &client_id, &scope, &text) { break "request_rejected"; }
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
-                        if !matches!(tokio::time::timeout(Duration::from_secs(1), socket.flush()).await, Ok(Ok(()))) { break; }
+                        if !matches!(tokio::time::timeout(Duration::from_secs(1), socket.flush()).await, Ok(Ok(()))) { break "flush_failed"; }
                     }
-                    _ => break,
+                    Some(Err(_)) => break "socket_error",
+                    _ => break "peer_closed",
                 }
             }
         }
-    }
+    } else {
+        "scope_queue_failed"
+    };
     let last_task_client = {
         let mut clients = state.clients.lock().expect("browser clients lock");
         clients.remove(&client_id);
         scope.content
+            && lease.is_none()
             && !clients
                 .values()
                 .any(|client| client.content && client.task_id == scope.task_id)
@@ -169,5 +247,9 @@ pub(super) async fn serve(mut socket: TcpStream, state: Arc<State>) {
     state
         .telemetry
         .event(Level::Debug, "browser_client_closed", None)
+        .label(
+            "reason",
+            mcu_telemetry::SafeLabel::from_static(close_reason),
+        )
         .emit();
 }

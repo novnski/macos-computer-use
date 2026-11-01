@@ -74,52 +74,174 @@ export async function lostReplyScenario(
   }
 }
 
-// The active batch owns the eighth host slot. Seven unfinished frames make a separate
-// cancellation connection hit admission refusal before the host can parse its message.
+// Fill the real host connection gate with owned, idle sockets. These do not send
+// frames, so an engine_busy reply proves connection admission, not work admission.
 export async function saturateEngineConnections(socketPath: string) {
   const sockets: Socket[] = [];
+  const maxPeers = 144; // Current host limit is 128; bounded slack covers other active peers.
+  const started = performance.now();
+  const receipt = {
+    maxPeers,
+    connected: 0,
+    livePeersAtConfirmation: 0,
+    busyResponses: 0,
+    unexpectedClosures: 0,
+    unexpectedReplies: 0,
+    connectErrors: 0,
+    firstConnectError: "" as string,
+    busyCode: "",
+    busyMessage: "",
+    confirmationCode: "",
+    elapsedMs: 0,
+  };
+  let releasing = false;
+  let firstBusy = false;
+  let resolveBusy: (() => void) | undefined;
+  let rejectBusy: ((error: Error) => void) | undefined;
+  const busy = new Promise<void>((resolveBusyPromise, rejectBusyPromise) => {
+    resolveBusy = resolveBusyPromise;
+    rejectBusy = rejectBusyPromise;
+  });
+  const timer = setTimeout(
+    () =>
+      rejectBusy?.(
+        new Error(
+          `engine connection saturation was not observed: ${JSON.stringify(receipt)}`,
+        ),
+      ),
+    2500,
+  );
   try {
-    for (let index = 0; index < 7; index++) {
-      await new Promise<void>((resolveConnected, reject) => {
-        const socket = createConnection(socketPath);
-        sockets.push(socket);
-        socket.once("connect", resolveConnected);
-        socket.once("error", reject);
+    for (let index = 0; index < maxPeers; index++) {
+      const peer = createConnection(socketPath);
+      sockets.push(peer);
+      let connected = false,
+        refused = false,
+        reply = "";
+      peer.on("connect", () => {
+        connected = true;
+        receipt.connected++;
+      });
+      peer.on("data", (chunk) => {
+        reply += String(chunk);
+        if (reply.length > 4096) {
+          receipt.unexpectedReplies++;
+          if (!firstBusy) rejectBusy?.(new Error("oversized saturation reply"));
+          peer.destroy();
+          return;
+        }
+        const newline = reply.indexOf("\n");
+        if (newline < 0 || refused) return;
+        try {
+          const value = JSON.parse(reply.slice(0, newline)) as {
+            ok?: boolean;
+            error?: { code?: string; message?: string };
+          };
+          assert.equal(value.ok, false);
+          assert.equal(value.error?.code, "engine_busy");
+          assert.equal(value.error?.message, "engine connection limit reached");
+          refused = true;
+          receipt.busyResponses++;
+          receipt.busyCode = value.error?.code ?? "";
+          receipt.busyMessage = value.error?.message ?? "";
+          if (!firstBusy) {
+            firstBusy = true;
+            resolveBusy?.();
+          }
+          peer.destroy();
+        } catch (error) {
+          receipt.unexpectedReplies++;
+          if (!firstBusy)
+            rejectBusy?.(
+              error instanceof Error ? error : new Error(String(error)),
+            );
+          peer.destroy();
+        }
+      });
+      peer.on("error", (error) => {
+        receipt.connectErrors++;
+        if (!receipt.firstConnectError)
+          receipt.firstConnectError = String(error);
+      });
+      peer.on("close", () => {
+        if (connected && !refused && !releasing) receipt.unexpectedClosures++;
       });
     }
-    const busy = await new Promise<{ error?: { code: string } }>(
-      (resolveReply, reject) => {
-        const probe = createConnection(socketPath);
-        sockets.push(probe);
-        let reply = "";
-        const timer = setTimeout(() => {
-          probe.destroy();
-          reject(new Error("engine connection saturation was not observed"));
-        }, 3000);
-        probe.on("data", (chunk) => {
-          reply += String(chunk);
-          if (!reply.includes("\n")) return;
-          clearTimeout(timer);
-          probe.destroy();
-          try {
-            resolveReply(JSON.parse(reply.slice(0, reply.indexOf("\n"))));
-          } catch (error) {
-            reject(error);
-          }
-        });
-        probe.on("error", (error) => {
-          clearTimeout(timer);
+    await busy;
+    clearTimeout(timer);
+    // A second fresh peer must also receive the real connection-limit refusal while
+    // the retained sockets are held, rather than trusting a transient busy event.
+    const confirm = createConnection(socketPath);
+    sockets.push(confirm);
+    const confirmation = await new Promise<{
+      ok?: boolean;
+      error?: { code?: string; message?: string };
+    }>((resolve, reject) => {
+      let reply = "";
+      const deadline = setTimeout(() => {
+        confirm.destroy();
+        reject(new Error("engine saturation confirmation timed out"));
+      }, 1000);
+      confirm.on("data", (chunk) => {
+        reply += String(chunk);
+        if (reply.length > 4096) {
+          clearTimeout(deadline);
+          reject(new Error("oversized saturation confirmation"));
+          return;
+        }
+        const newline = reply.indexOf("\n");
+        if (newline < 0) return;
+        clearTimeout(deadline);
+        try {
+          resolve(JSON.parse(reply.slice(0, newline)));
+        } catch (error) {
           reject(error);
-        });
-      },
+        }
+      });
+      confirm.on("error", (error) => {
+        clearTimeout(deadline);
+        reject(error);
+      });
+    });
+    assert.equal(confirmation.ok, false);
+    assert.equal(confirmation.error?.code, "engine_busy");
+    assert.equal(
+      confirmation.error?.message,
+      "engine connection limit reached",
     );
-    assert.equal(busy.error?.code, "engine_busy");
-    return () => {
-      for (const socket of sockets) socket.destroy();
-    };
+    receipt.confirmationCode = confirmation.error?.code ?? "";
+    confirm.destroy();
+    receipt.livePeersAtConfirmation = sockets.filter(
+      (peer) => !peer.destroyed && !peer.connecting,
+    ).length;
+    receipt.elapsedMs = performance.now() - started;
+    assert(receipt.livePeersAtConfirmation > 0, "owned idle peers remain held");
+    assert.equal(
+      receipt.unexpectedClosures,
+      0,
+      "no held peer disconnected during saturation",
+    );
+    assert.equal(
+      receipt.unexpectedReplies,
+      0,
+      "only the actual connection-limit refusal is expected",
+    );
+    return Object.assign(
+      () => {
+        releasing = true;
+        for (const peer of sockets) peer.destroy();
+      },
+      { receipt },
+    );
   } catch (error) {
-    for (const socket of sockets) socket.destroy();
-    throw error;
+    receipt.elapsedMs = performance.now() - started;
+    releasing = true;
+    for (const peer of sockets) peer.destroy();
+    throw new Error(
+      `engine connection saturation failed: ${String(error)}; receipt=${JSON.stringify(receipt)}`,
+    );
+  } finally {
+    clearTimeout(timer);
   }
 }
 

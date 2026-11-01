@@ -1,5 +1,6 @@
 // Ordered batch scenario phase 2; the entry owns cleanup and artifacts.
 
+import { batchCaptureFreshness } from "./batch-capture-freshness.js";
 import { scenario13 } from "./batch-case-13-stale-ids-name-what-replaced-them.js";
 import { scenario14 } from "./batch-case-14-expectations-met-unmet-and-timeout.js";
 import { scenario15 } from "./batch-case-15-progress-notifications-report-batch-steps.js";
@@ -13,6 +14,19 @@ import { scenario22 } from "./batch-case-22-a-target-resized-in-place-is-still-p
 import { scenario23 } from "./batch-case-23-observing-an-app-between-windows-waits-for-one.js";
 import { scenario24 } from "./batch-case-24-js-getpixel-reads-the-latest-screenshot-s-pixels.js";
 import { scenario25 } from "./batch-case-25-a-qt-app-s-no-effect-click-names-the-next-route.js";
+import { captureContentIndices } from "./batch-content-indices.js";
+import {
+  actionImageNoop,
+  actionImageOutputFailure,
+  actionImageSuccess,
+} from "./batch-js-action-image.js";
+import { actionImageEviction } from "./batch-js-action-image-eviction.js";
+import { constructorImageSafety } from "./batch-js-constructor-image.js";
+import { noopOutputFailure } from "./batch-js-noop-output-failure.js";
+import { prototypeImageSafety } from "./batch-js-prototype-image.js";
+import { rawBatchImage } from "./batch-js-raw-batch-image.js";
+import { batchOriginalGeneration } from "./batch-original-generation.js";
+import { batchResizeSafety } from "./batch-resize-safety.js";
 import {
   bundleId,
   cancelWaitMs,
@@ -26,6 +40,7 @@ import {
   nextStepMs,
   ok,
 } from "./batch-support.js";
+import { terminalHealthyCapScenarios } from "./batch-terminal-healthy-cap.js";
 import { assertUserFocusKept } from "./focus-guard.js";
 
 export async function phase2(suiteContext: {
@@ -35,6 +50,7 @@ export async function phase2(suiteContext: {
   observe: typeof import("./batch.js").observe;
   windowShot: typeof import("./batch.js").windowShot;
   call: typeof import("./batch.js").call;
+  connect: typeof import("./batch.js").connect;
   app: typeof import("./batch.js").app;
   client: typeof import("./batch.js").client;
   injector: typeof import("./batch.js").injector;
@@ -58,6 +74,7 @@ export async function phase2(suiteContext: {
     observe,
     windowShot,
     call,
+    connect,
     app,
     injector,
     dir,
@@ -82,6 +99,8 @@ export async function phase2(suiteContext: {
       element,
       windowShot,
       call,
+      connect,
+      dir,
       ok,
       center,
       eventually,
@@ -99,6 +118,7 @@ export async function phase2(suiteContext: {
       ok,
       eventually,
       app,
+      dir,
     }),
   );
 
@@ -182,6 +202,40 @@ export async function phase2(suiteContext: {
     }),
   );
 
+  await run(
+    "multi-capture content indexes survive resource and gateway file output",
+    async () => captureContentIndices({ root, env, app }),
+  );
+
+  await batchCaptureFreshness({
+    run,
+    reset,
+    readState,
+    observe,
+    call,
+    app,
+    dir,
+  });
+  await batchOriginalGeneration({
+    run,
+    call,
+    client: suiteContext.client,
+    root,
+    env,
+    dir,
+    app,
+  });
+
+  await terminalHealthyCapScenarios({
+    run,
+    reset,
+    readState,
+    observe,
+    call,
+    app,
+    dir,
+  });
+
   await run("Stop from the menu during a batch", async () =>
     scenario20({
       reset,
@@ -196,8 +250,19 @@ export async function phase2(suiteContext: {
   );
 
   await run(
-    "wall time: one batch versus the same steps as single calls",
-    async () => scenario21({ element, reset, observe, call, ok, app, timings }),
+    "wall time: changed-only batch versus the same single calls (default settle)",
+    async () =>
+      scenario21({
+        element,
+        reset,
+        observe,
+        readState,
+        eventually,
+        call,
+        ok,
+        app,
+        timings,
+      }),
   );
 
   await run("a target resized in place is still pressed", async () =>
@@ -215,6 +280,26 @@ export async function phase2(suiteContext: {
     }),
   );
 
+  const resizedCase = cases.at(-1);
+  if (resizedCase?.status === "failed" || resizedCase?.status === "blocked") {
+    cases.push({
+      name: "batch resize safety fixture",
+      status: "skipped",
+      ms: 0,
+      details: {
+        reason: "earlier resize action failed; no later fixture input",
+      },
+    });
+  } else {
+    await batchResizeSafety({
+      run,
+      root,
+      dir,
+      env,
+      client: suiteContext.client,
+    });
+  }
+
   await run("observing an app between windows waits for one", async () =>
     scenario23({
       reset,
@@ -225,6 +310,10 @@ export async function phase2(suiteContext: {
       call,
       app,
       ok,
+      dir,
+      env,
+      decodePng,
+      magentaBox,
     }),
   );
 
@@ -232,22 +321,72 @@ export async function phase2(suiteContext: {
     scenario24({ reset, dir, call, bundleId, ok, decodePng, magentaBox }),
   );
 
-  // Last: the worker remembers a Qt app for the life of its process.
-  await run("a Qt app's no-effect click names the next route", async () =>
-    scenario25({
-      reset,
-      dir,
-      command,
-      eventually,
-      readState,
-      events,
-      observe,
-      element,
-      center,
-      call,
-      ok,
-    }),
+  // Stop before further fixture actions if a post-dispatch image check fails. An uncertain
+  // action or output failure must never be replayed.
+  await run(
+    "js: action and batch images preserve authority and failure guidance",
+    async () => {
+      const context = {
+        reset,
+        dir,
+        call,
+        app,
+        bundleId,
+        ok,
+        decodePng,
+        magentaBox,
+        readState,
+        eventually,
+        events,
+      };
+      const success = await actionImageSuccess(context);
+      const noop = await actionImageNoop(context);
+      const noopFailure = await noopOutputFailure(context);
+      const failure = await actionImageOutputFailure(context);
+      const rawBatch = await rawBatchImage(context);
+      const prototype = await prototypeImageSafety(context);
+      const constructorSafety = await constructorImageSafety(context);
+      const eviction = await actionImageEviction(context);
+      return {
+        success,
+        noop,
+        noopFailure,
+        failure,
+        rawBatch,
+        prototype,
+        constructorSafety,
+        eviction,
+      };
+    },
   );
+  const imageCase = cases.at(-1);
+  if (imageCase?.status === "failed" || imageCase?.status === "blocked") {
+    cases.push({
+      name: "a Qt app's no-effect click names the next route",
+      status: "skipped",
+      ms: 0,
+      details: {
+        reason: "earlier action-image case failed; no later fixture actions",
+      },
+    });
+  } else {
+    // Last: the worker remembers a Qt app for the life of its process.
+    await run("a Qt app's no-effect click names the next route", async () =>
+      scenario25({
+        reset,
+        dir,
+        command,
+        eventually,
+        readState,
+        events,
+        observe,
+        element,
+        center,
+        call,
+        ok,
+      }),
+    );
+  }
 
   // A test app taking the foreground fails; the user switching apps is only reported.
   cases.push({

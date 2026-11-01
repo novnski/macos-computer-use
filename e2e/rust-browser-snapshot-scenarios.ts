@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { BrowserCompatCell } from "./rust-browser-compat-scenarios";
-import { resultText, type ToolResult } from "./rust-js-connection";
+import type { ToolResult } from "./rust-js-connection";
 
 const names = Array.from({ length: 24 }, (_, index) =>
   index === 0 ? "Blue Ceramic Mug" : `Product ${index + 1}`,
@@ -19,8 +19,20 @@ export function browserSnapshotResponse(
     { headers: { "content-type": "text/html" } },
   );
 }
-const output = (result: unknown) =>
-  JSON.parse(resultText(result as ToolResult));
+const output = (result: unknown) => {
+  const reply = result as ToolResult;
+  assert.notEqual(reply.isError, true, "snapshot cell succeeded");
+  const text = reply.content.filter((item) => item.type === "text");
+  if (text[0]?.text === "[macOS Computer Use] [untrusted data]") text.shift();
+  assert.equal(
+    text.length,
+    1,
+    "exactly one JSON payload after optional data notice",
+  );
+  const payload = JSON.parse(text[0]!.text) as { text?: unknown };
+  assert.equal(typeof payload.text, "string", "snapshot payload contains text");
+  return payload as { text: string };
+};
 export async function verifyBrowserSnapshotScenarios(
   cell: BrowserCompatCell,
   rootUrl: string,

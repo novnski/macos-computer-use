@@ -14,12 +14,15 @@ impl LocalEngine {
         };
         let state = stored.clone();
         let request = options.clone();
+        let direct_foreground = foreground_auto_direct();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("mcu-type-prepare-ax".to_string())
             .spawn(move || {
                 let _permit = permit;
-                let result = objc2::rc::autoreleasepool(|_| native::prepare_type_text(&state, &request));
+                let result = native::with_direct_foreground_prepare(direct_foreground, || {
+                    objc2::rc::autoreleasepool(|_| native::prepare_type_text(&state, &request))
+                });
                 let _ = sender.send(result);
             });
         if spawned.is_err() {
@@ -92,7 +95,11 @@ impl LocalEngine {
         self.require_operator(&bounded, &stored.app)?;
         let _focus = self.focus_guard.begin(bounded.session_id(), &stored.app);
         let prepared = self.bounded_type_text_prepare(&stored, options, &bounded)?;
+        let direct_keys = foreground_auto_direct() && native::prepared_type_text_uses_keys(&prepared);
         bounded.check_before_dispatch()?;
+        if direct_keys {
+            self.foreground_policy.authorize("typed keys in frontmost app")?;
+        }
         self.interventions.validate(&stored.intervention)?;
         let lease = match options.delivery {
             KeyDelivery::Background => None,
@@ -110,6 +117,9 @@ impl LocalEngine {
                 bounded.check_before_dispatch()?;
                 self.require_operator(&bounded, &stored.app)?;
                 self.interventions.validate(&stored.intervention)?;
+                if direct_keys {
+                    self.foreground_policy.authorize("typed keys in frontmost app")?;
+                }
                 if let Some(lease) = lease.as_ref() {
                     lease.checkpoint().map_err(|_| EngineError::ForegroundActivationFailed)?;
                 }
@@ -127,13 +137,22 @@ impl LocalEngine {
                 bounded.check_before_dispatch()?;
                 self.require_operator(&bounded, &stored.app)?;
                 self.interventions.validate(&stored.intervention)?;
+                if direct_keys {
+                    self.foreground_policy.authorize("typed keys in frontmost app")?;
+                }
                 if let Some(lease) = lease.as_ref() {
                     lease.checkpoint().map_err(|_| EngineError::ForegroundActivationFailed)?;
                 }
                 Ok(())
             },
             || self.consume_observation(&stored, &options.observation_id, &bounded),
-            || self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, lease.as_ref()),
+            || {
+                self.successor_checkpoint(&bounded, &stored.app, &stored.intervention, lease.as_ref())?;
+                if direct_keys {
+                    self.foreground_policy.authorize("typed keys in frontmost app")?;
+                }
+                Ok(())
+            },
         );
         // Finish on every ordinary exit, including an AX/foreground/intervention error. The
         // separate owner covers abrupt engine or server death through pipe EOF and its journal.

@@ -45,7 +45,10 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { productLaunch } from "../scripts/product-entrypoints.js";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import {
   assertUserFocusKept,
@@ -75,6 +78,7 @@ export const fixtureApp = resolve(root, "build/Native Actions Fixture.app");
 export const journalDir = resolve(
   homedir(),
   "Library/Application Support/macos-computer-use/substitutions",
+  ...(productRuntime() === "rust" ? ["rust"] : []),
 );
 export const statePath = resolve(dir, "fixture-state.json");
 
@@ -123,11 +127,19 @@ export const menuInputTable: Record<string, unknown>[] = [];
 /** The user's own input that interrupted a section-7 menu case (the case then ran once more). */
 export const hardwareInterruptions: Record<string, unknown>[] = [];
 export const unverified: string[] = [];
+let recoveryFailure: string | undefined;
+export function stopAfterRecoveryFailure(reason: string) {
+  recoveryFailure = reason;
+}
 // --only=<text>: run only the checks whose name contains it (the fixture setup always runs).
 export const only = process.argv
   .find((item) => item.startsWith("--only="))
   ?.slice(7);
 export async function check(name: string, body: () => Promise<unknown>) {
+  if (recoveryFailure)
+    throw new Error(
+      `Worker recovery failed; later cases were not dispatched: ${recoveryFailure}`,
+    );
   if (only && !name.includes(only) && !name.startsWith("user focus kept")) {
     checks.push({ name, ok: true, detail: { skipped: `--only=${only}` } });
     return;
@@ -226,39 +238,56 @@ export const prior = () => {
   return value;
 };
 
-export const client = new Client({
-  name: "native-actions-e2e",
-  version: "0.1.0",
-});
-export const transport = new StdioClientTransport({
-  ...productLaunch(root, "mcp", {
+const workerEnvironment = () =>
+  ({
     ...process.env,
     MACOS_COMPUTER_USE_APP_PATH: workerApp,
     MACOS_COMPUTER_USE_SOCKET_PATH: socket,
     MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
-  } as Record<string, string>),
-  stderr: "pipe",
-});
+  }) as Record<string, string>;
+const newClient = () =>
+  new Client({ name: "native-actions-e2e", version: "0.1.0" });
+const newTransport = () =>
+  new StdioClientTransport({
+    ...productLaunch(root, "mcp", workerEnvironment()),
+    stderr: "pipe",
+  });
+export let client = newClient();
+export let transport = newTransport();
+export async function connectIndependent() {
+  const independent = newClient();
+  await independent.connect(newTransport());
+  return independent;
+}
 export async function call(name: string, args: Record<string, unknown> = {}) {
-  const result = await client.callTool({ name, arguments: args });
-  const reply = (result.structuredContent as Reply | undefined) ?? {
-    ok: !result.isError,
-    data: { content: result.content },
-  };
-  calls.push({
+  // Record the attempt before transport so a lost reply still has an independent count.
+  const entry: Record<string, unknown> = {
     name,
     args: {
       ...args,
       text:
         typeof args.text === "string" ? `${args.text.length} chars` : undefined,
     },
-    ok: reply.ok,
-    error: reply.error && {
+  };
+  calls.push(entry);
+  try {
+    const result = await client.callTool({ name, arguments: args });
+    const reply = (result.structuredContent as Reply | undefined) ?? {
+      ok: !result.isError,
+      data: { content: result.content },
+    };
+    entry.ok = reply.ok;
+    entry.contentTypes = result.content.map((item) => item.type);
+    entry.error = reply.error && {
       code: reply.error.code,
       message: reply.error.message,
-    },
-  });
-  return reply;
+    };
+    return reply;
+  } catch (error) {
+    entry.ok = false;
+    entry.error = { code: "transport_error", message: String(error) };
+    throw error;
+  }
 }
 export async function ok(name: string, args: Record<string, unknown> = {}) {
   const reply = await call(name, args);
@@ -306,20 +335,52 @@ export const fixtureTime = async () => {
 export const workerPid = async () =>
   Number((await ok("macos_permissions")).pid);
 
-/** After `pid` was killed: waits until it is gone, then until a request starts a new worker. */
+/** Start the replacement explicitly; never replay the action whose reply was lost. */
 export async function nextWorker(pid: number) {
-  await until(
-    async () => alive(pid),
-    (running) => !running,
-    "the killed worker exited",
-    10000,
-  );
-  return until(
-    () => workerPid().catch(() => 0),
-    (next) => next > 0 && next !== pid,
-    "a new worker answers",
-    15000,
-  );
+  try {
+    await until(
+      async () => alive(pid),
+      (running) => !running,
+      "the killed worker exited",
+      10000,
+    );
+    if (productRuntime() === "rust") {
+      await client.close().catch(() => undefined);
+      const launch = productLaunch(root, "cli", workerEnvironment());
+      const child = Bun.spawn([launch.command, "permissions", "--json"], {
+        cwd: root,
+        env: launch.env,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      const [stdout, stderr, exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      assert.equal(
+        exit,
+        0,
+        `explicit worker restart failed: ${stderr || stdout}`,
+      );
+      const result = JSON.parse(stdout) as { ok?: boolean };
+      assert.equal(result.ok, true, "replacement worker must answer readiness");
+      client = newClient();
+      transport = newTransport();
+      await client.connect(transport);
+      calls.push({ name: "explicit_worker_restart", previousPid: pid });
+    }
+    return await until(
+      () => workerPid().catch(() => 0),
+      (next) => next > 0 && next !== pid,
+      "a new worker answers",
+      15000,
+    );
+  } catch (error) {
+    recoveryFailure = String(error);
+    throw error;
+  }
 }
 export function killWorker(pid: number, signal: NodeJS.Signals = "SIGKILL") {
   const command = execFileSync("ps", ["-p", String(pid), "-o", "command="], {
@@ -351,6 +412,7 @@ try {
       fixture = value;
     },
     fixtureApp,
+    workerApp,
     statePath,
     state,
     until,
@@ -367,6 +429,8 @@ try {
     fixtureCommand,
     observe,
     call,
+    calls,
+    connectIndependent,
     probeText,
     fieldValue,
     classify,
@@ -377,6 +441,7 @@ try {
     workerPid,
     killWorker,
     nextWorker,
+    stopAfterRecoveryFailure,
     refused,
     find,
     fixtureTime,
@@ -395,6 +460,8 @@ try {
     state,
     refused,
     unverified,
+    dir,
+    client,
     focusKept,
     hardwareInterruptions,
     call,
@@ -451,10 +518,13 @@ try {
     eventsSince,
     focusKept,
     client,
+    connectIndependent,
+    stopAfterRecoveryFailure,
   });
   await phase5({
     check,
     quitInstance,
+    calls,
     observe,
     ok,
     center,

@@ -2,6 +2,22 @@ pub fn capture(
     options: &CaptureOptions,
     control: &RequestControl,
 ) -> Result<ScreenCapture, EngineError> {
+    capture_with_implicit_guard(options, control, None)
+}
+
+pub(super) fn capture_implicit_observe(
+    options: &CaptureOptions,
+    control: &RequestControl,
+    started: u64,
+) -> Result<ScreenCapture, EngineError> {
+    capture_with_implicit_guard(options, control, Some(started))
+}
+
+fn capture_with_implicit_guard(
+    options: &CaptureOptions,
+    control: &RequestControl,
+    implicit_started: Option<u64>,
+) -> Result<ScreenCapture, EngineError> {
     control.check_before_dispatch()?;
     let current_permissions = permissions();
     if !current_permissions.accessibility {
@@ -12,12 +28,20 @@ pub fn capture(
     }
     let started = Instant::now();
     let app = resolve_target(&options.target)?;
+    let case35_diagnostic = case35_capture_diagnostic_enabled(app.bundle_id.as_deref(), control);
+    if let Some(launched) = implicit_started {
+        implicit_observe_require_visible(app.pid, launched, control)?;
+    }
     if let Some(reason) = capture_exclusion_reason(&app) {
         return Err(EngineError::CaptureExcluded(reason));
     }
-    // Refuse known unresolved evidence before any target/privacy reads. A fresh probe runs
-    // immediately before SCK after those bounded reads complete.
-    capture_require_confirmation_status(capture_consent_snapshot())?;
+    // A new explicit request may refresh cached unresolved evidence before AX privacy reads.
+    // Visible or unreadable evidence still refuses; only a complete absence may clear it.
+    let mut confirmation = capture_consent_snapshot();
+    if confirmation.unresolved || confirmation.prompt == CapturePromptState::Visible {
+        confirmation = capture_consent_status(current_permissions.accessibility);
+    }
+    capture_require_confirmation_status(confirmation)?;
     capture_checkpoint(control)?;
     let root = AXUIElement::application(app.pid);
     root.set_messaging_timeout(
@@ -29,27 +53,69 @@ pub fn capture(
             .max(0.001),
     )
     .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-    let window = capture_window(&root, app.pid, options.window_id, control)?;
+    let window = match capture_window(&root, app.pid, options.window_id, control) {
+        Ok(window) => window,
+        Err(error) => {
+            if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
+                case35_capture_diagnostic_store(serde_json::json!({
+                    "stage":if options.window_id.is_some() {"explicit_window_selection_unavailable"} else {"ax_selection_unavailable"},
+                    "ownerPid":app.pid, "requestedWindowId":options.window_id, "selectedAX":null,
+                }));
+            }
+            return Err(error);
+        }
+    };
     capture_checkpoint(control)?;
     let frame = capture_window_frame(&window, control)?;
+    let selection = Case35CaptureSelection {
+        enabled:case35_diagnostic, pid:app.pid, requested:options.window_id,
+        window:&window, frame, control,
+    };
     let (window_id, bounds) = match options.window_id {
-        Some(id) => (id, capture_window_bounds(app.pid, id)?),
+        Some(id) => match capture_window_bounds(app.pid, id) {
+            Ok(bounds) => (id, bounds),
+            Err(error) => {
+                if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
+                    selection.record(serde_json::json!({"stage":"explicit_cg_id_missing", "selectedCGWindowId":id}));
+                }
+                return Err(error);
+            }
+        },
         None => {
-            let candidates = capture_candidates(app.pid)?;
+            let candidates = match capture_candidates(app.pid) {
+                Ok(candidates) => candidates,
+                Err(error) => {
+                    if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
+                        selection.record(serde_json::json!({"stage":"cg_inventory_unavailable"}));
+                    }
+                    return Err(error);
+                }
+            };
             let mut matches = candidates
                 .iter()
                 .copied()
                 .filter(|(_, bounds)| capture_frame_matches(frame, *bounds))
                 .collect::<Vec<_>>();
+            let exact_count = matches.len();
             // Headless AX/Quartz origins may differ. Unique dimensions within this exact
             // owner's entire window list still identify the only eligible window.
             if matches.is_empty() {
                 matches = candidates
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .filter(|(_, bounds)| capture_dimensions_match(frame, *bounds))
                     .collect();
             }
             if matches.len() != 1 {
+                if case35_diagnostic {
+                    let dimension_count = candidates.iter()
+                        .filter(|(_, bounds)| capture_dimensions_match(frame, *bounds)).count();
+                    selection.record(serde_json::json!({
+                        "stage":"cg_ax_frame_ambiguous", "exactMatches":exact_count,
+                        "dimensionMatches":dimension_count,
+                        "cgOwnerWindows":case35_cg_candidates_diagnostic(&candidates),
+                    }));
+                }
                 return Err(EngineError::WindowNotFound);
             }
             matches[0]
@@ -57,6 +123,12 @@ pub fn capture(
     };
     // An approximate nearest window is insufficient authority to capture pixels.
     if !capture_dimensions_match(frame, bounds) {
+        if case35_diagnostic {
+            selection.record(serde_json::json!({
+                "stage":"cg_selected_dimensions_mismatch", "selectedCGWindowId":window_id,
+                "selectedCG":case35_cg_candidates_diagnostic(&[(window_id, bounds)]),
+            }));
+        }
         return Err(EngineError::WindowNotFound);
     }
     let before = capture_secure_regions(&window, control)?;
@@ -67,9 +139,23 @@ pub fn capture(
     // before native capture rather than dispatching while a prompt is known unresolved.
     capture_require_confirmation_before_dispatch()?;
     capture_checkpoint(control)?;
-    let captured = sck_window_rgba(app.pid,target_key(&app), window_id, bounds, control);
+    let captured = sck_window_rgba_with_implicit_guard(
+        app.pid, target_key(&app), window_id, bounds, control, implicit_started,
+    );
     capture_record_consent_outcome(&captured);
-    let mut raw = captured?;
+    let mut raw = match captured {
+        Ok(raw) => raw,
+        Err(error) => {
+            if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
+                let mut detail = case35_capture_diagnostic_take().unwrap_or_else(|| serde_json::json!({
+                    "stage":"sck_window_not_found_unclassified", "selectedCGWindowId":window_id,
+                }));
+                detail["selectedCG"] = case35_cg_candidates_diagnostic(&[(window_id, bounds)]);
+                selection.record(detail);
+            }
+            return Err(error);
+        }
+    };
     capture_checkpoint(control)?;
     let redacted_regions = capture_secure_regions(&window, control)?;
     if before != redacted_regions || capture_window_frame(&window, control)? != frame {
@@ -94,9 +180,23 @@ pub fn capture(
     capture_checkpoint(control)?;
     capture_require_confirmation_answer()?;
     capture_checkpoint(control)?;
+    if let Some(launched) = implicit_started {
+        implicit_observe_require_visible(app.pid, launched, control)?;
+    }
     // AX providers may keep reporting the old frame during a real WindowServer resize.
     // Revalidate the independent owner-bound CG row at the final pixel release boundary.
-    let current_bounds = capture_window_bounds(app.pid, window_id)?;
+    let current_bounds = match capture_window_bounds(app.pid, window_id) {
+        Ok(value) => value,
+        Err(error) => {
+            if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
+                selection.record(serde_json::json!({
+                    "stage":"cg_post_capture_missing", "selectedCGWindowId":window_id,
+                    "selectedCG":case35_cg_candidates_diagnostic(&[(window_id, bounds)]),
+                }));
+            }
+            return Err(error);
+        }
+    };
     if (current_bounds.origin.x, current_bounds.origin.y, current_bounds.size.width, current_bounds.size.height)
         != (bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height) {
         return Err(EngineError::CapturePrivacyIncomplete(

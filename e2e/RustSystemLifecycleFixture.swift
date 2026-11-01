@@ -20,7 +20,7 @@ final class LifecycleWindow: NSWindow {
 }
 
 final class CompatibilityProtectedPanel: NSPanel {
-    override func accessibilitySubrole() -> String? { "AXSystemDialog" }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { NSAccessibility.Subrole(rawValue: "AXSystemDialog") }
 }
 
 // Native, VM-only evidence owner. It exposes no automation bridge to the product.

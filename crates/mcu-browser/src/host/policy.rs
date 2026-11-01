@@ -43,6 +43,35 @@ pub(super) async fn authorize_packet(state: &State, packet: &mut Value) -> bool 
             true
         }
         Err(error) => {
+            state
+                .telemetry
+                .event(
+                    mcu_telemetry::Level::Debug,
+                    "browser_policy_dispatch_refused",
+                    None,
+                )
+                .flag(
+                    "stopped",
+                    matches!(
+                        &error,
+                        crate::BrowserError::Policy("browser_stopped_by_user")
+                    ),
+                )
+                .flag(
+                    "identity_changed",
+                    matches!(
+                        &error,
+                        crate::BrowserError::Policy("browser_policy_changed")
+                    ),
+                )
+                .flag(
+                    "owner_mismatch",
+                    matches!(
+                        &error,
+                        crate::BrowserError::Policy("browser_session_owner_mismatch")
+                    ),
+                )
+                .emit();
             let id = packet["message"]["id"].as_u64().unwrap_or(0);
             client.pending.remove(&id);
             let code = if matches!(
@@ -111,7 +140,36 @@ pub(super) async fn watch(state: Arc<State>) {
                         last_rules = encoded;
                     }
                 }
-                Err(_) => {
+                Err(error) => {
+                    state
+                        .telemetry
+                        .event(
+                            mcu_telemetry::Level::Debug,
+                            "browser_policy_watch_refused",
+                            None,
+                        )
+                        .flag(
+                            "stopped",
+                            matches!(
+                                &error,
+                                crate::BrowserError::Policy("browser_stopped_by_user")
+                            ),
+                        )
+                        .flag(
+                            "identity_changed",
+                            matches!(
+                                &error,
+                                crate::BrowserError::Policy("browser_policy_changed")
+                            ),
+                        )
+                        .flag(
+                            "owner_mismatch",
+                            matches!(
+                                &error,
+                                crate::BrowserError::Policy("browser_session_owner_mismatch")
+                            ),
+                        )
+                        .emit();
                     if let Some(client) =
                         state.clients.lock().expect("browser clients lock").get(&id)
                     {

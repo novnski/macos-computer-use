@@ -94,9 +94,20 @@ export async function phase1(suiteContext: {
     sizeAfterReset,
     "js_reset stops timers started by earlier cells",
   );
-  assert.ok(
-    (await run("function f() {")).text.includes("Unexpected end of input"),
-    "incomplete input reports the syntax error",
+  // The parser may use QuickJS or V8 wording; syntax classification and recovery are required.
+  const incomplete = await run("function f() {");
+  assert.equal(incomplete.result.isError, true, "incomplete input is an error");
+  assert.match(
+    incomplete.text,
+    /\bSyntaxError\b/,
+    "incomplete input reports a syntax error",
+  );
+  const afterSyntax = await run('nodeRepl.write("syntax-recovered")');
+  assert.notEqual(afterSyntax.result.isError, true);
+  assert.match(
+    afterSyntax.text,
+    /syntax-recovered/,
+    "syntax error leaves the session usable",
   );
   assert.ok(
     (await run("throw 'plain-string'")).text.includes("plain-string"),
@@ -143,16 +154,18 @@ export async function phase1(suiteContext: {
     writtenAt <= respondedAt,
     "no side effect after the cell's response",
   );
-  // Work a returned cell left running may not act on apps or tabs.
+  // Rust clears outstanding timers before returning; no callback may inherit a later cell.
   const leftover = resolve(directory, "leftover.txt");
-  await run(
+  const returned = await run(
     `setTimeout(async () => { try { await cua.listApps({ emit: false }); require("fs").writeFileSync(${JSON.stringify(leftover)}, "acted") } catch (error) { require("fs").writeFileSync(${JSON.stringify(leftover)}, String(error.message)) } }, 200); nodeRepl.write("returned")`,
   );
+  assert.notEqual(returned.result.isError, true, returned.text);
+  assert.match(returned.text, /returned/);
   await new Promise((r) => setTimeout(r, 700));
-  assert.match(
-    await readFile(leftover, "utf8"),
-    /background_work_refused/,
-    "a returned cell's timer cannot act",
+  await assert.rejects(
+    readFile(leftover, "utf8"),
+    { code: "ENOENT" },
+    "a returned cell cancels its remaining timers without a callback effect",
   );
   // Image bytes must form a complete image, not just a recognised signature.
   const jpeg = resolve(directory, "sips.jpg");

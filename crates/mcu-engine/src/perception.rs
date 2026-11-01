@@ -179,6 +179,9 @@ pub struct PerceptionOptions {
     /// Standalone screenshot authority uses returned-image pixels. Paired AX reads keep points.
     #[serde(default)]
     pub capture_authority: bool,
+    /// Only callers explicitly prepared to receive a text-only result may enable this.
+    #[serde(default)]
+    pub allow_missing_screenshot: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -243,7 +246,7 @@ pub struct OcrLine {
     pub text: String,
     pub confidence: f64,
     pub bounds: ElementFrame,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<OcrWord>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -338,12 +341,20 @@ pub struct MarksResult {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ScreenshotSkipped {
+    pub code: String,
+    pub message: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PerceptionResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ax_quality: Option<serde_json::Value>,
     pub observation: Observation,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screenshot: Option<PerceptionImage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screenshot_skipped: Option<ScreenshotSkipped>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ocr: Option<OcrResult>,
     #[serde(skip_serializing_if = "Option::is_none")]

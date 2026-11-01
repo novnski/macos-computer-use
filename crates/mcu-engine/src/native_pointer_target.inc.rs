@@ -1,3 +1,75 @@
+fn read_hover_help(target: PassiveTypeElement, pid: i32) -> Option<String> {
+    let mut candidate = Some(target.0);
+    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(400));
+    budget.per_read = Duration::from_millis(100);
+    for _ in 0..3 {
+        let Some(element) = candidate else { break };
+        if !context_owner(&element, pid) { break; }
+        match command_menu_string(&mut budget, &element, "AXSubrole") {
+            Ok(Some(role)) if role == kAXSecureTextFieldSubrole => break,
+            Err(_) => break,
+            _ => {}
+        }
+        if let Ok(Some(value)) = command_menu_string(&mut budget, &element, "AXHelp") {
+            let value: String = value.chars().take(500).collect();
+            if !value.is_empty() { return Some(value); }
+        }
+        candidate = budget.read(&element, || element.parent());
+    }
+    None
+}
+
+fn bounded_hover_help(prepared: &PreparedPointerTarget, coordinate: bool) -> Option<String> {
+    // The permit bounds advisory AX timeouts; this read-only worker cannot dispatch input.
+    if SYSTEM_AX_READS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+        (active < SYSTEM_AX_READ_LIMIT).then_some(active + 1)
+    }).is_err() {
+        return None;
+    }
+    let permit = SystemReadPermit;
+    let target = PassiveTypeElement(prepared.element.clone());
+    let pid = prepared.app.pid;
+    let ax_point = CGPoint::new(
+        prepared.window_frame.x + prepared.point.x - prepared.window_bounds.origin.x,
+        prepared.window_frame.y + prepared.point.y - prepared.window_bounds.origin.y,
+    );
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let spawned = std::thread::Builder::new().name("mcu-hover-help".into()).spawn(move || {
+        let _permit = permit;
+        let target = if coordinate {
+            let root = AXUIElement::application(pid);
+            let _ = root.set_messaging_timeout(0.1);
+            let mut raw: AXUIElementRef = std::ptr::null_mut();
+            let code = unsafe {
+                AXUIElementCopyElementAtPosition(
+                    root.as_concrete_TypeRef(), ax_point.x as f32, ax_point.y as f32, &raw mut raw,
+                )
+            };
+            let _ = root.set_messaging_timeout(0.0);
+            if code == 0 && !raw.is_null() {
+                let hit = unsafe { AXUIElement::wrap_under_create_rule(raw) };
+                context_owner(&hit, pid).then_some(PassiveTypeElement(hit))
+            } else { None }
+        } else {
+            Some(target)
+        };
+        let _ = sender.send(target.and_then(|element| read_hover_help(element, pid)));
+    });
+    if spawned.is_err() { return None; }
+    receiver.recv_timeout(Duration::from_millis(500)).ok().flatten()
+}
+
+fn appkit_hover_refusal(prepared: &PreparedPointerTarget, coordinate: bool) -> EngineError {
+    let help = bounded_hover_help(prepared, coordinate);
+    let mut details = serde_json::json!({"appKind":"appkit", "outcome":"refused", "replay":false});
+    if let Some(help) = help { details["help"] = serde_json::json!(help); }
+    EngineError::Structured {
+        code: "hover_requires_foreground".into(),
+        message: "AppKit hover requires the real pointer; no event was sent. Use an authorized foreground lease.".into(),
+        details,
+    }
+}
+
 fn prepare_pointer_target(
     state: &StoredObservation,
     element_id: &str,

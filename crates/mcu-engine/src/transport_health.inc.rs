@@ -134,6 +134,7 @@ pub(crate) fn probe_owner_health(
         input_wait_ms: 0,
         activity_client: Some("Worker health recovery".into()),
         activity_summary: None,
+        progress: false,
         request: Box::new(EngineRequest::Health),
     };
     if write_json_line(&mut stream, &message).is_err() || stream.set_nonblocking(true).is_err() {

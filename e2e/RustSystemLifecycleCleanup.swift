@@ -18,6 +18,8 @@ struct FixtureShape: Codable {
 }
 let fixtureShapes = [
     FixtureShape(runPrefix: "rust-system-lifecycle-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
+    FixtureShape(runPrefix: "rust-native-compatibility-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
+    FixtureShape(runPrefix: "cli-enrollment-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "rust-menus-", binarySuffix: "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture"),
 ]
 struct Report: Codable {
@@ -95,12 +97,17 @@ do {
     guard found >= 0 && found < pids.count else { throw Failure.refused("process list changed beyond bound") }
     for pid in pids.prefix(Int(found)) where pid > 0 && pid != getpid() {
         guard let (observedPath, info) = process(pid), let path = observedPath,
-              path.hasPrefix(prefix),
-              let shape = fixtureShapes.first(where: { path.hasSuffix($0.binarySuffix) }) else { continue }
+              path.hasPrefix(prefix) else { continue }
+        let matchingSuffixes = fixtureShapes.filter { path.hasSuffix($0.binarySuffix) }
+        if matchingSuffixes.isEmpty { continue }
         do {
+            // Several known suites use the same fixture binary name; both the exact run
+            // prefix and suffix must match before any process can be signalled.
+            guard let shape = matchingSuffixes.first(where: { candidate in
+                let run = String(path.dropFirst(prefix.count).dropLast(candidate.binarySuffix.count))
+                return run.hasPrefix(candidate.runPrefix) && !run.contains("/") && run.count > candidate.runPrefix.count
+            }) else { throw Failure.refused("unexpected fixture artifact location: \(path)") }
             let run = String(path.dropFirst(prefix.count).dropLast(shape.binarySuffix.count))
-            guard run.hasPrefix(shape.runPrefix), !run.contains("/"),
-                  run.count > shape.runPrefix.count else { throw Failure.refused("unexpected fixture artifact location: \(path)") }
             if scope != "all" && prefix + run != scope { continue }
             let owned = try identity(pid, path: path, info: info)
             report.candidates.append(owned)

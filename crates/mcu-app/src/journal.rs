@@ -19,6 +19,11 @@ struct State {
     writable: bool,
     cleared: u64,
     thumbnails: bool,
+    thumbnails_configured: bool,
+    thumbnail_purge: bool,
+    thumbnail_since: u64,
+    thumbnail_attempts: u64,
+    thumbnail_error: Option<String>,
     seen: BTreeMap<String, u64>,
     initialized: bool,
     record_since: u64,
@@ -52,6 +57,11 @@ impl Journal {
             writable: error.is_none(),
             cleared,
             thumbnails: false,
+            thumbnails_configured: false,
+            thumbnail_purge: false,
+            thumbnail_since: 0,
+            thumbnail_attempts: 0,
+            thumbnail_error: None,
             seen: BTreeMap::new(),
             initialized: false,
             record_since: 0,
@@ -142,7 +152,8 @@ impl Journal {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let days = days.clamp(1, 365);
         let max = max.clamp(1, 5000);
-        if state.enabled == enabled
+        if state.thumbnails_configured
+            && state.enabled == enabled
             && state.days == days
             && state.max == max
             && state.thumbnails == thumbnails
@@ -152,10 +163,22 @@ impl Journal {
         if !state.enabled && enabled {
             state.record_since = now_ms();
         }
+        if !thumbnails && (!state.thumbnails_configured || state.thumbnails) {
+            state.thumbnail_purge = true;
+            strip_thumbnails(&mut state.rows);
+        }
+        if enabled && thumbnails && (!state.enabled || !state.thumbnails) {
+            // The next millisecond is fail-closed for an action started in the same tick
+            // as opt-in, whose order cannot be established from millisecond timestamps.
+            state.thumbnail_since = now_ms().saturating_add(1);
+            state.thumbnail_attempts = 0;
+            state.thumbnail_error = None;
+        }
         state.enabled = enabled;
         state.days = days;
         state.max = max;
         state.thumbnails = thumbnails;
+        state.thumbnails_configured = true;
         drop(state);
         let _ = self.wake.try_send(());
     }
@@ -183,6 +206,9 @@ impl Journal {
             .max(cleared);
         let current = std::mem::take(&mut state.rows);
         state.rows = storage::merge(disk, current, cutoff, state.max);
+        if state.thumbnail_purge || !state.thumbnails {
+            strip_thumbnails(&mut state.rows);
+        }
         state.cleared = cleared;
         Ok(())
     }
@@ -287,9 +313,25 @@ impl Journal {
         if !state.enabled
             || !state.thumbnails
             || !state.writable
-            || !state.rows.iter().any(|r| r.id == id)
+            || !state
+                .rows
+                .iter()
+                .any(|r| r.id == id && r.started_ms >= state.thumbnail_since)
         {
             return Ok(());
+        }
+        // An off→on transition may race the queued writer. Remove the prior references and
+        // files before adding a new image, so re-enabling cannot revive opted-out thumbnails.
+        if state.thumbnail_purge {
+            let disk = storage::load(&self.root)?;
+            let cutoff = now_ms()
+                .saturating_sub(state.days * 86_400_000)
+                .max(storage::epoch(&self.root)?);
+            let mut rows = storage::merge(disk, state.rows.clone(), cutoff, state.max);
+            strip_thumbnails(&mut rows);
+            storage::save(&self.root, &rows)?;
+            state.rows = rows;
+            state.thumbnail_purge = false;
         }
         storage::thumbnail_directory(&self.root)?;
         let mut file = OpenOptions::new()
@@ -314,12 +356,37 @@ impl Journal {
         state.rows = rows;
         Ok(())
     }
-    pub fn thumbnail_allowed(&self) -> bool {
+    pub fn thumbnail_since(&self) -> Option<u64> {
         let state = self
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        state.enabled && state.thumbnails && state.writable
+        (state.enabled && state.thumbnails && state.writable).then_some(state.thumbnail_since)
+    }
+    pub fn note_thumbnail_attempt(&self, started_ms: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.enabled && state.thumbnails && started_ms >= state.thumbnail_since {
+            state.thumbnail_attempts = state.thumbnail_attempts.saturating_add(1);
+        }
+    }
+    pub fn note_thumbnail_result(&self, started_ms: u64, code: Option<&str>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.enabled && state.thumbnails && started_ms >= state.thumbnail_since {
+            state.thumbnail_error = code.map(str::to_owned);
+        }
+    }
+    pub fn thumbnail_status(&self) -> (u64, Option<String>) {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (state.thumbnail_attempts, state.thumbnail_error.clone())
     }
 }
 fn persist(root: &Path, state: &Mutex<State>) -> Result<(), String> {
@@ -339,12 +406,21 @@ fn persist(root: &Path, state: &Mutex<State>) -> Result<(), String> {
         .saturating_sub(state.days * 86_400_000)
         .max(cleared);
     let incoming = state.rows.clone();
-    let rows = storage::merge(disk, incoming, cutoff, state.max);
+    let mut rows = storage::merge(disk, incoming, cutoff, state.max);
+    if state.thumbnail_purge || !state.thumbnails {
+        strip_thumbnails(&mut rows);
+    }
     storage::save(root, &rows)?;
     state.rows = rows;
+    state.thumbnail_purge = false;
     state.cleared = cleared;
     state.error = None;
     Ok(())
+}
+fn strip_thumbnails(rows: &mut [ActivityEntry]) {
+    for row in rows {
+        row.thumbnail = None;
+    }
 }
 fn signature(row: &ActivityEntry) -> u64 {
     let mut hash = std::hash::DefaultHasher::new();

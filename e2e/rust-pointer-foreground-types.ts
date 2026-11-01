@@ -4,6 +4,9 @@ export type UserState = {
   pid: number;
   active: boolean;
   keyWindow: string;
+  keyWindowId: number;
+  primaryWindowId: number;
+  secondaryWindowId: number;
   secondaryFullScreen: boolean;
   hardwarePointer: Point;
 };
@@ -46,6 +49,7 @@ export type PointerResult = {
     previousPid?: number;
     restored: boolean;
     previousWindowCaptured: boolean;
+    previousKeyWindowId?: number;
     keyWindowRestored?: boolean;
   };
 };

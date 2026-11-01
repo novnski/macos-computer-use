@@ -210,11 +210,13 @@ impl NativeUi {
     pub(super) fn clear_confirmed(&mut self, permit: crate::dialogs::ModalPermit, cx: &mut App) {
         self.engine.clear_activity();
         let journal = self.journal.clone();
+        let engine = self.engine.clone();
         let sender = self.sender.clone();
         cx.background_executor()
             .spawn(async move {
                 let _permit = permit;
                 journal.clear();
+                engine.refresh_presentation();
                 let result = journal
                     .error()
                     .map_or_else(|| Ok("Activity history cleared".into()), Err);

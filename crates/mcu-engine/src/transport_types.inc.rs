@@ -14,11 +14,24 @@ enum EngineMessage {
         activity_client: Option<String>,
         #[serde(default)]
         activity_summary: Option<String>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        progress: bool,
         request: Box<EngineRequest>,
     },
     Cancel {
         id: Uuid,
     },
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EngineProgressFrame {
+    id: Uuid,
+    progress: crate::BatchProgress,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

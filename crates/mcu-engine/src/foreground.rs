@@ -126,6 +126,7 @@ pub(crate) struct ForegroundLease {
     activated: bool,
     activation_method: String,
     previous_window: Option<AXUIElement>,
+    previous_key_window_id: Option<u32>,
     previous_space: Option<crate::native::DesktopSpaceBaseline>,
     restore_intervention: Option<crate::action_contract::RestoreIntervention>,
     operation: &'static str,
@@ -166,6 +167,14 @@ impl ForegroundLease {
         } else {
             None
         };
+        let previous_key_window_id = previous_space
+            .as_ref()
+            .map(crate::native::desktop_focus_baseline_window_id)
+            .or_else(|| {
+                previous_window
+                    .as_ref()
+                    .and_then(crate::native::topology_window_id)
+            });
         let restore_intervention = crate::action_contract::restore_intervention();
         if let Some((monitor, status)) = &restore_intervention {
             monitor.validate(status)?;
@@ -189,6 +198,7 @@ impl ForegroundLease {
             activated: !was_front,
             activation_method,
             previous_window,
+            previous_key_window_id,
             previous_space,
             restore_intervention,
             operation,
@@ -207,7 +217,8 @@ impl ForegroundLease {
     }
 
     pub(crate) fn finish(mut self) -> ForegroundLeaseResult {
-        let (restored, restore_method, key_window_restored, space_restored) = self.restore();
+        let (restored, restore_method, key_window_restored, space_restored, reason) =
+            self.restore();
         self.finished = true;
         ForegroundLeaseResult {
             target_pid: self.target_pid,
@@ -218,12 +229,19 @@ impl ForegroundLease {
             restore_method,
             previous_window_captured: self.previous_window.is_some()
                 || self.previous_space.is_some(),
+            previous_key_window_id: self.previous_key_window_id,
             key_window_restored,
+            restore_diagnostic: (std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
+                && crate::private_engine_configuration()
+                    .ok()
+                    .flatten()
+                    .is_some())
+            .then(|| reason.to_string()),
             space_restored,
         }
     }
 
-    fn restore(&self) -> (bool, String, Option<bool>, Option<bool>) {
+    fn restore(&self) -> (bool, String, Option<bool>, Option<bool>, &'static str) {
         let owns_focus = || {
             let current = focus::frontmost_pid();
             (current == Some(self.target_pid) || current == self.previous_pid)
@@ -239,6 +257,7 @@ impl ForegroundLease {
                 "user_focus_changed".into(),
                 None,
                 self.previous_space.as_ref().map(|_| false),
+                "focus_or_intervention_changed",
             );
         }
         let previous_space = self.previous_space.as_ref().and_then(|baseline| {
@@ -250,7 +269,13 @@ impl ForegroundLease {
         });
         if self.previous_space.is_some() && previous_space.is_none() {
             self.focus_guard.disallow(self.target_pid);
-            return (false, "user_input_during_restore".into(), None, Some(false));
+            return (
+                false,
+                "user_input_during_restore".into(),
+                None,
+                Some(false),
+                "owned_input_verification_failed",
+            );
         }
         self.focus_guard.disallow(self.target_pid);
         let (restored, method) = match self.previous_pid {
@@ -261,14 +286,23 @@ impl ForegroundLease {
             None => (true, "no_previous_app".to_string()),
         };
         if let Some(baseline) = previous_space {
-            let exact = restored && crate::native::desktop_restore_focus_baseline(&baseline);
-            return (restored, method, Some(exact), Some(exact));
+            let (exact, reason) = if restored {
+                crate::native::desktop_restore_focus_baseline_diagnostic(&baseline)
+            } else {
+                (false, "previous_app_activation_failed")
+            };
+            return (restored, method, Some(exact), Some(exact), reason);
         }
         let key_window_restored = self
             .previous_window
             .as_ref()
             .map(|window| restored && restore_key_window(self.previous_pid, window));
-        (restored, method, key_window_restored, None)
+        let reason = if key_window_restored == Some(false) {
+            "fallback_window_unconfirmed"
+        } else {
+            "fallback_or_no_window"
+        };
+        (restored, method, key_window_restored, None, reason)
     }
 }
 

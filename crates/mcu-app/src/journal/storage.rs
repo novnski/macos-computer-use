@@ -25,10 +25,10 @@ impl Lock {
             return Err("Activity directory cannot be a symlink".into());
         }
         fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-        if let Ok(metadata) = root.join("thumbnails").symlink_metadata() {
-            if !metadata.is_dir() || metadata.file_type().is_symlink() {
-                return Err("Activity thumbnails must be a real private directory".into());
-            }
+        if let Ok(metadata) = root.join("thumbnails").symlink_metadata()
+            && (!metadata.is_dir() || metadata.file_type().is_symlink())
+        {
+            return Err("Activity thumbnails must be a real private directory".into());
         }
         let file = OpenOptions::new()
             .read(true)
@@ -138,7 +138,7 @@ fn legacy(root: &Path) -> Result<Vec<ActivityEntry>, String> {
             client: clean("client", 80).unwrap_or_else(|| "MCP client".into()),
             summary: clean("summary", 200),
             operation: clean("operation", 120).unwrap_or_else(|| "action".into()),
-            state: if v["outcome"] == "success" {
+            state: if matches!(v["outcome"].as_str(), Some("success" | "ok")) {
                 "finished"
             } else {
                 "failed"

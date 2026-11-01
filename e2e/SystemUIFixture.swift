@@ -87,7 +87,8 @@ final class SystemUIFixture: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func menuWillOpen(_ menu: NSMenu) {
         guard menu === menuItem.menu else { return }
-        if slowNextOpen { slowNextOpen = false; Thread.sleep(forTimeInterval: 1.2) }
+        // The VM E2E observes this marker before cancelling the in-flight AX read.
+        if slowNextOpen { slowNextOpen = false; write(); Thread.sleep(forTimeInterval: 1.2) }
         menuOpens += 1; menuOpen = true
         dynamicItem.title = "Opened \(menuOpens)"
         write()

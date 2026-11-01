@@ -107,7 +107,7 @@
         }
         let keys_requested = matches!(options.text_route, TextRoute::Keys)
             || (matches!(options.text_route, TextRoute::Auto)
-                && matches!(options.delivery, KeyDelivery::ForegroundLease));
+                && typing_foreground_trusted(options.delivery));
         if keys_requested {
             Ok(Some(if one_line && has_field_delimiter {
                 TextDeliveryRoute::KeysFields

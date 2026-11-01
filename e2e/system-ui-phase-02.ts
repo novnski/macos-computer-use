@@ -1,5 +1,10 @@
+import { productRuntime } from "../scripts/product-entrypoints.js";
 import type { FixtureState } from "./system-ui.js";
+import { proveNeverPolicy } from "./system-ui-never-policy.js";
 export async function phase2(suiteContext: {
+  root: typeof import("./system-ui.js").root;
+  dir: typeof import("./system-ui.js").dir;
+  records: typeof import("./system-ui.js").records;
   fixtureItems: typeof import("./system-ui.js").fixtureItems;
   fixtureId: typeof import("./system-ui.js").fixtureId;
   ok: typeof import("./system-ui.js").ok;
@@ -95,6 +100,47 @@ export async function phase2(suiteContext: {
       "the refused post-turn select pressed nothing",
       (await fixtureState()).selections.length === count,
     );
+  }
+
+  // The foreground VM branch uses a separate engine and Never policy for an independent refusal.
+  if (
+    foreground &&
+    productRuntime() === "rust" &&
+    process.env.MACOS_COMPUTER_USE_E2E_VM === "1"
+  ) {
+    const before = (await ok("macos_feedback")).foregroundPolicy as
+      | { mode?: string; allowedNow?: boolean; persistent?: boolean }
+      | undefined;
+    const neverProof = await proveNeverPolicy(
+      suiteContext.root,
+      suiteContext.dir,
+      fixtureId,
+      fixtureState,
+    );
+    const after = (await ok("macos_feedback")).foregroundPolicy as
+      | { mode?: string; allowedNow?: boolean; persistent?: boolean }
+      | undefined;
+    const unchanged =
+      before?.mode === "always" &&
+      before.allowedNow === true &&
+      before.persistent === true &&
+      after?.mode === "always" &&
+      after.allowedNow === true &&
+      after.persistent === true;
+    suiteContext.records.push({
+      neverPolicyProof: neverProof,
+      mainPolicyBefore: before,
+      mainPolicyAfter: after,
+    });
+    expect(
+      "the separate Never probe leaves the main Always policy unchanged",
+      unchanged,
+      { before, after },
+    );
+    if (!unchanged)
+      throw new Error(
+        "Main foreground policy changed; no foreground action was sent",
+      );
   }
 
   // A status item without a menu: AXPress runs its button action. Pressing a menu-bar app's item

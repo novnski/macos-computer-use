@@ -37,17 +37,27 @@ impl Catalog {
             return Err("MACOS_COMPUTER_USE_TOOL_PROFILE must be core, full or js-only".into());
         }
         let mut tools = Vec::new();
-        for source in [
+        for (index, source) in [
             include_str!("catalog-1.json"),
             include_str!("catalog-2.json"),
             include_str!("catalog-3.json"),
             include_str!("catalog-4.json"),
+            include_str!("catalog-native-secondary.json"),
             include_str!("catalog-5.json"),
             include_str!("catalog-6.json"),
             include_str!("catalog-7.json"),
-        ] {
-            let chunk: Vec<Tool> =
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut chunk: Vec<Tool> =
                 serde_json::from_str(source).map_err(|error| error.to_string())?;
+            if index == 2 {
+                let set_value: Tool =
+                    serde_json::from_str(include_str!("set-value-tool.generated.json"))
+                        .map_err(|error| error.to_string())?;
+                chunk.insert(5, set_value);
+            }
             tools.extend(chunk);
         }
         let all_tools = tools.clone();

@@ -37,6 +37,11 @@ impl ResultLinks {
     fn expire(entries: &mut Vec<Entry>) {
         entries.retain(|entry| entry.created.elapsed() < Duration::from_secs(1800));
     }
+    pub(super) fn available(&self, uri: &str) -> bool {
+        let mut entries = self.entries.lock().expect("result resources");
+        Self::expire(&mut entries);
+        entries.iter().any(|entry| entry.uri == uri)
+    }
     pub fn store(&self, text: &str, name: &str) -> Result<Value, String> {
         if text.len() > 64 * 1024 * 1024 {
             return Err("result text exceeds the 64 MiB resource budget".into());

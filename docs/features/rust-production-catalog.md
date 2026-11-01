@@ -131,6 +131,18 @@ MCP native tools return `{ok:true,data}` or `{ok:false,error:{code,message,detai
 isError on actual tool failures. Raw worker replies are `{id,ok,result}` / `{id,ok:false,error}`;
 flattened `{id,method,...fields}` and nested `{id,method,args}` requests are both accepted.
 Optional progress frames carry the same id. Deadlines start when the line is received, include queue/startup time and pass through the controlled engine boundary without renewal. EOF cancels and drains admitted requests.
+For MCP stdio backed by pipes or Unix sockets, progress uses reactor-backed, abortable I/O and
+each active progress token is reserved within its own session. A duplicate active token or a
+token over 256 bytes is suppressed without changing the call. If either stdio descriptor is another type, ordinary
+stdio remains available and progress notifications are suppressed because safe output abort
+cannot be guaranteed. A congested progress write aborts the affected MCP session before any
+terminal result can overtake it; callers must observe before deciding what happened.
+Batch progress identifies the last validated step entered. It does not assert that the step
+is still executing or that any input was dispatched; its fractional part is liveness since
+that entry, not a measured percentage of completion.
+Canceled request IDs retain bounded session tombstones so a late result cannot be mistaken for
+a reused ID. A duplicate active ID or exhausted tombstone capacity closes the session before
+admitting another request; reconnect and observe rather than replaying uncertain work.
 `wait_cancel` targets opaque wait IDs; `cancel` targets an in-flight request ID. A daemon sibling
 cannot use another connection's observations.
 

@@ -13,6 +13,7 @@ export async function phase2(suiteContext: {
   fixtureState: typeof import("./cli.js").fixtureState;
   code: typeof import("./cli.js").code;
   directory: typeof import("./cli.js").directory;
+  activityDirectory: typeof import("./cli.js").activityDirectory;
   capturable: boolean;
   blocked: typeof import("./cli.js").blocked;
 }) {
@@ -26,6 +27,7 @@ export async function phase2(suiteContext: {
     fixtureState,
     code,
     directory,
+    activityDirectory,
     capturable,
     blocked,
   } = suiteContext;
@@ -55,6 +57,8 @@ export async function phase2(suiteContext: {
     );
 
     // ----------------------------------------------------------- click, refusals
+    const summary = `  CLI click ${process.pid}\nfixture  `;
+    const expectedSummary = summary.replaceAll("\n", " ").trim();
     const click = await mcu([
       "click",
       pid,
@@ -62,6 +66,8 @@ export async function phase2(suiteContext: {
       "button",
       "--title",
       "Increment",
+      "--summary",
+      summary,
     ]);
     const afterClick = await eventually(
       fixtureState,
@@ -73,6 +79,49 @@ export async function phase2(suiteContext: {
         afterClick.clicks === 1 &&
         afterClick.frontmost === false,
       data(click),
+    );
+    const rows = await eventually(
+      async () => {
+        const text = await readFile(
+          resolve(activityDirectory, "timeline.jsonl"),
+          "utf8",
+        ).catch(() => "");
+        return text
+          .split("\n")
+          .filter(Boolean)
+          .flatMap((line) => {
+            try {
+              return [JSON.parse(line) as Record<string, unknown>];
+            } catch {
+              return [];
+            }
+          });
+      },
+      (entries) =>
+        entries.some(
+          (entry) =>
+            entry.summary === expectedSummary && entry.outcome === "success",
+        ),
+      10000,
+    );
+    const matching = rows.filter((entry) => entry.summary === expectedSummary);
+    await Bun.sleep(400);
+    const afterTimeline = await fixtureState();
+    check(
+      "one CLI click records its sanitized summary and exactly one fixture effect",
+      click.exit === 0 &&
+        afterClick.clicks === 1 &&
+        afterTimeline.clicks === 1 &&
+        matching.length === 1 &&
+        matching[0]?.client === "mcu" &&
+        matching[0]?.operation === "click" &&
+        matching[0]?.outcome === "success" &&
+        matching[0]?.pid === Number(pid),
+      {
+        expectedSummary,
+        entries: matching,
+        fixtureClicks: afterTimeline.clicks,
+      },
     );
     const clickText = await mcu(
       ["click", pid, "--role", "AXButton", "--title", "Increment"],
@@ -141,6 +190,17 @@ export async function phase2(suiteContext: {
     await Bun.sleep(300);
     const selectAll = await mcu(["key", pid, "cmd+a"]);
     await Bun.sleep(200);
+    const selection = await mcu(["observe", pid]);
+    const selected = (
+      (data(selection).elements as Element[] | undefined) ?? []
+    ).find((element) => element.description === "Fixture text");
+    check(
+      "select-all exposes the whole field selection before typing",
+      selection.exit === 0 &&
+        selected?.selectedTextRange?.location === 0 &&
+        selected.selectedTextRange.length === "CLI set value".length,
+      selected?.selectedTextRange,
+    );
     const typed = await mcu(["type", pid, "Typed by mcu ✓"]);
     const afterType = await eventually(
       fixtureState,
@@ -203,6 +263,8 @@ export async function phase2(suiteContext: {
       waitTimeout.exit === 1 && code(waitTimeout) === "wait_timeout",
       waitTimeout.json.error,
     );
+    const beforeWaitClick = Number((await fixtureState()).clicks);
+    const expectedClicks = beforeWaitClick + 1;
     const waiting = mcu([
       "wait",
       pid,
@@ -210,17 +272,32 @@ export async function phase2(suiteContext: {
       "--role",
       "staticText",
       "--value",
-      "Clicks: 3",
+      `Clicks: ${expectedClicks}`,
       "--timeout",
       "8000",
     ]);
     await Bun.sleep(1200);
-    await mcu(["click", pid, "--role", "button", "--title", "Increment"]);
+    const waitedClick = await mcu([
+      "click",
+      pid,
+      "--role",
+      "button",
+      "--title",
+      "Increment",
+    ]);
     const waited = await waiting;
+    const afterWaitClick = await fixtureState();
     check(
-      "wait returns when another command's click changes the label",
-      waited.exit === 0 && Array.isArray(data(waited).matchedConditions),
-      data(waited),
+      "wait returns while another session's single click changes the label",
+      waitedClick.exit === 0 &&
+        afterWaitClick.clicks === expectedClicks &&
+        waited.exit === 0 &&
+        Array.isArray(data(waited).matchedConditions),
+      {
+        wait: waited.json,
+        click: waitedClick.json,
+        clicks: afterWaitClick.clicks,
+      },
     );
 
     // ----------------------------------------------------------- menus

@@ -13,6 +13,11 @@ export async function scenario41(suiteContext: {
     { app: String(instance.pid), timeoutMs: 4000 },
     "quit_blocked",
   );
+  assert.equal(error?.details?.outcome, "unknown");
+  assert.equal(error?.details?.replay, false);
+  assert.ok(
+    error?.details?.dispatched === true || error?.details?.dispatched === null,
+  );
   const blockers = error?.details?.blockers as {
     kind: string;
     buttons?: string[];

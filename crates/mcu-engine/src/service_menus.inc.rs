@@ -116,6 +116,9 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         let stored = self.observation_store().get(&observation_id)?;
+        if stored.owner_session != control.session_id() {
+            return Err(EngineError::StaleObservation);
+        }
         self.menu_invoke_with_observation(
             MenuInvokeOptions {
                 target: AppTarget::Pid {
@@ -147,8 +150,11 @@ impl LocalEngine {
         self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
-        self.structured
-            .require_fresh_observation(control.session_id(), app.pid)?;
+        if let Some((_, stored)) = &observed {
+            self.structured.require_explicit_observation(control.session_id(), app.pid, stored.freshness_generation)?;
+        } else {
+            self.structured.require_fresh_observation(control.session_id(), app.pid)?;
+        }
         let intervention = self
             .interventions
             .finish(self.interventions.begin(app.pid), true);
@@ -175,8 +181,9 @@ impl LocalEngine {
             if let Some((id, stored)) = &observed {
                 self.consume_observation(stored, id, control)?;
             }
-            self.structured
-                .require_fresh_observation(control.session_id(), app.pid)?;
+            if observed.is_none() {
+                self.structured.require_fresh_observation(control.session_id(), app.pid)?;
+            }
             if Instant::now() >= deadline {
                 return Err(EngineError::MenuSearchIncomplete);
             }

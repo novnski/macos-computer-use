@@ -84,6 +84,56 @@ export async function phase5(suiteContext: {
         tableLine,
       },
     );
+
+    const repeated = await ok(after, "macos_observe", {
+      app,
+      windowId: gridWindow,
+    });
+    const again = repeated.structured?.data as unknown as typeof data;
+    const againTable = again.elements.find((item) => item.role === "AXTable");
+    const againCells = again.elements.filter(
+      (item) => item.parent === againTable?.elementId,
+    );
+    const againButton = again.elements.find(
+      (item) => item.role === "AXButton" && item.title === "After Grid",
+    );
+    check(
+      "wide-tree reads preserve IDs, parent links and cell order",
+      !!table &&
+        !!againButton &&
+        againTable?.elementId === table.elementId &&
+        againButton.elementId === elements[afterGrid]?.elementId &&
+        JSON.stringify(cells.slice(0, 150).map((item) => item.elementId)) ===
+          JSON.stringify(
+            againCells.slice(0, 150).map((item) => item.elementId),
+          ) &&
+        againCells.length >= 150 &&
+        again.elements.indexOf(againButton) >
+          Math.max(...againCells.map((item) => again.elements.indexOf(item))),
+      { firstCells: cells.length, repeatedCells: againCells.length },
+    );
+
+    const full = await ok(after, "macos_observe", {
+      app,
+      windowId: gridWindow,
+      limit: 2000,
+      depth: 30,
+    });
+    const fullData = full.structured?.data as unknown as typeof data;
+    const fullTable = fullData.elements.find((item) => item.role === "AXTable");
+    const fullCells = fullData.elements.filter(
+      (item) => item.parent === fullTable?.elementId,
+    );
+    check(
+      "a high-limit wide-tree read includes every cell and is complete",
+      fullData.truncated === false &&
+        fullTable?.elementId === table?.elementId &&
+        fullCells.length === 600 &&
+        JSON.stringify(
+          fullCells.slice(0, 150).map((item) => item.elementId),
+        ) === JSON.stringify(cells.slice(0, 150).map((item) => item.elementId)),
+      { cells: fullCells.length, truncated: fullData.truncated },
+    );
   } finally {
     await command("closegrid");
   }

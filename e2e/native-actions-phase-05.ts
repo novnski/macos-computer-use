@@ -9,6 +9,7 @@ import { scenario44 } from "./native-actions-case-44-the-user-s-foreground-and-p
 export async function phase5(suiteContext: {
   check: typeof import("./native-actions.js").check;
   quitInstance: (which: "quit-clean" | "quit-dirty") => Promise<BackgroundApp>;
+  calls: typeof import("./native-actions.js").calls;
   observe: typeof import("./native-actions.js").observe;
   ok: typeof import("./native-actions.js").ok;
   center: typeof import("./native-actions.js").center;
@@ -36,6 +37,7 @@ export async function phase5(suiteContext: {
   const {
     check,
     quitInstance,
+    calls,
     observe,
     ok,
     center,
@@ -60,7 +62,7 @@ export async function phase5(suiteContext: {
 
   await check(
     "a capture that fails after the action leaves the action dispatched",
-    async () => scenario39({ quitInstance, observe, ok }),
+    async () => scenario39({ quitInstance, observe, ok, calls }),
   );
   // An app that quits in the middle of a click is reported as gone, never as a broken input
   // monitor (smoke-2 2c38b942: "Restore Accessibility access").

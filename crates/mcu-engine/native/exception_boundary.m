@@ -72,3 +72,134 @@ int32_t mcu_loaded_executable(int32_t pid, uint64_t *address, uint64_t *device,
     memcpy(path, resolved, strlen(resolved) + 1);
     return 1;
 }
+
+// Fixed passive inventory operations: no Rust callback or retained ObjC object crosses the
+// exception frame. Strings and PID arrays have explicit bounds; unknown data fails closed.
+typedef struct {
+    int32_t raised;
+    char name[128];
+    char reason[512];
+} MCUInventoryException;
+
+typedef struct {
+    int32_t pid, policy, terminated, active;
+    int32_t hasName, hasBundle, hasPath;
+    char name[4097], bundle[2049], path[4097];
+} MCUInventoryApp;
+
+static void mcu_inventory_exception(MCUInventoryException *out, NSException *exception) {
+    if (!out) return;
+    out->raised = 1;
+    // Avoid a second exception escaping while formatting a first one.
+    @try {
+        snprintf(out->name, sizeof(out->name), "%s", exception.name.UTF8String ?: "NSException");
+        snprintf(out->reason, sizeof(out->reason), "%s", exception.reason.UTF8String ?: "");
+    } @catch (__unused NSException *nested) {
+        snprintf(out->name, sizeof(out->name), "%s", "NSException");
+        out->reason[0] = 0;
+    }
+}
+
+static int mcu_inventory_string(NSString *value, char *output, size_t capacity, int32_t *present) {
+    *present = value != nil;
+    output[0] = 0;
+    if (!value) return 1;
+    NSUInteger encodedLength = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+    if (encodedLength >= capacity) return 0;
+    const char *utf8 = value.UTF8String;
+    if (!utf8) return 0;
+    size_t count = strnlen(utf8, capacity);
+    if (count != encodedLength) return 0; // Includes embedded NUL and truncated encodings.
+    memcpy(output, utf8, count + 1);
+    return 1;
+}
+
+static int mcu_inventory_copy(NSRunningApplication *app, MCUInventoryApp *out) {
+    memset(out, 0, sizeof(*out));
+    out->pid = app.processIdentifier;
+    out->policy = (int32_t)app.activationPolicy;
+    out->active = app.isActive;
+    out->terminated = app.isTerminated;
+    NSString *name = app.localizedName;
+    NSString *bundle = app.bundleIdentifier;
+    NSString *path = app.bundleURL.path;
+    if (!mcu_inventory_string(name, out->name, sizeof(out->name), &out->hasName) ||
+        !mcu_inventory_string(bundle, out->bundle, sizeof(out->bundle), &out->hasBundle) ||
+        !mcu_inventory_string(path, out->path, sizeof(out->path), &out->hasPath)) return 0;
+    out->terminated = app.isTerminated;
+    return 1;
+}
+
+// Returns 1 on success, 0 for a missing PID, -1 for incomplete data and -2 for exception.
+int32_t mcu_inventory_pid(int32_t pid, MCUInventoryApp *out, int32_t inject,
+                          MCUInventoryException *error) {
+    if (!out || !error || pid <= 0) return -1;
+    memset(out, 0, sizeof(*out)); memset(error, 0, sizeof(*error));
+    @autoreleasepool {
+        @try {
+            NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+            if (inject) [NSException raise:NSInvalidArgumentException format:@"inventory_pid_e2e"];
+            if (!app) return 0;
+            return mcu_inventory_copy(app, out) ? 1 : -1;
+        } @catch (NSException *exception) {
+            mcu_inventory_exception(error, exception);
+            return -2;
+        }
+    }
+    return -1;
+}
+
+int32_t mcu_inventory_workspace(int32_t *pids, uint32_t capacity, uint32_t *count,
+                                int32_t *front, int32_t requested, MCUInventoryApp *raw,
+                                uint32_t *rawCount, int32_t inject, MCUInventoryException *error) {
+    if (!pids || !count || !front || !raw || !rawCount || !error) return -1;
+    *count = 0; *front = 0; *rawCount = 0; memset(raw, 0, sizeof(*raw)); memset(error, 0, sizeof(*error));
+    @autoreleasepool {
+        @try {
+            NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+            NSArray<NSRunningApplication *> *apps = workspace.runningApplications;
+            if (inject) [NSException raise:NSInvalidArgumentException format:@"inventory_workspace_e2e"];
+            if (!apps || apps.count > capacity) return -1;
+            for (NSRunningApplication *app in apps) {
+                int32_t pid = app.processIdentifier;
+                if (pid <= 0) continue;
+                pids[(*count)++] = pid;
+                if (pid == requested) {
+                    (*rawCount)++;
+                    if (*rawCount == 1 && !mcu_inventory_copy(app, raw)) return -1;
+                }
+            }
+            NSRunningApplication *frontmost = workspace.frontmostApplication;
+            if (frontmost && !frontmost.isTerminated) *front = frontmost.processIdentifier;
+            return 1;
+        } @catch (NSException *exception) {
+            mcu_inventory_exception(error, exception);
+            return -2;
+        }
+    }
+    return -1;
+}
+
+int32_t mcu_inventory_bundle(const char *bundle, int32_t *pids, uint32_t capacity,
+                             uint32_t *count, int32_t inject, MCUInventoryException *error) {
+    if (!bundle || !pids || !count || !error) return -1;
+    *count = 0; memset(error, 0, sizeof(*error));
+    @autoreleasepool {
+        @try {
+            NSString *identifier = [NSString stringWithUTF8String:bundle];
+            if (!identifier) return -1;
+            NSArray<NSRunningApplication *> *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:identifier];
+            if (inject) [NSException raise:NSInvalidArgumentException format:@"inventory_bundle_e2e"];
+            if (!apps || apps.count > capacity) return -1;
+            for (NSRunningApplication *app in apps) {
+                int32_t pid = app.processIdentifier;
+                if (pid > 0) pids[(*count)++] = pid;
+            }
+            return 1;
+        } @catch (NSException *exception) {
+            mcu_inventory_exception(error, exception);
+            return -2;
+        }
+    }
+    return -1;
+}

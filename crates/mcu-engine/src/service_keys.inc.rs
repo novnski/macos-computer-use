@@ -93,13 +93,14 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(observation_id)
         }?;
+        let direct = foreground_auto_direct() && matches!(delivery, KeyDelivery::Background);
         self.press_key_with_stored(
             stored,
             observation_id,
             key,
             duration_ms,
-            delivery,
-            true,
+            if direct { KeyDelivery::ForegroundLease } else { delivery },
+            !direct,
             None,
             control,
         )
@@ -147,21 +148,21 @@ impl LocalEngine {
             expected,
             || self.consume_observation(&stored, observation_id, control),
             || {
-                control.check_after_dispatch()?;
-                if direct && focus::frontmost_pid() != Some(stored.app.pid) {
-                    return Err(EngineError::ForegroundChanged);
+                if direct {
+                    control.check_after_dispatch()?;
+                    self.foreground_policy
+                        .authorize("keys in frontmost app")
+                        .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().to_string()))?;
+                    if focus::frontmost_pid() != Some(stored.app.pid) {
+                        return Err(EngineError::ForegroundChanged);
+                    }
                 }
-                self.require_operator(control, &stored.app)?;
-                if let Some(lease) = lease.as_ref() {
-                    self.require_operator(control, &stored.app)
-                        .map_err(|error| {
-                            EngineError::ForegroundLeaseInterrupted(error.code().to_string())
-                        })?;
-                    lease.checkpoint().map_err(|error| {
-                        EngineError::ForegroundLeaseInterrupted(error.code().to_string())
-                    })?;
-                }
-                self.interventions.validate(&stored.intervention)
+                self.pointer_checkpoint(
+                    control,
+                    &stored.app,
+                    &stored.intervention,
+                    lease.as_ref(),
+                )
             },
         )?;
         let mut result = self.settled_action_successor(&stored, result, control, lease.as_ref())?;

@@ -118,7 +118,7 @@ impl LocalEngine {
         self.interventions.validate(&stored.intervention)?;
         let mut authority = self
             .observation_store()
-            .begin_sequence(&options.observation_id)?;
+            .begin_sequence(&options.observation_id, bounded.session_id())?;
         let mut report = SequenceResult {
             run_id: Uuid::new_v4().to_string(),
             name: options.name,
@@ -146,30 +146,45 @@ impl LocalEngine {
             };
             match result {
                 Ok(SequenceStepOutcome::Action(action)) => {
+                    let late = action.late_action.is_some();
+                    let unknown = late || action.outcome.as_deref() == Some("unknown");
                     row.action = Some(action.action);
                     row.dispatched = Some(action.dispatched);
-                    row.effect = action.effect;
-                    // A successful native call can still return a limit/depth-truncated
-                    // successor. It cannot authorize even the final step's handoff.
-                    let complete = action.truncated == Some(false) && action.elements.is_some();
-                    match (
-                        action.requires_observation,
-                        action.observation_id,
-                        action.post_read_error,
-                    ) {
-                        (false, Some(id), None) if complete => {
-                            authority = id;
-                            report.elements = action.elements;
+                    if unknown {
+                        // C5 raises the typed-late gate before its successor; a different
+                        // explicitly unknown native result needs its own gate here.
+                        if !late { self.structured.require_public_look_after(stored.app.pid); }
+                        if let Some(id) = action.observation_id {
+                            self.observation_store().retire(&id);
                         }
-                        (_, id, error) => {
-                            row.status = "uncertain".to_string();
-                            row.error_code = error.or_else(|| {
-                                (action.truncated == Some(true))
-                                    .then(|| "successor_read_incomplete".to_string())
-                            });
-                            report.status = SequenceStatus::Uncertain;
-                            if let Some(id) = id {
-                                self.observation_store().retire(&id);
+                        row.status = "uncertain".to_string();
+                        row.error_code = action.post_read_error.clone().or_else(|| Some(if late {"accessibility_action_outcome_unknown"} else {"action_outcome_unknown"}.to_string()));
+                        row.message = Some("Input remains unconfirmed; observe and do not replay".into());
+                        report.status = SequenceStatus::Uncertain;
+                    } else {
+                        row.effect = action.effect;
+                        // A successful native call can still return a limit/depth-truncated
+                        // successor. It cannot authorize even the final step's handoff.
+                        let complete = action.truncated == Some(false) && action.elements.is_some();
+                        match (
+                            action.requires_observation,
+                            action.observation_id,
+                            action.post_read_error,
+                        ) {
+                            (false, Some(id), None) if complete => {
+                                authority = id;
+                                report.elements = action.elements;
+                            }
+                            (_, id, error) => {
+                                row.status = "uncertain".to_string();
+                                row.error_code = error.or_else(|| {
+                                    (action.truncated == Some(true))
+                                        .then(|| "successor_read_incomplete".to_string())
+                                });
+                                report.status = SequenceStatus::Uncertain;
+                                if let Some(id) = id {
+                                    self.observation_store().retire(&id);
+                                }
                             }
                         }
                     }

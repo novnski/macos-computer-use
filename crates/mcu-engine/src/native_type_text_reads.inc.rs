@@ -278,6 +278,13 @@
     // no reference to the observation store, lease, or any AX write path.
     unsafe impl Send for PassiveTypeElement {}
 
+    struct TypeEditComparison<'a> {
+        prior: Option<&'a str>,
+        changed: &'a std::sync::atomic::AtomicBool,
+        strict_sample: bool,
+        difference: Option<&'a std::sync::Mutex<Option<serde_json::Value>>>,
+    }
+
     impl PassiveTypeElement {
         fn verify(
             self,
@@ -286,9 +293,9 @@
             selection: TextRange,
             focus_policy: TypeFocusPolicy,
             deadline: Instant,
-            comparison: (Option<&str>, &std::sync::atomic::AtomicBool),
+            comparison: TypeEditComparison<'_>,
         ) -> bool {
-            let (prior, changed) = comparison;
+            let TypeEditComparison { prior, changed, strict_sample, difference } = comparison;
             loop {
                 if Instant::now() >= deadline {
                     return false;
@@ -301,11 +308,23 @@
                     if Instant::now() >= deadline {
                         return false;
                     }
+                    if !matches!(type_key_secure(&self.0), TypeSecureStatus::NonSecure) {
+                        return false;
+                    }
                     let actual = type_read_value(&self.0);
+                    // A target that became secure while AX was answering never exposes text.
+                    if !matches!(type_key_secure(&self.0), TypeSecureStatus::NonSecure) {
+                        return false;
+                    }
                     if Instant::now() >= deadline {
                         return false;
                     }
-                    changed.store(actual.as_deref().is_some_and(|value| value != expected && prior.is_some_and(|prior| value != prior)), std::sync::atomic::Ordering::Release);
+                    let mismatch = actual.as_deref().is_some_and(|value| value != expected && (strict_sample || prior.is_some_and(|prior| value != prior)));
+                    if mismatch && let (Some(actual), Some(destination)) = (actual.as_deref(), difference) {
+                        let detail = type_text_difference(expected, actual);
+                        *destination.lock().expect("type difference") = Some(detail);
+                    }
+                    changed.store(mismatch, std::sync::atomic::Ordering::Release);
                     if actual.as_deref() == Some(expected) {
                         if Instant::now() >= deadline {
                             return false;
@@ -314,6 +333,11 @@
                             return Instant::now() < deadline;
                         }
                     }
+                    if strict_sample {
+                        return false;
+                    }
+                } else if strict_sample {
+                    return false;
                 }
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
@@ -331,26 +355,31 @@
         selection: TextRange,
         focus_policy: TypeFocusPolicy,
     ) -> Result<bool, EngineError> {
-        type_verify_edit_result(element, pid, expected, selection, focus_policy, None).map(|result| result.verified)
+        type_verify_edit_result_mode(element, pid, expected, selection, focus_policy, None, (false, false)).map(|result| result.verified)
     }
 
     struct TypeEditVerification {
         verified: bool,
         changed: bool,
+        difference: Option<serde_json::Value>,
     }
 
-    fn type_verify_edit_result(
+    fn type_verify_edit_result_mode(
         element: &AXUIElement,
         pid: i32,
         expected: &str,
         selection: TextRange,
         focus_policy: TypeFocusPolicy,
         prior: Option<&str>,
+        mode: (bool, bool),
     ) -> Result<TypeEditVerification, EngineError> {
+        let (strict_sample, capture_difference) = mode;
         let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let difference = std::sync::Arc::new(std::sync::Mutex::new(None));
         let finish = |verified| TypeEditVerification {
             verified,
             changed: !verified && changed.load(std::sync::atomic::Ordering::Acquire),
+            difference: if verified { None } else { difference.lock().ok().and_then(|value| value.clone()) },
         };
         if process_terminated(pid) {
             return Err(EngineError::AppTerminatedDuringInput);
@@ -369,12 +398,16 @@
         let expected = expected.to_string();
         let prior = prior.map(str::to_string);
         let changed_readback = changed.clone();
+        let difference_readback = difference.clone();
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let spawned = std::thread::Builder::new()
             .name("mcu-type-readback-ax".to_string())
             .spawn(move || {
                 let _permit = permit;
-                let verified = target.verify(pid, &expected, selection, focus_policy, deadline, (prior.as_deref(), &changed_readback));
+                let verified = target.verify(pid, &expected, selection, focus_policy, deadline, TypeEditComparison {
+                    prior: prior.as_deref(), changed: &changed_readback, strict_sample,
+                    difference: capture_difference.then_some(&*difference_readback),
+                });
                 let _ = sender.send(verified);
             });
         if spawned.is_err() {

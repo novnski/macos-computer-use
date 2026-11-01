@@ -13,10 +13,9 @@ export async function scenario11(suiteContext: {
   const count = (await state()).invocations.length;
   const data = await ok("macos_press_key", { app: app(), key: "cmd+j" });
   await ranAfter(count, "delegate");
-  assert.equal(data.implicitObservation, true);
-  assert.deepEqual((data.shortcut as { pressedAs?: string[] }).pressedAs, [
-    "Actions",
-    "Delegate Command",
-  ]);
+  assert.equal(data.dispatched, true);
+  const route = data.keyRoute as { route?: string; menuPath?: string[] };
+  assert.equal(route.route, "menu");
+  assert.deepEqual(route.menuPath, ["Actions", "Delegate Command"]);
   return data;
 }

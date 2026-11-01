@@ -135,6 +135,7 @@ impl LocalEngine {
                 break;
             }
             // Reuse the capped passive AX worker. A late reply cannot insert authority or input.
+            let freshness_generation = self.structured.generation();
             let read_deadline = deadline.min(Instant::now() + Duration::from_millis(1_300));
             let read = self
                 .bounded_successor_read(&options, ttl, read_deadline, &prior, &wait)
@@ -163,6 +164,8 @@ impl LocalEngine {
                             observation.observation_id.clone(),
                             &observation,
                             options,
+                            control.session_id(),
+                            freshness_generation,
                         );
                         if let Err(error) =
                             self.wait_checkpoint(control, app, intervention)

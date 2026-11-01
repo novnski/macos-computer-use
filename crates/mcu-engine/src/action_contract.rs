@@ -12,6 +12,8 @@ pub struct CommonActionOptions {
     pub include_screenshot: bool,
     #[serde(default)]
     pub require_frontmost: bool,
+    #[serde(default)]
+    pub foreground_auto: bool,
     pub lease_idle_ms: Option<u64>,
     pub lease_timeout_ms: Option<u64>,
     pub wait_for_input_ms: Option<u64>,

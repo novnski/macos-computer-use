@@ -9,6 +9,7 @@ pub(super) struct Recording {
     pub(super) drafts: Vec<Value>,
     notes: Vec<String>,
     last_before: Vec<ObservedElement>,
+    last_before_app: Option<RunningApplication>,
 }
 impl Recording {
     fn note(&mut self, text: String) {
@@ -20,6 +21,7 @@ impl Recording {
 pub(crate) struct Candidate {
     pub(crate) step: Value,
     before: Vec<ObservedElement>,
+    before_app: Option<RunningApplication>,
 }
 pub(super) fn target(rows: &[ObservedElement], row: &ObservedElement) -> Value {
     let name = row
@@ -115,38 +117,14 @@ fn action(response: &EngineResponse) -> Option<std::borrow::Cow<'_, ActionResult
         _ => None,
     }
 }
-fn conditions(before: &[ObservedElement], after: &[ObservedElement], step: &Value) -> Value {
-    let mut output = Vec::new();
-    let mut acted = Value::Null;
-    for row in after.iter().filter(|r| !r.secure) {
-        let old = before.iter().find(|r| {
-            r.identity_hash == row.identity_hash
-                || (r.identifier.is_some() && r.identifier == row.identifier && r.role == row.role)
-        });
-        if old.is_some_and(|old| old.value == row.value && old.title == row.title) {
-            continue;
-        }
-        if row.value.as_deref().unwrap_or("").is_empty() {
-            continue;
-        }
-        if row.identifier == step["target"]["identifier"].as_str().map(str::to_owned)
-            && row.identifier.is_some()
-        {
-            acted = json!({"value":row.value});
-            continue;
-        }
-        if output.len() < 8
-            && (row.identifier.is_some() || row.role.as_deref() == Some("AXStaticText"))
-        {
-            output.push(json!({"kind":"element","state":"appears","match":{"identifier":row.identifier,"role":row.role,"value":row.value,"exact":true}}));
-        }
-    }
-    if output.is_empty() && acted.is_null() {
-        Value::Null
-    } else {
-        json!({"conditions":output,"target":acted})
-    }
+fn uncertain_recording_response(response: &EngineResponse) -> bool {
+    matches!(response, EngineResponse::ActionContract(value) if value["outcome"] == "unknown")
+        || action(response).is_some_and(|result| {
+            result.late_action.is_some() || result.outcome.as_deref() == Some("unknown")
+        })
 }
+mod difference;
+use self::difference::{conditions, same_observation_scope, same_recorded_app};
 impl LocalEngine {
     pub(super) fn workflow_record(
         &self,
@@ -182,6 +160,7 @@ impl LocalEngine {
                 drafts: Vec::new(),
                 notes: Vec::new(),
                 last_before: Vec::new(),
+                last_before_app: None,
             },
         );
         Ok(
@@ -248,6 +227,44 @@ impl LocalEngine {
         let Some(recording) = recordings.get_mut(control.session_id()) else {
             return;
         };
+        let uncertain = match result {
+            Ok(response) => uncertain_recording_response(response),
+            Err(error) => {
+                error.outcome() == mcu_protocol::Outcome::Unknown
+                    && crate::is_native_mutation(request)
+            }
+        };
+        if uncertain {
+            // A later read must not attribute this unknown effect to an earlier valid step.
+            recording.last_before.clear();
+            recording.last_before_app = None;
+            recording.note("Uncertain input was not compiled; inspect before replay".into());
+            return;
+        }
+        if let Err(error) = result
+            && crate::is_native_mutation(request)
+            && !matches!(
+                request,
+                EngineRequest::SavedWorkflow(_) | EngineRequest::NativeBatch(_)
+            )
+        {
+            // Record only the stable code, never the error text or submitted value.
+            let raw = error.code();
+            let code = if !raw.is_empty()
+                && raw.len() <= 64
+                && raw
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                raw
+            } else {
+                "action_refused"
+            };
+            recording.last_before.clear();
+            recording.last_before_app = None;
+            recording.note(format!("{code}: refused action was not recorded"));
+            return;
+        }
         if let Some(mut candidate) = candidate {
             match result {
                 Ok(response)
@@ -283,7 +300,22 @@ impl LocalEngine {
                                 .into(),
                         );
                         }
-                        if let Some(after) = &action.elements {
+                        if let Some(after) = &action.elements
+                            && !action.requires_observation
+                            && action.observation_id.is_some()
+                            && action.truncated == Some(false)
+                            && action.post_read_error.is_none()
+                            && action
+                                .intervention
+                                .as_ref()
+                                .is_some_and(|status| status.available && !status.requires_requery)
+                            && same_observation_scope(
+                                candidate.before_app.as_ref(),
+                                &action.app,
+                                &candidate.before,
+                                after,
+                            )
+                        {
                             let expectation = conditions(&candidate.before, after, &candidate.step);
                             if !expectation.is_null() {
                                 candidate.step["expect"] = expectation;
@@ -300,7 +332,16 @@ impl LocalEngine {
                             recording.note("The launch was dispatched but Agent Desk placement was not confirmed".into());
                         }
                     }
-                    recording.last_before = candidate.before;
+                    if action(response).is_some_and(|action| {
+                        action.requires_observation || action.post_read_error.is_some()
+                    }) {
+                        // A later look is not a causal successor for an unconfirmed action.
+                        recording.last_before.clear();
+                        recording.last_before_app = None;
+                    } else {
+                        recording.last_before = candidate.before;
+                        recording.last_before_app = candidate.before_app;
+                    }
                     recording.drafts.push(candidate.step);
                 }
                 Err(error) if error.outcome() == mcu_protocol::Outcome::Unknown => {
@@ -310,19 +351,31 @@ impl LocalEngine {
                     ))
                 }
                 Ok(EngineResponse::SystemAction(result)) if !result.confirmed => {
+                    recording.last_before.clear();
+                    recording.last_before_app = None;
                     recording.note("Unconfirmed lifecycle input was not compiled; observe before deciding what to do".into());
                 }
                 Ok(EngineResponse::ActionContract(value))
                     if value.get("confirmed").is_some() && value["confirmed"] != true =>
                 {
+                    recording.last_before.clear();
+                    recording.last_before_app = None;
                     recording.note("Unconfirmed lifecycle input was not compiled; observe before deciding what to do".into());
                 }
-                _ => {}
+                _ => {
+                    recording.last_before.clear();
+                    recording.last_before_app = None;
+                }
             }
-        } else if let Ok(response) = result
+        } else if !matches!(request, EngineRequest::ObserveRefresh { .. })
+            && let Ok(response) = result
             && let Some(observation) = observed(response)
         {
             if !recording.last_before.is_empty()
+                && recording
+                    .last_before_app
+                    .as_ref()
+                    .is_some_and(|app| same_recorded_app(app, &observation.app))
                 && let Some(last) = recording.drafts.last_mut().filter(|step| {
                     text(step, "app")
                         == observation
@@ -332,9 +385,24 @@ impl LocalEngine {
                             .unwrap_or(&observation.app.name)
                 })
             {
-                let expectation = conditions(&recording.last_before, &observation.elements, last);
-                if !expectation.is_null() {
-                    last["expect"] = expectation;
+                let before = std::mem::take(&mut recording.last_before);
+                let before_app = recording.last_before_app.take();
+                if !observation.truncated
+                    && !observation.truncated_by_time
+                    && observation.app_unresponsive.is_none()
+                    && observation.intervention.available
+                    && !observation.intervention.requires_requery
+                    && same_observation_scope(
+                        before_app.as_ref(),
+                        &observation.app,
+                        &before,
+                        &observation.elements,
+                    )
+                {
+                    let expectation = conditions(&before, &observation.elements, last);
+                    if !expectation.is_null() {
+                        last["expect"] = expectation;
+                    }
                 }
             }
         } else if crate::is_native_mutation(request)
@@ -344,6 +412,8 @@ impl LocalEngine {
             )
             && recording.notes.len() < 50
         {
+            recording.last_before.clear();
+            recording.last_before_app = None;
             recording.note(format!(
                 "{} was not recorded",
                 crate::engine_operation(request)

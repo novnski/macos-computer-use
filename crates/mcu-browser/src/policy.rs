@@ -260,6 +260,9 @@ impl PolicyAuthority {
             );
             let policy = match reply {
                 Ok(EngineResponse::BrowserPolicy(policy)) if policy.app.pid == pid => policy,
+                Err(error) if error.code() == "session_owner_mismatch" => {
+                    return Err(BrowserError::Policy("browser_session_owner_mismatch"));
+                }
                 Err(error)
                     if matches!(
                         error.code(),

@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 mod connection;
 mod http;
 mod policy;
+mod resource;
 mod routing;
 use connection::serve;
 use http::{PrefixedStream, authenticated};
@@ -51,6 +52,7 @@ struct ClientSlot {
     task_id: String,
     operator_session: String,
     authority_identity: String,
+    resource_id: Option<uuid::Uuid>,
 }
 
 struct State {
@@ -62,6 +64,7 @@ struct State {
     policy: Option<crate::policy::PolicyAuthority>,
     policy_changed: tokio::sync::Notify,
     response_budget: Arc<Semaphore>,
+    resources: tokio::sync::Mutex<HashMap<uuid::Uuid, Arc<resource::HostLease>>>,
 }
 
 fn isolated_profile() -> io::Result<Option<IsolatedProfile>> {
@@ -145,6 +148,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         policy: authority,
         policy_changed: tokio::sync::Notify::new(),
         response_budget: Arc::new(Semaphore::new(64 * 1024 * 1024)),
+        resources: tokio::sync::Mutex::new(HashMap::new()),
     });
     let writer_stop = stopped.clone();
     let writer_state = state.clone();
@@ -233,7 +237,13 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
             _ = sigterm.recv() => break Ok(()),
             _ = sigint.recv() => break Ok(()),
             packet = packet_rx.recv() => match packet {
-                Some(Ok(Some(packet))) => route_native(&state, packet),
+                Some(Ok(Some(packet))) => {
+                    if packet["type"] == "task_cleanup_done" || packet["type"] == "task_cleanup_failed" {
+                        resource::receipt(&state, &packet).await;
+                    } else {
+                        route_native(&state, packet);
+                    }
+                },
                 Some(Ok(None)) | None => break Ok(()),
                 Some(Err(error)) => break Err(error),
             },
@@ -270,6 +280,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
             .try_send(json!({"type":"disconnect", "clientId":id}));
     }
     stopped.cancel();
+    resource::cancel_watches(&state).await;
     policy_watch.abort();
     if tokio::time::timeout(Duration::from_secs(2), async {
         while tasks.join_next().await.is_some() {}
@@ -301,4 +312,5 @@ struct Handshake {
     content: bool,
     operator_session: String,
     authority_identity: String,
+    resource: Option<mcu_engine::SessionResourceRecovery>,
 }

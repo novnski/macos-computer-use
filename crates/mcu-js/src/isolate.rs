@@ -1,6 +1,7 @@
 use crate::{JsBridge, JsCallContext, JsError, JsResult, output::Output};
 use rquickjs::{
     Context, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
+    object::Property,
     promise::{PromiseHookType, PromiseState},
 };
 use std::{
@@ -260,16 +261,18 @@ impl Isolate {
             .lock()
             .expect("cell output")
             .finish(result.is_err());
-        let (output, guide_bytes, protected_output_indices) = {
+        let (output, guide_bytes, protected_output_indices, explicit_observations) = {
             let mut output = self.output.lock().expect("cell output");
             let guide_bytes = output.guide_bytes();
-            let (output, protected) = output.take();
-            (output, guide_bytes, protected)
+            let (output, protected, observations) = output.take();
+            (output, guide_bytes, protected, observations)
         };
         JsResult {
             output,
             guide_bytes,
             protected_output_indices,
+            explicit_observations,
+            publication_reset: Some(control.reset_cancellation.clone()),
             error: result.err(),
             generation: control.generation,
             effects: control.effects.snapshot(),
@@ -291,12 +294,16 @@ pub(crate) fn throw_bridge_error(ctx: &Ctx<'_>, error: &JsError) -> rquickjs::Er
     let message = format!("{}: {}", error.code, error.message);
     let build = || -> rquickjs::Result<Exception<'_>> {
         let exception = Exception::from_message(ctx.clone(), &message)?;
-        exception.as_object().prop("code", error.code)?;
+        // Native facade normalization aliases this presentation code. Keep the original
+        // exception/message/details while permitting that assignment.
+        exception
+            .as_object()
+            .prop("code", Property::from(error.code).writable())?;
         if let Some(details) = &error.details {
             let json = serde_json::to_string(details).map_err(|_| rquickjs::Error::Unknown)?;
             exception
                 .as_object()
-                .prop("details", ctx.json_parse(json)?)?;
+                .prop("details", Property::from(ctx.json_parse(json)?).writable())?;
         }
         Ok(exception)
     };

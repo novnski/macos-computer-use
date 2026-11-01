@@ -181,13 +181,15 @@
         }
     }
 
-    pub fn click(
+    #[allow(clippy::too_many_arguments)]
+    fn click_with_retained_focus(
         state: &StoredObservation,
         options: &ClickOptions,
         previous_pointer: Option<CGPoint>,
         expect_pointer: impl Fn(CGPoint),
         consume: impl FnOnce() -> Result<(), EngineError>,
         mut checkpoint: impl FnMut() -> Result<(), EngineError>,
+        retained_focus: Option<&mut Option<SyntheticFocusRelease>>,
     ) -> Result<ActionResult, EngineError> {
         if !(1..=3).contains(&options.count) {
             return Err(EngineError::InvalidInput(
@@ -259,6 +261,10 @@
         } else {
             None
         };
+        // Keep synthetic focus through context-menu cleanup, including click errors.
+        if let Some(retained_focus) = retained_focus {
+            *retained_focus = synthetic_focus.take();
+        }
         if let Some((down, up)) = primer {
             post_pointer_event(
                 &down,
@@ -310,95 +316,6 @@
             &prepared,
             matches!(prepared.plan.selected, PointerRoute::SkylightPrimer),
             Some(true),
-            previous_pointer,
-            pointer_restored,
-        ));
-        Ok(result)
-    }
-
-    pub fn move_pointer(
-        state: &StoredObservation,
-        options: &MovePointerOptions,
-        previous_pointer: Option<CGPoint>,
-        expect_pointer: impl Fn(CGPoint),
-        consume: impl FnOnce() -> Result<(), EngineError>,
-        mut checkpoint: impl FnMut() -> Result<(), EngineError>,
-    ) -> Result<ActionResult, EngineError> {
-        if options.duration_ms > 10_000 {
-            return Err(EngineError::InvalidInput(
-                "duration_ms exceeds 10000".to_string(),
-            ));
-        }
-        let foreground = matches!(options.delivery, KeyDelivery::ForegroundLease);
-        let mut prepared = prepare_pointer_target(
-            state,
-            &options.element_id,
-            options.pointer_route,
-            options.delivery,
-        )?;
-        pointer_window_bounds(prepared.app.pid,prepared.window_id,true).map_err(|_|EngineError::Remote{code:"hover_window_not_visible".into(),message:"Hover needs an on-screen non-minimized window".into(),outcome:mcu_protocol::Outcome::Refused})?;
-        let source = CGEventSource::new(CGEventSourceStateID::Private)
-            .map_err(|()| EngineError::EventCreation)?;
-        let mut event = (!foreground)
-            .then(|| prepare_move_event(source.clone(), &prepared))
-            .transpose()?;
-        let focus_events = prepared
-            .synthetic_focus
-            .then(|| {
-                synthetic_focus_events(
-                    CGEventSource::new(CGEventSourceStateID::Private)
-                        .map_err(|()| EngineError::EventCreation)?,
-                    prepared.app.pid,
-                )
-            })
-            .transpose()?;
-        consume()?;
-        revalidate_coordinate_target(state, &prepared)?;
-        if foreground {
-            refresh_foreground_target(&mut prepared)
-                .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
-            event = Some(prepare_move_event(source, &prepared).map_err(|error| {
-                EngineError::ForegroundPointerPreparation(error.to_string())
-            })?);
-        }
-        let mut cursor = previous_pointer
-            .map(|previous| PointerCursorLease::new(previous, expect_pointer));
-        if let Some(cursor) = cursor.as_mut() {
-            cursor.move_to(prepared.point)?;
-        }
-        let mut synthetic_focus = if let Some((focus_on, focus_off)) = focus_events {
-            focus_on.post_to_pid(prepared.app.pid);
-            let release = SyntheticFocusRelease::new(focus_off, prepared.app.pid);
-            std::thread::sleep(Duration::from_millis(40));
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
-            Some(release)
-        } else {
-            None
-        };
-        post_pointer_event(
-            &event.expect("pointer event prepared before dispatch"),
-            prepared.app.pid,
-            prepared.plan.selected,
-        );
-        dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
-        if options.duration_ms > 0 {
-            hold_pointer(prepared.app.pid, options.duration_ms, &mut checkpoint)?;
-        }
-        if let Some(synthetic_focus) = synthetic_focus.as_mut() {
-            synthetic_focus.release();
-        }
-        let previous_pointer = cursor.as_ref().map(|cursor| cursor.previous);
-        let pointer_restored = cursor.map(PointerCursorLease::finish);
-        let mut result = action_result(
-            prepared.app.clone(),
-            &prepared.element_id,
-            "CGEventPointerMove",
-            prepared.started,
-        );
-        result.pointer_route = Some(pointer_route_result(
-            &prepared,
-            false,
-            None,
             previous_pointer,
             pointer_restored,
         ));

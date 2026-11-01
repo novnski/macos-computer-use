@@ -14,6 +14,10 @@ fn extract_bounded(
     max_images: usize,
     max_bytes: usize,
 ) -> Result<Vec<JsImage>, JsError> {
+    // This engine-only hint is consumed by direct MCP presentation, never returned to JS.
+    if let Some(object) = data.as_object_mut() {
+        object.remove("__mcuNewElementIds");
+    }
     if let Some(object) = data.as_object_mut()
         && let Some(scroll) = object.remove("axScroll").filter(|value| !value.is_null())
     {
@@ -87,18 +91,43 @@ fn visit(
             });
         }
     }
-    if let Some(final_capture) = data.get_mut("finalCapture") {
-        visit(final_capture, images, depth + 1, max_images, max_bytes)?;
-    }
-    if let Some(capture) = data.get_mut("capture") {
-        visit(capture, images, depth + 1, max_images, max_bytes)?;
-    }
     if let Some(steps) = data.get_mut("steps").and_then(Value::as_array_mut) {
         for step in steps {
             visit(step, images, depth + 1, max_images, max_bytes)?;
         }
     }
+    if let Some(capture) = data.get_mut("capture") {
+        visit(capture, images, depth + 1, max_images, max_bytes)?;
+    }
+    if let Some(final_capture) = data.get_mut("finalCapture") {
+        visit(final_capture, images, depth + 1, max_images, max_bytes)?;
+    }
     Ok(())
+}
+
+/// Translate internal image ordinals only after the public content layout is known.
+pub fn content_indices(data: &mut Value, positions: &[usize]) {
+    if let Some(image) = data.get_mut("screenshot").and_then(Value::as_object_mut)
+        && let Some(index) = image.get("imageIndex").and_then(Value::as_u64)
+    {
+        if let Ok(index) = usize::try_from(index)
+            && let Some(position) = positions.get(index)
+        {
+            image.insert("contentIndex".into(), json!(position));
+        } else {
+            image.remove("contentIndex");
+        }
+    }
+    if let Some(steps) = data.get_mut("steps").and_then(Value::as_array_mut) {
+        for step in steps {
+            content_indices(step, positions);
+        }
+    }
+    for key in ["capture", "finalCapture"] {
+        if let Some(capture) = data.get_mut(key) {
+            content_indices(capture, positions);
+        }
+    }
 }
 
 pub fn handles(data: &mut Value, tokens: &[String]) {

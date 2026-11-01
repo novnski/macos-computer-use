@@ -180,9 +180,11 @@ impl MigrationServer {
             .cancellable_engine_call(request, trace.child(), cancellation)
             .await;
         let (outcome, code) = match &result {
-            Ok(
-                EngineResponse::Wait(_) | EngineResponse::Batch(_) | EngineResponse::Workflow(_),
-            ) => (Outcome::Success, None),
+            Ok(EngineResponse::Wait(_)) => (Outcome::Success, None),
+            Ok(EngineResponse::Batch(result) | EngineResponse::Workflow(result)) => (
+                if matches!(result.status, mcu_engine::SequenceStatus::Uncertain) { Outcome::Unknown } else { Outcome::Success },
+                None,
+            ),
             Ok(_) => (
                 Outcome::Error,
                 Some(SafeLabel::from_static("workflow_response_mismatch")),

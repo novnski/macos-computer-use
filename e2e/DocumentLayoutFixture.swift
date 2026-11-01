@@ -15,6 +15,7 @@ final class Page: NSView {
     override var isFlipped: Bool { true }
     override func isAccessibilityElement() -> Bool { false }
     override func draw(_ dirtyRect: NSRect) {
+        guard let fixtureWindow = self.window else { regions = []; return }
         NSColor.white.setFill(); bounds.fill(); regions = []
         func text(_ value: String, _ rect: NSRect, size: CGFloat = 16, bold: Bool = false) {
             let font = bold ? NSFont.monospacedSystemFont(ofSize: size, weight: .bold) : NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
@@ -24,9 +25,17 @@ final class Page: NSView {
         let paragraph = "Regional teams compare stock before dispatch. Every shipment needs an independent count and a confirmed destination. The final receipt preserves the original order."
         let paragraphRect = NSRect(x: 24, y: 78, width: 460, height: 110)
         (paragraph as NSString).draw(with: paragraphRect, options: [.usesLineFragmentOrigin], attributes: [.font: NSFont.monospacedSystemFont(ofSize: 16, weight: .regular), .foregroundColor: NSColor.black])
-        regions.append(["kind": "paragraph", "text": paragraph, "rect": screenRect(window.convertToScreen(convert(paragraphRect, to: nil)))])
-        text("1. Inspect regional stock", NSRect(x: 520, y: 82, width: 360, height: 28))
-        text("2. Confirm dispatch totals", NSRect(x: 520, y: 120, width: 360, height: 28))
+        regions.append(["kind": "paragraph", "text": paragraph, "rect": screenRect(fixtureWindow.convertToScreen(convert(paragraphRect, to: nil)))])
+        func numberedItem(_ value: String, _ rect: NSRect) {
+            // Use a visibly distinct numeral face; the expected marker is still checked exactly.
+            (value as NSString).draw(in: rect, withAttributes: [.font: NSFont.systemFont(ofSize: 20, weight: .bold), .foregroundColor: NSColor.black])
+            regions.append(["kind": "numberedItem", "text": value, "rect": screenRect(fixtureWindow.convertToScreen(convert(rect, to: nil)))])
+        }
+        numberedItem("1. Inspect regional stock", NSRect(x: 520, y: 82, width: 360, height: 28))
+        numberedItem("2. Confirm dispatch totals", NSRect(x: 520, y: 120, width: 360, height: 28))
+        let sideRect = NSRect(x: 790, y: 100, width: 105, height: 28)
+        text("SIDE NOTE", sideRect, bold: true)
+        regions.append(["kind": "sideLabel", "text": "SIDE NOTE", "rect": screenRect(fixtureWindow.convertToScreen(convert(sideRect, to: nil)))])
         func table(_ key: String, x: CGFloat, y: CGFloat, widths: [CGFloat], heights: [CGFloat], values: [[String]], mergedHeader: Bool = false, brokenRight: Bool = false) {
             let width = widths.reduce(0, +), height = heights.reduce(0, +)
             NSColor(white: 0.35, alpha: 1).setStroke()
@@ -50,13 +59,13 @@ final class Page: NSView {
                         let value = values[row][column]
                         text(value, NSRect(x: cellX + 10, y: cellY + 8, width: cellWidth - 16, height: heights[row] - 8), bold: row == 0)
                         let rect = NSRect(x: cellX, y: cellY, width: cellWidth, height: heights[row])
-                        regions.append(["kind": "cell", "table": key, "row": row, "column": column, "text": value, "columnSpan": mergedHeader && row == 0 ? widths.count : 1, "rect": screenRect(window.convertToScreen(convert(rect, to: nil)))])
+                        regions.append(["kind": "cell", "table": key, "row": row, "column": column, "text": value, "columnSpan": mergedHeader && row == 0 ? widths.count : 1, "rect": screenRect(fixtureWindow.convertToScreen(convert(rect, to: nil)))])
                     }
                     cellX += widths[column]
                 }
                 cellY += heights[row]
             }
-            regions.append(["kind": brokenRight ? "ambiguous-grid" : "table", "table": key, "rowCount": heights.count, "columnCount": widths.count, "rect": screenRect(window.convertToScreen(convert(NSRect(x: x, y: y, width: width, height: height), to: nil)))])
+            regions.append(["kind": brokenRight ? "ambiguous-grid" : "table", "table": key, "rowCount": heights.count, "columnCount": widths.count, "rect": screenRect(fixtureWindow.convertToScreen(convert(NSRect(x: x, y: y, width: width, height: height), to: nil)))])
         }
         table("regional", x: 24, y: 250, widths: [145, 110, 125], heights: [42, 36, 50, 38], values: [["Region", "Units", "Price"], ["North", "1204", "18.50"], ["South", "", "21.25"], ["East", "3310", "9.75"]])
         table("shipment", x: 500, y: 250, widths: [145, 220], heights: [44, 42, 54], values: [["Shipment Summary", ""], ["Batch", "S-204"], ["Priority", "High"]], mergedHeader: true)

@@ -6,7 +6,7 @@ import {
   spawn,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -21,6 +21,18 @@ import {
   privateEngineEnvironment,
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import {
+  childExit,
+  distance,
+  eventually,
+  foregroundBaselineReady,
+  processEnv,
+  readForegroundBaseline,
+  restoredUserState,
+  resultText,
+  saveInitialClickEvidence,
+  sendOperatorCommand,
+} from "./rust-pointer-foreground-support.js";
 import type {
   Observation,
   OperatorStatus,
@@ -29,6 +41,7 @@ import type {
   TargetState,
   UserState,
 } from "./rust-pointer-foreground-types.js";
+import { prepareSessionInputProbe } from "./session-input-probe.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -87,44 +100,15 @@ await writeFile(
 signForTests(userDirectory);
 signForTests(targetDirectory);
 
-const processEnv = () =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
 const readUser = async (): Promise<UserState> =>
   JSON.parse(await readFile(userStatePath, "utf8"));
 const readTarget = async (): Promise<TargetState> =>
   JSON.parse(await readFile(targetStatePath, "utf8"));
-const distance = (left: Point, right: Point) =>
-  Math.hypot(left.x - right.x, left.y - right.y);
-async function eventually<T>(
-  read: () => Promise<T>,
-  test: (value: T) => boolean,
-  label: string,
-  timeoutMs = 10_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let value = await read();
-  while (Date.now() < deadline) {
-    if (test(value)) return value;
-    await Bun.sleep(25);
-    value = await read();
-  }
-  throw new Error(`${label}: ${JSON.stringify(value)}`);
-}
-const childExit = (child: ChildProcessWithoutNullStreams) =>
-  new Promise<number | null>((resolveExit) =>
-    child.once("exit", (code) => resolveExit(code)),
-  );
-const resultText = (result: { content: { type: string; text?: string }[] }) =>
-  result.content.find((item) => item.type === "text")?.text ?? "";
-
 const originalFront = frontmostApp();
 let userFixture: BackgroundApp | undefined;
 let targetFixture: BackgroundApp | undefined;
 let app: ChildProcessWithoutNullStreams | undefined;
+let finishSessionInputProbe: (() => Promise<void>) | undefined;
 let appStderr = "";
 let serverStderr = "";
 let hostExit: number | null = null;
@@ -168,6 +152,8 @@ try {
     (state) =>
       state.active &&
       state.keyWindow === "User Secondary" &&
+      state.secondaryWindowId > 0 &&
+      state.keyWindowId === state.secondaryWindowId &&
       state.secondaryFullScreen,
     "secondary user window full-screen",
   );
@@ -238,15 +224,8 @@ try {
     state.events.filter(
       (event) => event.kind === "window_event" && event.sourcePid === app?.pid,
     );
-  const command = async (value: Record<string, unknown>) => {
-    await writeFile(operatorTemp, `${JSON.stringify(value)}\n`);
-    await rename(operatorTemp, operatorPath);
-    await eventually(
-      async () => existsSync(operatorPath),
-      (exists) => !exists,
-      `operator command ${String(value.action)}`,
-    );
-  };
+  const command = (value: Record<string, unknown>) =>
+    sendOperatorCommand(operatorTemp, operatorPath, value);
   const operatorStatus = async (): Promise<OperatorStatus> => {
     const result = await client.callTool(
       { name: "mcu_rust_operator_status", arguments: {} },
@@ -256,23 +235,8 @@ try {
     assert.equal(result.isError, false, text);
     return JSON.parse(text) as OperatorStatus;
   };
-  const restored = async (label: string) => {
-    const user = await eventually(
-      readUser,
-      (state) =>
-        state.active &&
-        state.keyWindow === "User Secondary" &&
-        state.secondaryFullScreen &&
-        distance(state.hardwarePointer, pointerBefore) <= 1,
-      label,
-    );
-    await eventually(
-      async () => frontmostApp(),
-      (front) => front.pid === userFixture?.pid,
-      `${label} front process`,
-    );
-    return user;
-  };
+  const restored = (label: string) =>
+    restoredUserState(label, readUser, pointerBefore, () => userFixture?.pid);
   const click = (
     observation: Observation,
     elementId: string,
@@ -324,16 +288,33 @@ try {
     (status) => status.foregroundPolicy?.mode === "always",
     "always foreground policy applied",
   );
-  const clicked = await client.callTool(
-    {
-      name: "mcu_rust_click",
-      arguments: {
-        observation_id: deniedObservation.observationId,
-        element_id: deniedTarget.id,
-        foreground: "lease",
+  const sessionProbe = await prepareSessionInputProbe({
+    root,
+    artifact,
+    label: "pointer",
+    workerPid: app.pid,
+    targetFixturePid: targetFixture.pid,
+    previousFixturePid: userFixture.pid,
+  });
+  finishSessionInputProbe = sessionProbe.finish;
+  // Wait only on passive reads; the foreground action below is sent exactly once.
+  const baseline = await eventually(
+    () => readForegroundBaseline(socketPath, readUser),
+    foregroundBaselineReady,
+    "fixture and engine agree on the full-screen key window",
+  );
+  const clicked = await sessionProbe.run(() =>
+    client.callTool(
+      {
+        name: "mcu_rust_click",
+        arguments: {
+          observation_id: deniedObservation.observationId,
+          element_id: deniedTarget.id,
+          foreground: "lease",
+        },
       },
-    },
-    { timeout: 30_000 },
+      { timeout: 30_000 },
+    ),
   );
   const clickedText = resultText(clicked);
   assert.equal(clicked.isError, false, clickedText);
@@ -345,7 +326,6 @@ try {
   assert.equal(clickedResult.pointerRoute?.pointerRestored, true);
   assert.equal(clickedResult.foregroundLease?.targetPid, targetFixture.pid);
   assert.equal(clickedResult.foregroundLease?.previousPid, userFixture.pid);
-  assert.equal(clickedResult.foregroundLease?.keyWindowRestored, true);
   const clickState = await eventually(
     readTarget,
     (state) => ownEvents(state).some((event) => event.type === "left_up"),
@@ -372,6 +352,22 @@ try {
         ) <= 1,
     ),
   );
+  // Preserve actual delivery and immediate restoration state even if the following assertion fails.
+  await saveInitialClickEvidence(
+    artifact,
+    initialUser,
+    baseline,
+    clickedResult,
+    clickEvents,
+    readUser,
+    readTarget,
+  );
+  assert.equal(
+    clickedResult.foregroundLease?.previousKeyWindowId,
+    baseline.fixture.secondaryWindowId,
+    "the lease captured the observed full-screen secondary window",
+  );
+  assert.equal(clickedResult.foregroundLease?.keyWindowRestored, true);
   const clickRestored = await restored("normal click restored user state");
   records.push({ deniedText, clickedResult, clickEvents, clickRestored });
 
@@ -541,6 +537,7 @@ try {
   assert.equal(hostExit, 0);
   assert.equal(existsSync(socketPath), false);
 } finally {
+  await finishSessionInputProbe?.();
   await client.close().catch(() => {});
   if (app && app.exitCode === null) app.kill("SIGTERM");
   userFixture?.kill();

@@ -16,6 +16,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { verifyFreshnessOutput } from "./protocol-freshness-output.js";
 import { signForTests } from "./sign.js";
 import { gatewayDir, socketPath } from "./socket-dir.js";
 import { removeStoppedSocket, stageTestWorker } from "./test-worker.js";
@@ -438,13 +439,42 @@ try {
       { app: bundleId, limit: 2000, text: "ocr" },
       (value) => notes.push(value),
     );
+    if (read.result.isError) {
+      const error =
+        (read.result.structuredContent as Json)?.error ?? read.texts[0];
+      process.stderr.write(
+        `OCR observation error: ${JSON.stringify(error).slice(0, 1000)}\n`,
+      );
+    }
     check(
       "observation with OCR succeeds",
       !read.result.isError,
       (read.result.structuredContent as Json)?.error ??
         read.texts[0]?.slice(0, 600),
     );
-    records.ocrProgress = { ms: read.ms, notes };
+    const lines = ((read.result.structuredContent as Json)?.data?.ocr?.lines ??
+      []) as {
+      text?: string;
+      words?: { text: string }[];
+    }[];
+    check(
+      "OCR recognizes a real row in the protocol fixture",
+      !read.result.isError &&
+        lines.some((line) => /row\s*\d{3,4}/i.test(line.text ?? "")),
+      { lines: lines.map((line) => line.text).slice(0, 12) },
+    );
+    check(
+      "default OCR omits word lists without losing recognized lines",
+      !read.result.isError &&
+        lines.length > 0 &&
+        lines.every((line) => line.words === undefined),
+    );
+    records.ocrProgress = {
+      ms: read.ms,
+      notes,
+      error: (read.result.structuredContent as Json)?.error,
+      lines: lines.map((line) => line.text),
+    };
     // Only calls over one second send progress; when they do, the phase is named.
     check(
       "progress names the OCR phase and increases",
@@ -457,7 +487,50 @@ try {
           notes.some((note) => /recognizing text/.test(note.message))),
       { ms: read.ms, notes },
     );
+
+    const withWords = await call(claude, "macos_observe", {
+      app: bundleId,
+      limit: 2000,
+      text: "ocr",
+      ocr: { includeWords: true },
+    });
+    const wordLines = ((withWords.result.structuredContent as Json)?.data?.ocr
+      ?.lines ?? []) as { text?: string; words?: { text: string }[] }[];
+    check(
+      "requested OCR word boxes survive the engine transport",
+      !withWords.result.isError &&
+        wordLines.some((line) => (line.words?.length ?? 0) > 0),
+      {
+        error: (withWords.result.structuredContent as Json)?.error,
+        wordCounts: wordLines
+          .map((line) => line.words?.length ?? 0)
+          .slice(0, 12),
+      },
+    );
+    records.ocrWithWords = {
+      error: (withWords.result.structuredContent as Json)?.error,
+      lines: wordLines,
+    };
   });
+
+  await step(
+    "structured-off linked and file output publish fresh looks",
+    async () => {
+      await verifyFreshnessOutput({
+        connect,
+        call,
+        app: bundleId,
+        fixtureState: state,
+        artifact: dir,
+        records,
+      });
+      check(
+        "structured-off linked and file output permit distinct actions",
+        true,
+        records.freshnessOutput,
+      );
+    },
+  );
 
   await step("the user's focus was kept", async () => {
     check(

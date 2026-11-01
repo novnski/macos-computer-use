@@ -26,7 +26,7 @@ export async function verifyJsNativeReads(
     await cell(`
     var nativeApps = await cua.listApps({emit:false});
     nodeRepl.write(JSON.stringify({found:nativeApps.some(a=>a.id===${JSON.stringify(app)}),
-      valid:nativeApps.every(a=>typeof a.id==='string' && typeof a.displayName==='string' && a.isRunning===true)}));
+      valid:nativeApps.every(a=>typeof a.id==='string' && typeof a.displayName==='string' && typeof a.isRunning==='boolean')}));
   `),
   );
   assert.deepEqual(apps, { found: true, valid: true });
@@ -35,7 +35,8 @@ export async function verifyJsNativeReads(
     var nativeState = await cua.getState({emit:false});
     nodeRepl.write(JSON.stringify({reads:nativeState.capabilities.nativeReads,
       actions:nativeState.capabilities.nativeActions,browser:nativeState.capabilities.browser,
-      playwright:nativeState.capabilities.playwright}));
+      playwright:nativeState.capabilities.playwright,
+      runningOnly:nativeState.apps.every(a=>a.isRunning===true)}));
   `),
   );
   assert.deepEqual(state, {
@@ -43,6 +44,7 @@ export async function verifyJsNativeReads(
     actions: true,
     browser: true,
     playwright: false,
+    runningOnly: true,
   });
   const observed = JSON.parse(
     await cell(`

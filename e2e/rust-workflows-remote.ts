@@ -132,6 +132,11 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     const releaseCancellationConnections =
       await saturateEngineConnections(socket);
     try {
+      assert.equal(
+        releaseCancellationConnections.receipt.unexpectedClosures,
+        0,
+      );
+      assert.equal(releaseCancellationConnections.receipt.unexpectedReplies, 0);
       controller.abort();
       assert.match(await cancellation, /abort|cancel/i);
       await eventually(
@@ -140,6 +145,11 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
         "saturated explicit remote cancellation released the action lock",
         5000,
       );
+      assert.equal(
+        releaseCancellationConnections.receipt.unexpectedClosures,
+        0,
+      );
+      assert.equal(releaseCancellationConnections.receipt.unexpectedReplies, 0);
     } finally {
       releaseCancellationConnections();
     }
@@ -147,6 +157,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     h.scenarios.push({
       scenario:
         "saturated explicit remote cancellation stops input and releases lock",
+      saturation: releaseCancellationConnections.receipt,
     });
 
     await h.reset();
@@ -178,6 +189,8 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     );
     const releaseConnections = await saturateEngineConnections(socket);
     try {
+      assert.equal(releaseConnections.receipt.unexpectedClosures, 0);
+      assert.equal(releaseConnections.receipt.unexpectedReplies, 0);
       await h.terminateServer(remote);
       await remote.close().catch(() => {});
       assert.match(await disconnected, /closed|disconnect|transport|cancel/i);
@@ -187,6 +200,8 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
         "saturated remote disconnect released the action lock",
         5000,
       );
+      assert.equal(releaseConnections.receipt.unexpectedClosures, 0);
+      assert.equal(releaseConnections.receipt.unexpectedReplies, 0);
     } finally {
       releaseConnections();
     }
@@ -220,6 +235,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     assert.equal((await h.readState()).count, 2);
     h.scenarios.push({
       scenario: "saturated remote disconnect stops input and releases lock",
+      saturation: releaseConnections.receipt,
     });
     await recovery.close();
   } finally {

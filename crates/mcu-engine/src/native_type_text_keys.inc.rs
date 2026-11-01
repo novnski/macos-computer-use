@@ -81,7 +81,7 @@
             return Err(EngineError::ValueTargetUnsupported);
         }
         let app_kind = pointer_app_kind_checked(&target.app);
-        if matches!(options.delivery, KeyDelivery::Background) {
+        if !typing_foreground_trusted(options.delivery) {
             match app_kind {
                 Some(PointerAppKind::Chromium) => return Err(EngineError::TextKeysRequireForeground),
                 None => return Err(EngineError::TextRouteUnavailable),
@@ -95,7 +95,7 @@
         } else {
             TypeFocusPolicy::AppFocusedElement
         };
-        if matches!(options.delivery, KeyDelivery::ForegroundLease) {
+        if typing_foreground_trusted(options.delivery) {
             if target.element.focused().ok().map(bool::from) != Some(true) {
                 return Err(EngineError::ElementChanged);
             }
@@ -184,7 +184,7 @@
         ) -> ActionResult {
         let mut result = action_result(self.state.app.clone(), self.focused_id, "TypeTextKeys", self.started);
         result.key_route = Some(KeyRouteResult {
-            route: match self.options.delivery {
+            route: match typing_effective_delivery(self.options.delivery) {
                 KeyDelivery::Background => KeyRoute::BackgroundEvent,
                 KeyDelivery::ForegroundLease => KeyRoute::ForegroundSession,
             },
@@ -204,7 +204,7 @@
             control_keys_posted: progress.control_keys_posted,
             focus_transitions: progress.focus_transitions,
             replaced: (self.options.mode == TypeTextMode::Replace)
-                .then_some(ReplacedTextResult { previous_length: self.previous_units.unwrap_or(0) }),
+                .then_some(ReplacedTextResult { previous_length: self.previous_units.unwrap_or(0), compatibility: None }),
         });
         result.post_read_error = post_read_error.map(str::to_string);
         result

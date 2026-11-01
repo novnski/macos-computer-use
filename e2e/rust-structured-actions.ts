@@ -14,7 +14,11 @@ import {
 
 const h = await structuredHarness();
 let failure: unknown;
+let enrolled = false;
 try {
+  const connected = await h.native({ method: "session_connected" });
+  assert.equal(connected.ok, true, JSON.stringify(connected));
+  enrolled = true;
   const permissionDefault = await h.permissions();
   assert.equal(permissionDefault.ok, true);
   assert.equal(permissionDefault.data?.data.automationPrompt, "never");
@@ -62,10 +66,42 @@ try {
     "invalid_input",
   );
   assert.equal(await readFile(existing, "utf8"), "preserve");
+  const target = { kind: "pid", pid: h.fixture.pid };
+  // The existing fixture CLI drives the real structured/shortcut engine path. Preserve a
+  // previously accepted native family to prove global invalidation rejects its later ACK.
+  const beforeGlobal = await h.native({
+    method: "observe",
+    target,
+    limit: 120,
+    maxDepth: 12,
+    includeBlockers: false,
+    requestWebAccessibility: false,
+  });
+  assert.equal(beforeGlobal.ok, true, JSON.stringify(beforeGlobal));
+  const priorId = beforeGlobal.data?.data.observationId;
+  assert.equal(typeof priorId, "string");
+  assert.equal(
+    (
+      await h.native({
+        method: "observation_published",
+        observationId: priorId,
+      })
+    ).ok,
+    true,
+  );
   const echo = data(
     await h.call("shortcut_run", { name: "MCU Echo", text: "hello 🌎" }).reply,
   );
-  const target = { kind: "pid", pid: h.fixture.pid };
+  const stalePublication = await h.native({
+    method: "observation_published",
+    observationId: priorId,
+  });
+  assert.equal(
+    stalePublication.ok,
+    false,
+    "global shortcut invalidates the old publication",
+  );
+  assert.equal(stalePublication.error?.code, "stale_observation");
   const menu = () =>
     h.native({
       method: "menu_invoke",
@@ -82,8 +118,10 @@ try {
     }),
     "observation_required",
   );
-  const observe = () =>
-    h.native({
+  // This raw-engine harness stands in for an explicitly accepted client result. A successful
+  // internal read alone is not publication: validate its owner-bound ID, then ACK it explicitly.
+  const observe = async () => {
+    const reply = await h.native({
       method: "observe",
       target,
       limit: 120,
@@ -91,6 +129,16 @@ try {
       includeBlockers: false,
       requestWebAccessibility: false,
     });
+    assert.equal(reply.ok, true, JSON.stringify(reply));
+    const id = reply.data?.data.observationId;
+    assert.equal(typeof id, "string", "exposed raw observe has an ID");
+    const published = await h.native({
+      method: "observation_published",
+      observationId: id,
+    });
+    assert.equal(published.ok, true, JSON.stringify(published));
+    return reply;
+  };
   const fresh = await observe();
   assert.equal(fresh.ok, true, JSON.stringify(fresh));
   assert.equal(
@@ -309,6 +357,14 @@ try {
 } catch (error) {
   failure = error;
 } finally {
+  if (enrolled) {
+    try {
+      const disconnected = await h.native({ method: "session_disconnected" });
+      assert.equal(disconnected.ok, true, JSON.stringify(disconnected));
+    } catch (error) {
+      failure ??= error;
+    }
+  }
   await h.finish(failure);
 }
 if (failure) throw failure;

@@ -145,10 +145,10 @@ debug="line-tables-only"
         cargo(first, "check", expected=2, extra=extra)
     cargo(first, "check", "--target-dir", str(temp / "escape"), expected=2)
     record("invalid waiting and target overrides rejected")
-    # A sparse logical file exercises the limit without consuming 24 GiB of physical SSD.
+    # A sparse logical file exercises the limit without consuming 33 GiB of physical SSD.
     oversized = first / "target/oversized-fixture"
     with oversized.open("wb") as handle:
-        handle.truncate(24 * 1024 ** 3)
+        handle.truncate(33 * 1024 ** 3)
     cargo(second, "check", expected=75)
     oversized.unlink()
     record("aggregate worktree storage refuses sparse oversize")

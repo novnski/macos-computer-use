@@ -7,7 +7,9 @@ import Foundation
 let statePath = CommandLine.arguments.dropFirst().first
 var invocations: [[String: Any]] = []
 var validations: [[String: Any]] = []
+var validationTotal = 0
 var menuEvents: [[String: Any]] = []
+var keyEvents: [[String: Any]] = []
 var contextEnabled = false
 var trackingMenus = 0
 let started = Date()
@@ -37,13 +39,28 @@ final class RevealableRow: NSView {
     }
 }
 
-/// Commands without a target travel the responder chain; the window implements them so the record
-/// shows whether a background press reached a window-level responder.
-/// Takes keyboard focus on the first click also while its window is inactive, so a click on it
-/// is a confirmed change whether or not the fixture is in front (ax-actions, look gate checks).
+/// Records and labels each real first click, including clicks while inactive.
 final class FirstClickField: NSTextField {
+    var clicks = 0
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+        clicks += 1
+        setAccessibilityLabel("Fixture field \(clicks)")
+        Fixture.shared.record()
+        super.mouseDown(with: event)
+    }
 }
+// This fixture-only callback changes the title after AX has read the shortcut character.
+// The Rust preparer already retained the old title by then; its pre-press recheck must see
+// the change. The returned key remains unchanged, so key-only validation would dispatch.
+final class ShortcutSwapItem: NSMenuItem {
+    override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+        let value = super.accessibilityAttributeValue(attribute)
+        if attribute.rawValue == "AXMenuItemCmdChar" { Fixture.shared.swapAfterShortcutRead() }
+        return value
+    }
+}
+
 final class FixtureWindow: NSWindow {
     @objc func windowCommand(_ sender: Any?) { Fixture.shared.invoked("window", sender) }
     @objc func contextCommand(_ sender: Any?) { Fixture.shared.invoked("context", sender) }
@@ -54,6 +71,7 @@ final class FixtureWindow: NSWindow {
         case #selector(windowCommand(_:)): result = true
         default: return super.validateMenuItem(menuItem)
         }
+        validationTotal += 1
         validations.append(context().merging(["item": menuItem.title, "result": result, "by": "window"]) { a, _ in a })
         validations = Array(validations.suffix(200))
         Fixture.shared.scheduleRecord()
@@ -70,6 +88,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     let checkbox = NSButton(checkboxWithTitle: "Context enabled", target: nil, action: nil)
     var previous = ""
     var pending = false
+    var commandReceipt = ""
 
     func item(_ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags, target: AnyObject?) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
@@ -100,7 +119,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
         actions.addItem(item("Chord Command [⌘K ⌘J]", #selector(chordCommand(_:)), "", [], target: self))
         // An item and its Option alternate with the same title (Keynote's two "New…").
         actions.addItem(item("Twin Command", #selector(twinCommand(_:)), "t", [.command], target: self))
-        swapItem = item("Swap Command", #selector(swapCommand(_:)), "e", [.command, .shift], target: self)
+        swapItem = ShortcutSwapItem(title: "Swap Command", action: #selector(swapCommand(_:)), keyEquivalent: "e")
+        swapItem.keyEquivalentModifierMask = [.command, .shift]
+        swapItem.target = self
         actions.addItem(swapItem)
         let alternate = item("Twin Command", #selector(twinAlternate(_:)), "t", [.command, .option], target: self)
         alternate.isAlternate = true
@@ -188,6 +209,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
         content.addSubview(plain)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(field)
+        _ = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            keyEvents.append(["keyCode": Int(event.keyCode), "type": event.type.rawValue, "t": now()])
+            keyEvents = Array(keyEvents.suffix(100))
+            self?.scheduleRecord()
+            return event
+        }
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.record() }
         record()
     }
@@ -216,15 +243,19 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
     @objc func swapCommand(_ sender: Any?) { invoked("swap", sender) }
     var swapItem = NSMenuItem()
     var swapArmed = false
-    func swapIfArmed() {
+    var swapTriggered = false
+    func swapAfterShortcutRead() {
         guard swapArmed else { return }
         swapArmed = false
+        swapTriggered = true
         swapItem.title = "Swapped Command"
+        scheduleRecord()
     }
     @objc func twinAlternate(_ sender: Any?) { invoked("twinAlternate", sender) }
     @objc func toggleContext(_ sender: Any?) { contextEnabled = checkbox.state == .on; record() }
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         let result = menuItem.action != #selector(disabledCommand(_:))
+        validationTotal += 1
         validations.append(context().merging(["item": menuItem.title, "result": result, "by": "delegate"]) { a, _ in a })
         validations = Array(validations.suffix(200))
         scheduleRecord()
@@ -258,7 +289,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     // "movewindow <dx>": the window moves right by dx points, as one the app moves itself.
                     let dx = parts.count > 1 ? CGFloat(Double(parts[1]) ?? 0) : 0
                     window.setFrameOrigin(NSPoint(x: window.frame.minX + dx, y: window.frame.minY))
-                case "clear": invocations.removeAll(); validations.removeAll(); menuEvents.removeAll()
+                case "clear":
+                    invocations.removeAll(); validations.removeAll(); menuEvents.removeAll()
+                    commandReceipt = parts.dropFirst().first ?? ""
+                case "snapshot": commandReceipt = parts.dropFirst().first ?? ""
                 case "menu-probe":
                     #if MCU_RUST_MENU_PROBES
                     RustMenuProbes.shared.arm(parts.dropFirst().first ?? "normal")
@@ -266,7 +300,9 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     break
                     #endif
                 case "swap":
-                    if parts.dropFirst().first == "arm" { swapArmed = true } else { swapArmed = false; swapItem.title = "Swap Command" }
+                    if parts.dropFirst().first == "arm" {
+                        swapItem.title = "Swap Command"; swapTriggered = false; swapArmed = true
+                    } else { swapArmed = false; swapItem.title = "Swap Command" }
                 default: break
                 }
             }
@@ -279,11 +315,15 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
                     "verticalKnob": view.verticalScroller?.doubleValue ?? -1, "horizontalKnob": view.horizontalScroller?.doubleValue ?? -1,
                     "scrollerStyle": view.scrollerStyle == .overlay ? "overlay" : "legacy"]
         }
+        let editing = (window.firstResponder as? NSTextView)?.delegate as? NSTextField
         let state: [String: Any] = [
+            "fieldClicks": field.clicks, "fieldFocused": editing === field || window.firstResponder === field,
             "pid": Int(getpid()), "active": NSApp.isActive, "keyWindow": window.isKeyWindow, "mainWindow": window.isMainWindow,
             "contextEnabled": contextEnabled, "field": field.stringValue, "tracking": trackingMenus > 0,
+            "swapArmed": swapArmed, "swapTriggered": swapTriggered, "swapTitle": swapItem.title,
             "scroll": geometry(scroll), "plain": geometry(plain),
-            "invocations": invocations, "validations": validations, "menuEvents": menuEvents,
+            "invocations": invocations, "validations": validations, "validationTotal": validationTotal,
+            "commandReceipt": commandReceipt, "menuEvents": menuEvents, "keyEvents": keyEvents,
         ]
         #if MCU_RUST_MENU_PROBES
         let output = state.merging(RustMenuProbes.shared.state) { _, probe in probe }
@@ -291,21 +331,12 @@ final class Fixture: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItem
         let output = state
         #endif
         if let bytes = try? JSONSerialization.data(withJSONObject: output, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
-            try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
-            previous = text
+            do { try bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic); previous = text } catch {}
         }
     }
 }
 
-/// Every observation sets AXManualAccessibility on the app (enableWebAccessibility), between an
-/// observation-free shortcut's match and its press: "swap arm" renames Swap Command right there,
-/// so the press finds the menu changed (review of f801bc2).
-final class FixtureApplication: NSApplication {
-    override func accessibilitySetValue(_ value: Any?, forAttribute attribute: NSAccessibility.Attribute) {
-        if attribute.rawValue == "AXManualAccessibility" { Fixture.shared.swapIfArmed() }
-        super.accessibilitySetValue(value, forAttribute: attribute)
-    }
-}
+final class FixtureApplication: NSApplication {}
 let app = FixtureApplication.shared
 app.delegate = Fixture.shared
 app.setActivationPolicy(.regular)

@@ -223,10 +223,22 @@ export async function phase1(suiteContext: {
   await fixtureCommand("focusnone");
   await Bun.sleep(300);
   state = await observe();
+  const noFocusBefore = await fixtureState();
   await call(
     "macos_type_text",
     { observationId: state.observationId, delivery: "background", text: "x" },
     "no_text_focus",
+  );
+  state = await observe();
+  await call(
+    "macos_type_text",
+    {
+      observationId: state.observationId,
+      target: "focused",
+      delivery: "background",
+      text: "x",
+    },
+    "no_focused_element",
   );
   state = await observe();
   await call(
@@ -238,6 +250,41 @@ export async function phase1(suiteContext: {
     },
     "no_key_focus",
   );
+  state = await observe();
+  await call(
+    "macos_press_key",
+    {
+      observationId: state.observationId,
+      target: "focused",
+      delivery: "background",
+      key: "escape",
+    },
+    "no_focused_element",
+  );
+  // A control losing focus after observation remains a changed target, not missing focus.
+  await fixtureCommand("focusrich");
+  await Bun.sleep(300);
+  state = await observe();
+  await fixtureCommand("focusnone");
+  await Bun.sleep(300);
+  await call(
+    "macos_type_text",
+    {
+      observationId: state.observationId,
+      delivery: "background",
+      text: "must-not-type",
+    },
+    "element_changed",
+  );
+  await Bun.sleep(150);
+  const noFocusAfter = await fixtureState();
+  for (const key of ["text", "richText", "secureLength", "attemptedBeeps"]) {
+    assert.equal(
+      noFocusAfter[key],
+      noFocusBefore[key],
+      `missing/stale focus changes no ${key}`,
+    );
+  }
   await fixtureCommand("focusrich");
   await Bun.sleep(300);
   state = await observe();
