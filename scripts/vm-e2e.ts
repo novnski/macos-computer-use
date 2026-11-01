@@ -1,6 +1,11 @@
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { productRuntime } from "./product-entrypoints.js";
+import {
+  acceptedReleaseScope,
+  suiteSurface,
+} from "./retained-suite-coverage.js";
 import {
   artifactPolicyEnvironment,
   checkArtifactCapacity,
@@ -74,6 +79,7 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
       "#!/bin/zsh",
       tools,
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      `export MACOS_COMPUTER_USE_E2E_RUNTIME=${productRuntime()}`,
       ...body,
       `touch "${shared}/out/${stamp}/DONE"`,
       "exit",
@@ -241,7 +247,15 @@ async function run(selected: string[]) {
           /* Build/tool output is not a suite summary. */
         }
       }
-      return { ...row, reportedOutcome };
+      return {
+        ...row,
+        reportedOutcome,
+        surface: suiteSurface(row.name, productRuntime()),
+        runtime:
+          suiteSurface(row.name, productRuntime()) === "legacy-baseline"
+            ? "legacy-baseline"
+            : "rust",
+      };
     }),
   );
   const exportStatus = (
@@ -296,12 +310,35 @@ async function run(selected: string[]) {
         row.exit === 0 &&
         (row.reportedOutcome === undefined || row.reportedOutcome === "passed"),
     );
+  const blocked = results.some((row) => row.reportedOutcome === "blocked");
+  const failed =
+    !complete ||
+    results.some(
+      (row) =>
+        row.reportedOutcome !== "blocked" &&
+        (row.exit !== 0 ||
+          row.reportedOutcome === "failed" ||
+          row.reportedOutcome === "skipped"),
+    );
+  const outcome = passed ? "passed" : !failed && blocked ? "blocked" : "failed";
+  const fullOrdinaryMatrix = ordinarySuites().every((name) =>
+    names.includes(name),
+  );
+  const rustAcceptance =
+    passed &&
+    results.some((row) => row.surface === "production") &&
+    results.every((row) => row.runtime !== "legacy-baseline");
   await writeFile(
     resolve(dir, "summary.json"),
     JSON.stringify(
       {
         vm,
-        outcome: passed ? "passed" : "failed",
+        outcome,
+        runtime: productRuntime(),
+        rustAcceptance,
+        releaseAcceptance: rustAcceptance && fullOrdinaryMatrix,
+        fullOrdinaryMatrix,
+        scope: acceptedReleaseScope,
         complete,
         artifactExportExit: Number.isFinite(artifactExportExit)
           ? artifactExportExit
@@ -320,7 +357,7 @@ async function run(selected: string[]) {
   for (const row of results)
     console.log(`${row.name}: exit ${row.exit} (${row.seconds}s)`);
   console.log(resolve(dir, "summary.json"));
-  if (!passed) process.exitCode = 1;
+  if (!passed) process.exitCode = outcome === "blocked" ? 2 : 1;
 }
 
 /** Triggers Terminal's capture alert and approves it, then reports what was pressed. */
@@ -401,7 +438,7 @@ async function prepare() {
   await timed("boot", () => start(false));
   timedSync("sync", sync);
   guest(
-    `${tools}; cd ${guestRepo} && bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
+    `${tools}; cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
   );
   const sip = guest("csrutil status", { timeoutMs: 10000 });
   if (/disabled/.test(sip)) console.log(timedSync("guest-grants", trust));

@@ -18,6 +18,7 @@ import {
   resultText,
   type ToolResponse,
 } from "./rust-action-settle-helpers.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -43,10 +44,20 @@ export type Report = {
   }[];
 };
 
-export async function harness() {
+export async function harness(
+  options: {
+    suite?:
+      | "rust-workflows"
+      | "rust-js-app"
+      | "rust-presentation"
+      | "rust-saved-workflows";
+    fixtureSource?: string;
+  } = {},
+) {
   assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only suite");
+  const suite = options.suite ?? "rust-workflows";
   const root = resolve(import.meta.dir, "..");
-  const artifact = resolve(root, `artifacts/rust-workflows-${Date.now()}`);
+  const artifact = resolve(root, `artifacts/${suite}-${Date.now()}`);
   const privateDir = resolve(artifact, "private");
   const fixtureDir = resolve(artifact, "Rust Workflows Fixture.app");
   const binary = resolve(fixtureDir, "Contents/MacOS/workflows-fixture");
@@ -69,7 +80,7 @@ export async function harness() {
       "5",
       "-framework",
       "AppKit",
-      "e2e/BatchFixture.swift",
+      options.fixtureSource ?? "e2e/BatchFixture.swift",
       "-o",
       binary,
     ],
@@ -103,7 +114,7 @@ export async function harness() {
     clients.push(client);
     const transport = new StdioClientTransport({
       command: resolve(root, "dist/mcu-server"),
-      env: {
+      env: migrationProbeEnvironment({
         ...processEnv(),
         TMPDIR: tmp,
         MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
@@ -112,7 +123,7 @@ export async function harness() {
         MACOS_COMPUTER_USE_RUN_ID: "rust-workflows-e2e",
         MACOS_COMPUTER_USE_SUITE: "rust-workflows",
         ...extraEnv,
-      },
+      }),
       stderr: "pipe",
     });
     transport.stderr?.on("data", (chunk) => {
@@ -232,7 +243,7 @@ export async function harness() {
     fixture.kill();
     await writeFile(
       resolve(artifact, "report.json"),
-      `${JSON.stringify({ version: 1, suite: "rust-workflows", passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision, scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
+      `${JSON.stringify({ version: 1, suite, passed: outcome === undefined, error: outcome ? String(outcome) : undefined, revision, scenarios, fixture: state, traces: tracePaths }, null, 2)}\n`,
     );
     await writeFile(resolve(privateDir, "stderr.log"), stderr);
     if (outcome !== error) throw outcome;

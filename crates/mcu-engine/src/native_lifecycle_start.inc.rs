@@ -1,0 +1,193 @@
+pub(super) fn start_application(
+    plan: &super::app_lifecycle::StartPlan,
+    control: &RequestControl,
+    checkpoint: impl Fn() -> Result<(), EngineError>,
+    launched: impl Fn(&RunningApplication),
+) -> Result<RunningApplication, EngineError> {
+    use std::process::{Command, Stdio};
+    control.check_before_dispatch()?;
+    if system_launch_identity(&plan.launch.path)? != plan.launch {
+        return Err(EngineError::ElementChanged);
+    }
+    if let Some(running) = &plan.running {
+        system_validated_handle(running)?;
+    } else if system_running_bundle(&plan.launch.bundle_id).is_some() {
+        return Err(EngineError::ElementChanged);
+    }
+    // Revalidate every document before submitting the single LaunchServices request.
+    lifecycle_documents(
+        if plan.documents.is_empty() {
+            None
+        } else {
+            Some(&plan.documents)
+        },
+        &plan.launch,
+    )?;
+    checkpoint()?;
+    let dispatched_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| EngineError::ActionPreparation("launch clock unavailable".into()))?
+        .as_secs_f64();
+    let mut command = Command::new("/usr/bin/open");
+    command.args(["-g", "-a", &plan.launch.path]);
+    if !plan.documents.is_empty() {
+        command.arg("--").args(&plan.documents);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = SystemLaunchChild(
+        command
+            .spawn()
+            .map_err(|_| EngineError::SystemOutcomeUnknown("launch_dispatch_failed".into()))?,
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut enrolled = None;
+    loop {
+        control
+            .check_after_dispatch()
+            .and_then(|()| checkpoint())
+            .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+        let finished = match child.0.try_wait() {
+            Ok(Some(status)) if status.success() => true,
+            Ok(Some(_)) => {
+                return Err(EngineError::SystemOutcomeUnknown(
+                    "launch_services_failed".into(),
+                ));
+            }
+            Ok(None) => false,
+            Err(_) => {
+                return Err(EngineError::SystemOutcomeUnknown(
+                    "launch_status_unavailable".into(),
+                ));
+            }
+        };
+        let candidates = NSRunningApplication::runningApplicationsWithBundleIdentifier(
+            &NSString::from_str(&plan.launch.bundle_id),
+        )
+        .iter()
+        .filter_map(|native| application(&native).map(|app| (app, native)))
+        .collect::<Vec<_>>();
+        if candidates.len() > 1 {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "launched_identity_ambiguous".into(),
+            ));
+        }
+        if let Some((app, native)) = candidates.into_iter().next() {
+            let identity = system_identity_from_handle(&native)
+                .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+            if identity.executable != plan.launch.executable
+                || plan
+                    .running
+                    .as_ref()
+                    .is_some_and(|expected| *expected != identity)
+                || (plan.running.is_none() && identity.launched_at < dispatched_at)
+                || enrolled
+                    .as_ref()
+                    .is_some_and(|expected| *expected != identity)
+            {
+                return Err(EngineError::SystemOutcomeUnknown(
+                    "launched_identity_changed".into(),
+                ));
+            }
+            if enrolled.is_none() {
+                launched(&app);
+                enrolled = Some(identity.clone());
+            }
+            if finished && native.isFinishedLaunching() {
+                system_revalidate_handle(&identity, &native)
+                    .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+                return Ok(app);
+            }
+        } else if enrolled.is_some() {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "launched_process_exited".into(),
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "launch_unconfirmed".into(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+pub(super) fn place_start_windows(
+    app: &RunningApplication,
+    display_id: u32,
+    seen: &mut HashSet<u32>,
+    control: &RequestControl,
+    checkpoint: &impl Fn() -> Result<(), EngineError>,
+    intervention: &InterventionStatus,
+) -> Result<Vec<u32>, EngineError> {
+    let mut moved = Vec::new();
+    let identity = system_identity(app)?;
+    let displays = system_displays()?;
+    let display = displays
+        .iter()
+        .find(|display| display.display_id == display_id)
+        .ok_or(EngineError::ElementChanged)?;
+    let (windows, _, truncated) = system_windows(app.pid, control)?;
+    if truncated {
+        return Err(EngineError::ElementChanged);
+    }
+    for window in windows {
+        let Some(id) = window.window_id.filter(|id| !seen.contains(id)) else {
+            continue;
+        };
+        if !window.actionable || !window.movable {
+            continue;
+        }
+        let x = display.bounds.x + ((display.bounds.width - window.bounds.width) / 2.0).max(0.0);
+        let y = display.bounds.y
+            + 32.0
+            + ((display.bounds.height - window.bounds.height - 32.0) / 2.0).max(0.0);
+        let authority = SystemAuthority {
+            created: Instant::now(),
+            session_id: control.session_id().to_string(),
+            identity: Some(identity.clone()),
+            launch: None,
+            intervention: intervention.clone(),
+            snapshot: SystemSnapshot {
+                focus_guard_events: Vec::new(),
+                observation_id: None,
+                observed_at: String::new(),
+                expires_in_ms: 0,
+                app: Some(app.clone()),
+                windows: vec![window.clone()],
+                displays: displays.clone(),
+                truncated: false,
+                intervention: Some(intervention.clone()),
+                unsupported: Vec::new(),
+                content_policy: String::new(),
+            },
+        };
+        let result = system_action(
+            &authority,
+            &SystemAction::Move {
+                window_id: window.id,
+                x,
+                y,
+            },
+            control,
+            |_dispatched| {
+                checkpoint()?;
+                // Record the handled window before possible delivery. Proven no-ops also stay
+                // seen, so this placement watch never replays a completed placement.
+                seen.insert(id);
+                Ok(())
+            },
+            checkpoint,
+            |_| {},
+        )?;
+        if !result.confirmed {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "placement_unconfirmed".into(),
+            ));
+        }
+        moved.push(id);
+    }
+    Ok(moved)
+}

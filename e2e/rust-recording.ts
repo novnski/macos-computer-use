@@ -24,9 +24,11 @@ import {
   waitForNativeCaptureTree,
   waitForNativeTarget,
 } from "./rust-capture-readiness.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { recordingCancellationEvidence } from "./rust-recording-cancellation.js";
 import { recordingOwnerEvidence } from "./rust-recording-owner.js";
 import { recordingRaceEvidence } from "./rust-recording-races.js";
+import { continuousRecordingEvidence } from "./rust-recording-stream.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "run through vm-e2e");
@@ -103,18 +105,19 @@ async function session() {
   const client = new Client({ name: "rust-recording-e2e", version: "1" });
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...Object.fromEntries(
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => entry[1] !== undefined,
         ),
       ),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+      MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: domain,
       MACOS_COMPUTER_USE_RECORDING_DIRECTORY: recordings,
       MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {
@@ -208,7 +211,7 @@ try {
     app: String(fixture.pid),
     window_id: fixtureState.windowNumber,
     fps: 2,
-    max_duration_seconds: 3,
+    max_duration_seconds: 8,
   };
   const screenshot = await connection.client.callTool({
     name: "mcu_rust_screenshot",
@@ -230,7 +233,13 @@ try {
     (await data(connection, "status")).recordingId,
     started.recordingId,
   );
+  const second = await data(connection, "start", args);
   await refuse(connection, "start", args, "recording_already_active");
+  assert.equal(
+    (await data(connection, "stop", { recording_id: second.recordingId }))
+      .state,
+    "completed",
+  );
   const foreign = await session();
   await refuse(
     foreign,
@@ -336,6 +345,16 @@ try {
     );
   }
   checks.push({ name: "playable_masked_video", status: completed, video });
+  checks.push({
+    name: "continuous_native_stream",
+    evidence: await continuousRecordingEvidence(
+      connection.client,
+      args,
+      probe,
+      query,
+      artifact,
+    ),
+  });
   assert.deepEqual(
     await data(connection, "stop", { recording_id: completed.recordingId }),
     completed,
@@ -364,13 +383,13 @@ try {
   await refuse(
     connection,
     "start",
-    { ...args, fps: 6 },
+    { ...args, fps: 31 },
     "invalid_recording_bounds",
   );
   await refuse(
     connection,
     "start",
-    { ...args, max_duration_seconds: 301 },
+    { ...args, max_duration_seconds: 1801 },
     "invalid_recording_bounds",
   );
   await refuse(

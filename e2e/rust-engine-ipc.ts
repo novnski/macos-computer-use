@@ -19,6 +19,12 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
+import { verifyJsNativeReads } from "./rust-js-native-reads.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -138,7 +144,7 @@ const modeFailure = (extra: Record<string, string>) => {
 const serverTransport = (traceFile: string) =>
   new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...processEnv(),
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
@@ -148,7 +154,7 @@ const serverTransport = (traceFile: string) =>
       MACOS_COMPUTER_USE_SUITE: "rust-engine-ipc",
       MACOS_COMPUTER_USE_TASK_ID: "shared-app-engine",
       MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    }),
     stderr: "pipe",
   });
 const observe = async (client: Client): Promise<Observation> => {
@@ -193,6 +199,9 @@ let serverAStderr = "";
 let serverBStderr = "";
 let observationA!: Observation;
 let observationB!: Observation;
+let javascriptReads:
+  | Awaited<ReturnType<typeof verifyJsNativeReads>>
+  | undefined;
 let staleRefusal = "";
 let pressResult = "";
 let invalidReply!: Record<string, unknown>;
@@ -222,22 +231,26 @@ try {
     async () =>
       existsSync(fixtureState) ? (await readState()).pid : undefined,
   );
-  app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  app = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_ENGINE_MAX_FRAME_BYTES: String(frameLimit),
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_TRACE_FILE: appTrace,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      MACOS_COMPUTER_USE_RUN_ID: "rust-engine-ipc-e2e",
-      MACOS_COMPUTER_USE_SUITE: "rust-engine-ipc",
-      MACOS_COMPUTER_USE_TASK_ID: "shared-app-engine",
-      MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_ENGINE_MAX_FRAME_BYTES: String(frameLimit),
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_TRACE_FILE: appTrace,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        MACOS_COMPUTER_USE_RUN_ID: "rust-engine-ipc-e2e",
+        MACOS_COMPUTER_USE_SUITE: "rust-engine-ipc",
+        MACOS_COMPUTER_USE_TASK_ID: "shared-app-engine",
+        MACOS_COMPUTER_USE_EPISODE_ID: "single",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   app.stdout.on("data", (chunk) => {
@@ -286,6 +299,7 @@ try {
   });
   await clientA.connect(transportA);
   await clientB.connect(transportB);
+  javascriptReads = await verifyJsNativeReads(clientA, bundleId, fixture.pid);
   observationA = await observe(clientA);
   observationB = await observe(clientB);
   assert.equal(observationA.app.pid, fixture.pid);
@@ -380,7 +394,8 @@ const mcpEngineSpans = appEngineSpans.filter(
     event.fields?.operation !== "engine.snapshot" &&
     event.fields?.operation !== "engine.session_disconnected",
 );
-assert.equal(mcpEngineSpans.length, 4, JSON.stringify(mcpEngineSpans));
+// Four direct observe/press calls plus JavaScript applications and observation reads.
+assert.equal(mcpEngineSpans.length, 6, JSON.stringify(mcpEngineSpans));
 assert.ok(
   // Snapshot readiness and per-connection SessionDisconnected cleanup are host-internal
   // operations, not children of an MCP tool span.
@@ -407,6 +422,7 @@ await writeFile(
       oversizedReply,
       observationA,
       observationB,
+      javascriptReads,
       staleRefusal,
       pressResult: JSON.parse(pressResult),
       fixture: await readState(),

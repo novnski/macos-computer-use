@@ -1,5 +1,6 @@
 tokio::task_local! {
     static REQUEST_TRACE: TraceContext;
+    static REQUEST_DEADLINE: std::time::Instant;
 }
 
 fn request_trace() -> TraceContext {

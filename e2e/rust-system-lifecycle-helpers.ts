@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { fixtureCleanup } from "./rust-system-lifecycle-cleanup.js";
 import { signForTests } from "./sign.js";
 
@@ -18,6 +19,7 @@ export type Window = {
   resizable: boolean;
   raisable: boolean;
   actionable: boolean;
+  match?: string;
 };
 export type Snapshot = {
   observationId: string | null;
@@ -46,6 +48,7 @@ export type Fixture = {
   command: string;
   windows: {
     title: string;
+    windowId?: number;
     x: number;
     y: number;
     width: number;
@@ -70,7 +73,10 @@ export async function eventually<T>(
   return value;
 }
 
-export async function setup() {
+export async function setup(
+  options: { suite?: string; expected?: number } = {},
+) {
+  const suite = options.suite ?? "rust-system-lifecycle";
   if (
     process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
     execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
@@ -82,10 +88,7 @@ export async function setup() {
     );
   }
   const root = resolve(import.meta.dir, "..");
-  const artifact = resolve(
-    root,
-    `artifacts/rust-system-lifecycle-${Date.now()}`,
-  );
+  const artifact = resolve(root, `artifacts/${suite}-${Date.now()}`);
   const privateDirectory = resolve(artifact, "private");
   await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
   let cleanup: Awaited<ReturnType<typeof fixtureCleanup>> | undefined;
@@ -103,11 +106,11 @@ export async function setup() {
       resolve(artifact, "summary.json"),
       JSON.stringify(
         {
-          suite: "rust-system-lifecycle",
+          suite,
           phase: "setup",
           ok: false,
           count: 0,
-          expected: expectedSystemScenarios,
+          expected: options.expected ?? expectedSystemScenarios,
           error: String(error),
           cleanupError:
             cleanupFailure === undefined ? null : String(cleanupFailure),
@@ -175,19 +178,23 @@ async function setupInVM(
     stdio: "inherit",
   });
   signForTests(injector);
-  const host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  const host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...process.env,
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
-      MACOS_COMPUTER_USE_TRACE_FILE: trace,
-      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settingsDomain,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...process.env,
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+        MACOS_COMPUTER_USE_READY_FILE: ready,
+        MACOS_COMPUTER_USE_STOP_FILE: stop,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+        MACOS_COMPUTER_USE_TRACE_FILE: trace,
+        MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: settingsDomain,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["ignore", "ignore", "pipe"],
     detached: true,
   });

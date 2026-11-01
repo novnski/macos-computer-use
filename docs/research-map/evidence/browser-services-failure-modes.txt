@@ -1,0 +1,8 @@
+Failure modes before implementation:
+1. Isolated profiles must never reuse user state, expose another task, or delete/kill an unproven path/PID. Concurrent launches, startup failure, reset while launching, abrupt owner exit and symlink markers require bounded cleanup.
+2. Trace/network/recording sessions must be exact task/client/tab owned, refuse double starts, stop on disconnect or policy changes, bound memory/duration/count, and preserve interruption instead of presenting a partial capture as complete.
+3. Download/media/export collection must use original response bytes once, enforce declared/actual byte bounds, close streams, prevent blocked URL or subframe bypass, publish private verified artifacts atomically, and never replay input after unknown outcome.
+4. Screenshot/recording frames must preserve secure-field redaction and reject incomplete privacy evidence; clocks, overlays, GIF delays, byte caps, auto-stop and final hashes must be verifiable.
+5. Clipboard reads/writes must retain engine authorization and typed representation limits.
+6. Lifecycle disposal must reject in-flight waiters, clear timers/streams, restore cursor hiding, and not disable CDP domains owned by other services.
+7. Binary file staging must not JSON-expand large payloads, alter file bytes/name/MIME/mtime metadata, expose caller-selected source paths, reclaim a lazily read File before its document ends, or retain private files after navigation/reset/disconnect. Reservations must cover pending writers, cancellation must revoke a late publication, lost expiry events must clear the scoped files, and cleanup failures must remain visible to the shutdown owner.

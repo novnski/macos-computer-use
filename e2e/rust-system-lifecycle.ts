@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
+import { assertNativeSystemSupport } from "./rust-native-system-support.js";
 import { verifyRm044Transport } from "./rust-rm044-transport.js";
 import { verifyRetainedCategoryPolicy } from "./rust-system-category-policy.js";
 import {
@@ -26,6 +27,7 @@ import { verifySystemMenuIntegration } from "./rust-system-menu-integration.js";
 import { recordSystemIdentity } from "./rust-system-native-lookup.js";
 import { verifySystemPassiveReads } from "./rust-system-passive.js";
 import { verifySystemPredispatchCancellation } from "./rust-system-predispatch.js";
+import { verifySystemWindowIdentities } from "./rust-system-window-identities.js";
 
 type ActionResult = {
   confirmed: boolean;
@@ -74,20 +76,7 @@ try {
   const topology = data<Snapshot>(
     await lab.call({ method: "system_read", kind: "topology" }),
   );
-  assert(topology.displays.length > 0);
-  assert.equal(topology.observationId, null);
-  for (const unsupported of [
-    "system_ui",
-    "menu_extras",
-    "notifications",
-    "dock",
-    "window_close",
-    "discard_changes",
-    "force_quit",
-    "document_open",
-    "app_reopen",
-  ])
-    assert(topology.unsupported.includes(unsupported));
+  assertNativeSystemSupport(topology);
   pass("bounded public topology and explicit unsupported parity");
 
   const redirected = resolve(lab.artifact, "Redirected.app");
@@ -242,30 +231,18 @@ try {
     "fresh observation in another session preserves each session's authority",
   );
 
-  const snapshot = await authority(pid);
+  let snapshot = await authority(pid);
   assert.equal(snapshot.windows.length, 4);
-  for (const title of ["Twin A", "Twin B"])
-    assert.equal(
-      snapshot.windows.find((row) => row.title === title)?.actionable,
-      false,
-    );
-  refused(
-    await act(snapshot.observationId, "raise", {
-      windowId: snapshot.windows.find((row) => row.title === "Twin A")?.id,
-    }),
-    "element_not_observed",
+  geometryEvidence.windowIdentities = await verifySystemWindowIdentities(
+    lab,
+    snapshot,
+    act,
   );
-  refused(
-    await act(
-      snapshot.observationId,
-      "raise",
-      { windowId: main(snapshot).id },
-      "system-b",
-    ),
-    "stale_observation",
+  pass(
+    "exact native IDs disambiguate twins while cross-session authorities refuse",
   );
-  pass("ambiguous twins and cross-session authorities are refused");
 
+  snapshot = await authority(pid);
   const beforeMove = (await lab.readFixture()).windows[0];
   geometryEvidence.moveBefore = beforeMove;
   const moved = data<ActionResult>(

@@ -5,6 +5,7 @@ fn cancellation_can_mutate(request: &EngineRequest) -> bool {
         EngineRequest::Snapshot
             | EngineRequest::Permissions
             | EngineRequest::Applications
+            | EngineRequest::BrowserPolicy { .. }
             | EngineRequest::SystemRead(_)
             | EngineRequest::Observe(_)
             | EngineRequest::Blockers(_)

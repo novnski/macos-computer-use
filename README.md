@@ -1,13 +1,19 @@
 # macOS Computer Use MCP
 
-Daily development uses three commands:
+Daily development separates coding/preparation from VM verification:
 
 ```sh
 bun run vm status                 # VMs, storage owners/budgets, last result
+bun run vm prepare                # host checks/build now; no VM boot
 bun run vm verify --plan          # inspect source identity and selected coverage
 bun run vm verify                 # checks, build, guest E2Es, evidence, stop
 bun run vm maintain --plan        # protected maintenance preview
 ```
+
+To test an already prepared candidate later, use `bun run vm verify --prepared
+/absolute/session/prepared.json --suite <name>` with the receipt printed by `prepare`.
+Repeat `--suite` to batch coverage into one VM session. Source, dependencies, toolchain or
+product drift refuses reuse. Preparation alone is not a runtime pass.
 
 Use `verify --suite <name>` for deliberate focused coverage, `--all` for the full ordinary
 release matrix and `--os 14` (or 15/26) for compatibility. Performance lanes require explicit
@@ -19,21 +25,23 @@ Rust edit loop: `python3 scripts/cargo.py check --locked -p <changed-crate>`.
 Linked worktrees share a bounded compiler cache and build queue, with private outputs.
 See [Rust cache and storage](docs/features/rust-build-cache.md).
 
-A standalone macOS computer-use MCP server with a Swift app, persistent JavaScript
-runtime, and Chrome extension. It does not use Codex, ChatGPT, or LUNA at runtime.
+A standalone macOS computer-use MCP server with a signed Rust app, an embedded
+QuickJS JavaScript runtime, and a Chromium extension. The installed app, server,
+gateway, browser host and native `mcu` CLI need no Node, Bun or Swift runtime.
+They do not use Codex, ChatGPT, or LUNA at runtime.
 
 ## Install
 
-Requires macOS 14.2+, Xcode command-line tools, Bun, Node 22–25, and a local Apple
-Development or Developer ID signing identity. Every binary targets macOS 14.2. It builds
-with Swift 6.0 (the macOS 15.2 SDK) and later; document-structure OCR needs the macOS 26 SDK
-and the Paste from Other Apps status the macOS 15.4 SDK, and are reported unavailable without them.
+The installed product requires macOS 14.2 or later. Source builds and verification
+also require Xcode command-line tools, Bun, the pinned Rust toolchain, Node 22–25
+for development tooling, and a local Apple Development or Developer ID signing
+identity. These build and test tools are not copied into the app.
 
 ```sh
 bun install
 bun run build
 bun run install:local
-open "$HOME/Applications/macOS Computer Use Worker.app"
+"$HOME/.local/bin/mcu" setup
 ```
 
 The build selects the signing identity automatically when exactly one suitable
@@ -42,10 +50,15 @@ identity exists. Otherwise set `MACOS_COMPUTER_USE_SIGNING_IDENTITY` to a value 
 built for development, but the installer refuses it because its permission
 identity changes with the binary.
 
-Enable Accessibility and Screen Recording in setup. A draggable app icon and
-Finder fallback point to the actual installed bundle. Setup checks live grants,
-automatically returns from the permission helper, and reads existing grants again
-after macOS's Quit & Reopen. It does not infer permission from a completed drag.
+`bun run build` produces `build/macOS Computer Use Worker.app` and separate E2E
+support artifacts. `install:local` uses the app's native transactional installer,
+then registers the installed browser host. It refuses a busy owner, preserves the
+signing identity and retains one predecessor for rollback. It creates the native
+`~/.local/bin/mcu` link; add `~/.local/bin` to your shell's PATH if needed.
+
+Only the user grants Accessibility and Screen Recording in macOS. `mcu setup`
+opens the app's native permission controls; `mcu doctor` reports actual readiness.
+Ordinary builds and CLI startup do not open setup or request grants.
 
 If migrating from an old ad-hoc build, an enabled switch can still point to the
 old binary's hash. Remove only that old macOS Computer Use Worker entry in each privacy
@@ -54,16 +67,22 @@ same designated requirement; installation rejects a changed signing identity.
 
 Browsers are optional. `bun run install:browser` (or `mcu install-browser`) registers the
 extension's native host for every installed Chromium browser: Google Chrome (and Beta, Dev,
-Canary), Chromium, Microsoft Edge, Brave, Arc, Vivaldi, Opera and Helium. Setup names the
-detected browsers, opens the extensions page of the one you most likely use and reveals the
-built extension folder. Load it unpacked in each browser the agent should use; the extension
-and app then confirm the live native-host connection. The extension is not published in the
-Chrome Web Store.
+Canary), Chromium, Microsoft Edge, Brave, Arc, Vivaldi, Opera and Helium. The command
+reports detected browsers and their extension-page URLs. Load the extension unpacked
+from `~/Applications/macOS Computer Use Worker.app/Contents/Resources/mcp/extension`
+in each browser the agent should use. A registration alone is not proof of a live
+extension connection. The extension is not published in the Chrome Web Store.
 
-A release build (`bun scripts/release.ts`) is a universal, Developer ID-signed and notarized
-app with its MCP runtime inside, shipped as a DMG, a Homebrew cask and an npm package; see
-[distribution](docs/features/distribution.md). Until a notarized release exists, install from
-source as above.
+`bun run release` prepares a locally signed universal Rust app, DMG, native npm
+package and stage-only Homebrew cask without publishing. Public notarization is a
+separate explicit `--notarize` operation with Developer ID credentials; a local
+signature is not a notarization claim. See [Rust distribution](docs/features/rust-distribution.md).
+
+The release scope is local signing, VM display coverage and documented/exercised
+JavaScript APIs. Physical rotated/mixed-density display validation, public
+notarization and arbitrary native Node addons are outside that scope. Host checks
+and packaging do not establish VM or benchmark acceptance; consult the immutable
+receipts for exact coverage in the [release harness](docs/features/rust-release-harness.md).
 
 ## Settings
 
@@ -75,9 +94,10 @@ uses, Stop for each app, Stop all (⌃⌥⌘.) and Pause. See [interface](docs/f
 
 ## Command line, doctor and installers
 
-`dist/cli.js` is the `mcu` command (`package.json` `bin`). Put it on your PATH with
-`ln -s "$PWD/dist/cli.js" ~/.local/bin/mcu` (or any directory on PATH); a release installs it.
-It calls the same worker methods as the tools, prints one JSON document with `--json`, and
+`mcu` is the native executable at `Contents/MacOS/mcu` inside the signed app.
+Use the installed `~/.local/bin/mcu` link. The checkout's `package.json` bin and
+`bun run start` select the built app; normal client configuration should use the
+durable installed copy. It calls the same app-owned engine as the tools, prints one JSON document with `--json`, and
 exits 0 ok, 1 error, 2 worker unreachable, 3 outcome unknown (observe; never replay), 64 usage.
 
 ```sh
@@ -85,6 +105,9 @@ mcu doctor                           # install, signature, live grants, worker, 
 mcu install-client claude            # or claude-desktop, codex, cursor, gemini, opencode, vscode
 mcu install-skill                    # skills/macos-computer-use into Claude Code and Codex
 mcu install-browser                  # native host for every installed Chromium browser
+mcu status                           # inspect the current app owner without launching it
+mcu install /path/to/NEW.app          # transactional upgrade; busy work refuses replacement
+mcu rollback                         # restore the retained predecessor
 mcu observe TextEdit
 mcu click TextEdit --role button --title Bold
 mcu type TextEdit "Hello"            # into the focused field, in the background
@@ -111,20 +134,22 @@ command in the client's MCP configuration:
 {
   "mcpServers": {
     "macos-computer-use": {
-      "command": "node",
-      "args": ["/absolute/path/to/macos-computer-use/dist/server.js"]
+      "command": "/Users/YOU/Applications/macOS Computer Use Worker.app/Contents/MacOS/mcu",
+      "args": ["mcp"]
     }
   }
 }
 ```
 
-The native app launches independently at its installed path, so its permissions
-are not inherited from the agent. `MACOS_COMPUTER_USE_APP_PATH` can select another bundle
-for development. `MACOS_COMPUTER_USE_WORKER_MODE=stdio` is a development-only transport.
+Replace `/Users/YOU` with your actual home directory; MCP configuration does not
+expand `~`. The native app owns the macOS grants and engine; the stdio server
+connects to it. `MACOS_COMPUTER_USE_APP_PATH` can explicitly select another signed
+bundle for development. Internal raw-worker and migration-probe transports are
+verification surfaces, not the agent setup command.
 
-`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (default: 17 tools for
-observe, find, act, batch, screenshot, zoom, menu, wait and `js`; ~43 KB of schema), `full` (all
-42 tools) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
+`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (the default
+observe/find/action/capture/menu/wait/batch and JavaScript set), `full` (the complete
+public catalog) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
 `js` (the `cua` API). An unknown value stops the server; `bun run check` keeps each profile
 within its budget. Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
@@ -141,10 +166,10 @@ byte objects, data URLs, and local file URLs.
 
 ### Executor and other clients that reconnect for every call
 
-Use `node /absolute/path/to/macos-computer-use/dist/gateway.js` for the existing
-Executor integration. Keep `dist/server.js` for persistent direct clients such
-as Claude Code. Executor closes each stdio process after a call, so the gateway
-keeps the actual MCP runtimes in a separate local process.
+Use the installed native `mcu gateway` for Executor and other reconnecting clients;
+use `mcu mcp` for persistent direct clients. `mcu install-client <client> --gateway`
+writes the native gateway command. Executor closes each stdio process after a call,
+so the Rust gateway keeps session MCP runtimes alive in its local daemon.
 
 1. Call `session_open` once per chat and retain its returned `session_id`.
 2. Pass that ID to every `js`, `js_reset`, native-tool and `turn_ended` call.
@@ -152,21 +177,21 @@ keeps the actual MCP runtimes in a separate local process.
 3. Call `turn_ended` to release task feedback and temporary tabs while retaining
    bindings; call `session_close` when the session is no longer needed.
 
-Different IDs have separate evaluator/service processes, bindings, observations
+Different IDs have separate evaluator contexts, bindings, observations
 and browser ownership. Work on separate targets can overlap. Calls within one
 gateway session are serialized, including reset/close. Cancelled queued calls
 are discarded; an already-dispatched action can still have an uncertain outcome.
 Never replay it automatically.
 
-The gateway uses an owned private Unix socket in `build/gateway` (no TCP listener),
+The gateway uses an owned private Unix socket (no TCP listener),
 starts on demand, and permits up to eight live sessions. Sessions expire after
 eight idle hours; `MACOS_COMPUTER_USE_GATEWAY_IDLE_MS` changes that limit. Expired,
 closed, crashed or daemon-restarted session IDs fail explicitly. Bindings are
 in memory and do not survive a daemon restart. `MACOS_COMPUTER_USE_GATEWAY_DIR` selects
 a different private directory for an independent gateway instance.
 
-Use `node dist/gateway.js --status` to inspect the daemon and
-`node dist/gateway.js --stop` to stop it and all its sessions deliberately.
+Use `mcu gateway --status` to inspect the daemon and
+`mcu gateway --stop` to stop it and all its sessions deliberately.
 After updating gateway code, close active sessions and restart its daemon.
 Do not share a session ID between unrelated chats. The local session IDs are
 isolation handles for trusted clients, not a sandbox or a remote authorization
@@ -177,8 +202,8 @@ clipboard, DOM and coordinate APIs, dialogs, logs, and capability discovery.
 File chooser uploads support multiple local files. Explicit download waits collect
 the selected tab's original response or Blob into a verified local artifact, with
 task ownership, bounded cancellation and no browser-wide download settings change.
-Reload an already loaded extension after upgrading to enable transfer protocol 2;
-older loaded versions refuse new transfers explicitly.
+Reload an already loaded extension after upgrading. An incompatible loaded version
+refuses operations that require the newer native-host protocol.
 See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
 provider limits. Tabs also offer compact ref snapshots, `find`, traces, GIF recordings, a
 explicit user site blocks and an isolated logged-out profile ([browser features](docs/features/browser.md)). The JavaScript evaluator and computer-use bindings now run in
@@ -231,14 +256,17 @@ turn-end event: this explicit signal or client shutdown releases task feedback,
 captures and temporary browser tabs. Existing tabs and marked deliverables stay
 open. The menu-bar icon appears only while computer use is active or paused; use
 it to pause or stop. Pausing ends browser connections; the next browser call after
-Resume reconnects. `js_reset` restarts the JavaScript process. A `js` cell returns
+Resume reconnects. `js_reset` replaces that session's JavaScript context. A `js` cell returns
 only after its own code finishes; errors thrown by its timers are reported as
 background errors, and work a cell leaves running after it returns (timers,
 unawaited promises, event handlers it registered) cannot act on apps or tabs through
 `cua` or any Playwright object it holds; a later running cell may reuse those objects.
-This guards against stray work; it is not a sandbox, since cell code has full Node
-access. Never replay an input action automatically after a timeout or disconnected
-transport.
+The embedded QuickJS runtime provides the documented `cua`, `nodeRepl` and selected
+JavaScript utility APIs, including bounded filesystem helpers. It does not implement
+the Node ABI or every Node builtin; native addons and unsupported modules fail
+explicitly. Read the returned guide and [utility scope](docs/features/rust-javascript-utilities.md)
+rather than assuming a Node process. This environment is not a security sandbox.
+Never replay an input action automatically after a timeout or disconnected transport.
 
 Reset or timeout also discards cells already queued behind the interrupted cell.
 Cancelling an MCP JavaScript request discards it if queued; if already running, it

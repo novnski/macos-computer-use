@@ -6,6 +6,10 @@ struct StoredObservation {
     intervention: InterventionStatus,
     elements: Vec<ObservedElement>,
     selector_tree_complete: bool,
+    windows: Vec<ObservedWindow>,
+    coordinate_target: Option<compatibility_input::CoordinateAuthority>,
+    click_key: Option<String>,
+    background_modifier: BackgroundModifier,
 }
 struct ObservationStore {
     ttl: Duration,
@@ -52,6 +56,10 @@ impl ObservationStore {
                 options,
                 intervention: observation.intervention.clone(),
                 elements: observation.elements.clone(),
+                windows: observation.windows.clone(),
+                coordinate_target: None,
+                click_key: None,
+                background_modifier: BackgroundModifier::Auto,
                 selector_tree_complete: !observation.truncated
                     && !observation.truncated_by_time
                     && observation.app_unresponsive.is_none(),
@@ -114,6 +122,11 @@ impl ObservationStore {
             self.retired.insert(id.to_string(), Instant::now());
             self.retired_order.push_back(id.to_string());
         }
+    }
+
+    fn retire_app(&mut self,pid:i32){
+        let ids=self.active.iter().filter(|(_,observation)|observation.app.pid==pid).map(|(id,_)|id.clone()).collect::<Vec<_>>();
+        for id in ids{self.retire(&id);}
     }
 }
 

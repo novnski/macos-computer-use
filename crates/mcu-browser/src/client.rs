@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -20,8 +20,25 @@ use crate::{
     BrowserControl, BrowserEndpoint, BrowserError, BrowserFuture, BrowserRequest, BrowserScope,
     BrowserTransport, MAX_PENDING_REQUESTS,
     registry::{probe_status, valid_endpoint},
-    valid_identity, validate_request,
+    valid_identity, validate_request_mode,
 };
+
+static CONNECTION_TASKS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) fn pending_connections() -> usize {
+    CONNECTION_TASKS.load(Ordering::Acquire)
+}
+struct ConnectionGuard;
+impl ConnectionGuard {
+    fn begin() -> Self {
+        CONNECTION_TASKS.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+impl Drop for ConnectionGuard {
+    fn drop(&mut self) {
+        CONNECTION_TASKS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 type Reply = oneshot::Sender<Result<Value, BrowserError>>;
 type Pending = Arc<Mutex<HashMap<u64, Reply>>>;
@@ -29,6 +46,8 @@ type Pending = Arc<Mutex<HashMap<u64, Reply>>>;
 // The current host emits metadata replies only. Future transfer support must opt into a
 // separately reviewed budget instead of allowing an 80 MiB body reservation on this connection.
 pub(crate) const MAX_ROUTED_PACKET: usize = 2 * 1024 * 1024;
+// 16 MiB download bytes expand to ~21.4 MiB in base64, plus bounded JSON metadata.
+pub(crate) const MAX_CONTENT_PACKET: usize = 24 * 1024 * 1024;
 
 /// One connection has immutable task/tab/profile scope. The transport is never reconnected or
 /// replayed automatically. Every uncertain terminal result requires a new observation.
@@ -39,6 +58,8 @@ pub struct BrowserClient {
     events: broadcast::Sender<Value>,
     sequence: AtomicU64,
     stopped: CancellationToken,
+    content: bool,
+    tab_closed: Arc<AtomicBool>,
 }
 
 struct RequestGuard {
@@ -73,6 +94,64 @@ impl BrowserClient {
         tab_id: Option<i64>,
         task_id: &str,
     ) -> Result<Self, BrowserError> {
+        Self::connect_mode(endpoint, tab_id, task_id, false).await
+    }
+
+    pub async fn connect_content(
+        endpoint: &BrowserEndpoint,
+        tab_id: Option<i64>,
+        task_id: &str,
+    ) -> Result<Self, BrowserError> {
+        Self::connect_content_scoped(
+            endpoint,
+            tab_id,
+            task_id,
+            task_id,
+            endpoint
+                .policy_identity
+                .as_deref()
+                .ok_or(BrowserError::Policy("browser_policy_unavailable"))?,
+        )
+        .await
+    }
+
+    pub async fn connect_content_scoped(
+        endpoint: &BrowserEndpoint,
+        tab_id: Option<i64>,
+        task_id: &str,
+        session_id: &str,
+        authority: &str,
+    ) -> Result<Self, BrowserError> {
+        if endpoint.protocol_version < 4 || endpoint.cleanup_protocol_version != 1 {
+            return Err(BrowserError::Policy("extension_update_required"));
+        }
+        if !endpoint.policy_ready {
+            return Err(BrowserError::Policy("browser_policy_unavailable"));
+        }
+        Self::connect_mode_session(endpoint, tab_id, task_id, true, session_id, Some(authority))
+            .await
+    }
+
+    async fn connect_mode(
+        endpoint: &BrowserEndpoint,
+        tab_id: Option<i64>,
+        task_id: &str,
+        content: bool,
+    ) -> Result<Self, BrowserError> {
+        Self::connect_mode_session(endpoint, tab_id, task_id, content, task_id, None).await
+    }
+
+    async fn connect_mode_session(
+        endpoint: &BrowserEndpoint,
+        tab_id: Option<i64>,
+        task_id: &str,
+        content: bool,
+        session_id: &str,
+        authority: Option<&str>,
+    ) -> Result<Self, BrowserError> {
+        if !valid_identity(session_id) {
+            return Err(BrowserError::Scope("invalid operator session".into()));
+        }
         if !valid_identity(task_id)
             || !valid_endpoint(endpoint, task_id)
             || tab_id.is_some_and(|tab| tab <= 0 || tab > i32::MAX as i64)
@@ -93,6 +172,28 @@ impl BrowserClient {
         let mut request = url
             .into_client_request()
             .map_err(|_| BrowserError::Transport("invalid loopback endpoint".into()))?;
+        if content {
+            request.headers_mut().insert(
+                "x-macos-computer-use-content",
+                "1".parse().expect("static header"),
+            );
+        }
+        if content {
+            request.headers_mut().insert(
+                "x-macos-computer-use-session",
+                session_id
+                    .parse()
+                    .map_err(|_| BrowserError::Scope("invalid operator session".into()))?,
+            );
+        }
+        if let Some(authority) = authority {
+            request.headers_mut().insert(
+                "x-macos-computer-use-engine",
+                authority
+                    .parse()
+                    .map_err(|_| BrowserError::Scope("invalid engine identity".into()))?,
+            );
+        }
         request.headers_mut().insert(
             "Authorization",
             format!("Bearer {}", endpoint.token)
@@ -107,7 +208,18 @@ impl BrowserClient {
         );
         let (socket, _) = tokio::time::timeout(
             Duration::from_secs(10),
-            connect_async_with_config(request, Some(websocket_config()), true),
+            connect_async_with_config(
+                request,
+                Some(if content {
+                    websocket_config()
+                        .max_message_size(Some(MAX_CONTENT_PACKET))
+                        .max_frame_size(Some(MAX_CONTENT_PACKET))
+                        .max_write_buffer_size(MAX_CONTENT_PACKET + 256 * 1024)
+                } else {
+                    websocket_config()
+                }),
+                true,
+            ),
         )
         .await
         .map_err(|_| BrowserError::Unavailable("connection timed out".into()))?
@@ -120,7 +232,11 @@ impl BrowserClient {
         let read_pending = pending.clone();
         let read_events = events.clone();
         let read_stop = stopped.clone();
+        let tab_closed = Arc::new(AtomicBool::new(false));
+        let read_closed = tab_closed.clone();
+        let connection_guard = ConnectionGuard::begin();
         tokio::spawn(async move {
+            let _connection_guard = connection_guard;
             loop {
                 tokio::select! {
                     biased;
@@ -145,15 +261,23 @@ impl BrowserClient {
                                         (Some(result), None) => Ok(result.clone()),
                                         (None, Some(error)) if error.is_object() => {
                                             let Some(code) = error["code"].as_i64() else { break };
-                                            Err(BrowserError::Remote { code })
+                                            Err(match code {
+                                                -32040 => BrowserError::Policy("browser_policy_unavailable"),
+                                                -32041 => BrowserError::Policy("browser_stopped_by_user"),
+                                                _ => BrowserError::Remote { code },
+                                            })
                                         }
                                         _ => break,
                                     };
                                     if let Some(reply) = read_pending.lock().expect("browser pending lock").remove(&id) {
                                         let _ = reply.send(result);
                                     }
+                                    if read_closed.load(Ordering::Acquire)&&read_pending.lock().expect("browser pending lock").is_empty(){break;}
                                 } else if packet["method"].is_string() && text.len() <= 256 * 1024 {
+                                    let detached=content&&tab_id.is_some_and(|id|packet["method"]=="Target.detachedFromTarget"&&packet["params"]["sessionId"]==format!("tab-{id}"));
+                                    if detached{read_closed.store(true,Ordering::Release);}
                                     let _ = read_events.send(packet);
+                                    if detached&&read_pending.lock().expect("browser pending lock").is_empty(){break;}
                                 } else { break; }
                             }
                             Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
@@ -184,6 +308,8 @@ impl BrowserClient {
             events,
             sequence: AtomicU64::new(0),
             stopped,
+            content,
+            tab_closed,
         })
     }
 
@@ -195,14 +321,14 @@ impl BrowserClient {
         let deadline = tokio::time::Instant::now()
             .checked_add(control.deadline)
             .ok_or_else(|| BrowserError::Transport("invalid request deadline".into()))?;
-        validate_request(&request)?;
+        validate_request_mode(&request, self.content)?;
         if control.cancellation.is_cancelled() {
             return Err(BrowserError::Cancelled);
         }
         if control.deadline.is_zero() {
             return Err(BrowserError::Timeout);
         }
-        if self.stopped.is_cancelled() {
+        if self.is_closed() {
             return Err(BrowserError::Unavailable("connection closed".into()));
         }
         let permit = tokio::select! {
@@ -258,6 +384,10 @@ impl BrowserClient {
         // Remote errors are terminal replies too; only uncertain outcomes poison the connection.
         guard.complete = !matches!(&result, Err(BrowserError::Uncertain(_)));
         result
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.stopped.is_cancelled() || self.tab_closed.load(Ordering::Acquire)
     }
 }
 

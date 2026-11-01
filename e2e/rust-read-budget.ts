@@ -14,6 +14,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -77,7 +78,7 @@ try {
   );
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...Object.fromEntries(
         Object.entries(process.env).filter(
           (entry): entry is [string, string] => entry[1] !== undefined,
@@ -90,7 +91,7 @@ try {
       MACOS_COMPUTER_USE_SUITE: "rust-read-budget",
       MACOS_COMPUTER_USE_TASK_ID: "cyclic-accessibility-tree",
       MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {

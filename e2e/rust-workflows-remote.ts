@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import type { harness } from "./rust-workflows-harness.js";
 import {
   expiredWireScenario,
@@ -19,19 +20,23 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
   const ready = resolve(h.privateDir, "host-ready");
   const stop = resolve(h.privateDir, "host-stop");
   const trace = resolve(h.privateDir, "host.jsonl");
-  const host = spawn(resolve(h.root, "dist/mcu-app"), ["--engine-host"], {
+  const host = spawn(appBinary(h.root), ["--engine-host"], {
     cwd: h.root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_TRACE_FILE: trace,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      MACOS_COMPUTER_USE_RUN_ID: "rust-workflows-e2e",
-      MACOS_COMPUTER_USE_SUITE: "rust-workflows",
-    },
+    env: privateEngineEnvironment(
+      h.root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+        MACOS_COMPUTER_USE_READY_FILE: ready,
+        MACOS_COMPUTER_USE_STOP_FILE: stop,
+        MACOS_COMPUTER_USE_TRACE_FILE: trace,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        MACOS_COMPUTER_USE_RUN_ID: "rust-workflows-e2e",
+        MACOS_COMPUTER_USE_SUITE: "rust-workflows",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   let stderr = "";

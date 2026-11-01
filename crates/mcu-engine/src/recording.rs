@@ -21,6 +21,12 @@ pub struct RecordingOptions {
     pub engine: String,
     /// The trusted transport supplies its own process ID, never a model argument.
     pub owner_pid: u32,
+    #[serde(default)]
+    pub directory: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub max_duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -40,6 +46,7 @@ pub struct RecordingStatus {
     pub pixel_width: u32,
     pub pixel_height: u32,
     pub max_duration_seconds: u16,
+    pub max_duration_ms: u64,
     pub max_bytes: u64,
     pub stop_reason: Option<String>,
     pub error_code: Option<String>,
@@ -97,6 +104,25 @@ impl RecordingRegistry {
             entries: Mutex::new(HashMap::new()),
         }
     }
+    pub(crate) fn has_active(&self) -> bool {
+        match self.entries.try_lock() {
+            Ok(entries) => entries
+                .values()
+                .any(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire)),
+            Err(_) => true,
+        }
+    }
+    pub(crate) fn session_cleanup_ready(&self, session: &str) -> bool {
+        self.entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.owner == session)
+            .all(|entry| entry.settled.load(std::sync::atomic::Ordering::Acquire))
+    }
+    pub(crate) fn cancel_session(&self, session: &str) {
+        let _ = self.request_session_stop(session, "session_disconnected");
+    }
     fn entry(&self, id: &str, control: &RequestControl) -> Result<Arc<Entry>, EngineError> {
         self.entries
             .lock()
@@ -111,6 +137,70 @@ impl RecordingRegistry {
                 )
             })
     }
+    pub fn list(&self, control: &RequestControl) -> Vec<RecordingStatus> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.owner == control.session_id())
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut result = entries
+            .into_iter()
+            .map(|entry| {
+                entry
+                    .status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .collect::<Vec<_>>();
+        result.sort_by(|a, b| a.started_at.cmp(&b.started_at));
+        result
+    }
+    pub fn stop_all(&self, control: &RequestControl) -> Result<Vec<RecordingStatus>, EngineError> {
+        control.check_before_dispatch()?;
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| {
+                entry.owner == control.session_id()
+                    && !entry.settled.load(std::sync::atomic::Ordering::Acquire)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for entry in &entries {
+            entry
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert("requested");
+            entry.control.cancel();
+        }
+        let deadline = Instant::now() + Duration::from_secs(12);
+        while entries
+            .iter()
+            .any(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire))
+        {
+            if control.check_before_dispatch().is_err() || Instant::now() >= deadline {
+                return Err(pending("recording_stop_pending", "Stop all"));
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .status
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            })
+            .collect())
+    }
     pub fn status(
         &self,
         id: Option<&str>,
@@ -121,12 +211,8 @@ impl RecordingRegistry {
         }
         // An aborted start may not have returned its ID. Select the newest recording belonging
         // to this session so recovery never requires replaying a possibly dispatched start.
-        self.entries
-            .lock()
-            .unwrap()
-            .values()
-            .filter(|entry| entry.owner == control.session_id())
-            .map(|entry| entry.status.lock().unwrap().clone())
+        self.list(control)
+            .into_iter()
             .max_by(|left, right| left.started_at.cmp(&right.started_at))
             .ok_or_else(|| failure("recording_not_found", "This session has no recording"))
     }
@@ -138,10 +224,7 @@ impl RecordingRegistry {
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
             let status = entry.status.lock().unwrap().clone();
-            if !matches!(
-                status.state.as_str(),
-                "starting" | "recording" | "finishing"
-            ) {
+            if entry.settled.load(std::sync::atomic::Ordering::Acquire) {
                 return Ok(status);
             }
             if control.check_before_dispatch().is_err() || Instant::now() >= deadline {
@@ -150,7 +233,10 @@ impl RecordingRegistry {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    pub fn disconnect(&self, session: &str) {
+    pub fn end_turn(&self, session: &str) {
+        self.stop_session(session, "turn_ended");
+    }
+    fn request_session_stop(&self, session: &str, reason: &'static str) -> Vec<Arc<Entry>> {
         let entries = self
             .entries
             .lock()
@@ -160,9 +246,13 @@ impl RecordingRegistry {
             .cloned()
             .collect::<Vec<_>>();
         for entry in &entries {
-            *entry.stop.lock().unwrap() = Some("session_disconnected");
+            *entry.stop.lock().unwrap() = Some(reason);
             entry.control.cancel();
         }
+        entries
+    }
+    fn stop_session(&self, session: &str, reason: &'static str) {
+        let entries = self.request_session_stop(session, reason);
         // Drain before embedded stdio exit, so normal disconnect does not orphan partial media.
         let deadline = Instant::now() + Duration::from_secs(12);
         while entries

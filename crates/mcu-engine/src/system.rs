@@ -59,6 +59,41 @@ enum SystemActionWire {
         width: f64,
         height: f64,
     },
+    Minimize {
+        observation_id: String,
+        window_id: String,
+    },
+    Unminimize {
+        observation_id: String,
+        window_id: String,
+    },
+    Close {
+        observation_id: String,
+        window_id: String,
+    },
+    Fullscreen {
+        observation_id: String,
+        window_id: String,
+        enabled: bool,
+        allow_space_switch: bool,
+    },
+    SetFrame {
+        observation_id: String,
+        window_id: String,
+        x: Option<f64>,
+        y: Option<f64>,
+        width: Option<f64>,
+        height: Option<f64>,
+    },
+    MoveToDisplay {
+        observation_id: String,
+        window_id: String,
+        display_id: u32,
+    },
+    MoveToAgentDisplay {
+        observation_id: String,
+        window_id: String,
+    },
 }
 
 impl From<SystemActionWire> for SystemActionOptions {
@@ -69,6 +104,66 @@ impl From<SystemActionWire> for SystemActionOptions {
                 (observation_id, SystemAction::Activate)
             }
             SystemActionWire::Quit { observation_id } => (observation_id, SystemAction::Quit),
+            SystemActionWire::Minimize {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Minimize { window_id }),
+            SystemActionWire::Unminimize {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Unminimize { window_id }),
+            SystemActionWire::Close {
+                observation_id,
+                window_id,
+            } => (observation_id, SystemAction::Close { window_id }),
+            SystemActionWire::Fullscreen {
+                observation_id,
+                window_id,
+                enabled,
+                allow_space_switch,
+            } => (
+                observation_id,
+                SystemAction::Fullscreen {
+                    window_id,
+                    enabled,
+                    allow_space_switch,
+                },
+            ),
+            SystemActionWire::SetFrame {
+                observation_id,
+                window_id,
+                x,
+                y,
+                width,
+                height,
+            } => (
+                observation_id,
+                SystemAction::SetFrame {
+                    window_id,
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+            ),
+            SystemActionWire::MoveToDisplay {
+                observation_id,
+                window_id,
+                display_id,
+            } => (
+                observation_id,
+                SystemAction::MoveToDisplay {
+                    window_id,
+                    display_id,
+                },
+            ),
+            SystemActionWire::MoveToAgentDisplay {
+                observation_id,
+                window_id,
+            } => (
+                observation_id,
+                SystemAction::MoveToAgentDisplay { window_id },
+            ),
             SystemActionWire::Raise {
                 observation_id,
                 window_id,
@@ -122,6 +217,43 @@ pub enum SystemAction {
         width: f64,
         height: f64,
     },
+    Minimize {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
+    Unminimize {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
+    Close {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
+    Fullscreen {
+        #[serde(rename = "windowId")]
+        window_id: String,
+        enabled: bool,
+        #[serde(rename = "allowSpaceSwitch")]
+        allow_space_switch: bool,
+    },
+    SetFrame {
+        #[serde(rename = "windowId")]
+        window_id: String,
+        x: Option<f64>,
+        y: Option<f64>,
+        width: Option<f64>,
+        height: Option<f64>,
+    },
+    MoveToDisplay {
+        #[serde(rename = "windowId")]
+        window_id: String,
+        #[serde(rename = "displayId")]
+        display_id: u32,
+    },
+    MoveToAgentDisplay {
+        #[serde(rename = "windowId")]
+        window_id: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -130,11 +262,30 @@ pub struct SystemWindow {
     pub id: String,
     pub window_id: Option<u32>,
     pub title: String,
+    #[serde(skip)]
+    pub(crate) title_fingerprint: u64,
+    #[serde(rename = "match")]
+    pub match_strategy: String,
+    pub subrole: Option<String>,
+    pub modal: Option<bool>,
+    pub protected: bool,
+    pub protection_reason: Option<String>,
+    pub main: Option<bool>,
+    pub focused: Option<bool>,
+    pub on_screen: Option<bool>,
+    pub display_id: Option<u32>,
+    pub space_ids: Option<Vec<i64>>,
+    pub quartz_bounds: Option<WindowBounds>,
     pub bounds: WindowBounds,
     pub movable: bool,
     pub resizable: bool,
     pub raisable: bool,
-    /// False for ambiguous CG/AX identity, modal windows and incomplete reads.
+    pub minimized: Option<bool>,
+    pub minimizable: bool,
+    pub full_screen: Option<bool>,
+    pub full_screen_supported: bool,
+    pub closable: bool,
+    /// False for ambiguous/protected windows and incomplete reads. Every operation checks its own capability.
     pub actionable: bool,
 }
 
@@ -149,6 +300,8 @@ pub struct SystemDisplay {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemSnapshot {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub observation_id: Option<String>,
     pub observed_at: String,
     pub expires_in_ms: u64,
@@ -164,13 +317,45 @@ pub struct SystemSnapshot {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SystemActionResult {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub focus_guard_events: Vec<serde_json::Value>,
     pub status: String,
     pub confirmed: bool,
+    pub dispatched: bool,
+    pub unchanged: Option<bool>,
     pub app: Option<RunningApplication>,
     pub window: Option<SystemWindow>,
     /// A successful dispatch never grants another action authority.
     pub requires_observation: bool,
     pub elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frame_restored: Option<bool>,
+    pub before: Option<SystemWindow>,
+    pub after: Option<SystemWindow>,
+    pub frontmost: SystemFrontmost,
+    pub matched: Option<bool>,
+    pub settled: Option<bool>,
+    pub closed: Option<bool>,
+    pub sheet_presented: Option<bool>,
+    pub became_main: Option<bool>,
+    pub front_within_app: Option<bool>,
+    pub app_window_order: Option<Vec<u32>>,
+    pub gtk_focused: Option<bool>,
+    pub requested: Option<WindowBounds>,
+    pub source_display_id: Option<u32>,
+    pub target_display_id: Option<u32>,
+    pub on_target_display: Option<bool>,
+    pub clamped: Option<bool>,
+    pub placement: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemFrontmost {
+    pub before_pid: Option<i32>,
+    pub after_pid: Option<i32>,
+    pub changed: bool,
+    pub target_activated: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -215,9 +400,6 @@ pub(crate) const SYSTEM_UNSUPPORTED: &[&str] = &[
     "notifications",
     "dock",
     "spaces",
-    "window_close",
-    "window_minimize",
-    "window_fullscreen",
     "discard_changes",
     "force_quit",
     "document_open",

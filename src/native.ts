@@ -3,257 +3,52 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createConnection, type Socket } from "node:net";
-import { homedir } from "node:os";
-import { basename, dirname, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { activityArgs } from "./activity.js";
+import { NativeError } from "./native-error.js";
+import {
+  abandonedLock,
+  bundleBuildId,
+  endUnresponsiveDaemon,
+  nativeRequestTimeout,
+  queryWorker,
+  queryWorkerStatus,
+  type Reply,
+  refuseSharedSocketInTests,
+  stopWorkerInstance,
+  type Transport,
+  testGrantFlag,
+  verifyRustDaemon,
+  workerAppPath,
+  workerSocket,
+} from "./native-transport.js";
 import { recordNative, timingScope, timingsEnabled } from "./timings.js";
 
-type Reply = {
-  id: number;
-  ok: boolean;
-  /** An interim line before the reply: the worker's progress for this request (protocol.md, item 7). */
-  progress?: Record<string, unknown>;
-  result?: Record<string, unknown>;
-  error?: {
-    code: string;
-    message: string;
-    details?: Record<string, unknown>;
-  };
-};
-type Transport = { input: Writable; close(graceful?: boolean): void };
-/** Keep the gateway's transport deadlines outside the worker's own operation budget. */
-export function nativeRequestTimeout(
-  args: Record<string, unknown> = {},
-): number {
-  // Operators and the E2E suite (docs/features/worker-health.md, item 12); unset in normal use.
-  const override = Number(process.env.MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS);
-  if (Number.isFinite(override) && override > 0) return override;
-  const milliseconds = (value: unknown) =>
-    typeof value === "number" && Number.isFinite(value) && value > 0
-      ? value
-      : 0;
-  return Math.min(
-    2 ** 31 - 1,
-    Math.max(
-      60000,
-      milliseconds(args.durationMs) * Math.max(1, milliseconds(args.count)) +
-        milliseconds(args.timeoutMs) +
-        (args.foreground === "lease"
-          ? milliseconds(args.leaseTimeoutMs ?? 15000)
-          : 0) +
-        30000,
-    ),
-  );
-}
-/**
- * Read at call time: modules that import this one before a caller sets MACOS_COMPUTER_USE_SOCKET_PATH
- * (for example a test choosing a private socket) must not fall back to the user's shared worker.
- */
-export function workerSocket(): string {
-  return resolve(
-    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ?? sharedWorkerSocket(),
-  );
-}
-/** The user's own worker socket, shared by every client they run. */
-export function sharedWorkerSocket(): string {
-  return resolve(homedir(), "Library/Caches/macos-computer-use/control.sock");
-}
-/**
- * A test process (MACOS_COMPUTER_USE_E2E_TEST_GRANTS, set by e2e/test-worker.ts) never connects
- * to or launches the user's shared worker: a suite that forgot its private socket fails here
- * instead of starting a test worker on the user's control.sock (docs/FAILURE-CONTRACT.md).
- */
-function refuseSharedSocketInTests(path: string): void {
-  if (
-    process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS === "1" &&
-    resolve(path) === sharedWorkerSocket()
-  )
-    throw new NativeError(
-      "test_socket_required",
-      "A test process must use a private worker socket (MACOS_COMPUTER_USE_SOCKET_PATH from e2e/socket-dir.ts), never the user's shared control.sock. Nothing was started.",
-    );
-}
-/**
- * The worker bundle a client launches: an explicit override, the bundle this runtime is embedded
- * in (a release keeps the MCP runtime in Contents/Resources/mcp), ~/Applications, /Applications,
- * then this checkout's build.
- */
-export function workerAppPath(): string {
-  if (process.env.MACOS_COMPUTER_USE_APP_PATH)
-    return process.env.MACOS_COMPUTER_USE_APP_PATH;
-  const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
-  const enclosing = root.match(/^(.*\.app)\/Contents\/Resources\/mcp$/)?.[1];
-  const name = "macOS Computer Use Worker.app";
-  return (
-    [
-      enclosing,
-      resolve(homedir(), "Applications", name),
-      resolve("/Applications", name),
-    ].find((path): path is string => !!path && existsSync(path)) ??
-    resolve(root, "build", name)
-  );
-}
-/** The build ID recorded in a worker bundle, or undefined for a bundle without one. */
-export async function bundleBuildId(app: string): Promise<string | undefined> {
-  const plist = await readFile(
-    resolve(app, "Contents/Info.plist"),
-    "utf8",
-  ).catch(() => "");
-  return plist.match(
-    /<key>MacOSComputerUseBuildID<\/key>\s*<string>([^<]+)<\/string>/,
-  )?.[1];
-}
-/**
- * A launcher that crashed between creating the lock and recording its pid leaves an anonymous
- * lock. A live launcher writes its pid immediately, so one still anonymous after 5 s is abandoned.
- */
-async function abandonedLock(lock: string): Promise<boolean> {
-  const pid = Number(
-    await readFile(resolve(lock, "pid"), "utf8").catch(() => "0"),
-  );
-  const created = (await stat(lock).catch(() => null))?.mtimeMs;
-  return !(pid > 0) && created !== undefined && Date.now() - created > 5000;
-}
-/** One request to an already running worker; never launches one. */
-export function queryWorker(
-  method: string,
-  path = workerSocket(),
-  timeoutMs = 3000,
-): Promise<Record<string, unknown>> {
-  return new Promise((resolvePromise, reject) => {
-    const socket = createConnection(path);
-    let buffer = "";
-    const timer = setTimeout(() => {
-      socket.destroy();
-      reject(new NativeError("worker_timeout", "Worker did not answer"));
-    }, timeoutMs);
-    socket.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    socket.on("connect", () =>
-      socket.write(`${JSON.stringify({ id: 1, method })}\n`),
-    );
-    socket.on("data", (chunk) => {
-      buffer += chunk.toString();
-      const end = buffer.indexOf("\n");
-      if (end < 0) return;
-      clearTimeout(timer);
-      socket.destroy();
-      const reply = JSON.parse(buffer.slice(0, end)) as Reply;
-      if (reply.ok && reply.result) resolvePromise(reply.result);
-      else
-        reject(
-          new NativeError(
-            reply.error?.code ?? "native_error",
-            reply.error?.message ?? "Native request failed",
-            reply.error?.details,
-          ),
-        );
-    });
-  });
-}
-/**
- * After a request timed out on a daemon (docs/features/worker-health.md, items 7 and 8): the
- * daemon answers `ping` on its reader thread, never the main thread, so a busy worker answers.
- * One that does not within 5 s is stopped or deadlocked: it is ended (SIGTERM, then SIGKILL after
- * 2 s) by the pid it records in its process lock, after checking that pid is this user's worker.
- * Resolves true when it ended one.
- */
-export async function endUnresponsiveDaemon(path: string): Promise<boolean> {
-  const answered = await queryWorker("ping", path, 5000).then(
-    () => true,
-    () => false,
-  );
-  if (answered) return false;
-  // "<pid> <start in µs since 1970>": a process that reused the pid has another start time.
-  const [pidText, startText] = (
-    await readFile(`${path}.lock`, "utf8").catch(() => "")
-  )
-    .trim()
-    .split(/\s+/);
-  const pid = Number(pidText);
-  const recordedStart = Number(startText) / 1e6;
-  if (!(pid > 0) || pid === process.pid || !(recordedStart > 0)) return false;
-  const owner = await promisify(execFile)("/bin/ps", [
-    "-o",
-    "uid=,etime=,comm=",
-    "-p",
-    String(pid),
-  ]).then(
-    ({ stdout }) => stdout.trim().split(/\s+/),
-    () => [],
-  );
-  // etime is [[dd-]hh:]mm:ss since the process started.
-  const [days, clock] = (owner[1] ?? "").includes("-")
-    ? (owner[1] ?? "").split("-")
-    : ["0", owner[1] ?? ""];
-  const elapsed =
-    Number(days) * 86400 +
-    clock
-      .split(":")
-      .map(Number)
-      .reduce((total, part) => total * 60 + part, 0);
-  if (
-    Number(owner[0]) !== process.getuid?.() ||
-    basename(owner.slice(2).join(" ")) !== "macos-computer-use-worker" ||
-    !Number.isFinite(elapsed) ||
-    Math.abs(Date.now() / 1000 - elapsed - recordedStart) > 2
-  )
-    return false;
-  const alive = () => {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-  process.stderr.write(
-    `macos-computer-use: worker ${pid} did not answer for 5 s after a request timed out; ending it.\n`,
-  );
-  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
-    if (!alive()) break;
-    process.kill(pid, signal);
-    const deadline = Date.now() + 2000;
-    while (alive() && Date.now() < deadline) await sleep(50);
-  }
-  return !alive();
-}
-/**
- * E2E suites set MACOS_COMPUTER_USE_E2E_TEST_GRANTS=1 (e2e/test-worker.ts). The worker honors the
- * flag only on a private transport and only for fixture bundle IDs (docs/features/consent.md).
- */
-function testGrantFlag(): string[] {
-  if (process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS !== "1") return [];
-  // A fixture `shortcuts` CLI for the structured actions suite (docs/features/structured-actions.md),
-  // honored only by a test worker on a private transport.
-  const shortcuts = process.env.MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI;
-  return [
-    "--e2e-test-grants",
-    ...(shortcuts ? ["--e2e-shortcuts-cli", shortcuts] : []),
-  ];
-}
+export { NativeError } from "./native-error.js";
+export {
+  bundleBuildId,
+  endUnresponsiveDaemon,
+  nativeRequestTimeout,
+  queryWorker,
+  sharedWorkerSocket,
+  workerAppPath,
+  workerSocket,
+} from "./native-transport.js";
 /**
  * MCP request cancellation for every native request made inside `run(signal, ...)`, through any
  * wrapper chain of NativeWorker subclasses (consent, waits, workflow recording).
  */
 export const cancellationScope = new AsyncLocalStorage<AbortSignal>();
 
-export class NativeError extends Error {
-  constructor(
-    public code: string,
-    message: string,
-    public details?: Record<string, unknown>,
-  ) {
-    super(message);
-  }
-}
 export type ProgressSink = (value: Record<string, unknown>) => void;
 /**
  * Requests that do not queue behind the connection's other requests: the worker runs a wait on its
@@ -357,7 +152,17 @@ export class NativeWorker {
   private async start(): Promise<Transport> {
     if (this.transport) return this.transport;
     const app = workerAppPath();
-    const binary = resolve(app, "Contents/MacOS/macos-computer-use-worker");
+    const rust = productRuntime() === "rust";
+    const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
+    const launch = rust
+      ? productLaunch(root, "cli", {
+          ...process.env,
+          MACOS_COMPUTER_USE_APP_PATH: app,
+        })
+      : undefined;
+    const binary =
+      launch?.command ??
+      resolve(app, "Contents/MacOS/macos-computer-use-worker");
     if (!existsSync(binary))
       throw new NativeError(
         "worker_missing",
@@ -366,9 +171,12 @@ export class NativeWorker {
     if (process.env.MACOS_COMPUTER_USE_WORKER_MODE === "stdio") {
       const child = spawn(
         binary,
-        ["--stdio", ...testGrantFlag(), ...activityArgs()],
+        rust
+          ? ["worker-stdio"]
+          : ["--stdio", ...testGrantFlag(), ...activityArgs()],
         {
           stdio: ["pipe", "pipe", "pipe"],
+          ...(launch ? { env: launch.env } : {}),
         },
       );
       child.stderr.on("data", (chunk) => process.stderr.write(chunk));
@@ -394,7 +202,7 @@ export class NativeWorker {
     await this.replaceOutdatedWorker(app, path);
     try {
       const socket = await this.connect(path);
-      return this.install(socket, socket, () => socket.destroy());
+      return await this.daemonTransport(socket, rust, app);
     } catch (error) {
       if (
         !["ENOENT", "ECONNREFUSED"].includes(
@@ -443,7 +251,7 @@ export class NativeWorker {
             );
           try {
             const socket = await this.connect(path);
-            return this.install(socket, socket, () => socket.destroy());
+            return await this.daemonTransport(socket, rust, app);
           } catch (error) {
             if (
               !["ENOENT", "ECONNREFUSED"].includes(
@@ -454,22 +262,35 @@ export class NativeWorker {
           }
           // NativeDaemon owns stale-socket cleanup under its process lock.
         }
-        await promisify(execFile)("/usr/bin/open", [
-          "-g",
-          "-n",
-          app,
-          "--args",
-          "--daemon",
-          path,
-          ...testGrantFlag(),
-          ...activityArgs(),
-        ]);
+        if (launch) {
+          const daemon = spawn(binary, ["worker-daemon", path], {
+            detached: true,
+            stdio: "ignore",
+            env: launch.env,
+          });
+          await new Promise<void>((resolve, reject) => {
+            daemon.once("spawn", resolve);
+            daemon.once("error", reject);
+          });
+          daemon.unref();
+        } else {
+          await promisify(execFile)("/usr/bin/open", [
+            "-g",
+            "-n",
+            app,
+            "--args",
+            "--daemon",
+            path,
+            ...testGrantFlag(),
+            ...activityArgs(),
+          ]);
+        }
       }
       const deadline = Date.now() + 10000;
       while (Date.now() < deadline) {
         try {
           const socket = await this.connect(path);
-          return this.install(socket, socket, () => socket.destroy());
+          return await this.daemonTransport(socket, rust, app);
         } catch {
           if (!owner && (await abandonedLock(lock))) {
             await rm(lock, { recursive: true, force: true });
@@ -486,30 +307,43 @@ export class NativeWorker {
       if (owner) await rm(lock, { recursive: true, force: true });
     }
   }
+  private async daemonTransport(socket: Socket, rust: boolean, app: string) {
+    if (rust) await verifyRustDaemon(socket, app);
+    return this.install(socket, socket, () => socket.destroy());
+  }
   private checkedBuild = false;
   /**
-   * After an update the previous worker keeps running the old code. Restart it when it is idle;
-   * otherwise keep using it (other clients are working) and say so once.
+   * After an update, inspect the actual owner through the public lifecycle endpoint and stop only
+   * that idle instance. A busy owner stays running; production readiness refuses new stale actions.
    */
   private async replaceOutdatedWorker(app: string, path: string) {
     if (this.checkedBuild) return;
     this.checkedBuild = true;
     const expected = await bundleBuildId(app);
-    const running = await queryWorker("permissions", path).catch(
-      () => undefined,
-    );
+    const rust = productRuntime() === "rust";
+    const running = await (rust
+      ? queryWorkerStatus(path)
+      : queryWorker("permissions", path)
+    ).catch(() => undefined);
     if (!expected || !running || running.buildId === expected) return;
     try {
-      await queryWorker("shutdown_if_idle", path);
+      if (rust) {
+        if (typeof running.instanceId !== "string")
+          throw new Error("Lifecycle status omitted the owner instance");
+        await stopWorkerInstance(path, running.instanceId);
+      } else await queryWorker("shutdown_if_idle", path);
     } catch (error) {
       process.stderr.write(
-        `macos-computer-use: running worker build ${running.buildId} differs from ${expected} at ${app} and is busy (${error instanceof Error ? error.message : error}); using it until it is idle.\n`,
+        `macos-computer-use: running worker build ${running.buildId} differs from ${expected} at ${app} and could not stop while busy (${error instanceof Error ? error.message : error}); new calls remain blocked by product readiness.\n`,
       );
       return;
     }
     const deadline = Date.now() + 3000;
     while (Date.now() < deadline) {
-      const alive = await queryWorker("permissions", path).then(
+      const alive = await (rust
+        ? queryWorkerStatus(path)
+        : queryWorker("permissions", path)
+      ).then(
         () => true,
         () => false,
       );

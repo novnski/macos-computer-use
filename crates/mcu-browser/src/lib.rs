@@ -1,5 +1,5 @@
 //! Standalone Chromium native-message and scoped CDP transport, with no JS runtime dependency.
-//! Policy authority and DOM operations are intentionally deferred to RM-052 and RM-053.
+//! Candidate content operations require matching app-owned policy authority and protocol 4.
 
 use std::{fmt, future::Future, pin::Pin, time::Duration};
 
@@ -9,10 +9,30 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
+mod artifact;
+mod artifact_budget;
 mod client;
+mod download;
+mod download_artifact;
+mod gif;
+mod hash;
 pub mod host;
+mod image;
+mod inventory;
+mod isolated;
+mod isolated_cleanup;
+mod lifecycle;
 pub mod native;
+pub mod policy;
+mod profile_budget;
 mod registry;
+mod services;
+mod session;
+mod session_args;
+mod snapshot;
+mod uploads;
+pub use image::BrowserImage;
+pub use session::BrowserSession;
 
 pub use client::BrowserClient;
 pub use registry::{discover, registry_dir};
@@ -43,6 +63,12 @@ pub struct BrowserEndpoint {
     pub kind: String,
     #[serde(rename = "protocolVersion")]
     pub protocol_version: u32,
+    #[serde(default, rename = "cleanupProtocolVersion")]
+    pub cleanup_protocol_version: u32,
+    #[serde(default, rename = "policyReady")]
+    pub policy_ready: bool,
+    #[serde(default, rename = "policyIdentity")]
+    pub policy_identity: Option<String>,
     pub port: u16,
     pub token: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,8 +94,12 @@ pub enum BrowserError {
     Unavailable(String),
     #[error("browser_scope_denied: {0}")]
     Scope(String),
-    #[error("unsupported_api: browser policy/content dispatch is not available in RM-051")]
+    #[error("unsupported_api: this browser operation is not implemented")]
     Unsupported,
+    #[error("{0}: browser operation refused before dispatch")]
+    Policy(&'static str),
+    #[error("{code}: browser operation failed; observe before continuing and do not replay")]
+    Operation { code: String, uncertain: bool },
     #[error("browser_cancelled: request canceled before dispatch")]
     Cancelled,
     #[error("browser_timeout: request deadline elapsed before dispatch")]
@@ -154,7 +184,22 @@ pub fn transport_method_allowed(method: &str) -> bool {
     )
 }
 
-pub(crate) fn validate_request(request: &BrowserRequest) -> Result<(), BrowserError> {
+pub(crate) fn validate_request_mode(
+    request: &BrowserRequest,
+    content: bool,
+) -> Result<(), BrowserError> {
+    if content && request.method == "MacOSComputerUse.rust" && request.session_id.is_none() {
+        if !request.params.is_object()
+            || request.params.get("policy").is_some()
+            || serde_json::to_vec(&request.params)
+                .map_err(|_| BrowserError::Unsupported)?
+                .len()
+                > MAX_METADATA_PARAMS
+        {
+            return Err(BrowserError::Unsupported);
+        }
+        return Ok(());
+    }
     if !transport_method_allowed(&request.method) || request.session_id.is_some() {
         return Err(BrowserError::Unsupported);
     }

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { BrowserAPI } from "../src/browser";
 import { queryWorker } from "../src/native";
 import { nativeHostManifest } from "./browser-harness.js";
@@ -160,13 +161,11 @@ try {
   assert.ok(browserId);
   await client.connect(
     new StdioClientTransport({
-      command: "node",
-      args: [resolve(root, "dist/server.js")],
-      stderr: "pipe",
-      env: {
+      ...productLaunch(root, "mcp", {
         ...(process.env as Record<string, string>),
         MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(directory, "exports"),
-      },
+      }),
+      stderr: "pipe",
     }),
   );
   await run(

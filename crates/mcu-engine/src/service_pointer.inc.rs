@@ -10,10 +10,17 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.click_with_stored(stored, options, control)
+    }
+
+    fn click_with_stored(
+        &self,
+        stored: StoredObservation,
+        options: ClickOptions,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
@@ -68,10 +75,17 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.move_pointer_with_stored(stored, options, control)
+    }
+
+    fn move_pointer_with_stored(
+        &self,
+        stored: StoredObservation,
+        options: MovePointerOptions,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
@@ -126,10 +140,17 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.scroll_with_stored(stored, options, control)
+    }
+
+    fn scroll_with_stored(
+        &self,
+        stored: StoredObservation,
+        options: ScrollOptions,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
@@ -184,10 +205,17 @@ impl LocalEngine {
             let mut observations = self.observation_store();
             observations.get(&options.observation_id)
         }?;
+        self.drag_with_stored(stored, options, control)
+    }
+
+    fn drag_with_stored(
+        &self,
+        stored: StoredObservation,
+        options: DragOptions,
+        control: &RequestControl,
+    ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)

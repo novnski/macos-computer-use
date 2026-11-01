@@ -35,13 +35,14 @@ export interface ModelClient {
   readonly model: string;
   /** The exact request body this client sends for `request` (written to artifacts, no key). */
   body(request: ModelRequest): CreateParams;
+  reservation?(request: ModelRequest): Promise<number>;
   complete(request: ModelRequest): Promise<ModelReply>;
 }
 /** A model call that failed for reasons outside the model's behaviour (network, rate limit, API). */
 export class ModelInfrastructureError extends Error {}
 
 // ---------------------------------------------------------------- pricing and caps
-/** USD per million tokens (claude-api skill, cached 2026-10-06); cache writes at the 5-minute TTL. */
+/** USD per million tokens, official documentation verified 2026-11-01; explicit 5-minute cache writes. */
 export const prices: Record<
   string,
   { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -49,11 +50,25 @@ export const prices: Record<
   "claude-sonnet-5-5": {
     input: 2,
     output: 10,
-    cacheRead: 0.2,
+    cacheRead: 0.1,
     cacheWrite: 2.5,
   },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
+export const pricingProvenance = {
+  verifiedAt: "2026-11-01",
+  sources: [
+    "https://platform.claude.com/docs/en/models/sonnet-5-5/overview",
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+  ],
+  units: "USD per million tokens",
+  cacheWriteTtl: "5m",
+  prices,
+  sdkRetries: 0,
+  serverFallbacks: false,
+  reservation:
+    "Official no-cost countTokens plus 1024 protocol tokens at highest input/cache-write rate, plus full max_tokens output; unknown counters block paid dispatch",
+} as const;
 export function priceOf(model: string) {
   const price = prices[model];
   if (!price)
@@ -73,7 +88,7 @@ export function costOf(model: string, usage: Usage): number {
 /**
  * Rough token count: 4 characters per token, images at the high-resolution cap (4,784). There is
  * no offline Claude tokenizer; exact counts need messages.countTokens, an API call the runner does
- * not make. Used only for the worst-case cost check and mock usage.
+ * not make. Used only for planning and unpaid mock usage; paid calls require countTokens.
  */
 export function estimateTokens(value: unknown): number {
   let images = 0;
@@ -98,10 +113,34 @@ export function estimateInputTokens(request: ModelRequest): number {
   });
 }
 /** Worst case for one call: all input uncached plus a full `max_tokens` of output. */
-export function worstCaseCost(model: string, request: ModelRequest): number {
+export function worstCaseCost(
+  model: string,
+  request: ModelRequest,
+  conservative = false,
+): number {
   const price = priceOf(model);
+  let input = estimateInputTokens(request);
+  if (conservative) {
+    let imageBound = 0;
+    const serialized = JSON.stringify(request, (_key, item) => {
+      if (item && typeof item === "object" && item.type === "image") {
+        imageBound += Math.max(4784, Buffer.byteLength(JSON.stringify(item)));
+        return "[image]";
+      }
+      return item;
+    });
+    // Byte bound instead of the planning-only four-characters/token estimate, with protocol
+    // allowance per message/tool. Reserve the highest configured input/cache-write rate.
+    input =
+      Buffer.byteLength(serialized) +
+      imageBound +
+      1024 * (request.messages.length + request.tools.length + 1);
+  }
   return (
-    (estimateInputTokens(request) * price.input +
+    (input *
+      (conservative
+        ? Math.max(price.input, price.cacheRead, price.cacheWrite)
+        : price.input) +
       request.maxTokens * price.output) /
     1e6
   );
@@ -121,16 +160,14 @@ function requestBody(
       {
         type: "text",
         text: request.system,
-        cache_control: { type: "ephemeral" },
+        cache_control: { type: "ephemeral", ttl: "5m" },
       },
     ],
     tools: request.tools,
     messages: request.messages,
-    cache_control: { type: "ephemeral" },
+    cache_control: { type: "ephemeral", ttl: "5m" },
     output_config: { effort },
-    // Server-side refusal fallback; Sonnet 5.5 accepts only the "default" form, Claude API only.
-    betas: ["server-side-fallback-2026-07-01"],
-    fallbacks: "default",
+    // Server-side fallbacks are opt-in. Do not send the fallback beta or configuration.
   };
 }
 
@@ -148,6 +185,8 @@ export class AnthropicModel implements ModelClient {
   readonly name = "anthropic";
   private client: Anthropic | undefined;
   private sdk: typeof Anthropic | undefined;
+  private reservedRequest: string | undefined;
+  private reservedInputTokens = 0;
   constructor(private readonly options: AnthropicOptions) {}
   get model() {
     return this.options.model;
@@ -169,15 +208,42 @@ export class AnthropicModel implements ModelClient {
       );
     }
     this.sdk = module.default;
-    // Bounded retries for 408/409/429/5xx and connection errors (SDK behaviour), 10-minute timeout.
+    // The spend ledger owns retry admission; an unobserved billable response must never be replayed.
     this.client = new module.default({
       apiKey,
-      maxRetries: 3,
+      maxRetries: 0,
       timeout: 600000,
     });
     return this.client;
   }
+  async reservation(request: ModelRequest): Promise<number> {
+    const client = await this.connect();
+    const body = this.body(request);
+    const count = await client.beta.messages.countTokens({
+      model: this.model,
+      messages: request.messages,
+      system: body.system,
+      tools: request.tools,
+    });
+    if (!Number.isSafeInteger(count.input_tokens) || count.input_tokens < 0)
+      throw new ModelInfrastructureError(
+        "Invalid countTokens result; no paid request was sent",
+      );
+    this.reservedRequest = JSON.stringify(request);
+    this.reservedInputTokens = count.input_tokens + 1024;
+    const price = priceOf(this.model);
+    return (
+      ((count.input_tokens + 1024) *
+        Math.max(price.input, price.cacheRead, price.cacheWrite) +
+        request.maxTokens * price.output) /
+      1e6
+    );
+  }
   async complete(request: ModelRequest): Promise<ModelReply> {
+    if (this.reservedRequest !== JSON.stringify(request))
+      throw new ModelInfrastructureError(
+        "A matching verified token reservation is required before paid dispatch",
+      );
     const client = await this.connect();
     const sdk = this.sdk as typeof Anthropic;
     let response: Anthropic.Beta.BetaMessage;
@@ -185,7 +251,7 @@ export class AnthropicModel implements ModelClient {
       response = await client.beta.messages.create(this.body(request));
     } catch (error) {
       // Typed errors, most specific first. None of these is the model's behaviour, so the episode
-      // ends as infrastructure and is retried at most once by the runner.
+      // ends as infrastructure; the durable spend ledger refuses a retry if delivery is unresolved.
       if (error instanceof sdk.AuthenticationError)
         throw new ModelInfrastructureError(
           `authentication failed: ${error.message}`,
@@ -195,12 +261,10 @@ export class AnthropicModel implements ModelClient {
           `request rejected (400): ${error.message}`,
         );
       if (error instanceof sdk.RateLimitError)
-        throw new ModelInfrastructureError(
-          `rate limited after retries: ${error.message}`,
-        );
+        throw new ModelInfrastructureError(`rate limited: ${error.message}`);
       if (error instanceof sdk.APIConnectionError)
         throw new ModelInfrastructureError(
-          `connection failed after retries: ${error.message}`,
+          `connection failed: ${error.message}`,
         );
       if (error instanceof sdk.APIError)
         throw new ModelInfrastructureError(
@@ -208,17 +272,54 @@ export class AnthropicModel implements ModelClient {
         );
       throw error;
     }
+    if (response.model !== this.model)
+      throw new ModelInfrastructureError(
+        `Unapproved serving model ${response.model}; spending requires reconciliation`,
+      );
+    const iterations = response.usage.iterations;
+    if (
+      iterations?.some((item) => item.type !== "message") ||
+      (iterations?.length ?? 0) > 1 ||
+      response.content.some((item) => item.type === "fallback")
+    )
+      throw new ModelInfrastructureError(
+        "Unexpected server-side model iterations; spending requires reconciliation",
+      );
+    if ((response.usage.cache_creation?.ephemeral_1h_input_tokens ?? 0) > 0)
+      throw new ModelInfrastructureError(
+        "Unexpected one-hour cache billing; spending requires reconciliation",
+      );
+    const reportedCount = (value: unknown): number => {
+      if (
+        typeof value !== "number" ||
+        !Number.isSafeInteger(value) ||
+        value < 0
+      )
+        throw new ModelInfrastructureError(
+          "Invalid API usage; spending requires reconciliation",
+        );
+      return value;
+    };
+    const usage: Usage = {
+      input: reportedCount(response.usage.input_tokens),
+      output: reportedCount(response.usage.output_tokens),
+      cacheRead: reportedCount(response.usage.cache_read_input_tokens),
+      cacheWrite: reportedCount(response.usage.cache_creation_input_tokens),
+    };
+    if (
+      usage.output > request.maxTokens ||
+      usage.input + usage.cacheRead + usage.cacheWrite >
+        this.reservedInputTokens
+    )
+      throw new ModelInfrastructureError(
+        "Reported usage exceeded the verified reservation; spending requires reconciliation",
+      );
     return {
       content: response.content,
       stopReason: response.stop_reason ?? "unknown",
       model: response.model,
       estimated: false,
-      usage: {
-        input: response.usage.input_tokens,
-        output: response.usage.output_tokens,
-        cacheRead: response.usage.cache_read_input_tokens ?? 0,
-        cacheWrite: response.usage.cache_creation_input_tokens ?? 0,
-      },
+      usage,
     };
   }
 }

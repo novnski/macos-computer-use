@@ -14,11 +14,17 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
+import { verifyJsBridgeValidation } from "./rust-js-bridge-validation.js";
 import {
   createJsConnection,
   resultText as text,
 } from "./rust-js-connection.js";
 import { verifyJsCorrelation } from "./rust-js-correlation.js";
+import { verifyJsOutputLimits } from "./rust-js-output-limits.js";
+import {
+  verifyJsUtilities,
+  verifyJsUtilityCancellation,
+} from "./rust-js-utilities.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -230,22 +236,20 @@ try {
     "nodeRepl.write('x'.repeat(100000)); nodeRepl.write('y'.repeat(100000));",
     /output truncated/,
   );
-  const bounded = await run("console.log('😀'.repeat(20000))");
-  assert.ok(
-    Buffer.byteLength(text(bounded)) < 25000,
-    "aggregate output has a byte cap",
-  );
-  assert.ok(
-    !text(bounded).includes("�"),
-    "UTF-8 truncation ends on a character boundary",
-  );
-  const unsupported = await run("await cua.getApp('TextEdit')");
+  await verifyJsOutputLimits(run);
+  const unsupported = await run("await cua.call('browser.future',{})");
   assert.equal(unsupported.isError, true);
   assert.match(text(unsupported), /unsupported_api/);
   await ok(
-    "[typeof process, typeof require, typeof Bun, typeof Buffer].join(',')",
-    /^undefined,undefined,undefined,undefined$/,
+    "var discovery = await cua.listApps({emit:false}); nodeRepl.write(Array.isArray(discovery));",
+    /^true$/,
   );
+  await ok(
+    "await cua.getState({emit:false}); nodeRepl.write('native-state-without-auto-output')",
+    /(?:^|\n)native-state-without-auto-output$/,
+  );
+  await verifyJsUtilities(artifact, run, ok, transport.pid ?? undefined);
+  await verifyJsUtilityCancellation(client, artifact);
   await ok("typeof FinalizationRegistry", /^undefined$/);
   const blocking = await run(
     "Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)",
@@ -258,47 +262,10 @@ try {
     "await nodeRepl.emitImage('data:image/png;base64,private-image-marker')",
   );
   assert.equal(image.isError, true);
-  assert.match(text(image), /unsupported_api/);
+  assert.match(text(image), /invalid_image/);
   assert.doesNotMatch(text(image), /private-image-marker/);
   assert.ok(image.content.every((item) => item.type === "text"));
-  await ok(
-    "var cyclic = { number: NaN, big: 3n }; cyclic.self = cyclic; nodeRepl.write(cyclic)",
-    /number: NaN, big: 3, self: \[Circular\]/,
-  );
-  for (const code of [
-    "await cua.call('private-method-marker', { value: NaN })",
-    "await cua.call('private-method-marker', { value: Infinity })",
-    "await cua.call('private-method-marker', { value: 3n })",
-    "await cua.call('private-method-marker', cyclic)",
-    "await cua.call('private-method-marker', { get value() { throw new Error('private-getter-marker') } })",
-    "var savedStringify = JSON.stringify; try { JSON.stringify = () => '{}'; await cua.call('private-method-marker', { value: NaN }); } finally { JSON.stringify = savedStringify; }",
-    "await cua.call('private-method-marker', { toJSON() { return {} }, value: NaN })",
-    "await cua.call('private-method-marker', new Date())",
-    "await cua.call('private-method-marker', [, 1])",
-    "await cua.call('private-method-marker', { [Symbol('private-symbol-marker')]: 1 })",
-    "await cua.call('m'.repeat(257), {})",
-    "await cua.call('😀'.repeat(100), {})",
-    "var deepArgs = {}; var deepCursor = deepArgs; for (var level = 0; level < 70; level++) { deepCursor.next = {}; deepCursor = deepCursor.next; } await cua.call('private-method-marker', deepArgs)",
-    "await cua.call('private-method-marker', { value: 'x'.repeat(1024 * 1024) })",
-  ]) {
-    const result = await run(code);
-    assert.equal(result.isError, true);
-    assert.match(text(result), /invalid_input/);
-    assert.doesNotMatch(text(result), /private-method-marker/);
-    assert.doesNotMatch(text(result), /private-getter-marker/);
-  }
-  const validArguments = await run(
-    "await cua.call('valid-json', { values: [1, true, null, { text: '😀' }], empty: Object.create(null) })",
-  );
-  assert.equal(validArguments.isError, true);
-  assert.match(text(validArguments), /unsupported_api/);
-  assert.doesNotMatch(text(validArguments), /invalid_input/);
-  const boundaryArguments = await run(
-    "await cua.call('valid-json', { value: 'x'.repeat(1024 * 1024 - 12) })",
-  );
-  assert.equal(boundaryArguments.isError, true);
-  assert.match(text(boundaryArguments), /unsupported_api/);
-  assert.doesNotMatch(text(boundaryArguments), /invalid_input/);
+  await verifyJsBridgeValidation(run, ok);
   for (const code of [
     "new ArrayBuffer(80 * 1024 * 1024)",
     "function recurse() { return recurse() }; recurse()",
@@ -339,12 +306,26 @@ try {
       (error) => ({ error: String(error) }),
     );
   await waitStarts(other, 2, peer.tracePath);
+  const disconnectedFile = resolve(artifact, "disconnect-forbidden");
+  const disconnectedQueued = other
+    .callTool({
+      name: "mcu_rust_js",
+      arguments: {
+        code: `require('fs').writeFileSync(${JSON.stringify(disconnectedFile)},'forbidden')`,
+      },
+    })
+    .then(
+      (result) => ({ result }),
+      (error) => ({ error: String(error) }),
+    );
+  await waitStarts(other, 3, peer.tracePath);
   const pid = peer.transport.pid;
   const closeStarted = Date.now();
   await other.close();
   other = undefined;
   evidence.push({
     disconnected: await closing,
+    disconnectedQueued: await disconnectedQueued,
     pid,
     closeMs: Date.now() - closeStarted,
   });
@@ -354,6 +335,7 @@ try {
   );
   assert.ok(pid, "server process id is available");
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+  await assert.rejects(readFile(disconnectedFile), { code: "ENOENT" });
 
   // A failed cell's timers cannot mutate the next cell, even when that cell yields to a timer.
   await run(

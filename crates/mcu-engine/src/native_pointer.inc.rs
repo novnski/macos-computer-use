@@ -16,6 +16,8 @@
         requested: PointerRouteRequest,
         selected: PointerRoute,
         app_kind: PointerAppKind,
+        global_pointer:bool,
+        gtk:bool,
         skylight_available: bool,
         skylight_aliases_core_graphics: bool,
     }
@@ -31,6 +33,7 @@
         window_frame: ElementFrame,
         plan: PointerPlan,
         synthetic_focus: bool,
+        modifiers: CGEventFlags,
         started: Instant,
     }
 
@@ -191,9 +194,9 @@
                 "count must be between 1 and 3".to_string(),
             ));
         }
-        if options.duration_ms > 10_000 {
+        if options.duration_ms > 120_000 {
             return Err(EngineError::InvalidInput(
-                "duration_ms exceeds 10000".to_string(),
+                "duration_ms exceeds 120000".to_string(),
             ));
         }
         let foreground = matches!(options.delivery, KeyDelivery::ForegroundLease);
@@ -203,6 +206,16 @@
             options.pointer_route,
             options.delivery,
         )?;
+        pointer_policy_guard(&prepared,foreground,&[prepared.point])?;
+        let mut consume=Some(consume);
+        if let Some(row)=prepare_background_row(state,&prepared,options)? {
+            (consume.take().ok_or(EngineError::StaleObservation)?)()?;
+            revalidate_coordinate_target(state,&prepared)?;
+            select_background_row(&row,&mut checkpoint)?;
+            return Ok(action_result(prepared.app.clone(),&prepared.element_id,"AXSelectBackgroundRow",prepared.started));
+        }
+        let (held_down,held_up,held_flags)=prepare_click_modifiers(state,options.delivery)?;
+        prepared.modifiers|=held_flags;
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
         let mut pairs = (!foreground)
@@ -221,7 +234,8 @@
                 )
             })
             .transpose()?;
-        consume()?;
+        (consume.take().ok_or(EngineError::StaleObservation)?)()?;
+        revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)
                 .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
@@ -263,6 +277,9 @@
         } else {
             options.duration_ms
         };
+        let mut held_release=KeyRelease::new(prepared.app.pid,options.delivery,held_up);
+        for event in held_down {post_key_event(&event,prepared.app.pid,options.delivery);}
+        dispatched_pointer_checkpoint(prepared.app.pid,&mut checkpoint)?;
         for (down, up) in pairs.expect("pointer events prepared before dispatch") {
             let mut release = PointerRelease::new(
                 up,
@@ -274,6 +291,7 @@
             release.release();
             dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
         }
+        held_release.release();
         if foreground {
             hold_pointer(prepared.app.pid, 150, &mut checkpoint)?;
         }
@@ -318,6 +336,7 @@
             options.pointer_route,
             options.delivery,
         )?;
+        pointer_window_bounds(prepared.app.pid,prepared.window_id,true).map_err(|_|EngineError::Remote{code:"hover_window_not_visible".into(),message:"Hover needs an on-screen non-minimized window".into(),outcome:mcu_protocol::Outcome::Refused})?;
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
         let mut event = (!foreground)
@@ -334,6 +353,7 @@
             })
             .transpose()?;
         consume()?;
+        revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)
                 .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;
@@ -383,62 +403,6 @@
             pointer_restored,
         ));
         Ok(result)
-    }
-
-    fn prepare_pointer_target(
-        state: &StoredObservation,
-        element_id: &str,
-        requested: PointerRouteRequest,
-        delivery: KeyDelivery,
-    ) -> Result<PreparedPointerTarget, EngineError> {
-        let started = Instant::now();
-        let target = validated_target(state, element_id)?;
-        let observed_frame = target
-            .observed
-            .frame
-            .filter(|frame| frame.width > 0.0 && frame.height > 0.0)
-            .ok_or(EngineError::PointerFrameUnavailable)?;
-        let point = CGPoint::new(
-            observed_frame.x + observed_frame.width / 2.0,
-            observed_frame.y + observed_frame.height / 2.0,
-        );
-        if !point.x.is_finite() || !point.y.is_finite() {
-            return Err(EngineError::PointerFrameUnavailable);
-        }
-        let window = if target.observed.role.as_deref() == Some("AXWindow") {
-            target.element.clone()
-        } else {
-            target
-                .element
-                .window()
-                .or_else(|_| target.element.top_level_ui_element())
-                .map_err(|_| EngineError::PointerWindowUnavailable)?
-        };
-        let window_frame = frame(&window).ok_or(EngineError::PointerWindowUnavailable)?;
-        let (window_id, window_bounds) =
-            core_graphics_window_any_space(target.app.pid, window_frame)?;
-        if matches!(delivery, KeyDelivery::Background) && !window_bounds.contains(&point) {
-            return Err(EngineError::PointerOutsideWindow);
-        }
-        if set_window_location().is_none() {
-            return Err(EngineError::WindowRoutingUnavailable);
-        }
-        let plan = pointer_plan(&target.app, requested, delivery)?;
-        let synthetic_focus = matches!(delivery, KeyDelivery::Background)
-            && super::focus::frontmost_pid() != Some(target.app.pid);
-        Ok(PreparedPointerTarget {
-            app: target.app,
-            element: target.element,
-            window,
-            element_id: element_id.to_string(),
-            point,
-            window_id,
-            window_bounds,
-            window_frame,
-            plan,
-            synthetic_focus,
-            started,
-        })
     }
 
     fn prepare_click_pairs(
@@ -500,11 +464,12 @@
         let _ = root.set_frontmost(true);
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            if let Ok((window_id, window_bounds)) =
-                core_graphics_window(prepared.app.pid, prepared.window_frame)
-                && window_bounds.contains(&prepared.point)
+            if let Ok(window_bounds) =
+                pointer_window_bounds(prepared.app.pid, prepared.window_id,true)
+                && same_frame(frame(&prepared.window),Some(prepared.window_frame))
             {
-                prepared.window_id = window_id;
+                let local=CGPoint::new(prepared.point.x-prepared.window_bounds.origin.x,prepared.point.y-prepared.window_bounds.origin.y);
+                prepared.point=CGPoint::new(window_bounds.origin.x+local.x,window_bounds.origin.y+local.y);
                 prepared.window_bounds = window_bounds;
                 return Ok(());
             }

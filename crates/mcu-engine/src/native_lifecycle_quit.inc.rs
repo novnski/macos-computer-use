@@ -1,0 +1,101 @@
+pub(super) fn quit_application(
+    options: &super::QuitAppOptions,
+    app: &RunningApplication,
+    control: &RequestControl,
+    checkpoint: impl Fn() -> Result<(), EngineError>,
+) -> Result<serde_json::Value, EngineError> {
+    let (current, native) = system_validated_handle(&system_identity(app)?)?;
+    if super::focus::frontmost_pid() == Some(app.pid) {
+        return Err(EngineError::Remote {
+            code: "app_is_frontmost".into(),
+            message: "The target app is in front; nothing was sent.".into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
+    }
+    let identity = system_identity_from_handle(&native)?;
+    let prepared = if options.force {
+        None
+    } else {
+        match prepare_menu_key(app, "cmd+q", &checkpoint) {
+            Ok(prepared) => Some(prepared),
+            Err(
+                EngineError::MenuShortcutNotFound(_)
+                | EngineError::MenuBarUnavailable
+                | EngineError::MenuItemDisabled(_),
+            ) => None,
+            Err(error) => return Err(error),
+        }
+    };
+    control.check_before_dispatch()?;
+    checkpoint()?;
+    system_revalidate_handle(&identity, &native)?;
+    if super::focus::frontmost_pid() == Some(app.pid) {
+        return Err(EngineError::Remote {
+            code: "app_is_frontmost".into(),
+            message: "The target app moved to the front; nothing was sent.".into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
+    }
+    let started = Instant::now();
+    let mut dispatch_problem = None;
+    let method = if options.force {
+        if !native.forceTerminate() {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "force_quit_refused".into(),
+            ));
+        }
+        "force_terminate"
+    } else if let Some(prepared) = prepared {
+        if let Err(error) = press_prepared_menu_key(prepared, || {
+            control.check_before_dispatch()?;
+            checkpoint()
+        }) {
+            if error.outcome() != mcu_protocol::Outcome::Unknown {
+                return Err(error);
+            }
+            dispatch_problem = Some(error.code().to_string());
+        }
+        "menu"
+    } else {
+        if !native.terminate() {
+            return Err(EngineError::SystemOutcomeUnknown(
+                "quit_request_refused".into(),
+            ));
+        }
+        "terminate_request"
+    };
+    let deadline = started + Duration::from_millis(options.timeout_ms);
+    while !native.isTerminated() && !process_missing(app.pid) && Instant::now() < deadline {
+        control
+            .check_after_dispatch()
+            .and_then(|()| checkpoint())
+            .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+        system_revalidate_handle(&identity, &native)
+            .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+        std::thread::sleep(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(25)),
+        );
+    }
+    let terminated = native.isTerminated() || process_missing(app.pid);
+    let mut report = serde_json::json!({"status":if terminated {"terminated"} else {"quit_timeout"},"app":{"pid":app.pid,"name":current.name,"bundleId":current.bundle_id,"isRunning":!terminated,"isFrontmost":false},"forced":options.force,"method":method,"elapsedMs":started.elapsed().as_millis() as u64,"requiresObservation":true});
+    if let Some(problem) = dispatch_problem {
+        report["dispatchProblem"] = serde_json::json!(problem);
+    }
+    if !terminated
+        && let Ok(blockers) = blocker_snapshot(
+            Some(app.clone()),
+            120,
+            16,
+            uuid::Uuid::new_v4().to_string(),
+            super::DEFAULT_OBSERVATION_TTL,
+            Some(control),
+        ) {
+            if !blockers.blockers.is_empty() {
+                report["status"] = serde_json::json!("quit_blocked");
+            }
+            report["blockers"] = serde_json::json!(blockers.blockers);
+        }
+    Ok(report)
+}

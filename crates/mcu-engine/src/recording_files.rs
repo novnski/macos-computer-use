@@ -9,8 +9,39 @@ use std::{
 };
 
 fn root() -> Result<PathBuf, EngineError> {
-    let base = std::env::var_os("MACOS_COMPUTER_USE_RECORDING_DIRECTORY")
-        .map(PathBuf::from)
+    root_for(None)
+}
+fn root_for(directory: Option<&str>) -> Result<PathBuf, EngineError> {
+    let requested = if let Some(directory) = directory {
+        let path = PathBuf::from(directory);
+        if !path.is_absolute() || directory.len() > 4096 || directory.contains('\0') {
+            return Err(failure(
+                "invalid_input",
+                "Recording directory must be an absolute bounded path",
+            ));
+        }
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&path)
+            .map_err(io)?;
+        let metadata = fs::symlink_metadata(&path).map_err(io)?;
+        if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(failure(
+                "recording_storage_failed",
+                "Recording destination must be a directory owned by this user",
+            ));
+        }
+        Some(
+            path.canonicalize()
+                .map_err(io)?
+                .join("macos-computer-use-recordings"),
+        )
+    } else {
+        None
+    };
+    let base = requested
+        .or_else(|| std::env::var_os("MACOS_COMPUTER_USE_RECORDING_DIRECTORY").map(PathBuf::from))
         .or_else(|| {
             std::env::var_os("HOME").map(|home| {
                 PathBuf::from(home)
@@ -48,14 +79,37 @@ fn io(_: std::io::Error) -> EngineError {
     )
 }
 
+fn recording_filename(label: Option<&str>) -> String {
+    let mut stem = String::new();
+    for character in label
+        .unwrap_or("recording")
+        .chars()
+        .filter(|character| character.is_alphanumeric() || ['-', '_'].contains(character))
+        .take(80)
+    {
+        if stem.len() + character.len_utf8() > 180 {
+            break;
+        }
+        stem.push(character);
+    }
+    if stem.is_empty() {
+        stem = "recording".into();
+    }
+    format!("{stem}.mp4")
+}
 pub(super) struct Output {
     pub partial: PathBuf,
     pub final_path: PathBuf,
     _lock: File,
 }
 impl Output {
-    pub fn new(id: &str) -> Result<Self, EngineError> {
-        let root = root()?;
+    pub fn new(
+        id: &str,
+        directory: Option<&str>,
+        label: Option<&str>,
+    ) -> Result<Self, EngineError> {
+        let root = root_for(directory)?;
+        recover_root(&root)?;
         let registry_lock = OpenOptions::new()
             .read(true)
             .write(true)
@@ -97,7 +151,7 @@ impl Output {
         }
         Ok(Self {
             partial: directory.join("recording.partial.mp4"),
-            final_path: directory.join("recording.mp4"),
+            final_path: directory.join(recording_filename(label)),
             _lock: lock,
         })
     }
@@ -144,7 +198,10 @@ impl Drop for Output {
 /// Remove only abandoned generated partial files, never completed videos or arbitrary user files.
 /// flock distinguishes an active writer in another process from a process that crashed.
 pub(super) fn recover() -> Result<(), EngineError> {
-    for entry in fs::read_dir(root()?).map_err(io)?.take(513).flatten() {
+    recover_root(&root()?)
+}
+fn recover_root(root: &std::path::Path) -> Result<(), EngineError> {
+    for entry in fs::read_dir(root).map_err(io)?.take(513).flatten() {
         if uuid::Uuid::parse_str(&entry.file_name().to_string_lossy()).is_err() {
             continue;
         }

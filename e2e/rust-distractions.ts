@@ -18,6 +18,7 @@ import {
   processEnv,
 } from "./rust-blockers-helpers.js";
 import type { FixtureState, Observation } from "./rust-blockers-types.js";
+import { migrationProbeEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -101,7 +102,7 @@ try {
   );
   const transport = new StdioClientTransport({
     command: resolve(root, "dist/mcu-server"),
-    env: {
+    env: migrationProbeEnvironment({
       ...processEnv(),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
       MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
@@ -110,7 +111,7 @@ try {
       MACOS_COMPUTER_USE_SUITE: "rust-distractions",
       MACOS_COMPUTER_USE_TASK_ID: "foreign-window-baseline",
       MACOS_COMPUTER_USE_EPISODE_ID: "single",
-    },
+    }),
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {

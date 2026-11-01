@@ -18,6 +18,8 @@ enum RustObserveFilter {
 #[serde(rename_all = "camelCase")]
 struct PresentedObservation {
     observation_id: String,
+    #[serde(default,skip_serializing_if="Vec::is_empty")]
+    focus_guard_events:Vec<serde_json::Value>,
     observed_at: String,
     app: mcu_engine::RunningApplication,
     elements: Vec<PresentedElement>,
@@ -86,6 +88,7 @@ impl From<mcu_engine::Observation> for PresentedObservation {
         let native_blockers = value.native_blockers;
         Self {
             observation_id: value.observation_id,
+            focus_guard_events:value.focus_guard_events,
             observed_at: value.observed_at,
             app: value.app,
             elements: value.elements.into_iter().map(PresentedElement::from).collect(),

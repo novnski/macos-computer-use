@@ -119,28 +119,11 @@ pub fn capture(
         confirmation: "capture_succeeded_system_confirmation_unverified".to_string(),
         png,
         elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
+        source_time:Some(raw.source_time),
     })
 }
 
-fn core_graphics_window(
-    pid: i32,
-    expected: ElementFrame,
-) -> Result<(CGWindowID, CGRect), EngineError> {
-    core_graphics_window_with_options(
-        pid,
-        expected,
-        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
-    )
-}
-
-fn core_graphics_window_any_space(
-    pid: i32,
-    expected: ElementFrame,
-) -> Result<(CGWindowID, CGRect), EngineError> {
-    core_graphics_window_with_options(pid, expected, kCGWindowListExcludeDesktopElements)
-}
-
-fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindow> {
+fn observed_windows(pid: i32, elements: &[ObservedElement],window_ids:&HashMap<u64,u32>) -> Vec<ObservedWindow> {
     let mut accessibility_windows = elements
         .iter()
         .filter(|element| element.role.as_deref() == Some("AXWindow"))
@@ -149,6 +132,7 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
                 (
                     frame,
                     element.title.as_deref().unwrap_or_default().to_string(),
+                    window_ids.get(&element.identity_hash).copied(),
                 )
             })
         })
@@ -197,8 +181,9 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
         // removal bind the CG row to a window the app actually exposes through Accessibility.
         let Some(index) = accessibility_windows
             .iter()
-            .position(|(frame, accessibility_title)| {
-                (frame.width - bounds.size.width).abs() < 2.0
+            .position(|(frame, accessibility_title,exact_id)| {
+                exact_id.is_none_or(|id|id==window_id)
+                    && (frame.width - bounds.size.width).abs() < 2.0
                     && (frame.height - bounds.size.height).abs() < 2.0
                     && core_graphics_title.as_ref().is_none_or(|title| {
                         accessibility_title.is_empty() || accessibility_title == title
@@ -207,7 +192,7 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
         else {
             continue;
         };
-        let (_, accessibility_title) = accessibility_windows.remove(index);
+        let (_, accessibility_title,exact_id) = accessibility_windows.remove(index);
         let title = core_graphics_title.unwrap_or(accessibility_title);
         windows.push(ObservedWindow {
             window_id,
@@ -219,58 +204,10 @@ fn observed_windows(pid: i32, elements: &[ObservedElement]) -> Vec<ObservedWindo
                 height: bounds.size.height,
             },
             on_screen: dictionary_bool(&description, &on_screen_key).unwrap_or(false),
-            match_strategy: "frame".to_string(),
+            match_strategy: if exact_id.is_some(){"window_id"}else{"frame"}.to_string(),
         });
     }
     windows
-}
-
-fn core_graphics_window_with_options(
-    pid: i32,
-    expected: ElementFrame,
-    options: u32,
-) -> Result<(CGWindowID, CGRect), EngineError> {
-    let list = create_window_list(options, kCGNullWindowID).ok_or(EngineError::WindowNotFound)?;
-    let descriptions = create_description_from_array(list).ok_or(EngineError::WindowNotFound)?;
-    // SAFETY: these are immortal CoreGraphics key constants; the get-rule wrappers retain
-    // them for the duration of the local CFString values.
-    let owner_key = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
-    let layer_key = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
-    let number_key = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
-    let bounds_key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
-    let mut candidates = Vec::new();
-    for description in descriptions.iter() {
-        if dictionary_number(&description, &owner_key) != Some(i64::from(pid))
-            || dictionary_number(&description, &layer_key) != Some(0)
-        {
-            continue;
-        }
-        let Some(window_id) = dictionary_number(&description, &number_key)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
-            continue;
-        };
-        let Some(bounds) = description
-            .find(&bounds_key)
-            .and_then(|value| value.downcast::<CFDictionary>())
-            .and_then(|value| CGRect::from_dict_representation(&value))
-        else {
-            continue;
-        };
-        let score = (bounds.origin.x - expected.x).abs()
-            + (bounds.origin.y - expected.y).abs()
-            + (bounds.size.width - expected.width).abs()
-            + (bounds.size.height - expected.height).abs();
-        if score.is_finite() {
-            candidates.push((score, window_id, bounds));
-        }
-    }
-    candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
-    candidates
-        .into_iter()
-        .next()
-        .map(|(_, id, bounds)| (id, bounds))
-        .ok_or(EngineError::WindowNotFound)
 }
 
 fn dictionary_number(dictionary: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<i64> {

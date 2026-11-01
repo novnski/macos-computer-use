@@ -39,6 +39,7 @@ async fn call_inner(
 async fn create_inner_client(
     config: &Config,
     name: String,
+    session_id: &str,
 ) -> Result<
     (
         InnerService,
@@ -54,9 +55,11 @@ async fn create_inner_client(
         name,
         current: current.clone(),
     };
-    let mut command = tokio::process::Command::new(&config.node);
+    if config.runtime.identity().map_err(|error| error.to_string())? != config.runtime_identity {
+        return Err("gateway runtime identity changed; restart explicitly before opening another session".to_string());
+    }
+    let mut command = config.runtime.command(session_id);
     command
-        .arg(&config.legacy_server)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
@@ -64,15 +67,15 @@ async fn create_inner_client(
     let mut child = command.spawn().map_err(|error| error.to_string())?;
     let pid = child
         .id()
-        .ok_or_else(|| "legacy server started without a process id".to_string())?;
+        .ok_or_else(|| "session server started without a process id".to_string())?;
     let stdout = child
         .stdout
         .take()
-        .ok_or_else(|| "legacy server stdout was not piped".to_string())?;
+        .ok_or_else(|| "session server stdout was not piped".to_string())?;
     let stdin = child
         .stdin
         .take()
-        .ok_or_else(|| "legacy server stdin was not piped".to_string())?;
+        .ok_or_else(|| "session server stdin was not piped".to_string())?;
     let service = handler
         .serve((stdout, stdin))
         .await
@@ -82,12 +85,15 @@ async fn create_inner_client(
 }
 
 async fn load_catalog(config: &Config, telemetry: &Telemetry) -> Result<Vec<Tool>, String> {
-    telemetry
-        .event(Level::Warn, "compatibility_fallback", None)
-        .label("component", SafeLabel::from_static("legacy_server_catalog"))
-        .emit();
+    if config.runtime.name() == "legacy" {
+        telemetry
+            .event(Level::Warn, "compatibility_fallback", None)
+            .label("component", SafeLabel::from_static("legacy_server_catalog"))
+            .emit();
+    }
+    let catalog_session = Uuid::new_v4().to_string();
     let (mut service, peer, mut child, _, _) =
-        create_inner_client(config, "macos-computer-use-gateway".to_string()).await?;
+        create_inner_client(config, "macos-computer-use-gateway".to_string(), &catalog_session).await?;
     let tools = peer
         .list_all_tools()
         .await
@@ -159,7 +165,15 @@ async fn handle_connection(
         .map_err(|_| GatewayError::Timeout(Duration::from_secs(10)))?
         .ok_or(GatewayError::Disconnected)?
         .map_err(|error| GatewayError::Frame(error.to_string()))?;
-    let packet = serde_json::from_str::<Packet>(&first)?;
+    let envelope = serde_json::from_str::<RuntimePacket>(&first)?;
+    if !matches!(&envelope.packet, Packet::Status { .. } | Packet::Stop { .. })
+        && envelope.runtime_identity.as_deref() != Some(state.config.runtime_identity.as_str())
+    {
+        framed.send(serde_json::to_string(&DaemonMessage::failure(GatewayError::RuntimeMismatch.to_string()))?)
+            .await.map_err(|error| GatewayError::Frame(error.to_string()))?;
+        return Ok(());
+    }
+    let packet = envelope.packet;
     let (mut sink, mut stream) = framed.split();
     let (outgoing, mut messages) = mpsc::unbounded_channel::<DaemonMessage>();
     let answers = Arc::new(Mutex::new(

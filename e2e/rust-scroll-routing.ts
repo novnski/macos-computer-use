@@ -17,7 +17,26 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import type {
+  FixtureState,
+  Observation,
+  OperatorStatus,
+  ScrollResult,
+} from "./rust-scroll-routing-support.js";
+import {
+  bundleId,
+  childExit,
+  distance,
+  eventually,
+  processEnv,
+  resultText,
+} from "./rust-scroll-routing-support.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -35,7 +54,7 @@ const fixtureBinary = resolve(
   fixtureDirectory,
   "Contents/MacOS/rust-scroll-fixture",
 );
-const bundleId = "dev.novnski.macos-computer-use.fixture.scroll-routing";
+
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
@@ -64,116 +83,8 @@ await writeFile(
   { mode: 0o600 },
 );
 
-type Point = { x: number; y: number };
-type PointerEvent = {
-  kind: string;
-  type?: string;
-  eventPoint?: Point;
-  windowId?: number;
-  handlingWindowId?: number;
-  targetPid?: number;
-  sourcePid?: number;
-  scrollingDeltaX?: number;
-  scrollingDeltaY?: number;
-  continuous?: boolean;
-  active?: boolean;
-  hardwarePointer?: Point;
-  axis?: "vertical" | "horizontal";
-  value?: number;
-  mode?: string;
-  x?: number;
-  y?: number;
-};
-type FixtureState = {
-  pid: number;
-  active: boolean;
-  events: PointerEvent[];
-  hardwarePointer: Point;
-  clearGeneration: number;
-  mode: string;
-  scrollX: number;
-  scrollY: number;
-};
-type Observation = {
-  observationId: string;
-  elements: {
-    id: string;
-    identifier?: string;
-    frame?: { x: number; y: number; width: number; height: number };
-  }[];
-};
-type ScrollResult = {
-  action: string;
-  dispatched: boolean;
-  observationId?: string;
-  pointerRoute?: {
-    route: "pid" | "foreground_session";
-    windowId: number;
-    point: Point;
-    hardwarePointerMoved: boolean;
-    previousPointer?: Point;
-    pointerRestored?: boolean;
-  };
-  foregroundLease?: {
-    targetPid: number;
-    previousPid?: number;
-    restored: boolean;
-  };
-  scroll?: {
-    direction: "up" | "down" | "left" | "right";
-    amount: number;
-    deltaX: number;
-    deltaY: number;
-    route?: "wheel_event" | "scroll_bar";
-    effectDirection?: "requested" | "opposite" | "none" | "unverified";
-    wheel?: "ignored" | "opposite";
-    fallbackApplied?: boolean;
-    axis?: {
-      available: boolean;
-      settable: boolean;
-      beforeValue?: number;
-      afterValue?: number;
-      range?: number;
-    };
-    wheelInversion: {
-      inverted: boolean;
-      source: "override" | "measured" | "preference";
-      naturalScrolling: boolean;
-    };
-  };
-};
-type OperatorStatus = { foregroundPolicy?: { mode?: string } };
-const processEnv = () =>
-  Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(statePath, "utf8"));
-async function eventually<T>(
-  read: () => Promise<T>,
-  test: (value: T) => boolean,
-  label: string,
-  timeoutMs = 10_000,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let value = await read();
-  while (Date.now() < deadline) {
-    if (test(value)) return value;
-    await Bun.sleep(25);
-    value = await read();
-  }
-  throw new Error(`${label}: ${JSON.stringify(value)}`);
-}
-const childExit = (child: ChildProcessWithoutNullStreams) =>
-  new Promise<number | null>((resolveExit) =>
-    child.once("exit", (code) => resolveExit(code)),
-  );
-const resultText = (result: { content: { type: string; text?: string }[] }) =>
-  result.content.find((item) => item.type === "text")?.text ?? "";
-const distance = (left: Point, right: Point) =>
-  Math.hypot(left.x - right.x, left.y - right.y);
 
 const userFront = frontmostApp();
 let fixture: BackgroundApp | undefined;
@@ -184,13 +95,13 @@ let hostExit: number | null = null;
 const client = new Client({ name: "rust-scroll-routing", version: "1" });
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...processEnv(),
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
     MACOS_COMPUTER_USE_ENGINE_SESSION_ID: "scroll-routing-session",
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
-  },
+  }),
   stderr: "pipe",
 });
 const records: Record<string, unknown>[] = [];
@@ -198,18 +109,22 @@ try {
   fixture = await launchInBackground(fixtureDirectory, [statePath], async () =>
     existsSync(statePath) ? (await readState()).pid : undefined,
   );
-  app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  app = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
-      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   app.stderr.on("data", (chunk) => {

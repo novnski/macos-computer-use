@@ -1,0 +1,161 @@
+// Construct the facade before user code; state and authority remain closure-owned.
+function nativeBindings(call, encode, capture, emitImage, write) {
+  const bridgeCall=call;
+  const normalizeError=error=>{
+    const code=error?.details?.nativeCode;
+    if(typeof code==="string"){
+      let production=false;try{production=bridgeCall("native.configuration",{}).productionCompatibility===true;}catch{}
+      const aliases={accessibility_not_allowed:"accessibility_permission_required",screen_recording_not_allowed:"screen_recording_permission_required",application_not_found:"app_not_running",application_ambiguous:"ambiguous_app",worker_ui_protected:"consent_denied"};
+      error.code=production?(aliases[code]??code):code;
+    }
+    return error;
+  };
+  call=(method,args)=>{try{return bridgeCall(method,args);}catch(error){throw normalizeError(error);}};
+  const binaryCapture=capture;
+  capture=args=>{try{return binaryCapture(args);}catch(error){throw normalizeError(error);}};
+  const parse=JSON.parse,stringify=JSON.stringify,freeze=Object.freeze,setPrototype=Object.setPrototypeOf;
+  const keys=Object.keys,isArray=Array.isArray,integer=Number.isSafeInteger,finite=Number.isFinite,string=String;
+  const includes=Function.prototype.call.bind(Array.prototype.includes);
+  const get=Function.prototype.call.bind(Map.prototype.get),set=Function.prototype.call.bind(Map.prototype.set);
+  const trim=Function.prototype.call.bind(String.prototype.trim),lower=Function.prototype.call.bind(String.prototype.toLowerCase);
+  const extendActions=nativeActionBindings,extendPerception=nativePerceptionBindings,makeServices=nativeServicesBindings;
+  const entries=new Map();let count=0,documented=false;
+  const documentation=()=>{if(!documented){if(call("native.configuration",{}).productionCompatibility===true)write(call("cua.rewriteDocumentation",[]));documented=true;}};
+  const clone=value=>parse(encode(value));
+  const ErrorType=Error;
+  const error=message=>{const failure=new ErrorType(message),prefix=message.split(":",1)[0];if(/^[a-z][a-z0-9_]+$/.test(prefix))failure.code=prefix;throw failure;};
+  const options=(input,allowed)=>{
+    const value=input===undefined?{}:clone(input);
+    if(!value||typeof value!=="object"||isArray(value))throw new TypeError("options must be an object");
+    const names=keys(value);for(let i=0;i<names.length;i++)if(!includes(allowed,names[i]))throw new TypeError(`unsupported option: ${names[i]}`);
+    return setPrototype(value,null);
+  };
+  const emitOption=value=>{if(value.emit!==undefined&&typeof value.emit!=="boolean")throw new TypeError("emit must be boolean");return value.emit!==false;};
+  const appTarget=identity=>{
+    if(lower(identity)==="frontmost")return {kind:"frontmost"};
+    const pid=Number(identity);return integer(pid)&&pid>0&&pid<=2147483647&&string(pid)===identity?{kind:"pid",pid}:{kind:"query",query:identity};
+  };
+  const services=makeServices(call,encode,write,{options,emitOption,appTarget});
+  const makeApp=identity=>{
+    let observed,lastResult,windows,screenshot,reference,refreshedFrom,requiresExplicitRead=false,production,imageInvalid=false;
+    let readOptions={limit:500,max_depth:14,includeBlockers:false,includeMenuBar:false};
+    const signature=(state,values)=>stringify([state.app.pid,state.windows.map(row=>[row.windowId,row.bounds]),state.elements.map(row=>[row.role,row.subrole,row.identifier,row.title,row.description,row.frame,...(values?[row.value,row.focused]:[])])]);
+    const context={identity,options,emitOption,clone,appTarget:()=>appTarget(identity),
+      current(){if(!observed)error("observation_required: read fresh state before acting; the previous authority was consumed");return observed;},
+      production(){if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;return production;},
+      remember(state,image){observed=state;reference=state;refreshedFrom=undefined;requiresExplicitRead=false;if(image!==undefined){screenshot=image;imageInvalid=false;}},
+      setReadOptions(value){readOptions=clone(value);delete readOptions.app;},
+      refresh(){
+        if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;
+        if(!production)return;
+        if(requiresExplicitRead)error("observation_required: the previous outcome is uncertain; explicitly read fresh state before continuing");
+        const before=observed??reference;
+        const fresh=call("native.observe",{app:identity,...readOptions});
+        if(before&&before.app.pid!==fresh.app.pid)error("app_changed: explicitly read state before continuing");
+        observed=fresh;reference=fresh;refreshedFrom=before;
+      },
+      image(){return screenshot;},
+      imageValid(){return !imageInvalid;},
+      invalidateImage(){imageInvalid=screenshot!==undefined;},
+      last(){return lastResult===undefined?undefined:clone(lastResult);},
+      finish(result){lastResult=clone(result);return result;},
+      consume(){const state=context.current();observed=undefined;lastResult=undefined;return state;},
+      clear(){observed=undefined;windows=undefined;lastResult=undefined;},
+      requireRead(){requiresExplicitRead=true;},
+      target(value){
+        const state=context.current();
+        if(typeof value==="number"){
+          const previous=(refreshedFrom??state).elements[value];
+          if(!integer(value)||value<0||!previous)throw new TypeError("element index is not in the preceding observation");
+          if(!refreshedFrom)return {kind:"element",elementId:previous.id};
+          const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value,row.frame]);
+          const expected=identity(previous),found=[];for(let i=0;i<state.elements.length;i++)if(identity(state.elements[i])===expected)found.push(state.elements[i]);
+          if(found.length!==1)error("element_changed: read state and choose a fresh index; no action sent");
+          return {kind:"element",elementId:found[0].id};
+        }
+        if(isArray(value)){
+          if(imageInvalid)error("screenshot_required: the previous capture failed; take a fresh screenshot before coordinate input");
+          if(value.length!==2||!finite(value[0])||!finite(value[1]))throw new TypeError("coordinates must be [finite x, finite y]");
+          if(screenshot?.observation&&signature(screenshot.observation,screenshot.actedSince===true)!==signature(state,screenshot.actedSince===true))error("screenshot_stale: capture fresh pixels before coordinate input; no action sent");
+          if(screenshot?.authority===state.observationId)return {kind:"capture_point",x:value[0],y:value[1]};
+          if(screenshot)return {kind:"point",x:screenshot.bounds.x+value[0]/screenshot.pixelsPerPoint,y:screenshot.bounds.y+value[1]/(screenshot.pixelsPerPointY??screenshot.pixelsPerPoint)};
+          const frame=state.windows[0]?.bounds;if(!frame)error("screenshot_required: capture before coordinate input");
+          return {kind:"point",x:frame.X+value[0],y:frame.Y+value[1]};
+        }
+        if(value&&typeof value==="object"&&clone(value).focused===true)return {kind:"focused"};
+        if(typeof value!=="string")throw new TypeError("use an observed element index/ref, text/mark id, [x,y], or {focused:true}");
+        if(refreshedFrom){
+          const previous=refreshedFrom.elements.find(row=>value===`@${refreshedFrom.observationId}:${row.id}`||value===row.id);
+          if(previous){
+            const identity=row=>stringify([row.role,row.subrole,row.identifier,row.title,row.description,row.value,row.frame]);
+            const expected=identity(previous),found=state.elements.filter(row=>identity(row)===expected);
+            if(found.length!==1)error("element_changed: read state and choose a fresh ref; no action sent");
+            return {kind:"element",elementId:found[0].id};
+          }
+        }
+        for(let i=0;i<state.elements.length;i++){const row=state.elements[i];if(value===`@${state.observationId}:${row.id}`||value===row.id)return {kind:"element",elementId:row.id};}
+        if(value.startsWith("@"))error("stale_ref: the ref belongs to another observation");
+        return {kind:"visual",visualId:value};
+      },
+      element(value){const target=context.target(value);if(target.kind!=="element")throw new TypeError("this operation requires an observed element");return target.elementId;},
+      act(method,fields,config={}){
+        const state=context.current(),args={observationId:state.observationId,...fields};
+        for(const key of ["expect","settleMs","effect","includeScreenshot","summary","leaseIdleMs","leaseTimeoutMs","waitForInputMs"])if(config[key]!==undefined)args[key]=config[key];
+        encode(args);context.consume();if(screenshot)screenshot.actedSince=true;
+        try{return context.finish(call(method,args));}catch(failure){requiresExplicitRead=true;throw failure;}
+      },
+      windowAction(kind,input,extra={}){
+        const config=options(input,["windowId","summary","allowSpaceSwitch","displayId"]);
+        windows=call("native.system.read",{kind:"app",target:appTarget(identity)});
+        if(!windows.observationId)error("observation_required: wait for quiet and getWindows again");
+        const args={action:kind,observationId:windows.observationId,...extra};
+        if(!includes(["activate","quit"],kind)){
+          const found=[];for(let i=0;i<windows.windows.length;i++){const row=windows.windows[i];if(config.windowId===undefined||row.id===string(config.windowId)||row.windowId===config.windowId)found.push(row);}
+          if(found.length!==1)error(`${config.windowId===undefined?"window_required":"window_not_found"}: choose one exact windowId from getWindows`);
+          if(!found[0].actionable)error("ambiguous_window: window authority is incomplete; read the window again");args.windowId=found[0].id;
+        }
+        if(config.allowSpaceSwitch!==undefined)args.allowSpaceSwitch=config.allowSpaceSwitch;
+        if(config.displayId!==undefined)args.displayId=config.displayId;
+        if(config.summary!==undefined)args.summary=config.summary;
+        context.clear();return context.finish(call("native.system.action",args));
+      },
+    };
+    const app={};
+    const perception=extendPerception(call,encode,capture,emitImage,write,context);
+    const actions=extendActions(call,encode,capture,emitImage,write,context);
+    for(const fragment of [perception,actions])for(const key of keys(fragment))app[key]=fragment[key];
+    app.getLastResult=async()=>context.last();
+    app.getMenu=async input=>{
+      const config=options(input,["menu","depth","emit"]),args={app:identity};for(const key of ["menu","depth"])if(config[key]!==undefined)args[key]=config[key];
+      const result=call("native.menu.list",args);let text="";for(let i=0;i<result.items.length;i++){const row=result.items[i];text+=`${row.path.join(" > ")}${row.enabled?"":" disabled"}${row.checked?" checked":""}\n`;}
+      if(emitOption(config))write(text);return text;
+    };
+    app.invokeMenu=async(path,input)=>{const config=options(input,["summary","expect","settleMs","effect","includeScreenshot"]);context.clear();return context.finish(call("native.menu.invoke",{app:identity,path:typeof path==="string"?path.split(" > "):clone(path),...config}));};
+    app.getBlockers=async input=>{const config=options(input,["emit"]),result=call("native.blockers",{app:identity});if(emitOption(config))write(stringify(result));return result.blockers;};
+    app.getWindows=async input=>{const config=options(input,["emit","disableDiffing"]);windows=call("native.system.read",{kind:"app",target:appTarget(identity)});if(emitOption(config))write(stringify(windows));return clone(windows.windows);};
+    app.activate=async input=>context.windowAction("activate",input);
+    app.background=()=>{};
+    app.quit=async input=>{const config=options(input,["force","timeoutMs","summary"]);context.clear();return context.finish(call("native.quit_app",{app:identity,...config}));};
+    app.raiseWindow=async input=>context.windowAction("raise",input);
+    app.closeWindow=async input=>context.windowAction("close",input);
+    app.minimizeWindow=async input=>context.windowAction("minimize",input);
+    app.unminimizeWindow=async input=>context.windowAction("unminimize",input);
+    app.enterFullScreen=async input=>context.windowAction("fullscreen",input,{enabled:true});
+    app.exitFullScreen=async input=>context.windowAction("fullscreen",input,{enabled:false});
+    app.setWindowFrame=async(frame,input)=>context.windowAction("set_frame",input,options(frame,["x","y","width","height"]));
+    app.moveWindowToDisplay=async(displayId,input)=>context.windowAction("move_to_display",input,{displayId});
+    app.moveWindowToAgentDisplay=async input=>context.windowAction("move_to_agent_display",input);
+    app.capabilities=freeze(keys(app));return freeze(setPrototype(app,null));
+  };
+  return freeze({services,documentation,
+    getActivity:services.getActivity,
+    computer:freeze({target:"mac",async launch_app(input){const config=options(input,["app"]);return services.launch(config.app);}}),
+    async getApp(identity){
+      if(typeof identity!=="string"||!trim(identity)||identity.length>4096)throw new TypeError("getApp expects an app name, bundle ID, PID or path");
+      documentation();
+      let app=get(entries,identity);if(!app){if(count>=64)error("app_limit: reset before creating more app bindings");app=makeApp(identity);set(entries,identity,app);count++;}
+      try{await app.getAXState({disableDiffing:true});}catch(error){if(!string(error).includes("app_not_running"))throw error;await services.launch(identity);await app.getAXState({disableDiffing:true});}
+      return app;
+    },
+  });
+}

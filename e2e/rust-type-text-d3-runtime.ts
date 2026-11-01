@@ -9,6 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { stopChild } from "./rust-type-text-d2-cleanup.js";
 import { eventually } from "./rust-type-text-d2-core.js";
 import { signForTests } from "./sign.js";
@@ -91,18 +92,22 @@ export async function startD3Runtime(
   const currentStop = config.stopPath + "." + generation;
   const stderr: string[] = [];
   let failed = false;
-  const host = spawn(resolve(config.root, "dist/mcu-app"), ["--engine-host"], {
+  const host = spawn(appBinary(config.root), ["--engine-host"], {
     cwd: config.root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: currentSocket,
-      MACOS_COMPUTER_USE_READY_FILE: currentReady,
-      MACOS_COMPUTER_USE_STOP_FILE: currentStop,
-      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: config.policyPath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      MCU_OWNER_PROTOCOL_FIXTURE: config.ownerProtocolFixture ?? "",
-    },
+    env: privateEngineEnvironment(
+      config.root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: currentSocket,
+        MACOS_COMPUTER_USE_READY_FILE: currentReady,
+        MACOS_COMPUTER_USE_STOP_FILE: currentStop,
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: config.policyPath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        MCU_OWNER_PROTOCOL_FIXTURE: config.ownerProtocolFixture ?? "",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   host.stderr.on("data", (chunk) => stderr.push(String(chunk)));

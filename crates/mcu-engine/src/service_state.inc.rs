@@ -1,5 +1,11 @@
 #[derive(Clone)]
 pub struct LocalEngine {
+    health: Arc<health::HealthState>,
+    structured: Arc<structured::Registry>,
+    presentation: Arc<presentation::Presentation>,
+    workflows: Arc<saved_workflow::WorkflowRegistry>,
+    teach: Arc<teach::TeachState>,
+    launch_placements: Arc<Mutex<app_lifecycle::LaunchPlacementRegistry>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -8,6 +14,10 @@ pub struct LocalEngine {
     foreground_policy: Arc<foreground::ForegroundPolicy>,
     distractions: Arc<distractions::DistractionTracker>,
     recordings: Arc<recording::RecordingRegistry>,
+    perception: Arc<Mutex<perception_state::PerceptionState>>,
+    capture_admission: Arc<capture_operator::CaptureAdmission>,
+    desktop: Arc<desktop::DesktopRegistry>,
+    lifecycle: Arc<lifecycle::LifecycleState>,
     system_authorities: Arc<Mutex<HashMap<String, system::SystemAuthority>>>,
 }
 
@@ -20,26 +30,96 @@ impl LocalEngine {
         // Both the stdio server and connected native app construct this engine. Recover here
         // before either can accept input; each new owner also recovers its locked domain.
         let _ = substitutions::recover_abandoned();
+        #[cfg(target_os = "macos")]
+        native::initialize_policy_cache();
+        let operator = Arc::new(operator::OperatorState::default());
+        let interventions = Arc::new(intervention::InterventionMonitor::new());
+        let focus_guard = focus::FocusGuard::new();
+        let foreground_policy = Arc::new(foreground::ForegroundPolicy::new());
+        let desktop = Arc::new(desktop::DesktopRegistry::new(
+            operator.clone(),
+            interventions.clone(),
+            focus_guard.clone(),
+            foreground_policy.clone(),
+        ));
         Self {
+            health: health::HealthState::new(),
+            structured: Arc::new(structured::Registry::default()),
+            presentation: Arc::new(presentation::Presentation::default()),
+            workflows: Arc::new(saved_workflow::WorkflowRegistry::default()),
+            teach: Arc::new(teach::TeachState::default()),
+            launch_placements: Arc::new(Mutex::new(HashMap::new())),
+            desktop,
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
-            interventions: Arc::new(intervention::InterventionMonitor::new()),
-            operator: Arc::new(operator::OperatorState::default()),
-            focus_guard: focus::FocusGuard::new(),
-            foreground_policy: Arc::new(foreground::ForegroundPolicy::new()),
+            interventions,
+            operator,
+            focus_guard,
+            foreground_policy,
             distractions: Arc::new(distractions::DistractionTracker::default()),
             recordings: Arc::new(recording::RecordingRegistry::new()),
+            perception: Arc::new(Mutex::new(perception_state::PerceptionState::default())),
+            capture_admission: Arc::new(capture_operator::CaptureAdmission::default()),
+            lifecycle: Arc::new(lifecycle::LifecycleState::default()),
             system_authorities: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        #[cfg(target_os = "macos")]
+        if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) {
+            native::policy_stop_consumers();
+        }
+        match &command {
+            OperatorCommand::Pause => self.teach.close_all("operator_paused"),
+            OperatorCommand::StopAll => self.teach.close_all("app_stopped_by_user"),
+            _ => {}
+        }
+        if matches!(
+            &command,
+            OperatorCommand::Pause | OperatorCommand::StopAll | OperatorCommand::StopTarget { .. }
+        ) {
+            let mut state = self
+                .perception
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            state.generation = state.generation.wrapping_add(1);
+            state.retained.clear();
+            state.retained_display.clear();
+            state.visual.clear();
+        }
+        match &command {
+            OperatorCommand::Pause | OperatorCommand::StopAll => self.desktop.stop_target(None),
+            OperatorCommand::StopTarget { key, .. } => self.desktop.stop_target(Some(key)),
+            _ => {}
+        }
+        match &command {
+            OperatorCommand::Pause | OperatorCommand::StopAll => self.presentation.stop(None, None),
+            OperatorCommand::StopTarget { key, .. } => self.presentation.stop(None, Some(key)),
+            _ => {}
+        }
         match command {
-            OperatorCommand::SetForegroundPolicy {
-                mode,
-                idle_seconds,
-            } => self.foreground_policy.set(mode, idle_seconds),
+            OperatorCommand::SetForegroundPolicy { mode, idle_seconds } => {
+                self.foreground_policy.set(mode, idle_seconds)
+            }
             other => self.operator.apply(other),
         }
+        self.refresh_presentation();
+    }
+
+    pub fn desktop_has_active_ownership(&self) -> bool {
+        self.desktop.has_active_ownership()
+    }
+
+    pub fn cleanup_desktop_for_shutdown(&self) -> Result<(), EngineError> {
+        self.desktop.cleanup()
+    }
+
+    /// App-owned readback does not register the UI as an agent session.
+    pub fn operator_overview(&self) -> OperatorStatus {
+        let mut status = self.operator.overview();
+        status.focus_guard = Some(self.focus_guard.overview());
+        status.foreground_policy = Some(self.foreground_policy.status());
+        status
     }
 }

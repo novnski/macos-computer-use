@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { NativeApp } from "../src/cua.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { buildFixture } from "./native-fixture.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
@@ -18,6 +20,21 @@ process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
 const { NativeWorker, NativeError } = await import("../src/native.js");
+const publicClient = new Client({
+  name: "intervention-production-js",
+  version: "1",
+});
+async function js(code: string) {
+  const result = await publicClient.callTool({
+    name: "js",
+    arguments: { code },
+  });
+  assert.notEqual(result.isError, true, JSON.stringify(result));
+  return result.content
+    .filter((item) => item.type === "text")
+    .map((item) => item.text)
+    .join("\n");
+}
 const workers = [new NativeWorker(), new NativeWorker(), new NativeWorker()];
 const [a, b, c] = workers as [
   InstanceType<typeof NativeWorker>,
@@ -114,11 +131,13 @@ try {
     buildId: before.buildId,
     bundlePath: before.bundlePath,
   });
-  const app = new NativeApp(
-    String(pids[0]),
-    (method, args) => a.request(method, args),
-    () => {},
+  await publicClient.connect(
+    new StdioClientTransport({
+      ...productLaunch(root, "mcp", process.env),
+      stderr: "pipe",
+    }),
   );
+  await js(`var app = await cua.getApp(${JSON.stringify(String(pids[0]))});`);
   // A fixture reports its pid before macOS publishes its Accessibility tree; wait for the control.
   for (const index of [0, 1])
     await until(
@@ -129,7 +148,7 @@ try {
             element.role === "AXButton" && element.title === "Increment",
         ),
     );
-  await app.getAXState({ emit: false });
+  await js("await app.getAXState({emit:false})");
   let first = await observe();
   record("initial input monitor", first.intervention);
   assert.equal(first.intervention.available, true);
@@ -198,16 +217,27 @@ try {
   record("unrelated app remains actionable during intervention");
   await Bun.sleep(850);
   await refuses(click(b, second), "user_intervention_requires_observation");
-  await refuses(
-    app.pressKey("shift"),
-    "user_intervention_requires_observation",
+  const refusedJs = await js(
+    `try {await app.pressKey("shift"); nodeRepl.write("INTERVENTION_NATIVE_RESULT="+JSON.stringify({ok:true}))} catch(error) {nodeRepl.write("INTERVENTION_NATIVE_RESULT="+JSON.stringify({ok:false,code:error.code}))}`,
+  );
+  const results = refusedJs
+    .split("\n")
+    .filter((line) => line.startsWith("INTERVENTION_NATIVE_RESULT="))
+    .map((line) =>
+      JSON.parse(line.slice("INTERVENTION_NATIVE_RESULT=".length)),
+    );
+  assert.deepEqual(
+    results,
+    [{ ok: false, code: "user_intervention_requires_observation" }],
+    refusedJs,
   );
   await refuses(
     a.request("activate_app", { app: String(pids[0]) }),
     "user_intervention_requires_observation",
   );
-  await app.getAXState({ emit: false });
-  await app.pressKey("shift", { durationMs: 30 });
+  await js("await app.getAXState({emit:false})");
+  await js('await app.pressKey("shift",{durationMs:30})');
+  await publicClient.callTool({ name: "turn_ended", arguments: {} });
   record(
     "explicit state read recovers one owner; action refresh cannot recover",
   );
@@ -285,6 +315,7 @@ try {
   record("hardware pointer, frontmost app and modifier state preserved");
   passed = true;
 } finally {
+  await publicClient.close().catch(() => {});
   for (const worker of workers)
     await worker.request("turn_ended").catch(() => {});
   for (const pid of pids) {

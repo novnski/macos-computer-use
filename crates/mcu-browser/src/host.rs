@@ -19,24 +19,38 @@ use tokio::{
 use tokio_tungstenite::{accept_async_with_config, tungstenite::Message};
 use tokio_util::sync::CancellationToken;
 
+mod connection;
 mod http;
+mod policy;
+mod routing;
+use connection::serve;
 use http::{PrefixedStream, authenticated};
+use routing::{queue_reply, receive_client, route_native};
 
 use crate::{
     BrowserEndpoint, BrowserRequest, IsolatedProfile, MAX_CLIENTS, MAX_PENDING_REQUESTS,
-    client::{MAX_ROUTED_PACKET, websocket_config},
+    client::{MAX_CONTENT_PACKET, MAX_ROUTED_PACKET, websocket_config},
     native,
     registry::RegistryGuard,
-    valid_identity, validate_request,
+    valid_identity, validate_request_mode,
 };
 
 const MAX_HTTP_HEADER: usize = 16 * 1024;
 const MAX_CLIENT_PACKET: usize = crate::MAX_METADATA_PARAMS + 4096;
 
+struct Outgoing {
+    text: String,
+    _budget: tokio::sync::OwnedSemaphorePermit,
+}
+
 struct ClientSlot {
-    outgoing: mpsc::Sender<Value>,
+    outgoing: mpsc::Sender<Outgoing>,
     pending: HashSet<u64>,
     stopped: CancellationToken,
+    content: bool,
+    task_id: String,
+    operator_session: String,
+    authority_identity: String,
 }
 
 struct State {
@@ -45,6 +59,9 @@ struct State {
     native: mpsc::Sender<Value>,
     stopped: CancellationToken,
     telemetry: Telemetry,
+    policy: Option<crate::policy::PolicyAuthority>,
+    policy_changed: tokio::sync::Notify,
+    response_budget: Arc<Semaphore>,
 }
 
 fn isolated_profile() -> io::Result<Option<IsolatedProfile>> {
@@ -76,7 +93,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         .filter(|id| valid_identity(id))
         .ok_or_else(|| io::Error::other("invalid native instance identity"))?;
     let protocol_version = hello["protocolVersion"].as_u64().unwrap_or(1);
-    if hello["type"] != "hello" || !(1..=3).contains(&protocol_version) {
+    if hello["type"] != "hello" || !(1..=4).contains(&protocol_version) {
         return Err(io::Error::other("unsupported native hello/protocol"));
     }
     let isolated = isolated_profile()?;
@@ -87,6 +104,8 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
+    let authority = crate::policy::PolicyAuthority::configured();
+    let policy_identity = authority.as_ref().and_then(|policy| policy.identity());
     let endpoint = BrowserEndpoint {
         pid: std::process::id(),
         browser_pid: unsafe { libc::getppid() } as u32,
@@ -102,6 +121,14 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         },
         kind: "extension".into(),
         protocol_version: protocol_version as u32,
+        cleanup_protocol_version: u32::try_from(
+            hello["cleanupProtocolVersion"].as_u64().unwrap_or(0),
+        )
+        .unwrap_or(0),
+        policy_ready: policy_identity.is_some()
+            && protocol_version >= 4
+            && hello["cleanupProtocolVersion"] == 1,
+        policy_identity,
         port: listener.local_addr()?.port(),
         token,
         isolated,
@@ -115,19 +142,22 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         native: native_tx,
         stopped: stopped.clone(),
         telemetry: telemetry.clone(),
+        policy: authority,
+        policy_changed: tokio::sync::Notify::new(),
+        response_budget: Arc::new(Semaphore::new(64 * 1024 * 1024)),
     });
     let writer_stop = stopped.clone();
     let writer_state = state.clone();
     let mut output = native::stdout_transport()?;
     native::write_packet(
         &mut output,
-        &json!({"type": "ready"}),
+        &json!({"type": "ready", "rustPolicy": state.endpoint.policy_ready}),
         protocol_version as u32,
     )
     .await?;
     let writer = tokio::spawn(async move {
         loop {
-            let packet = tokio::select! {
+            let mut packet = tokio::select! {
                 biased;
                 _ = writer_stop.cancelled() => break,
                 packet = native_rx.recv() => match packet { Some(packet) => packet, None => break },
@@ -135,6 +165,9 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
             // Closing a client discards commands/scopes that have not started writing. A frame
             // already in progress has an uncertain outcome and must finish or close native IO.
             if packet["type"] != "disconnect"
+                && packet["type"] != "client_stop"
+                && packet["type"] != "rust_policy"
+                && packet["type"] != "task_end"
                 && !packet["clientId"].as_str().is_some_and(|id| {
                     writer_state
                         .clients
@@ -144,6 +177,9 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
                         .is_some_and(|client| !client.stopped.is_cancelled())
                 })
             {
+                continue;
+            }
+            if !policy::authorize_packet(&writer_state, &mut packet).await {
                 continue;
             }
             if !matches!(
@@ -182,6 +218,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
         }
     });
     let mut tasks = JoinSet::new();
+    let policy_watch = tokio::spawn(policy::watch(state.clone()));
     let permits = Arc::new(Semaphore::new(MAX_CLIENTS + 8));
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -233,6 +270,7 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
             .try_send(json!({"type":"disconnect", "clientId":id}));
     }
     stopped.cancel();
+    policy_watch.abort();
     if tokio::time::timeout(Duration::from_secs(2), async {
         while tasks.join_next().await.is_some() {}
     })
@@ -257,248 +295,10 @@ pub async fn run(telemetry: Telemetry) -> io::Result<()> {
     result
 }
 
-fn route_native(state: &State, packet: Value) {
-    if packet["type"] != "cdp" {
-        return;
-    }
-    let Some(client_id) = packet["clientId"].as_str() else {
-        return;
-    };
-    let Some(message) = packet.get("message").filter(|message| message.is_object()) else {
-        return;
-    };
-    let mut clients = state.clients.lock().expect("browser clients lock");
-    let Some(client) = clients.get_mut(client_id) else {
-        return;
-    };
-    if let Some(id) = message["id"].as_u64() {
-        if !client.pending.remove(&id) {
-            return;
-        }
-        if message.get("result").is_none() && !message["error"].is_object() {
-            client.stopped.cancel();
-            return;
-        }
-    } else if !message["method"]
-        .as_str()
-        .is_some_and(|method| method.starts_with("Target."))
-    {
-        return;
-    }
-    if serde_json::to_vec(message).is_ok_and(|bytes| bytes.len() <= MAX_ROUTED_PACKET)
-        && client.outgoing.try_send(message.clone()).is_ok()
-    {
-        return;
-    }
-    // A slow peer cannot retain unbounded response/event content or silently lose an event.
-    client.stopped.cancel();
-}
-
 struct Handshake {
     task_id: String,
     tab_id: Option<i64>,
-}
-
-async fn serve(mut socket: TcpStream, state: Arc<State>) {
-    let handshake = tokio::time::timeout(Duration::from_secs(5), async {
-        let mut bytes = Vec::new();
-        loop {
-            let mut part = [0_u8; 1024];
-            let count = socket.read(&mut part).await?;
-            if count == 0 { return Err(io::Error::other("incomplete HTTP request")); }
-            bytes.extend_from_slice(&part[..count]);
-            if bytes.len() > MAX_HTTP_HEADER { return Err(io::Error::other("HTTP headers too large")); }
-            if bytes.windows(4).any(|part| part == b"\r\n\r\n") { break; }
-        }
-        let mut headers = [httparse::EMPTY_HEADER; 48];
-        let mut request = httparse::Request::new(&mut headers);
-        request.parse(&bytes).map_err(|_| io::Error::other("invalid HTTP request"))?;
-        let header = |name: &str| -> Option<&[u8]> {
-            let mut matching = request.headers.iter().filter(|header| header.name.eq_ignore_ascii_case(name));
-            let first = matching.next()?.value;
-            if matching.next().is_some() { None } else { Some(first) }
-        };
-        let has_origin = request.headers.iter().any(|header| header.name.eq_ignore_ascii_case("origin"));
-        if request.method != Some("GET") || request.version != Some(1) || has_origin
-            || !header("authorization").is_some_and(|value| authenticated(value, &state.endpoint.token)) {
-            socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
-            return Ok(None);
-        }
-        if request.path == Some("/status") && header("upgrade").is_none() {
-            let body = json!({"connected":true,"pid":state.endpoint.pid,"instanceId":state.endpoint.id,
-                "protocolVersion":state.endpoint.protocol_version,"transportOnly":true}).to_string();
-            socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes()).await?;
-            return Ok(None);
-        }
-        let path = request.path.unwrap_or("");
-        let tab_id = if path == "/cdp" { None }
-            else if let Some(tab) = path.strip_prefix("/cdp?tabId=") {
-                let tab: i64 = tab.parse().map_err(|_| io::Error::other("invalid tab scope"))?;
-                if tab <= 0 || tab > i32::MAX as i64 { return Err(io::Error::other("invalid tab scope")); }
-                Some(tab)
-            } else {
-                socket.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
-                return Ok(None);
-            };
-        let task_id = header("x-macos-computer-use-task").and_then(|value| std::str::from_utf8(value).ok())
-            .filter(|value| valid_identity(value)).ok_or_else(|| io::Error::other("invalid task scope"))?;
-        if state.endpoint.isolated.as_ref().is_some_and(|owner| owner.task_id != task_id) {
-            socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?;
-            return Ok(None);
-        }
-        Ok::<_, io::Error>(Some((bytes.clone(), Handshake { task_id: task_id.into(), tab_id })))
-    }).await;
-    let Ok(Ok(Some((bytes, scope)))) = handshake else {
-        return;
-    };
-    let stream = PrefixedStream {
-        prefix: std::io::Cursor::new(bytes),
-        socket,
-    };
-    let upgraded = tokio::time::timeout(
-        Duration::from_secs(5),
-        accept_async_with_config(
-            stream,
-            Some(
-                websocket_config()
-                    .max_message_size(Some(MAX_CLIENT_PACKET))
-                    .max_frame_size(Some(MAX_CLIENT_PACKET)),
-            ),
-        ),
-    )
-    .await;
-    let Ok(Ok(mut socket)) = upgraded else { return };
-    let client_id = uuid::Uuid::new_v4().to_string();
-    let (outgoing, mut incoming) = mpsc::channel(4);
-    let stopped = state.stopped.child_token();
-    {
-        let mut clients = state.clients.lock().expect("browser clients lock");
-        if clients.len() >= MAX_CLIENTS {
-            return;
-        }
-        clients.insert(
-            client_id.clone(),
-            ClientSlot {
-                outgoing,
-                pending: HashSet::new(),
-                stopped: stopped.clone(),
-            },
-        );
-    }
-    state
-        .telemetry
-        .event(Level::Debug, "browser_client_open", None)
-        .flag("tab_scoped", scope.tab_id.is_some())
-        .emit();
-    let mut scope_packet = json!({"type":"scope","clientId":client_id,"taskId":scope.task_id});
-    if let Some(tab_id) = scope.tab_id {
-        scope_packet["tabId"] = json!(tab_id);
-    }
-    if state.native.try_send(scope_packet).is_ok() {
-        loop {
-            tokio::select! {
-                biased;
-                _ = stopped.cancelled() => break,
-                message = incoming.recv() => {
-                    let Some(message) = message else { break };
-                    if !matches!(tokio::time::timeout(Duration::from_secs(5), socket.send(Message::Text(message.to_string().into()))).await, Ok(Ok(()))) { break; }
-                }
-                message = socket.next() => match message {
-                    Some(Ok(Message::Text(text))) => {
-                        if !receive_client(&state, &client_id, &scope, &text) { break; }
-                    }
-                    Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
-                        if !matches!(tokio::time::timeout(Duration::from_secs(1), socket.flush()).await, Ok(Ok(()))) { break; }
-                    }
-                    _ => break,
-                }
-            }
-        }
-    }
-    state
-        .clients
-        .lock()
-        .expect("browser clients lock")
-        .remove(&client_id);
-    // If native stdout is blocked, exiting the host is safer than leaving a stale attachment.
-    if state
-        .native
-        .try_send(json!({"type":"disconnect","clientId":client_id}))
-        .is_err()
-    {
-        state.stopped.cancel();
-    }
-    let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
-    state
-        .telemetry
-        .event(Level::Debug, "browser_client_closed", None)
-        .emit();
-}
-
-fn receive_client(state: &State, client_id: &str, scope: &Handshake, text: &str) -> bool {
-    // Bound allocation before parsing; the migration transport has no large-content operation.
-    if text.len() > MAX_CLIENT_PACKET {
-        return false;
-    }
-    let Ok(packet) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
-    let Some(id) = packet["id"]
-        .as_u64()
-        .filter(|id| *id > 0 && *id < (1_u64 << 53))
-    else {
-        return false;
-    };
-    let Ok(request) = serde_json::from_value::<BrowserRequest>(packet.clone()) else {
-        return false;
-    };
-    let mut clients = state.clients.lock().expect("browser clients lock");
-    let Some(client) = clients.get_mut(client_id) else {
-        return false;
-    };
-    if client.pending.len() >= MAX_PENDING_REQUESTS || client.pending.contains(&id) {
-        return false;
-    }
-    let invalid_scope = request
-        .params
-        .get("tabId")
-        .is_some_and(|tab| tab.as_i64() != scope.tab_id)
-        || (matches!(
-            request.method.as_str(),
-            "Target.attachToTarget" | "Target.detachFromTarget"
-        ) && scope.tab_id.is_none());
-    if let Err(error) = validate_request(&request).and_then(|()| {
-        if invalid_scope {
-            Err(crate::BrowserError::Scope(
-                "tab outside selected scope".into(),
-            ))
-        } else {
-            Ok(())
-        }
-    }) {
-        let code = if matches!(error, crate::BrowserError::Unsupported) {
-            -32601
-        } else {
-            -32602
-        };
-        let label = if code == -32601 {
-            "unsupported_api"
-        } else {
-            "browser_scope_denied"
-        };
-        state
-            .telemetry
-            .event(Level::Debug, "browser_dispatch_refused", None)
-            .signed("code", code)
-            .emit();
-        return client
-            .outgoing
-            .try_send(json!({"id":id,"error":{"code":code,"message":label}}))
-            .is_ok();
-    }
-    client.pending.insert(id);
-    // Only whitelisted fields are forwarded. Task/client/tab identity in packet data is ignored.
-    let native = json!({"type":"cdp","clientId":client_id,"message":{
-        "id":id,"method":request.method,"params":request.params}});
-    state.native.try_send(native).is_ok()
+    content: bool,
+    operator_session: String,
+    authority_identity: String,
 }

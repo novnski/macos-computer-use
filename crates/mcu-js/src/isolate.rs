@@ -1,4 +1,4 @@
-use crate::{JsBridge, JsCallContext, JsError, JsResult, TEXT_LIMIT};
+use crate::{JsBridge, JsCallContext, JsError, JsResult, output::Output};
 use rquickjs::{
     Context, Ctx, Exception, Function, Object, Persistent, Promise, Runtime, Value,
     promise::{PromiseHookType, PromiseState},
@@ -18,36 +18,6 @@ struct AsyncState {
     rejections: HashMap<Persistent<Value<'static>>, Persistent<Value<'static>>>,
 }
 
-#[derive(Default)]
-struct Output {
-    items: Vec<String>,
-    bytes: usize,
-    truncated: bool,
-}
-impl Output {
-    fn write(&mut self, text: String) {
-        let remaining = TEXT_LIMIT.saturating_sub(self.bytes);
-        let length = text.len().min(remaining);
-        let mut end = length;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        if end > 0 {
-            self.items.push(text[..end].to_string());
-            self.bytes += end;
-        }
-        self.truncated |= end < text.len();
-    }
-    fn take(&mut self) -> Vec<String> {
-        if self.truncated {
-            self.items.push(
-                "[output truncated: first 24,576 bytes shown; write a summary or a slice]".into(),
-            );
-        }
-        std::mem::take(self).items
-    }
-}
-
 pub(super) struct Isolate {
     // Persistent values must be freed before Context and Runtime; hooks capture only Weak.
     asynchronous: Rc<RefCell<AsyncState>>,
@@ -56,6 +26,7 @@ pub(super) struct Isolate {
     _runtime: Runtime,
     active: Arc<Mutex<Option<JsCallContext>>>,
     output: Arc<Mutex<Output>>,
+    module_hooks: crate::module_loader::Hooks,
 }
 impl Isolate {
     pub(super) fn new(bridge: Arc<dyn JsBridge>) -> Result<Self, JsError> {
@@ -72,101 +43,23 @@ impl Isolate {
                 .is_some_and(|control| control.check().is_err())
         })));
         let context = Context::full(&runtime).map_err(runtime_error)?;
+        let module_hooks = Rc::new(RefCell::new(None));
+        runtime.set_loader(
+            crate::module_loader::ModuleResolver(module_hooks.clone(), active.clone()),
+            crate::module_loader::ModuleLoader(module_hooks.clone(), active.clone()),
+        );
         let output = Arc::new(Mutex::new(Output::default()));
         let clock = Instant::now();
         let helpers = context
             .with(|ctx| {
-                let sink = output.clone();
-                ctx.globals().set(
-                    "__mcuEmit",
-                    Function::new(ctx.clone(), move |text: String| {
-                        sink.lock().expect("cell output").write(text);
-                    })?,
-                )?;
-                ctx.globals().set(
-                    "__mcuNow",
-                    Function::new(ctx.clone(), move || clock.elapsed().as_secs_f64() * 1000.0)?,
-                )?;
-                let call_control = active.clone();
-                ctx.globals().set(
-                    "__mcuBridge",
-                    Function::new(
-                        ctx.clone(),
-                        move |ctx: Ctx<'_>,
-                              method: String,
-                              args: String|
-                              -> rquickjs::Result<String> {
-                            let control = call_control
-                                .lock()
-                                .expect("cell control")
-                                .clone()
-                                .ok_or_else(|| {
-                                    Exception::throw_message(
-                                        &ctx,
-                                        "background_work_refused: no active cell",
-                                    )
-                                })?;
-                            control.check().map_err(|error| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    &format!("{}: {}", error.code, error.message),
-                                )
-                            })?;
-                            if method.is_empty() || method.len() > 256 {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "invalid_input: binding method must be a nonempty string of at most 256 UTF-8 bytes",
-                                ));
-                            }
-                            if args.len() > 1024 * 1024 {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "invalid_input: binding arguments exceed 1 MiB",
-                                ));
-                            }
-                            let args = serde_json::from_str(&args).map_err(|_| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    "invalid_input: binding arguments are not JSON",
-                                )
-                            })?;
-                            let value = bridge.call(&method, args, &control).map_err(|error| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    &format!("{}: {}", error.code, error.message),
-                                )
-                            })?;
-                            control.check().map_err(|error| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    &format!("{}: {}", error.code, error.message),
-                                )
-                            })?;
-                            let text = serde_json::to_string(&value).map_err(|_| {
-                                Exception::throw_message(
-                                    &ctx,
-                                    "runtime_failure: binding result is not JSON",
-                                )
-                            })?;
-                            if text.len() > 1024 * 1024 {
-                                return Err(Exception::throw_message(
-                                    &ctx,
-                                    "output_limit: binding result exceeds 1 MiB",
-                                ));
-                            }
-                            Ok(text)
-                        },
-                    )?,
-                )?;
-                let source = format!(
-                    // Parenthesize on the return line before bootstrap's leading comment. A
-                    // newline after a bare `return // ...` triggers ASI and yields undefined.
-                    "(() => {{ {}\nreturn (\n{}\n); }})()",
-                    include_str!("hoist.js"),
-                    include_str!("bootstrap.js")
-                );
-                let object = ctx.eval::<Object, _>(source)?;
-                Ok::<_, rquickjs::Error>(Persistent::save(&ctx, object))
+                crate::isolate_setup::install(
+                    ctx,
+                    bridge.clone(),
+                    active.clone(),
+                    output.clone(),
+                    clock,
+                    &module_hooks,
+                )
             })
             .map_err(runtime_error)?;
         let asynchronous = Rc::new(RefCell::new(AsyncState::default()));
@@ -209,6 +102,7 @@ impl Isolate {
             _runtime: runtime,
             active,
             output,
+            module_hooks,
         })
     }
 
@@ -217,8 +111,11 @@ impl Isolate {
         *self.output.lock().expect("cell output") = Output::default();
         let result = self.context.with(|ctx| {
             let helpers = self.helpers.clone().restore(&ctx).map_err(runtime_error)?;
+            let mut saved_completion = None;
             let result = (|| -> rquickjs::Result<()> {
-                helpers.get::<_, Function>("begin")?.call::<_, ()>(())?;
+                helpers
+                    .get::<_, Function>("begin")?
+                    .call::<_, ()>((control.generation > 1,))?;
                 let source: String = helpers.get::<_, Function>("prepare")?.call((code,))?;
                 let promise = ctx.eval_promise(source)?;
                 // QuickJS-NG's async-global evaluator wraps the completion value so that a
@@ -233,13 +130,12 @@ impl Isolate {
                 let promise: Promise = helpers.get::<_, Function>("settle")?.call((value,))?;
                 let value = settle_promise(&ctx, promise, &helpers, &control, &self.asynchronous)?;
                 if !value.is_undefined() {
-                    let text: String = helpers.get::<_, Function>("format")?.call((value,))?;
-                    self.output.lock().expect("cell output").write(text);
+                    saved_completion = Some(value);
                 }
                 Ok(())
             })();
             control.check()?;
-            let result = result.map_err(|error| {
+            let render_error = |error: rquickjs::Error| {
                 if error.is_exception() {
                     let thrown = ctx.catch();
                     let text = helpers
@@ -250,7 +146,47 @@ impl Isolate {
                 } else {
                     runtime_error(error)
                 }
-            });
+            };
+            let mut result = result.map_err(render_error);
+            // Issued browser operations and images belong to this cell even after a throw.
+            // Drain only the private owned-task tracker, never arbitrary detached continuations,
+            // under the original deadline and cancellation control.
+            loop {
+                while ctx.execute_pending_job() {
+                    control.check()?;
+                }
+                let pending: usize = helpers
+                    .get::<_, Function>("outputsPending")
+                    .and_then(|function| function.call(()))
+                    .map_err(runtime_error)?;
+                if pending == 0 {
+                    break;
+                }
+                control.check()?;
+                helpers
+                    .get::<_, Function>("poll")
+                    .and_then(|function| function.call::<_, ()>(()))
+                    .map_err(runtime_error)?;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            helpers
+                .get::<_, Function>("finishOutputs")
+                .and_then(|function| function.call::<_, ()>(()))
+                .map_err(runtime_error)?;
+            let print_completion = result.is_ok() && {
+                let output = self.output.lock().expect("cell output");
+                !output.has_explicit_output()
+            };
+            if print_completion && let Some(value) = saved_completion {
+                match helpers
+                    .get::<_, Function>("format")
+                    .and_then(|function| function.call::<_, String>((value,)))
+                    .map_err(render_error)
+                {
+                    Ok(text) => self.output.lock().expect("cell output").write(text),
+                    Err(error) => result = Err(error),
+                }
+            }
             // A failed cell also drains its microtasks before returning. A nonterminating chain
             // is interrupted and resets the epoch; none can spill into a subsequent cell.
             let mut unhandled = false;
@@ -273,7 +209,7 @@ impl Isolate {
                     self.output
                         .lock()
                         .expect("cell output")
-                        .write(format!("[background error] {text}"));
+                        .diagnostic(format!("[background error] {text}"));
                 }
                 // Exception formatting can itself schedule work through a hostile proxy.
                 // Drain that work under this same cell before deciding its terminal outcome.
@@ -282,11 +218,6 @@ impl Isolate {
                 .get::<_, Function>("failures")
                 .and_then(|function| function.call(()))
                 .map_err(runtime_error)?;
-            helpers
-                .get::<_, Function>("end")
-                .and_then(|function| function.call::<_, ()>(()))
-                .map_err(runtime_error)?;
-            control.check()?;
             let pending = self.asynchronous.borrow().promises.iter().any(|promise| {
                 promise
                     .clone()
@@ -295,30 +226,83 @@ impl Isolate {
                     .and_then(Value::into_promise)
                     .is_some_and(|promise| promise.state() == PromiseState::Pending)
             });
-            if pending {
-                return Err(JsError::new(
+            let result = if pending {
+                Err(JsError::new(
                     "background_work_refused",
                     "cell left unresolved promises; runtime reset to prevent later-cell effects",
-                ));
-            }
-            result.and_then(|()| {
-                if failures > 0 || unhandled {
-                    Err(JsError::new(
-                        "javascript_exception",
-                        "cell completed with background callback errors (see output)",
-                    ))
-                } else {
-                    Ok(())
-                }
-            })
+                ))
+            } else {
+                result.and_then(|()| {
+                    if failures > 0 || unhandled {
+                        Err(JsError::new(
+                            "javascript_exception",
+                            "cell completed with background callback errors (see output)",
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })
+            };
+            helpers
+                .get::<_, Function>("finishCell")
+                .and_then(|function| function.call::<_, ()>((result.is_err(),)))
+                .map_err(runtime_error)?;
+            helpers
+                .get::<_, Function>("end")
+                .and_then(|function| function.call::<_, ()>(()))
+                .map_err(runtime_error)?;
+            control.check()?;
+            result
         });
         *self.asynchronous.borrow_mut() = AsyncState::default();
         *self.active.lock().expect("cell control") = None;
+        self.output
+            .lock()
+            .expect("cell output")
+            .finish(result.is_err());
+        let (output, guide_bytes, protected_output_indices) = {
+            let mut output = self.output.lock().expect("cell output");
+            let guide_bytes = output.guide_bytes();
+            let (output, protected) = output.take();
+            (output, guide_bytes, protected)
+        };
         JsResult {
-            output: self.output.lock().expect("cell output").take(),
+            output,
+            guide_bytes,
+            protected_output_indices,
             error: result.err(),
             generation: control.generation,
+            effects: control.effects.snapshot(),
+            read_app_content: control
+                .app_content
+                .load(std::sync::atomic::Ordering::Relaxed),
         }
+    }
+}
+
+impl Drop for Isolate {
+    fn drop(&mut self) {
+        // Runtime-owned loader callbacks must release their persistent values first.
+        self.module_hooks.borrow_mut().take();
+    }
+}
+
+pub(crate) fn throw_bridge_error(ctx: &Ctx<'_>, error: &JsError) -> rquickjs::Error {
+    let message = format!("{}: {}", error.code, error.message);
+    let build = || -> rquickjs::Result<Exception<'_>> {
+        let exception = Exception::from_message(ctx.clone(), &message)?;
+        exception.as_object().prop("code", error.code)?;
+        if let Some(details) = &error.details {
+            let json = serde_json::to_string(details).map_err(|_| rquickjs::Error::Unknown)?;
+            exception
+                .as_object()
+                .prop("details", ctx.json_parse(json)?)?;
+        }
+        Ok(exception)
+    };
+    match build() {
+        Ok(exception) => exception.throw(),
+        Err(_) => Exception::throw_message(ctx, &message),
     }
 }
 

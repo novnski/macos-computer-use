@@ -4,6 +4,12 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import {
+  productAppPath,
+  productRuntime,
+  rustBuildManifest,
+} from "../scripts/product-entrypoints.js";
+import { socketPath } from "./socket-dir.js";
 
 // Suites exercise every tool, so they get the full catalog unless a run names a profile
 // (benchmarks and agent smoke runs pass core, the default, to measure what agents get).
@@ -14,13 +20,6 @@ process.env.MACOS_COMPUTER_USE_E2E_TEST_GRANTS ??= "1";
 // App rules are off by default. The consent suite turns them on in the test-only defaults domain
 // for its own checks and clears them on exit, but an interrupted run skips that, and every later
 // suite would then see rules on. Every suite starts from the default (consent expects it too).
-try {
-  execFileSync(
-    "defaults",
-    ["delete", "dev.novnski.macos-computer-use.worker.e2e", "ConsentEnforced"],
-    { stdio: "pipe" },
-  );
-} catch {}
 // Test workers keep their activity timeline out of the user's history (docs/features/activity.md).
 // Set on import, so suites that copy process.env before staging still pass it on.
 process.env.MACOS_COMPUTER_USE_ACTIVITY_DIR ??= resolve(
@@ -37,17 +36,41 @@ process.env.MACOS_COMPUTER_USE_ACTIVITY_DIR ??= resolve(
  * wins, for example to test the installed app.
  */
 export async function stageTestWorker(root: string): Promise<string> {
+  if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
+    throw new Error("Native E2E workers run only inside the verification VM");
+  if (productRuntime() === "rust")
+    process.env.MACOS_COMPUTER_USE_SOCKET_PATH ??= socketPath();
+  try {
+    execFileSync(
+      "defaults",
+      [
+        "delete",
+        "dev.novnski.macos-computer-use.worker.e2e",
+        "ConsentEnforced",
+      ],
+      { stdio: "pipe" },
+    );
+  } catch {}
+
   endFixturesOnExit(resolve(root, "build"));
-  if (process.env.MACOS_COMPUTER_USE_APP_PATH)
+  if (process.env.MACOS_COMPUTER_USE_APP_PATH) {
+    if (productRuntime() === "rust")
+      rustBuildManifest(process.env.MACOS_COMPUTER_USE_APP_PATH);
+    process.env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH ??=
+      process.env.MACOS_COMPUTER_USE_APP_PATH;
     return process.env.MACOS_COMPUTER_USE_APP_PATH;
-  const source = resolve(root, "build/macOS Computer Use Worker.app");
+  }
+  const source = productAppPath(root);
   if (!existsSync(source))
     throw new Error(`Run bun run build first. Missing ${source}`);
+  if (productRuntime() === "rust") rustBuildManifest(source);
   const directory =
     process.env.MACOS_COMPUTER_USE_TEST_WORKER_DIR ??
     resolve(
       homedir(),
-      "Library/Application Support/macos-computer-use/test-worker",
+      productRuntime() === "rust"
+        ? "Library/Application Support/macos-computer-use/test-worker"
+        : "Library/Application Support/macos-computer-use/test-worker/legacy-baseline",
     );
   const destination = resolve(directory, "macOS Computer Use Worker.app");
   const incoming = resolve(directory, `incoming-${process.pid}.app`);
@@ -70,6 +93,7 @@ export async function stageTestWorker(root: string): Promise<string> {
   }
   await rm(previous, { recursive: true, force: true });
   process.env.MACOS_COMPUTER_USE_APP_PATH = destination;
+  process.env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH = destination;
   return destination;
 }
 
@@ -127,7 +151,7 @@ export async function removeStoppedSocket(
  * is left alone. Never launches a worker.
  */
 async function retireStagedWorkers(destination: string): Promise<void> {
-  const executable = `${destination}/Contents/MacOS/macos-computer-use-worker --daemon `;
+  const executable = `${destination}/Contents/MacOS/${productRuntime() === "rust" ? "mcu-server" : "macos-computer-use-worker"} --daemon `;
   const listing = execFileSync("ps", ["-axo", "command="], {
     encoding: "utf8",
   });

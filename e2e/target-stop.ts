@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { nativeHostManifest } from "./browser-harness.js";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import { socketPath } from "./socket-dir.js";
@@ -100,9 +101,7 @@ async function makeClient(label: string) {
   );
   await client.connect(
     new StdioClientTransport({
-      command: process.execPath,
-      args: [resolve(root, "dist/server.js")],
-      env,
+      ...productLaunch(root, "mcp", env),
       stderr: "pipe",
     }),
   );

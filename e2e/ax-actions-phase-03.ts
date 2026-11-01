@@ -1,0 +1,162 @@
+import { scenario25 } from "./ax-actions-case-25-an-observation-free-shortcut-whose-menu-item-changed-before-the-.js";
+import { scenario26 } from "./ax-actions-case-26-a-batch-that-stops-after-a-dispatched-step-leaves-an-observation.js";
+import { scenario27 } from "./ax-actions-case-27-an-observation-free-shortcut-on-an-app-the-user-stopped-reads-no.js";
+import { scenario28 } from "./ax-actions-case-28-after-a-window-arrangement-an-observation-free-command-waits-for.js";
+import { scenario29 } from "./ax-actions-case-29-cua-scrollto-scrollintoview-scrollpage-getmenu-invokemenu.js";
+import { scenario30 } from "./ax-actions-case-30-strategy-comparison-menu-validation-without-activation.js";
+import { scenario31 } from "./ax-actions-case-31-the-fixture-never-became-active-and-the-user-s-state-was-kept.js";
+export async function phase3(suiteContext: {
+  check: typeof import("./ax-actions.js").check;
+  fixtureCommand: typeof import("./ax-actions.js").fixtureCommand;
+  state: typeof import("./ax-actions.js").state;
+  refused: typeof import("./ax-actions.js").refused;
+  app: typeof import("./ax-actions.js").app;
+  invocationsSince: typeof import("./ax-actions.js").invocationsSince;
+  observe: typeof import("./ax-actions.js").observe;
+  find: typeof import("./ax-actions.js").find;
+  call: typeof import("./ax-actions.js").call;
+  ok: typeof import("./ax-actions.js").ok;
+  ranAfter: (
+    count: number,
+    name: string,
+  ) => Promise<{ name: string; active: boolean; keyWindow: boolean }[]>;
+  foregroundAllowed: typeof import("./ax-actions.js").foregroundAllowed;
+  skipped: typeof import("./ax-actions.js").skipped;
+  dir: typeof import("./ax-actions.js").dir;
+  root: typeof import("./ax-actions.js").root;
+  until: typeof import("./ax-actions.js").until;
+  focusKept: typeof import("./ax-actions.js").focusKept;
+  probe: typeof import("./ax-actions.js").probe;
+  fixturePid: typeof import("./ax-actions.js").fixturePid;
+  statePath: typeof import("./ax-actions.js").statePath;
+  menuTable: typeof import("./ax-actions.js").menuTable;
+  started: typeof import("./ax-actions.js").started;
+  baseline: typeof import("./ax-actions.js").baseline;
+  suiteStart: typeof import("./ax-actions.js").suiteStart;
+  userFront: typeof import("./ax-actions.js").userFront;
+  passed: typeof import("./ax-actions.js").passed;
+  checks: typeof import("./ax-actions.js").checks;
+}) {
+  const {
+    check,
+    fixtureCommand,
+    state,
+    refused,
+    app,
+    invocationsSince,
+    observe,
+    find,
+    call,
+    ok,
+    ranAfter,
+    foregroundAllowed,
+    skipped,
+    dir,
+    root,
+    until,
+    focusKept,
+    probe,
+    statePath,
+    menuTable,
+    started,
+    userFront,
+    checks,
+  } = suiteContext;
+
+  // The item is read again just before the press: the fixture renames Swap Command while the
+  // implicit observation runs, between the chord's match and the press (review of f801bc2).
+  await check(
+    "an observation-free shortcut whose menu item changed before the press presses nothing",
+    async () =>
+      scenario25({ fixtureCommand, state, refused, app, invocationsSince }),
+  );
+  await check(
+    "a batch that stops after a dispatched step leaves an observation-free command waiting for a look",
+    async () =>
+      scenario26({ observe, find, call, app, refused, state, ok, ranAfter }),
+  );
+  // Pause and Stop come before the app's menus are read (review of f6158fc): with the app stopped
+  // from the status menu, the shortcut is refused and its menus are never validated.
+  await check(
+    "an observation-free shortcut on an app the user stopped reads none of its menus",
+    async () =>
+      scenario27({
+        foregroundAllowed,
+        skipped,
+        dir,
+        root,
+        ok,
+        fixtureCommand,
+        state,
+        call,
+        app,
+        until,
+        refused,
+      }),
+  );
+  // A window arrangement returns no observation: an observation-free command waits for a look,
+  // as after an action (review of e51d009).
+  await check(
+    "after a window arrangement, an observation-free command waits for a look",
+    async () => scenario28({ observe, ok, app, refused, state, ranAfter }),
+  );
+  await focusKept("observation-free menu commands");
+  // ---- cua API ----
+  await check(
+    "cua scrollTo/scrollIntoView/scrollPage/getMenu/invokeMenu",
+    async () => scenario29({ call, app }),
+  );
+
+  await focusKept("cua API");
+  // ---- Rejected validation strategies, measured from a separate AX client ----
+  await check(
+    "strategy comparison: menu validation without activation",
+    async () =>
+      scenario30({
+        state,
+        probe,
+        get fixturePid() {
+          return suiteContext.fixturePid;
+        },
+        set fixturePid(value) {
+          suiteContext.fixturePid = value;
+        },
+        statePath,
+        foregroundAllowed,
+        menuTable,
+        skipped,
+      }),
+  );
+
+  await focusKept("validation strategies");
+  // ---- Disturbance ----
+  await check(
+    "the fixture never became active and the user's state was kept",
+    async () =>
+      scenario31({
+        ok,
+        state,
+        started,
+        get baseline() {
+          return suiteContext.baseline;
+        },
+        set baseline(value) {
+          suiteContext.baseline = value;
+        },
+        get suiteStart() {
+          return suiteContext.suiteStart;
+        },
+        set suiteStart(value) {
+          suiteContext.suiteStart = value;
+        },
+        get fixturePid() {
+          return suiteContext.fixturePid;
+        },
+        set fixturePid(value) {
+          suiteContext.fixturePid = value;
+        },
+        userFront,
+      }),
+  );
+  suiteContext.passed = checks.every((item) => item.ok);
+}

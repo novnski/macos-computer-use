@@ -11,6 +11,11 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { runChromiumTypeTextD2 } from "./rust-type-text-d2-chromium.js";
 import { stopChild } from "./rust-type-text-d2-cleanup.js";
 import {
@@ -63,7 +68,7 @@ const userFront = frontmostApp();
 const client = new Client({ name: "rust-type-text-d2-e2e", version: "1" });
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...processEnv(),
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
@@ -74,7 +79,7 @@ const transport = new StdioClientTransport({
     MACOS_COMPUTER_USE_SUITE: "rust-type-text-d2",
     MACOS_COMPUTER_USE_TASK_ID: "native-and-chromium-type",
     MACOS_COMPUTER_USE_EPISODE_ID: "single",
-  },
+  }),
   stderr: "pipe",
 });
 let host: ChildProcessWithoutNullStreams | undefined;
@@ -110,18 +115,22 @@ const operatorStatus = async () => {
 };
 const verdictPath = resolve(artifact, "result.json");
 try {
-  host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
-      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   host.stderr.on("data", (chunk) => {

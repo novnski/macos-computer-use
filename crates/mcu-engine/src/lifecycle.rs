@@ -1,0 +1,218 @@
+//! Process ownership and idle shutdown. CaptureAdmission is the sole admission lock.
+use crate::{EngineError, LocalEngine, RequestControl};
+use serde::{Deserialize, Serialize};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicBool, Ordering},
+};
+use uuid::Uuid;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LifecycleRequest {
+    Status,
+    ShutdownIfIdle {
+        #[serde(rename = "expectedInstanceId")]
+        expected_instance_id: Uuid,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LifecycleStatus {
+    pub pid: u32,
+    pub build_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_build_id: Option<String>,
+    pub instance_id: Uuid,
+    pub busy: bool,
+    pub active_requests: usize,
+    pub active_sessions: usize,
+    pub pending_capture_confirmation: bool,
+    pub stopping: bool,
+    pub accepted: bool,
+    pub ready: bool,
+    pub presentation_ready: bool,
+    pub readiness_mode: String,
+    #[serde(default)]
+    pub recovering_sessions: usize,
+    #[serde(default)]
+    pub unknown_sessions: usize,
+    #[serde(default)]
+    pub resource_leases: usize,
+}
+
+struct ProcessIdentity {
+    instance_id: Uuid,
+    build_id: Result<String, String>,
+    source_build_id: Option<String>,
+}
+
+fn process_identity() -> &'static ProcessIdentity {
+    static IDENTITY: OnceLock<ProcessIdentity> = OnceLock::new();
+    IDENTITY.get_or_init(|| ProcessIdentity {
+        instance_id: Uuid::new_v4(),
+        build_id: executable_sha256().map_err(|error| error.to_string()),
+        source_build_id: source_build_id(),
+    })
+}
+pub(crate) fn instance_id() -> Uuid {
+    process_identity().instance_id
+}
+
+fn executable_sha256() -> Result<String, EngineError> {
+    crate::startup_admission::loaded_executable_sha256().map(str::to_owned)
+}
+
+#[cfg(target_os = "macos")]
+fn source_build_id() -> Option<String> {
+    use core_foundation::{bundle::CFBundle, string::CFString};
+    CFBundle::main_bundle()
+        .info_dictionary()
+        .find(CFString::new("MacOSComputerUseBuildID"))
+        .and_then(|value| value.downcast::<CFString>())
+        .map(|value| value.to_string())
+        .filter(|value| {
+            !value.is_empty()
+                && value.len() <= 128
+                && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn source_build_id() -> Option<String> {
+    None
+}
+
+pub(crate) struct LifecycleState {
+    accepted: AtomicBool,
+    exit_ready: AtomicBool,
+}
+impl Default for LifecycleState {
+    fn default() -> Self {
+        // Capture executable identity while constructing the engine, before socket admission.
+        let _ = process_identity();
+        Self {
+            accepted: AtomicBool::new(false),
+            exit_ready: AtomicBool::new(false),
+        }
+    }
+}
+impl LifecycleState {
+    pub(crate) fn accepted(&self) -> bool {
+        self.accepted.load(Ordering::Acquire)
+    }
+}
+
+impl LocalEngine {
+    /// Passive process readback: never enters admission, registers a session or prompts.
+    pub fn lifecycle_status(&self) -> Result<LifecycleStatus, EngineError> {
+        let identity = process_identity();
+        let build_id = identity.build_id.as_ref().map_err(|error| {
+            crate::perception::error(
+                "lifecycle_identity_unavailable",
+                &format!("Executable identity could not be read: {error}"),
+            )
+        })?;
+        Ok(self.capture_admission.inspect(|state| {
+            let active_requests = state.active_requests;
+            let active_sessions = state.active_sessions;
+            let stopping = state.stopping;
+            let presentation_required = state.presentation_required;
+            let presentation_ready = state.presentation_ready;
+            let pending_capture_confirmation = self.operator_capture_confirmation_pending();
+            LifecycleStatus {
+                pid: std::process::id(),
+                build_id: build_id.clone(),
+                source_build_id: identity.source_build_id.clone(),
+                instance_id: identity.instance_id,
+                busy: (presentation_required && !presentation_ready)
+                    || active_requests != 0
+                    || active_sessions != 0
+                    || pending_capture_confirmation
+                    || self.lifecycle_background_work(),
+                active_requests,
+                active_sessions,
+                pending_capture_confirmation,
+                stopping,
+                accepted: false,
+                ready: (!presentation_required || presentation_ready) && !stopping,
+                presentation_ready,
+                readiness_mode: if presentation_required {
+                    "operator_presentation"
+                } else {
+                    "engine_only"
+                }
+                .into(),
+                recovering_sessions: state.recovering_sessions,
+                unknown_sessions: state.unknown_sessions,
+                resource_leases: state.resource_leases,
+            }
+        }))
+    }
+
+    /// Read only atomics/owned state while holding admission. Background acquisition must
+    /// start under that same admission; cleanup retains its liveness until acknowledged.
+    pub(crate) fn lifecycle_background_work(&self) -> bool {
+        let busy = self.recordings.has_active()
+            || self.has_live_workflow_ownership()
+            || self.has_live_launch_placements()
+            || self.desktop_has_active_ownership();
+        #[cfg(target_os = "macos")]
+        let busy = busy
+            || crate::perception_native::has_jobs()
+            || crate::native::pending_capture_jobs() > 0;
+        busy
+    }
+
+    pub(crate) fn lifecycle_idle(&self) -> bool {
+        !self.operator_capture_confirmation_pending() && !self.lifecycle_background_work()
+    }
+
+    pub(crate) fn handle_lifecycle(
+        &self,
+        request: LifecycleRequest,
+        control: &RequestControl,
+    ) -> Result<LifecycleStatus, EngineError> {
+        control.check_before_dispatch()?;
+        match request {
+            LifecycleRequest::Status => self.lifecycle_status(),
+            LifecycleRequest::ShutdownIfIdle {
+                expected_instance_id,
+            } => {
+                // Validate executable identity before changing the sole admission gate.
+                let status = self.lifecycle_status()?;
+                if status.instance_id != expected_instance_id {
+                    return Err(crate::perception::error(
+                        "lifecycle_instance_mismatch",
+                        "The engine instance changed; read status before deciding what to do",
+                    ));
+                }
+                let admitted = self.capture_admission.prepare_restart(|| {
+                    if !self.lifecycle_idle() {
+                        return false;
+                    }
+                    self.lifecycle.accepted.store(true, Ordering::Release);
+                    true
+                });
+                // Busy is a normal, inspectable refusal. A concurrent winner never grants a
+                // second accepted response; only its original reply can release exit readiness.
+                let mut status = self.lifecycle_status()?;
+                status.accepted = admitted.is_ok();
+                Ok(status)
+            }
+        }
+    }
+
+    /// The app exits only after the transport attempted and drained the accepted reply.
+    pub fn lifecycle_exit_ready(&self) -> bool {
+        self.lifecycle.exit_ready.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn lifecycle_reply_drained(&self, instance_id: Uuid) {
+        if instance_id == process_identity().instance_id && self.lifecycle.accepted() {
+            self.lifecycle.exit_ready.store(true, Ordering::Release);
+            self.refresh_presentation();
+        }
+    }
+}

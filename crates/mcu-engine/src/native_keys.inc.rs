@@ -6,9 +6,9 @@
         consume: impl FnOnce() -> Result<(), EngineError>,
         mut checkpoint: impl FnMut() -> Result<(), EngineError>,
     ) -> Result<ActionResult, EngineError> {
-        if duration_ms > 10_000 {
+        if duration_ms > 120_000 {
             return Err(EngineError::InvalidInput(
-                "durationMs exceeds 10000".to_string(),
+                "durationMs exceeds 120000".to_string(),
             ));
         }
         let started = Instant::now();
@@ -27,6 +27,8 @@
         }
         let events = prepare_key_events(&chord)?;
         consume()?;
+        checkpoint().map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
+        type_focus_matches(&target.element,target.app.pid).map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
         let pid = target.app.pid;
         let target_was_background = !state.app.active;
         let front_before = super::focus::frontmost_pid();

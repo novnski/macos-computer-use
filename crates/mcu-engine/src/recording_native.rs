@@ -69,6 +69,7 @@ unsafe extern "C" {
     fn CVPixelBufferGetBaseAddress(buffer: *mut c_void) -> *mut u8;
     fn CVPixelBufferGetBytesPerRow(buffer: *mut c_void) -> usize;
     fn CVPixelBufferRelease(buffer: *mut c_void);
+    fn CVPixelBufferRetain(buffer: *mut c_void) -> *mut c_void;
 }
 
 pub(super) struct Writer {
@@ -80,6 +81,7 @@ pub(super) struct Writer {
     height: u32,
     fps: u8,
     finished: bool,
+    last_buffer: *mut c_void,
 }
 impl Writer {
     pub fn new(path: &Path, width: u32, height: u32, fps: u8) -> Result<Self, EngineError> {
@@ -180,6 +182,7 @@ impl Writer {
                 height,
                 fps,
                 finished: false,
+                last_buffer: std::ptr::null_mut(),
             })
         }
     }
@@ -252,6 +255,12 @@ impl Writer {
                 ));
             }
             let result = self.copy_append(buffer, &pixels, slot);
+            if result.is_ok() {
+                if !self.last_buffer.is_null() {
+                    CVPixelBufferRelease(self.last_buffer);
+                }
+                self.last_buffer = CVPixelBufferRetain(buffer);
+            }
             CVPixelBufferRelease(buffer);
             result
         }
@@ -301,6 +310,36 @@ impl Writer {
             }
         }
     }
+    pub fn repeat_last(&mut self, slot: u64, control: &RequestControl) -> Result<(), EngineError> {
+        if self.last_buffer.is_null() {
+            return Err(failure(
+                "recording_no_frames",
+                "There is no privacy-validated frame to hold",
+            ));
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while !unsafe { msg_send![&self.input, isReadyForMoreMediaData] } {
+            control.check_before_dispatch()?;
+            if Instant::now() >= deadline {
+                return Err(failure(
+                    "recording_backpressure",
+                    "Encoder could not hold an idle timeline slot",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        control.check_before_dispatch()?;
+        let accepted: bool = unsafe {
+            msg_send![&self.adaptor,appendPixelBuffer:self.last_buffer,withPresentationTime:time(slot,self.fps)]
+        };
+        if !accepted {
+            return Err(failure(
+                "recording_writer_failed",
+                "H.264 idle frame append failed",
+            ));
+        }
+        Ok(())
+    }
     pub fn finish(&mut self, slots: u64) -> Result<(), EngineError> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let callback = RcBlock::new(move || {
@@ -330,6 +369,12 @@ impl Writer {
 }
 impl Drop for Writer {
     fn drop(&mut self) {
+        if !self.last_buffer.is_null() {
+            unsafe {
+                CVPixelBufferRelease(self.last_buffer);
+            }
+            self.last_buffer = std::ptr::null_mut();
+        }
         if !self.finished {
             unsafe {
                 let _: () = msg_send![&self.writer, cancelWriting];

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 var lifecycleStatePath = ""
 var lifecycleStallToken: String?
@@ -18,6 +19,10 @@ final class LifecycleWindow: NSWindow {
     }
 }
 
+final class CompatibilityProtectedPanel: NSPanel {
+    override func accessibilitySubrole() -> String? { "AXSystemDialog" }
+}
+
 // Native, VM-only evidence owner. It exposes no automation bridge to the product.
 final class Delegate: NSObject, NSApplicationDelegate {
     let statePath: String
@@ -32,6 +37,13 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var lastCancelledQuitRequest = 0
     let instance = UUID().uuidString
     var appliedCommand = ""
+    var compatibilityClicks = 0
+    let compatibilityText = NSTextField(string: "")
+    var compatibilityPulse = false
+    var compatibilityLastModifiers = 0
+    var compatibilityKeyDowns = 0
+    var compatibilityKeyUps = 0
+    let compatibilityRich = NSTextView(frame: NSRect(x: 15, y: 0, width: 255, height: 40))
     init(_ statePath: String) { self.statePath = statePath }
     func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -44,6 +56,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
         return window
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
+            if event.type == .keyDown { self?.compatibilityKeyDowns += 1 }
+            if event.type == .keyUp { self?.compatibilityKeyUps += 1 }
+            self?.tick(processCommands: false)
+            return event
+        }
         let bar = NSMenu()
         let application = NSMenuItem()
         let applicationMenu = NSMenu(title: "Rust System Lifecycle Fixture")
@@ -59,7 +77,19 @@ final class Delegate: NSObject, NSApplicationDelegate {
         bar.addItem(lifecycle)
         NSApp.mainMenu = bar
         let screen = NSScreen.screens.first!.visibleFrame
-        _ = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
+        let main = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
+        let increment = NSButton(title: "Compatibility Increment", target: self, action: #selector(incrementCompatibility(_:)))
+        increment.frame = NSRect(x: 15, y: 105, width: 255, height: 30)
+        increment.setAccessibilityIdentifier("compat.increment")
+        main.contentView?.addSubview(increment)
+        compatibilityText.frame = NSRect(x: 15, y: 50, width: 255, height: 25)
+        compatibilityText.setAccessibilityIdentifier("compat.text")
+        compatibilityText.setAccessibilityLabel("Compatibility Text")
+        main.contentView?.addSubview(compatibilityText)
+        compatibilityRich.isRichText = true
+        compatibilityRich.setAccessibilityIdentifier("compat.rich")
+        compatibilityRich.setAccessibilityLabel("Compatibility Rich")
+        main.contentView?.addSubview(compatibilityRich)
         let twins = NSPoint(x: screen.minX + 430, y: screen.maxY - 240)
         let a = make("Twin A", twins)
         let b = make("Twin B", twins)
@@ -71,6 +101,20 @@ final class Delegate: NSObject, NSApplicationDelegate {
     @objc func renameFromMenu(_ sender: Any?) {
         menuInvocations += 1
         windows[0].title = "changed-private-title-menu-734296"
+        tick()
+    }
+    @objc func incrementCompatibility(_ sender: Any?) {
+        compatibilityClicks += 1
+        compatibilityLastModifiers = Int(NSApp.currentEvent?.modifierFlags.rawValue ?? 0)
+        if compatibilityPulse {
+            let transient = make("Compatibility Transient", NSPoint(x: 100, y: 100))
+            transient.setAccessibilityIdentifier("compat.transient")
+            Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+                transient.close()
+                self?.windows.removeAll { $0 === transient }
+                self?.tick()
+            }
+        }
         tick()
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -114,6 +158,17 @@ final class Delegate: NSObject, NSApplicationDelegate {
             appliedCommand = command
             if command.hasPrefix("stall-title:") { lifecycleStallToken = String(command.dropFirst("stall-title:".count)) }
             if command == "rename" { windows[0].title = "changed-private-title-620174" }
+            if command == "pulse-on-increment" { compatibilityPulse = true }
+            if command == "no-pulse" { compatibilityPulse = false }
+            if command == "compat-panels" {
+                let normal = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 280, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                normal.title = "Compatibility App Panel"; normal.isFloatingPanel = true; normal.level = .normal
+                let unsupported = NSPanel(contentRect: NSRect(x: 410, y: 100, width: 280, height: 160), styleMask: [.titled], backing: .buffered, defer: false)
+                unsupported.title = "Compatibility Unsupported Dialog"; unsupported.level = .normal
+                let protected = CompatibilityProtectedPanel(contentRect: NSRect(x: 100, y: 330, width: 280, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                protected.title = "Compatibility Protected Dialog"; protected.level = .normal
+                for panel in [normal, unsupported, protected] { panel.isReleasedWhenClosed = false; panel.orderFront(nil); windows.append(panel) }
+            }
             if command == "deny-quit" { denyQuit = true }
             if command == "allow-quit" { denyQuit = false }
             if command == "defer-quit" { deferQuit = true }
@@ -133,6 +188,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
                                    "deferQuit": deferQuit, "pendingQuitRequest": pendingQuitRequest.map { $0 as Any } ?? NSNull(),
                                    "deferredQuitReplies": deferredQuitReplies, "lastCancelledQuitRequest": lastCancelledQuitRequest,
                                    "menuInvocations": menuInvocations,
+                                   "compatibilityClicks": compatibilityClicks, "compatibilityText": compatibilityText.stringValue,
+                                   "compatibilityLastModifiers": compatibilityLastModifiers,
+                                   "compatibilityKeyDowns": compatibilityKeyDowns, "compatibilityKeyUps": compatibilityKeyUps,
+                                   "compatibilityGlobalModifiers": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000),
+                                   "compatibilityRich": compatibilityRich.string,
+                                   "compatibilityRichBold": compatibilityRich.string.isEmpty ? false : ((compatibilityRich.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false),
                                    "command": appliedCommand, "windows": rows]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {
             try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic)

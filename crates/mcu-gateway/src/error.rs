@@ -24,6 +24,10 @@ pub enum GatewayError {
     Daemon(String),
     #[error("gateway returned an invalid reply")]
     InvalidReply,
+    #[error(
+        "gateway runtime identity mismatch; existing sessions were preserved. Use a distinct gateway directory or explicitly stop the old daemon before switching backend/build/socket"
+    )]
+    RuntimeMismatch,
 }
 
 impl GatewayError {

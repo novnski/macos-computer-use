@@ -6,8 +6,22 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+block2.workspace = true
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CAAnimation", "CALayer", "CAMediaTiming", "objc2-core-foundation", "objc2-core-graphics"] }
+futures.workspace = true
+serde.workspace = true
+core-foundation.workspace = true
+core-foundation-sys.workspace = true
+objc2.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSAlert", "NSPanel", "NSWindow", "NSView", "NSColor", "NSImage", "NSImageView", "NSBezierPath", "NSFont", "NSTextField", "NSControl", "NSScreen", "NSButton", "NSButtonCell", "NSCell", "NSSegmentedControl", "NSBitmapImageRep", "NSImageRep", "NSMenu", "NSMenuItem", "NSStatusBar", "NSStatusItem", "NSApplication", "NSShadow", "NSSound", "NSStatusBarButton", "NSScrollView", "NSTableView", "NSTableColumn", "NSSavePanel", "NSOpenPanel", "NSAccessibility", "NSAccessibilityProtocols", "NSAccessibilityConstants", "NSUserInterfaceItemIdentification", "block2", "NSResponder", "NSGraphics", "objc2-core-foundation", "objc2-quartz-core", "objc2-core-graphics"] }
+objc2-foundation = { workspace = true, features = ["NSGeometry", "NSValue", "NSBundle", "NSNotification", "NSURL", "NSOperation", "block2"] }
+core-graphics.workspace = true
+libc.workspace = true
+
 gpui.workspace = true
 mcu-engine = { path = "../mcu-engine" }
+mcu-browser = { path = "../mcu-browser" }
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 serde_json.workspace = true
+tokio.workspace = true

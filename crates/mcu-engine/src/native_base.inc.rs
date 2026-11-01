@@ -213,14 +213,6 @@
 
     include!("native_block_policy_cache.inc.rs");
 
-    #[derive(Default)]
-    struct BlockPolicyValues {
-        blocked_apps: HashSet<String>,
-        block_password_managers: bool,
-        block_finance: bool,
-        block_developer_tools: bool,
-    }
-
     pub fn snapshot() -> Result<EngineSnapshot, EngineError> {
         Ok(EngineSnapshot {
             runtime: "rust".to_string(),
@@ -251,12 +243,14 @@
 
     pub fn permissions() -> Permissions {
         // SAFETY: AXIsProcessTrusted is a parameterless, read-only system permission query.
-        let accessibility = unsafe { AXIsProcessTrusted() };
+        let simulated=super::simulated_missing_grants();
+        let accessibility = !simulated&&unsafe { AXIsProcessTrusted() };
         Permissions {
             accessibility,
-            screen_recording: ScreenCaptureAccess.preflight(),
+            screen_recording: !simulated&&ScreenCaptureAccess.preflight(),
             passive: true,
             screen_capture: capture_consent_snapshot(),
+            automation_prompt: if structured_automation_prompt(){super::AutomationPromptDefault::Allow}else{super::AutomationPromptDefault::Never},
         }
     }
 
@@ -267,18 +261,9 @@
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
-        let workspace = NSWorkspace::sharedWorkspace();
-        let frontmost = workspace
-            .frontmostApplication()
-            .as_deref()
-            .and_then(application)
-            .filter(|app| protected_kind(app).is_none() && !is_worker(app));
-        let mut running = workspace
-            .runningApplications()
-            .iter()
-            .filter_map(|app| application(&app))
-            .filter(|app| protected_kind(app).is_none() && !is_worker(app))
-            .collect::<Vec<_>>();
+        let (inventory,foreground)=super::exception_boundary::applications()?;
+        let frontmost=foreground.as_deref().and_then(application).filter(|app|protected_kind(app).is_none()&&!is_worker(app));
+        let mut running=inventory.iter().filter_map(|app|application(&app)).filter(|app|protected_kind(app).is_none()&&!is_worker(app)).collect::<Vec<_>>();
         running.sort_by(|left, right| {
             left.name
                 .to_ascii_lowercase()
@@ -329,6 +314,7 @@
         }
         let started = Instant::now();
         let app = resolve_target(&options.target)?;
+        if let Ok(identity)=input_policy_identity(&app){let _=request_input_policy(&identity);}
         let root = AXUIElement::application(app.pid);
         let mut elements = Vec::with_capacity(options.limit.min(256));
         let mut truncated = false;
@@ -344,7 +330,8 @@
             .request_web_accessibility
             .then(|| enable_chromium_accessibility(&app, &root, &mut budget))
             .flatten();
-        let roots = observation_roots_budgeted(&root, &mut budget);
+        let mut window_ids=HashMap::new();
+        let roots = perception_observation_roots(&root,options,&mut budget,control,&mut window_ids)?;
         let mut seen = HashSet::new();
         let prior_child_counts = prior_elements.map(|elements| {
             elements
@@ -367,8 +354,8 @@
                 control,
                 cancelled: &mut cancelled,
             };
-            for entry in roots {
-                visit(&entry, 0, None, &mut traversal);
+            for entry in &roots {
+                visit(entry, 0, None, &mut traversal);
                 if traversal.rows.len() >= options.limit {
                     *traversal.truncated = true;
                     break;
@@ -385,13 +372,14 @@
         if elements.is_empty() && timed_out_reads > 0 {
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
-        let windows = observed_windows(app.pid, &elements);
+        let windows = observed_windows(app.pid, &elements,&window_ids);
         let (native_blockers, blocker_scan) = if options.include_blockers {
             external_blockers(Some(&app))
         } else {
             (Vec::new(), None)
         };
         let observation = Observation {
+            focus_guard_events:Vec::new(),
             observation_id,
             observed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             expires_in_ms: u64::try_from(ttl.as_millis()).unwrap_or(u64::MAX),
@@ -413,26 +401,6 @@
             web_accessibility,
         };
         Ok((observation, structurally_complete))
-    }
-
-    fn observation_roots_budgeted(
-        root: &AXUIElement,
-        budget: &mut NativeAxReadBudget,
-    ) -> Vec<AXUIElement> {
-        let windows = budget
-            .read_structural(root, true, || root.windows())
-            .map(|windows| windows.iter().map(|window| window.clone()).collect::<Vec<_>>())
-            .unwrap_or_default();
-        if !windows.is_empty() {
-            return windows;
-        }
-        if let Some(window) = budget.read_structural(root, true, || root.focused_window()) {
-            return vec![window];
-        }
-        if let Some(window) = budget.read_structural(root, true, || root.main_window()) {
-            return vec![window];
-        }
-        vec![root.clone()]
     }
 
     fn process_missing(pid: i32) -> bool {

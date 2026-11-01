@@ -8,9 +8,19 @@ import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 
 const run = promisify(execFile);
+assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only UI suite");
+assert.equal(
+  (await run("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"])).stdout.trim(),
+  "1",
+);
 const root = resolve(import.meta.dir, "..");
 const artifact = resolve(root, `artifacts/rust-app-${Date.now()}`);
 const privateDirectory = resolve(artifact, "private");
@@ -19,14 +29,29 @@ const readyFile = resolve(privateDirectory, "ready");
 const engineSocket = resolve(privateDirectory, "engine.sock");
 const serverTrace = resolve(privateDirectory, "server-trace.jsonl");
 const screenshot = resolve(artifact, "gpui-preview.png");
-const binary =
-  process.env.MACOS_COMPUTER_USE_RUST_APP ?? resolve(root, "dist/mcu-app");
+const binary = appBinary(root);
 
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
+const menuDriver = resolve(artifact, "control-menu");
+const operatorDriver = resolve(artifact, "operator-ax");
+await run(
+  "xcrun",
+  ["swiftc", "e2e/RustControlMenu.swift", "-O", "-o", menuDriver],
+  { cwd: root, timeout: 60000 },
+);
+await run(
+  "xcrun",
+  ["swiftc", "e2e/RustOperatorAX.swift", "-O", "-o", operatorDriver],
+  { cwd: root, timeout: 60000 },
+);
 const baseEnv = {
   ...process.env,
   MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
+  MACOS_COMPUTER_USE_UI_STATE_FILE: resolve(privateDirectory, "ui-state.txt"),
+  MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(privateDirectory, "activity"),
+  MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
+    "dev.novnski.macos-computer-use.worker.e2e",
   MACOS_COMPUTER_USE_LOG_STDERR: "0",
   MACOS_COMPUTER_USE_RUN_ID: "rust-app-e2e",
   MACOS_COMPUTER_USE_SUITE: "rust-app",
@@ -76,13 +101,17 @@ assert.ok(
 let appStderr = "";
 const app = spawn(binary, [], {
   cwd: root,
-  env: {
-    ...baseEnv,
-    MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-    MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
-    MACOS_COMPUTER_USE_READY_FILE: readyFile,
-    MACOS_COMPUTER_USE_EXIT_AFTER_MS: "8000",
-  },
+  env: privateEngineEnvironment(
+    root,
+    {
+      ...baseEnv,
+      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+      MACOS_COMPUTER_USE_READY_FILE: readyFile,
+      MACOS_COMPUTER_USE_EXIT_AFTER_MS: "60000",
+    },
+    "app",
+  ),
   stdio: ["ignore", "pipe", "pipe"],
 });
 app.stderr.setEncoding("utf8");
@@ -105,12 +134,12 @@ assert.equal(engineSocketStat.mode & 0o777, 0o600);
 
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...baseEnv,
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
     MACOS_COMPUTER_USE_TRACE_FILE: serverTrace,
-  },
+  }),
   stderr: "pipe",
 });
 let serverStderr = "";
@@ -140,6 +169,35 @@ const remoteObservation = rustObservation<{
 }>(remoteObserve);
 assert.equal(remoteObservation.app.pid, targetPid);
 assert.ok(remoteObservation.elements.length > 0);
+const controlReadbacks: unknown[] = [];
+for (const [title, paused, stoppedAll] of [
+  ["Pause computer use", true, false],
+  ["Resume computer use", false, false],
+  ["Stop all computer use", true, true],
+  ["Resume computer use", false, false],
+] as const) {
+  assert(app.pid);
+  await run(menuDriver, [String(app.pid), title], { timeout: 5000 });
+  let actual: { paused?: boolean; stoppedAll?: boolean } = {};
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const reply = await client.callTool({
+      name: "mcu_rust_operator_status",
+      arguments: {},
+    });
+    actual = JSON.parse(
+      reply.content
+        .filter((item) => item.type === "text")
+        .map((item) => item.text)
+        .join("\n"),
+    );
+    if (actual.paused === paused && actual.stoppedAll === stoppedAll) break;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 30));
+  }
+  assert.equal(actual.paused, paused, title);
+  assert.equal(actual.stoppedAll, stoppedAll, title);
+  controlReadbacks.push({ title, actual });
+}
 await client.close();
 assert.equal(serverStderr, "");
 
@@ -159,24 +217,135 @@ const recognized = JSON.parse(
   (await run(imageText, [screenshot], { timeout: 30_000 })).stdout,
 ) as string[];
 assert.ok(
-  recognized.some((line) => /Rust preview/i.test(line)),
-  `GPUI title is visible in real pixels: ${JSON.stringify(recognized)}`,
+  recognized.some((line) => /Permissions and control|Computer Use/i.test(line)),
+  `operator title is visible in real pixels: ${JSON.stringify(recognized)}`,
 );
 assert.ok(
   recognized.some((line) => /Accessibility/i.test(line)),
   `GPUI permission content is visible in real pixels: ${JSON.stringify(recognized)}`,
 );
 
-const exit = await Promise.race([
-  new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(
-    (resolveExit) => {
-      app.once("exit", (code, signal) => resolveExit({ code, signal }));
-    },
+const settingsViews: unknown[] = [];
+for (const [menu, expected, name] of [
+  ["Settings…", /General|Action sounds/i, "settings"],
+  ["Activity Timeline…", /Activity Timeline|Record activity/i, "activity"],
+] as const) {
+  assert(app.pid);
+  await run(menuDriver, [String(app.pid), menu], { timeout: 5000 });
+  const path = resolve(artifact, `${name}.png`);
+  const deadline = Date.now() + 5000;
+  let text: string[] = [];
+  do {
+    await run("screencapture", ["-x", path], { timeout: 10000 });
+    text = JSON.parse(
+      (await run(imageText, [path], { timeout: 30000 })).stdout,
+    ) as string[];
+    if (text.some((line) => expected.test(line))) break;
+    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+  } while (Date.now() < deadline);
+  const actualPage = await readFile(
+    resolve(privateDirectory, "ui-state.txt"),
+    "utf8",
+  ).catch(() => "missing");
+  assert(
+    text.some((line) => expected.test(line)),
+    `${menu}; page readback=${actualPage}; actual pixels: ${JSON.stringify(text)}`,
+  );
+  settingsViews.push({ menu, path, text });
+  const controls = JSON.parse(
+    (await run(operatorDriver, [String(app.pid), "dump"], { timeout: 10000 }))
+      .stdout,
+  ) as { id: string; role: string; value?: unknown }[];
+  await writeFile(
+    resolve(artifact, `${name}-ax.json`),
+    JSON.stringify(controls, null, 2),
+  );
+  if (name === "settings") {
+    assert(
+      controls.some((c) => c.id === "menuBarAlways" && c.role === "AXCheckBox"),
+      "menu preference is a real accessible checkbox",
+    );
+    const before = controls.find((c) => c.id === "menuBarAlways")?.value;
+    await run(operatorDriver, [String(app.pid), "press", "menuBarAlways"], {
+      timeout: 10000,
+    });
+    const until = Date.now() + 3000;
+    let actual: unknown;
+    do {
+      actual = JSON.parse(
+        (
+          await run(
+            operatorDriver,
+            [String(app.pid), "value", "menuBarAlways"],
+            { timeout: 10000 },
+          )
+        ).stdout,
+      ).value;
+      if (actual !== before) break;
+      await new Promise((done) => setTimeout(done, 50));
+    } while (Date.now() < until);
+    assert.notEqual(
+      actual,
+      before,
+      "native checkbox action has actual preference readback",
+    );
+    settingsViews.push({ preference: "menuBarAlways", before, actual });
+    await run(operatorDriver, [String(app.pid), "press", "menuBarAlways"], {
+      timeout: 10000,
+    });
+  } else {
+    assert(
+      controls.some((c) => c.id === "activity.table" && c.role === "AXTable"),
+      "timeline is a native accessible table",
+    );
+    assert(
+      controls.some((c) => c.id === "thumbnails" && c.role === "AXCheckBox"),
+    );
+    assert(
+      controls.some(
+        (c) => c.id === "displayAwakeAllowed" && c.role === "AXCheckBox",
+      ),
+    );
+  }
+}
+await run(menuDriver, [String(app.pid), "Capture Privacy…"], { timeout: 5000 });
+const privacyControls = JSON.parse(
+  (await run(operatorDriver, [String(app.pid), "dump"], { timeout: 10000 }))
+    .stdout,
+);
+await writeFile(
+  resolve(artifact, "capture-privacy-ax.json"),
+  JSON.stringify(privacyControls, null, 2),
+);
+assert(
+  privacyControls.some((c: { id: string }) =>
+    c.id.startsWith("capturePrivacy."),
   ),
+  "capture exclusion controls are real app-derived checkboxes",
+);
+await writeFile(
+  resolve(artifact, "settings-activity-views.json"),
+  JSON.stringify(settingsViews, null, 2),
+);
+assert(app.pid);
+const appExit = new Promise<{
+  code: number | null;
+  signal: NodeJS.Signals | null;
+}>((resolveExit) => {
+  if (app.exitCode !== null || app.signalCode !== null)
+    resolveExit({ code: app.exitCode, signal: app.signalCode });
+  else app.once("exit", (code, signal) => resolveExit({ code, signal }));
+});
+// Quit through the actual menu; the timer is only a bounded fallback for a failed UI path.
+await run(menuDriver, [String(app.pid), "Quit Computer Use"], {
+  timeout: 5000,
+}).catch(() => {});
+const exit = await Promise.race([
+  appExit,
   new Promise<never>((_, reject) =>
     setTimeout(
       () =>
-        reject(new Error("GPUI preview did not exit after its fixture timer")),
+        reject(new Error("GPUI preview did not exit after its Quit action")),
       10_000,
     ),
   ),
@@ -242,6 +411,7 @@ await writeFile(
       screenshotBytes: pixels.length,
       recognized,
       remoteObservation,
+      controlReadbacks,
       socketMode: (engineSocketStat.mode & 0o777).toString(8),
       socketRemoved: !existsSync(engineSocket),
       serverTraceEvents: serverEvents.length,

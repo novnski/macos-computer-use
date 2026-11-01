@@ -2,6 +2,8 @@
 // requests are assembled once, before any command is dispatched to the tab.
 export type NativePacket = {
   type: string;
+  cleanupId?: string;
+  resource?: Record<string, unknown>;
   clientId: string;
   message?: {
     id?: number;
@@ -14,6 +16,9 @@ export type NativePacket = {
   taskIds?: string[];
   /** "policy" packets: the user's blocked website patterns. */
   blockedSites?: string[];
+  rustPolicy?: boolean;
+  rules?: unknown;
+  clientIds?: string[];
   transferId?: string;
   messageId?: number;
   sessionId?: string;

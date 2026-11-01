@@ -1,9 +1,16 @@
+import { benchmarkPlan, runBenchmarkBatch } from "./workflow-benchmark.js";
 import { maintain } from "./workflow-maintain.js";
 import {
   sourceIdentity,
   verificationPlan,
   workflowRoot,
 } from "./workflow-plan.js";
+import {
+  preparationInputs,
+  reusePreparation,
+  savePreparation,
+  type WorkflowStep,
+} from "./workflow-prepared.js";
 import { captureBuildProvenance, lastResult } from "./workflow-provenance.js";
 import { assertOwnedStorage, storageOverview } from "./workflow-storage.js";
 // Session gate: all host compilation finishes before a single headless guest starts.
@@ -26,7 +33,12 @@ import {
 } from "./vm-policy.js";
 
 const root = workflowRoot();
+const sessionStarted = performance.now();
 let [action = "help", version = "27", ...suites] = process.argv.slice(2);
+if (version.startsWith("--")) {
+  suites.unshift(version);
+  version = "27";
+}
 let plan: (ReturnType<typeof verificationPlan> & { vm: string }) | undefined;
 if (action === "verify") {
   const args = process.argv.slice(3);
@@ -40,14 +52,51 @@ if (action === "verify") {
   action = "run";
   suites = plan.suites;
 }
+let preparedReceipt = plan?.preparedReceipt;
+if (["prepare", "check", "bench"].includes(action)) {
+  const index = suites.indexOf("--prepared");
+  if (index >= 0) {
+    const path = suites[index + 1];
+    if (
+      !path ||
+      path.startsWith("--") ||
+      suites.lastIndexOf("--prepared") !== index
+    )
+      throw new Error("--prepared requires one preparation receipt path");
+    preparedReceipt = resolve(path);
+    suites.splice(index, 2);
+  }
+  if (action !== "bench" && suites.length)
+    throw new Error(`Unknown preparation option: ${suites.join(" ")}`);
+}
+if (action === "bench" && managedVm(version) !== "mcu-macos-15")
+  throw new Error(
+    "Benchmark tools are provisioned in the canonical macOS 15 VM",
+  );
+const benchmark = action === "bench" ? benchmarkPlan(suites) : undefined;
+if (benchmark && suites.includes("--plan")) {
+  if (managedVm(version) !== "mcu-macos-15")
+    throw new Error(
+      "Benchmark tools are provisioned in the canonical macOS 15 VM",
+    );
+  console.log(
+    JSON.stringify(
+      { vm: managedVm(version), ...benchmark, preparedReceipt },
+      null,
+      2,
+    ),
+  );
+  process.exit(0);
+}
 const help = `bun run vm status                    # readiness, owned storage, latest result
-bun run vm verify [--plan] [--all] [--suite name] [--os version]
+bun run vm prepare [--prepared path]  # host checks/build or validate prior preparation
+bun run vm verify [--plan] [--all] [--suite name] [--os version] [--prepared path]
 bun run vm maintain --plan [--worktree path]
 bun run vm maintain --retire path --approved-sha256 digest
 bun run vm status|check|recover
 bun run vm run <14|15|26|27> [suite...]  # check/build, refresh, E2E, stop
 bun run vm refresh <version>           # reinstall existing build, verify grants, stop
-bun run vm bench 15 --suite macarena --max-usd 5 --approved
+bun run vm bench 15 --suite macarena [--suite osworld-port] --max-usd 5 --approved [--prepared path] [--plan]
 bun run vm baseline 15                 # ONE verified app/settings baseline, never a VM copy
 bun run vm stop <version>
 No routine command creates, copies or downloads a VM. See docs/features/reusable-vm.md.`;
@@ -63,7 +112,15 @@ if (action === "help" || action === "--help") {
   console.log("No live owner/VM; stale workflow lease removed.");
 } else {
   if (
-    !["run", "refresh", "stop", "check", "bench", "baseline"].includes(action)
+    ![
+      "run",
+      "refresh",
+      "stop",
+      "check",
+      "prepare",
+      "bench",
+      "baseline",
+    ].includes(action)
   )
     throw new Error(help);
   const vm = managedVm(version);
@@ -83,17 +140,6 @@ if (action === "help" || action === "--help") {
     throw new Error(
       "Benchmark tools are provisioned in the canonical macOS 15 VM",
     );
-  if (action === "bench") {
-    const cap = suites.indexOf("--max-usd");
-    if (
-      !suites.includes("--approved") ||
-      cap < 0 ||
-      !(Number(suites[cap + 1]) > 0)
-    )
-      throw new Error(
-        "Benchmark requires --max-usd <positive dollars> and --approved before boot",
-      );
-  }
   acquireVmLease(`${action} ${vm} ${suites.join(" ")}`);
   // Refuse before creating more session/build logs. Stop remains available at capacity.
   if (action !== "stop") {
@@ -114,7 +160,12 @@ if (action === "help" || action === "--help") {
   let provenance:
     | Awaited<ReturnType<typeof captureBuildProvenance>>
     | undefined;
-  const steps: { name: string; exit: number; ms: number; log: string }[] = [];
+  const steps: WorkflowStep[] = [];
+  let preparation: string | undefined;
+  let preparationValidationMs: number | undefined;
+  let benchmarkResult:
+    | Awaited<ReturnType<typeof runBenchmarkBatch>>
+    | undefined;
   let interrupted = false;
   let interruptChild: (() => void) | undefined;
   const signal = () => {
@@ -163,13 +214,43 @@ if (action === "help" || action === "--help") {
   }
   let failure: string | undefined;
   try {
-    if (["run", "check", "bench", "baseline"].includes(action)) {
-      await step("check", ["bun", "run", "check"]);
+    if (preparedReceipt) {
+      const started = Date.now();
+      const reused = await reusePreparation(
+        root,
+        directory,
+        source,
+        preparedReceipt,
+      );
+      provenance = reused.provenance;
+      preparation = reused.path;
+      preparationValidationMs = Date.now() - started;
+      console.log(
+        `Reused host preparation (${preparationValidationMs} ms): ${preparation}`,
+      );
+    } else if (
+      ["run", "check", "prepare", "bench", "baseline"].includes(action)
+    ) {
+      const inputs = await preparationInputs(root);
+      await step("check", ["bun", "run", "check:source"]);
       await step("rust-check", ["bun", "run", "check:rust"]);
-      await step("eval-check", ["bunx", "tsc", "-p", "eval", "--noEmit"]);
+      await step("eval-check", ["bun", "x", "tsc", "-p", "eval", "--noEmit"]);
       await step("build", ["bun", "run", "build"]);
+      await step("catalog-check", ["bun", "run", "check:catalog"]);
+      provenance = await captureBuildProvenance(root, directory, source);
+      preparation = await savePreparation(
+        root,
+        directory,
+        source,
+        provenance,
+        steps,
+        inputs,
+      );
+      console.log(
+        `Host checks/build prepared; VM verification pending: ${preparation}`,
+      );
     }
-    if (["run", "check", "bench", "baseline", "refresh"].includes(action))
+    if (action === "refresh")
       provenance = await captureBuildProvenance(root, directory, source);
     if (action === "run" || action === "refresh")
       await step("guest", [
@@ -180,14 +261,14 @@ if (action === "help" || action === "--help") {
         ...suites,
       ]);
     if (action === "bench" || action === "baseline") {
-      await step("lab-sync", [
-        "bun",
-        "eval/runner.ts",
-        "lab",
-        "sync",
-        "osworld",
-      ]);
-      if (action === "baseline")
+      if (action === "baseline") {
+        await step("lab-sync", [
+          "bun",
+          "eval/runner.ts",
+          "lab",
+          "sync",
+          "osworld",
+        ]);
         await step("baseline", [
           "bun",
           "eval/runner.ts",
@@ -195,7 +276,7 @@ if (action === "help" || action === "--help") {
           "baseline",
           "osworld",
         ]);
-      else {
+      } else if (benchmark) {
         await step("lab-refresh", [
           "bun",
           "eval/runner.ts",
@@ -203,21 +284,23 @@ if (action === "help" || action === "--help") {
           "reset",
           "osworld",
         ]);
-        await step("benchmark", [
-          "bun",
-          "eval/runner.ts",
-          "run",
-          "--lab",
-          "osworld",
-          ...suites,
-        ]);
+        benchmarkResult = await runBenchmarkBatch(
+          root,
+          directory,
+          benchmark,
+          step,
+        );
+        if (!benchmarkResult.complete)
+          throw new Error(
+            `Benchmark batch incomplete: ${benchmarkResult.stopped}`,
+          );
       }
     }
   } catch (error) {
     failure = String(error);
     console.error(failure);
   } finally {
-    if (action !== "check") {
+    if (action !== "check" && action !== "prepare") {
       if (action === "bench" || action === "baseline") {
         try {
           await step(
@@ -252,6 +335,12 @@ if (action === "help" || action === "--help") {
           vm,
           source,
           provenance,
+          preparation,
+          timings: {
+            wallMs: Math.round(performance.now() - sessionStarted),
+            preparationValidationMs,
+          },
+          benchmark: benchmarkResult,
           coverage:
             plan?.coverage ??
             (action === "run" ? "explicit-selection" : "not-applicable"),

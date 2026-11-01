@@ -26,6 +26,9 @@ pub struct ScreenCapture {
     pub confirmation: String,
     pub png: Vec<u8>,
     pub elapsed_ms: f64,
+    /// Engine-private source time survives post-capture privacy/OCR work; wire format stays stable.
+    #[serde(skip)]
+    pub(crate) source_time: Option<(std::time::Instant, String)>,
 }
 
 /// Geometry is in global desktop points. Rotation describes the physical display;

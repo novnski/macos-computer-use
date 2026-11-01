@@ -64,6 +64,13 @@ pub(crate) struct OperatorState {
 }
 
 impl OperatorState {
+    pub(crate) fn overview(&self) -> OperatorStatus {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        snapshot(&state, "", None)
+    }
     pub(crate) fn require_allowed(
         &self,
         session_id: &str,

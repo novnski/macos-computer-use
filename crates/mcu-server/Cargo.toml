@@ -7,13 +7,16 @@ repository.workspace = true
 
 [dependencies]
 base64.workspace = true
+libc.workspace = true
 mcu-engine = { path = "../mcu-engine" }
+mcu-browser = { path = "../mcu-browser" }
 mcu-js = { path = "../mcu-js" }
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2 = "0.10.9"
 tokio.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true

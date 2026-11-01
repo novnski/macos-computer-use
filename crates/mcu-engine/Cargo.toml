@@ -6,13 +6,17 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+url.workspace = true
+futures.workspace = true
 chrono.workspace = true
+base64.workspace = true
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
+sha2 = "0.10.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 accessibility.workspace = true
@@ -23,9 +27,9 @@ core-foundation.workspace = true
 core-foundation-sys.workspace = true
 foreign-types.workspace = true
 libc.workspace = true
-objc2-app-kit.workspace = true
+objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSPasteboardItem", "NSAttributedString", "NSFont", "NSFontDescriptor", "objc2-core-foundation"] }
 objc2-core-graphics.workspace = true
 objc2.workspace = true
-objc2-foundation.workspace = true
+objc2-foundation = { workspace = true, features = ["NSRange", "NSData", "NSAttributedString", "NSError", "NSURL", "NSDictionary", "NSNotification", "NSOperation", "block2", "NSValue"] }
 objc2-screen-capture-kit.workspace = true
 png.workspace = true

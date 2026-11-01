@@ -131,6 +131,7 @@ pub(super) fn list_app_menu(
         walk.item(top, Vec::new(), app_menu)?;
     }
     Ok(super::MenuListing {
+        focus_guard_events:Vec::new(),
         app: app.clone(),
         items: walk.rows,
         background,

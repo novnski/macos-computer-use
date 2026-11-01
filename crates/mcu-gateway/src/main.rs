@@ -3,6 +3,7 @@ mod daemon;
 mod error;
 mod ipc;
 mod proxy;
+mod runtime;
 mod wire;
 
 use std::{process::ExitCode, time::Duration};

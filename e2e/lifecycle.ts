@@ -8,12 +8,22 @@ import {
   getDefaultEnvironment,
   StdioClientTransport,
 } from "@modelcontextprotocol/client/stdio";
+import { productLaunch } from "../scripts/product-entrypoints.js";
 import { bundleBuildId, NativeWorker, queryWorker } from "../src/native.js";
 import { buildFixture } from "./native-fixture.js";
 
 const root = resolve(import.meta.dir, "..");
 const directory = resolve(root, `artifacts/lifecycle-${Date.now()}`);
 await mkdir(directory, { recursive: true });
+const installed = resolve(
+  homedir(),
+  "Applications/macOS Computer Use Worker.app",
+);
+assert.ok(
+  existsSync(installed),
+  `${installed} is missing: this suite needs the installed worker (bun run install:local)`,
+);
+process.env.MACOS_COMPUTER_USE_APP_PATH = installed;
 const fixtureApp = await buildFixture(root);
 const worker = new NativeWorker();
 await worker.request("shutdown_if_idle");
@@ -30,28 +40,19 @@ try {
     clients.map((client) =>
       client.connect(
         new StdioClientTransport({
-          command: "node",
-          args: [resolve(root, "dist/server.js")],
-          stderr: "pipe",
-          // The suite calls tools outside the default core profile.
-          env: {
+          ...productLaunch(root, "mcp", {
             ...getDefaultEnvironment(),
             MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
-          },
+            MACOS_COMPUTER_USE_APP_PATH: installed,
+          }),
+          stderr: "pipe",
         }),
       ),
     ),
   );
   // The suite starts the installed worker (bun run install:local); say so when it is missing
   // instead of failing on open's exit status.
-  const installed = resolve(
-    homedir(),
-    "Applications/macOS Computer Use Worker.app",
-  );
-  assert.ok(
-    existsSync(installed),
-    `${installed} is missing: this suite needs the installed worker (bun run install:local)`,
-  );
+
   const launched = Bun.spawn(["open", "-n", installed], {
     stdout: "ignore",
     stderr: "pipe",
@@ -179,7 +180,7 @@ try {
   outcome = "passed";
 } finally {
   await Promise.all(clients.map((client) => client.close()));
-  // The explicit GUI launch opens setup. Leave no installed worker/window behind to contaminate
+  // Leave no installed worker/window behind after the explicit singleton GUI launch to contaminate
   // a later display-attachment test. This query never launches a worker or kills an active task.
   const cleanup = await queryWorker("shutdown_if_idle").then(
     (result) => ({ ok: true, result }),

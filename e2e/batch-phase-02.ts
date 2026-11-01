@@ -1,0 +1,269 @@
+// Ordered batch scenario phase 2; the entry owns cleanup and artifacts.
+
+import { scenario13 } from "./batch-case-13-stale-ids-name-what-replaced-them.js";
+import { scenario14 } from "./batch-case-14-expectations-met-unmet-and-timeout.js";
+import { scenario15 } from "./batch-case-15-progress-notifications-report-batch-steps.js";
+import { scenario16 } from "./batch-case-16-external-input-interrupts-a-batch.js";
+import { scenario17 } from "./batch-case-17-mcp-cancellation-stops-a-running-batch.js";
+import { scenario18 } from "./batch-case-18-a-batch-cancelled-while-queued-never-starts.js";
+import { scenario19 } from "./batch-case-19-gateway-cancelling-a-running-batch-stops-it.js";
+import { scenario20 } from "./batch-case-20-stop-from-the-menu-during-a-batch.js";
+import { scenario21 } from "./batch-case-21-wall-time-one-batch-versus-the-same-steps-as-single-calls.js";
+import { scenario22 } from "./batch-case-22-a-target-resized-in-place-is-still-pressed.js";
+import { scenario23 } from "./batch-case-23-observing-an-app-between-windows-waits-for-one.js";
+import { scenario24 } from "./batch-case-24-js-getpixel-reads-the-latest-screenshot-s-pixels.js";
+import { scenario25 } from "./batch-case-25-a-qt-app-s-no-effect-click-names-the-next-route.js";
+import {
+  bundleId,
+  cancelWaitMs,
+  center,
+  countLabel,
+  decodePng,
+  element,
+  events,
+  eventually,
+  magentaBox,
+  nextStepMs,
+  ok,
+} from "./batch-support.js";
+import { assertUserFocusKept } from "./focus-guard.js";
+
+export async function phase2(suiteContext: {
+  run: typeof import("./batch.js").run;
+  reset: typeof import("./batch.js").reset;
+  readState: typeof import("./batch.js").readState;
+  observe: typeof import("./batch.js").observe;
+  windowShot: typeof import("./batch.js").windowShot;
+  call: typeof import("./batch.js").call;
+  app: typeof import("./batch.js").app;
+  client: typeof import("./batch.js").client;
+  injector: typeof import("./batch.js").injector;
+  pid: typeof import("./batch.js").pid;
+  dir: typeof import("./batch.js").dir;
+  bundle: typeof import("./batch.js").bundle;
+  env: typeof import("./batch.js").env;
+  root: typeof import("./batch.js").root;
+  menuTool: typeof import("./batch.js").menuTool;
+  timings: typeof import("./batch.js").timings;
+  command: typeof import("./batch.js").command;
+  cases: typeof import("./batch.js").cases;
+  userFront: typeof import("./batch.js").userFront;
+  outcome: typeof import("./batch.js").outcome;
+  only: typeof import("./batch.js").only;
+}) {
+  const {
+    run,
+    reset,
+    readState,
+    observe,
+    windowShot,
+    call,
+    app,
+    injector,
+    dir,
+    bundle,
+    env,
+    root,
+    menuTool,
+    timings,
+    command,
+    cases,
+    userFront,
+    only,
+  } = suiteContext;
+
+  // A stale ID's refusal names what replaced it (305d182d: a captureId sent after another action
+  // returned the next observation; section 12b), and a captureId refusal converts points (12c).
+  await run("stale IDs name what replaced them", async () =>
+    scenario13({
+      reset,
+      readState,
+      observe,
+      element,
+      windowShot,
+      call,
+      ok,
+      center,
+      eventually,
+    }),
+  );
+
+  await run("expectations: met, unmet and timeout", async () =>
+    scenario14({
+      reset,
+      readState,
+      observe,
+      call,
+      element,
+      countLabel,
+      ok,
+      eventually,
+      app,
+    }),
+  );
+
+  // docs/features/protocol.md, items 2–4 and 7: the worker's step lines become progress with
+  // total = steps, bounded in rate.
+  await run("progress notifications report batch steps", async () =>
+    scenario15({
+      reset,
+      readState,
+      observe,
+      element,
+      get client() {
+        return suiteContext.client;
+      },
+      set client(value) {
+        suiteContext.client = value;
+      },
+      app,
+    }),
+  );
+
+  await run("external input interrupts a batch", async () =>
+    scenario16({
+      reset,
+      readState,
+      observe,
+      element,
+      call,
+      app,
+      eventually,
+      injector,
+      get pid() {
+        return suiteContext.pid;
+      },
+      set pid(value) {
+        suiteContext.pid = value;
+      },
+    }),
+  );
+
+  await run("MCP cancellation stops a running batch", async () =>
+    scenario17({
+      reset,
+      readState,
+      observe,
+      element,
+      call,
+      app,
+      cancelWaitMs,
+      eventually,
+      nextStepMs,
+    }),
+  );
+
+  await run("a batch cancelled while queued never starts", async () =>
+    scenario18({
+      reset,
+      readState,
+      dir,
+      bundle,
+      eventually,
+      call,
+      ok,
+      observe,
+      element,
+      app,
+    }),
+  );
+
+  await run("gateway: cancelling a running batch stops it", async () =>
+    scenario19({
+      reset,
+      readState,
+      env,
+      root,
+      app,
+      element,
+      cancelWaitMs,
+      eventually,
+      nextStepMs,
+    }),
+  );
+
+  await run("Stop from the menu during a batch", async () =>
+    scenario20({
+      reset,
+      readState,
+      observe,
+      element,
+      call,
+      app,
+      eventually,
+      menuTool,
+    }),
+  );
+
+  await run(
+    "wall time: one batch versus the same steps as single calls",
+    async () => scenario21({ element, reset, observe, call, ok, app, timings }),
+  );
+
+  await run("a target resized in place is still pressed", async () =>
+    scenario22({
+      reset,
+      observe,
+      element,
+      command,
+      eventually,
+      readState,
+      events,
+      call,
+      app,
+      ok,
+    }),
+  );
+
+  await run("observing an app between windows waits for one", async () =>
+    scenario23({
+      reset,
+      command,
+      eventually,
+      readState,
+      events,
+      call,
+      app,
+      ok,
+    }),
+  );
+
+  await run("js: getPixel reads the latest screenshot's pixels", async () =>
+    scenario24({ reset, dir, call, bundleId, ok, decodePng, magentaBox }),
+  );
+
+  // Last: the worker remembers a Qt app for the life of its process.
+  await run("a Qt app's no-effect click names the next route", async () =>
+    scenario25({
+      reset,
+      dir,
+      command,
+      eventually,
+      readState,
+      events,
+      observe,
+      element,
+      center,
+      call,
+      ok,
+    }),
+  );
+
+  // A test app taking the foreground fails; the user switching apps is only reported.
+  cases.push({
+    name: "user focus kept",
+    status: "passed",
+    ms: 0,
+    details: {
+      before: userFront,
+      ...assertUserFocusKept(userFront, "batch E2E"),
+    },
+  });
+  suiteContext.outcome = cases.some((item) => item.status === "failed")
+    ? "failed"
+    : cases.some((item) => item.status === "blocked")
+      ? "passed_with_blocked"
+      : only
+        ? "partial"
+        : "passed";
+}

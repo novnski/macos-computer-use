@@ -1,6 +1,7 @@
 impl EngineError {
     pub fn code(&self) -> &str {
         match self {
+            Self::DisplayAwakeNotAllowed=>"display_awake_not_allowed",
             Self::ActionBusy => "action_busy",
             Self::ActionLockUnavailable(_) => "action_lock_unavailable",
             Self::InvalidStep(_) => "invalid_step",
@@ -30,6 +31,7 @@ impl EngineError {
             Self::ActionUnsupported(_) => "unsupported_action",
             Self::ActionPreparation(_) => "action_preparation_failed",
             Self::InvalidInput(_) => "invalid_input",
+            Self::InvalidExpectation(_) => "invalid_expectation",
             Self::AppUnresponsive(_) => "app_unresponsive",
             Self::InvalidDragPath(_) => "invalid_drag_path",
             Self::SecureField => "secure_field",
@@ -75,10 +77,9 @@ impl EngineError {
             Self::SuccessorInterrupted(_) => "successor_interrupted",
             Self::InterventionMonitorUnavailable => "intervention_monitor_unavailable",
             Self::UserInteractionActive(_) => "user_interaction_active",
-            Self::UserInterventionRequiresObservation => {
-                "user_intervention_requires_observation"
-            }
+            Self::UserInterventionRequiresObservation => "user_intervention_requires_observation",
             Self::Remote { code, .. } => code,
+            Self::Structured { code, .. } => code,
             Self::Transport(_) => "engine_transport_failed",
             Self::CancelledBeforeDispatch => "cancelled",
             Self::TimeoutBeforeDispatch => "request_timeout",
@@ -95,7 +96,7 @@ impl EngineError {
 
     pub fn outcome(&self) -> Outcome {
         match self {
-            Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => Outcome::Refused,
+            Self::DisplayAwakeNotAllowed | Self::ActionBusy | Self::ActionLockUnavailable(_) | Self::InvalidStep(_) => Outcome::Refused,
             Self::ProtectedTarget(_)
             | Self::CaptureExcluded(_)
             | Self::ScreenRecordingConsentRequired
@@ -110,6 +111,7 @@ impl EngineError {
             | Self::ActionUnsupported(_)
             | Self::ActionPreparation(_)
             | Self::InvalidInput(_)
+            | Self::InvalidExpectation(_)
             | Self::AppUnresponsive(_)
             | Self::InvalidDragPath(_)
             | Self::SecureField
@@ -162,10 +164,26 @@ impl EngineError {
             | Self::PointerWarpFailed(_) => Outcome::Unknown,
             Self::ForegroundPointerPreparation(_) => Outcome::Unknown,
             Self::Remote { outcome, .. } => *outcome,
+            Self::Structured { details, .. } => {
+                if details["outcome"] == "unknown" {
+                    Outcome::Unknown
+                } else {
+                    Outcome::Refused
+                }
+            }
             Self::CancelledBeforeDispatch | Self::CaptureCancelled => Outcome::Cancelled,
             Self::TimeoutBeforeDispatch | Self::CaptureTimeout => Outcome::Timeout,
             Self::CancelledAfterDispatch | Self::TimeoutAfterDispatch => Outcome::Unknown,
             _ => Outcome::Error,
+        }
+    }
+}
+
+impl EngineError {
+    pub fn details(&self) -> Option<&serde_json::Value> {
+        match self {
+            Self::Structured { details, .. } => Some(details),
+            _ => None,
         }
     }
 }

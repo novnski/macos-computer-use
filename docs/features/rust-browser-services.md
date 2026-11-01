@@ -1,0 +1,79 @@
+# Rust browser services
+
+The Rust browser session owns opaque browser/tab handles, isolated Chrome profiles,
+completed download objects and private artifact publication. Extension service state is
+scoped to its exact client, task and tab. Explicit site blocks are checked on each call,
+frame and network redirect; a service never retries a triggering input.
+
+`tab.dev.network` captures bounded request metadata and strips query/fragment values from
+summaries. `tab.dev.trace` streams the real Chrome trace, summarizes main-thread long tasks,
+FCP/LCP, CLS and network activity, and saves its bytes and SHA-256 in a verified artifact.
+The default trace limit is 64 MiB/30 seconds; callers can request up to 256 MiB/120 seconds.
+A duration stop retains its result until collected, while interruption removes the session.
+
+`tab.recording` samples real PNG browser captures through the same geometry and password
+redaction checks as screenshots. Timer frames and action fill-in frames are encoded natively
+as GIF89a, with action labels, pointer rings, a progress bar and centisecond timing metadata.
+It supports 1–10 fps, an encoded width of 320–1600 pixels and up to five minutes. Captured PNGs and
+the encoded GIF each have a 64 MiB bound. Frame reads are indexed and non-destructive;
+only successful artifact publication acknowledges disposal. `keepFrames` publishes the PNGs
+and metadata in the same atomic artifact directory. Raw screencast pixels are not accepted
+as proof of a redacted frame.
+
+Downloads support both locator collection and the ordinary awaited Playwright pattern:
+
+```js
+const next = tab.playwright.waitForEvent('download');
+await tab.playwright.getByRole('link', { name: 'Download' }).click();
+const download = await next;
+const path = await download.path();
+```
+
+The collector arms before the click and reads the original intercepted HTTP or Blob body
+once, up to 64 MiB. The completed Download object exposes its owning page, URL, suggested
+filename, failure, path, cancellation, deletion, `saveAs` and an async iterable read stream.
+Saved-object operations use an opaque token; callers cannot select another source file.
+`saveAs` atomically publishes a verified complete copy, retaining its replacement semantics.
+
+Media downloads first reuse the exact loaded frame resource. A fallback Chrome resource
+request retains browser credentials, follows redirects through the shared Fetch policy
+broker and refuses conflicting request routes. Google document exports and visible YouTube
+transcripts use these same bounded, private artifact paths. Rich clipboard representations
+are authorized in the extension and handled by the app engine, with a separate bounded
+bridge payload for text/HTML/PNG items.
+
+A fresh headless Chrome for Testing profile uses mock keychain/basic password-store flags,
+disables sync, and redirects its default downloads into its private profile. It never opens
+or copies the user's Chrome profile. Four managed profiles may exist at once. Disk/media
+caches are each capped at 32 MiB; a sampled 512 MiB total profile guard stops and removes a
+profile that exceeds its storage budget. Sampling can briefly overshoot. Every cleanup
+verifies the marker, ownership and exact Chrome profile command before killing or deleting.
+Dead-owner profiles are swept at the next launch. Launch cancellation/deadline checks run
+inside preparation, including immediately before Chrome is spawned.
+
+Each artifact category admits at most 512 retained outputs and 2 GiB under a shared lock.
+Published outputs are retained; capacity exhaustion refuses a new publication. Verified
+partial directories from dead writers are recovered at the next admission. Streams retained
+by the extension share a 256 MiB aggregate budget. Downloads honor
+`MACOS_COMPUTER_USE_DOWNLOAD_DIR`; other artifacts use `MACOS_COMPUTER_USE_ARTIFACT_DIR`
+or the private application cache.
+
+`BrowserSession::turn_ended()` releases temporary tabs, recordings and isolated profiles
+while ordinary handles remain available. `shutdown()` also closes handles and awaits tracked
+profile and connection cleanup. `resource_state()` and `wait_for_cleanup()` provide lifecycle
+readback; failed or pending cleanup remains visible to the server's shutdown ownership gate.
+
+The production VM E2E entry point is `e2e/rust-browser-api.ts`, with focused service and
+owner-crash helpers. It writes `services-evidence.json`, native hashes, decoded GIF timing,
+redaction-pixel evidence and the exact cell receipts. These sources define repeatable tests;
+passing static checks alone does not establish VM acceptance.
+
+Binary upload payloads cross a dedicated bridge rather than the ordinary JSON argument path.
+Native staging accepts at most 60 MiB per file and 128 MiB per session, including pending
+writers. Each file has an opaque reservation, an owner-private directory and a verified hash.
+The extension associates it with the exact frame loader/session; navigation, frame removal,
+client loss and turn/session cleanup revoke its native ownership. Successful cells keep the
+file available to Chrome's lazy File readers. Lost lifecycle events clear all staged files
+for that exact handle. Staged uploads from a dead owner are reclaimed at the next staging
+admission; failed cleanup remains present in `resource_state()` and blocks a clean shutdown
+receipt. Payload names and MIME/lastModified metadata remain separate from host source paths.

@@ -14,7 +14,9 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         let key = native::target_key(app);
         self.operator
-            .require_allowed(control.session_id(), key.as_deref())
+            .require_allowed(control.session_id(), key.as_deref())?;
+        #[cfg(target_os="macos")] native::policy_guard_app(app)?;
+        Ok(())
     }
 
     fn guarded_capture(
@@ -22,14 +24,23 @@ impl LocalEngine {
         options: CaptureOptions,
         control: &RequestControl,
     ) -> Result<ScreenCapture, EngineError> {
-        self.operator
-            .require_allowed(control.session_id(), None)?;
+        self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(&options.target)?;
         self.require_operator(control, &app)?;
-        native::capture(&CaptureOptions {
-            target: AppTarget::Pid { pid: app.pid },
-            window_id: options.window_id,
-        }, control)
+        self.focus_guard.note_read_target(control.session_id(), &app);
+        let generation = self.structured.generation();
+        let capture = native::capture(
+            &CaptureOptions {
+                target: AppTarget::Pid { pid: app.pid },
+                window_id: options.window_id,
+            },
+            control,
+        )?;
+        self.require_operator(control, &app)?;
+        control.check_before_dispatch()?;
+        self.structured
+            .observed(control.session_id(), app.pid, generation);
+        Ok(capture)
     }
 
     fn action_successor(
@@ -135,10 +146,19 @@ impl LocalEngine {
             intervention,
             lease,
         } = read;
+        let settle_cap = action_contract::settle_cap(settle_cap);
         let mut next_options = ObserveOptions::bounded(
             AppTarget::Pid { pid: app.pid },
-            limit,
-            max_depth,
+            if action_contract::full_effect() {
+                1_200
+            } else {
+                limit
+            },
+            if action_contract::full_effect() {
+                30
+            } else {
+                max_depth
+            },
         );
         if before.is_some() {
             // An observation-backed action already requested renderer accessibility. Keep its
@@ -152,10 +172,12 @@ impl LocalEngine {
         let started = Instant::now();
         // This is the one deadline for the whole paired read, including immediate successors.
         // A zero settle cap changes polling only; it never restores the native 15 s budget.
-        let settle_deadline = started + Duration::from_millis(1_300);
+        let settle_deadline = started + settle_cap.max(Duration::from_millis(1_300));
         let deadline = control
             .deadline
-            .map_or(settle_deadline, |request_deadline| settle_deadline.min(request_deadline));
+            .map_or(settle_deadline, |request_deadline| {
+                settle_deadline.min(request_deadline)
+            });
         let mut post_read_error = None;
         let mut settled = false;
         let mut complete_reads = 0_u8;
@@ -171,25 +193,20 @@ impl LocalEngine {
         };
         let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
-            let native_read = match self.bounded_successor_read(
-                &next_options,
-                ttl,
-                deadline,
-                &prior,
-                &wait,
-            )? {
-                PassiveSuccessorRead::Completed(result) => *result,
-                PassiveSuccessorRead::Deadline => {
-                    self.successor_checkpoint(control, app, intervention, lease)?;
-                    post_read_error = Some("successor_read_deadline".to_string());
-                    break None;
-                }
-                PassiveSuccessorRead::Unavailable => {
-                    self.successor_checkpoint(control, app, intervention, lease)?;
-                    post_read_error = Some("successor_read_unavailable".to_string());
-                    break None;
-                }
-            };
+            let native_read =
+                match self.bounded_successor_read(&next_options, ttl, deadline, &prior, &wait)? {
+                    PassiveSuccessorRead::Completed(result) => *result,
+                    PassiveSuccessorRead::Deadline => {
+                        self.successor_checkpoint(control, app, intervention, lease)?;
+                        post_read_error = Some("successor_read_deadline".to_string());
+                        break None;
+                    }
+                    PassiveSuccessorRead::Unavailable => {
+                        self.successor_checkpoint(control, app, intervention, lease)?;
+                        post_read_error = Some("successor_read_unavailable".to_string());
+                        break None;
+                    }
+                };
             match native_read {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
@@ -224,8 +241,9 @@ impl LocalEngine {
                         break None;
                     }
                     complete_reads = complete_reads.saturating_add(1);
-                    let net_changed = before
-                        .is_some_and(|before| successor_settle_changed(before, &observation.elements));
+                    let net_changed = before.is_some_and(|before| {
+                        successor_settle_changed(before, &observation.elements)
+                    });
                     if settle_cap.is_zero() {
                         settled = true;
                         break Some(observation);
@@ -254,22 +272,10 @@ impl LocalEngine {
                         Duration::from_millis(75)
                     };
                     if remaining <= quiet + read_headroom {
-                        self.successor_quiet_wait(
-                            remaining,
-                            control,
-                            app,
-                            intervention,
-                            lease,
-                        )?;
+                        self.successor_quiet_wait(remaining, control, app, intervention, lease)?;
                         break last_complete;
                     }
-                    self.successor_quiet_wait(
-                        quiet,
-                        control,
-                        app,
-                        intervention,
-                        lease,
-                    )?;
+                    self.successor_quiet_wait(quiet, control, app, intervention, lease)?;
                 }
                 Err(error) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
@@ -316,7 +322,9 @@ impl LocalEngine {
                 &observation,
                 next_options,
             );
-            if let Err(error) = self.successor_checkpoint(control, app, &observation.intervention, lease) {
+            if let Err(error) =
+                self.successor_checkpoint(control, app, &observation.intervention, lease)
+            {
                 self.observation_store().retire(&observation.observation_id);
                 return Err(error);
             }
@@ -349,6 +357,8 @@ impl LocalEngine {
     ) -> Result<(), EngineError> {
         control.check_before_dispatch()?;
         self.require_operator(control, &stored.app)?;
+        self.structured
+            .require_fresh_observation(control.session_id(), stored.app.pid)?;
         self.interventions.validate(&stored.intervention)?;
         if self.observation_store().consume(observation_id) {
             self.distractions.note_action(
@@ -367,20 +377,26 @@ impl LocalEngine {
         options: ObserveOptions,
         control: &RequestControl,
     ) -> Result<Observation, EngineError> {
-        self.operator
-            .require_allowed(control.session_id(), None)?;
+        self.operator.require_allowed(control.session_id(), None)?;
         let observation_id = Uuid::new_v4().to_string();
         let ttl = { self.observation_store().ttl };
         let resolved = native::resolve_target(&options.target)?;
         self.require_operator(control, &resolved)?;
+        self.focus_guard.note_read_target(control.session_id(),&resolved);
+        native::warm_input_policy(&resolved,control)?;
         let include_blockers = options.include_blockers;
+        let include_menu_bar=options.include_menu_bar;let window_id=options.window_id;
+        let request_web_accessibility=options.request_web_accessibility;
         let options = ObserveOptions::bounded(
             AppTarget::Pid { pid: resolved.pid },
             options.limit,
             options.max_depth,
         )
         .with_blockers(include_blockers);
+        let mut options=if request_web_accessibility{options}else{options.passive_only()};
+        options.include_menu_bar=include_menu_bar;options.window_id=window_id;
         let intervention_read = self.interventions.begin(resolved.pid);
+        let structured_generation = self.structured.generation();
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
@@ -390,6 +406,8 @@ impl LocalEngine {
                     &observation,
                     options,
                 );
+                self.structured
+                    .observed(control.session_id(), resolved.pid, structured_generation);
                 Ok(observation)
             }
             Err(error) => {

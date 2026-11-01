@@ -1,49 +1,26 @@
+import { endTask, leaseTab, settleFeedback } from "./activity";
+import { createCommandHandler, type Packet } from "./background-command";
+import { installBrowserDebugger } from "./background-debugger";
+import { createInputTracker } from "./background-input";
 import {
-  endTask,
-  forgetTab,
-  leaseTab,
-  markTab,
-  refreshBadge,
-  settleFeedback,
-  updateCursor,
-} from "./activity";
+  type CleanupResource,
+  createBrowserQuiescence,
+} from "./browser-quiescence";
 import {
   dropNativeChunks,
   type NativePacket,
   receiveNativePacket,
 } from "./native-transport";
 import {
-  assertTabAllowed,
-  assertUrlAllowed,
-  setBlockedSites,
-  trackTabs,
-} from "./site-policy";
-import {
-  applyViewport,
-  forgetSurface,
-  recordEvent,
-  runtimeContexts,
-  surfaceCommand,
-} from "./surfaces";
-import {
-  armDownload,
-  cancelClientDownloads,
-  cancelDownload,
-  cancelTabDownload,
-  cancelTaskDownloads,
-  downloadEvent,
-  readDownload,
-  routingCommand,
-} from "./transfers";
+  disposeRustBrowser,
+  forgetRustBrowser,
+  setRustBrowserPolicy,
+  setRustBrowserReady,
+} from "./rust-browser";
+import { setBlockedSites, trackTabs } from "./site-policy";
+import { applyViewport } from "./surfaces";
+import { cancelClientDownloads } from "./transfers";
 
-type Packet = {
-  id?: number;
-  method?: string;
-  params?: Record<string, unknown>;
-  sessionId?: string;
-  result?: unknown;
-  error?: { code: number; message: string };
-};
 let port: chrome.runtime.Port | undefined;
 let connecting = false;
 let retryDelay = 2000;
@@ -54,101 +31,71 @@ const clients = new Set<string>();
 const scopes = new Map<string, Set<number>>();
 const tasks = new Map<string, string>();
 const stoppedTasks = new Set<string>();
-type HeldInput = {
-  debuggee: chrome.debugger.Debuggee & { sessionId?: string };
-  method: string;
-  params: Record<string, unknown>;
-};
-const heldInputs = new Map<string, Map<string, HeldInput>>();
-
+const endingTasks = new Set<string>();
+const scopeReady = new Map<string, Promise<void>>();
+const resources = new Map<
+  string,
+  { taskId: string; resource: CleanupResource }
+>();
+const clientCleanup = new Map<string, Promise<void>>();
+const clientOwners = new Map<string, string>();
+const clientTabs = new Map<string, Set<number>>();
+const quiescence = createBrowserQuiescence({
+  stop: (task) => stoppedTasks.add(task),
+  clients: (task) => [
+    ...new Set(
+      [...tasks]
+        .filter(([, owner]) => owner === task)
+        .map(([client]) => client)
+        .concat(
+          [...clientOwners]
+            .filter(([, owner]) => owner === task)
+            .map(([client]) => client),
+        )
+        .concat(
+          [...resources]
+            .filter(([, value]) => value.taskId === task)
+            .map(([client]) => client),
+        ),
+    ),
+  ],
+  tabs: (ids) => [
+    ...new Set(
+      ids.flatMap((client) => [
+        ...(scopes.get(client) ?? clientTabs.get(client) ?? []),
+      ]),
+    ),
+  ],
+  cleanup: async (task, ids) => {
+    await Promise.all(ids.map((client) => detachClient(client)));
+    await disposeRustBrowser({ task });
+    await endTask(task);
+  },
+  post: (packet) => port?.postMessage(packet),
+});
 function assertClientActive(clientId: string) {
   const taskId = tasks.get(clientId);
   if (!taskId)
     throw new Error("client_disconnected: Browser client is no longer active");
+  if (endingTasks.has(taskId))
+    throw new Error("task_ending: browser work is draining");
   if (stoppedTasks.has(taskId))
     throw new Error(
       "app_stopped_by_user: The user stopped this browser task; no command was sent.",
     );
 }
 
-async function sendTrackedCommand(
-  clientId: string,
-  debuggee: HeldInput["debuggee"],
-  method: string,
-  params: Record<string, unknown>,
-) {
-  assertClientActive(clientId);
-  const releasing = params.type === "keyUp" || params.type === "mouseReleased";
-  if (!releasing) rememberInput(clientId, debuggee, method, params);
-  const result = await routingCommand(debuggee, clientId, method, () =>
-    chrome.debugger.sendCommand(debuggee, method, params),
+const inputTracker = createInputTracker(assertClientActive),
+  releaseHeldInput = inputTracker.releaseHeldInput;
+const sendTrackedCommand: typeof inputTracker.sendTrackedCommand = (
+  client,
+  debuggee,
+  method,
+  params,
+) =>
+  quiescence.cdp(client, debuggee.tabId, () =>
+    inputTracker.sendTrackedCommand(client, debuggee, method, params),
   );
-  if (releasing) rememberInput(clientId, debuggee, method, params);
-  return result;
-}
-
-async function releaseHeldInput(clientId: string) {
-  const held = heldInputs.get(clientId);
-  heldInputs.delete(clientId);
-  if (!held) return;
-  for (const entry of [...held.values()].reverse()) {
-    if (entry.method === "Input.dispatchMouseEvent")
-      await chrome.debugger
-        .sendCommand(entry.debuggee, "Input.cancelDragging")
-        .catch(() => {});
-    await chrome.debugger
-      .sendCommand(entry.debuggee, entry.method, entry.params)
-      .catch(() => {});
-  }
-}
-
-function rememberInput(
-  clientId: string,
-  debuggee: HeldInput["debuggee"],
-  method: string | undefined,
-  params: Record<string, unknown>,
-) {
-  if (
-    method !== "Input.dispatchKeyEvent" &&
-    method !== "Input.dispatchMouseEvent"
-  )
-    return;
-  const held = heldInputs.get(clientId) ?? new Map<string, HeldInput>();
-  heldInputs.set(clientId, held);
-  const prefix = `${debuggee.tabId}:${debuggee.sessionId ?? ""}:`;
-  if (method === "Input.dispatchMouseEvent" && params.type === "mouseMoved") {
-    for (const [key, input] of held)
-      if (key.startsWith(`${prefix}mouse:`))
-        Object.assign(input.params, { x: params.x, y: params.y });
-    return;
-  }
-  const keyboard = method === "Input.dispatchKeyEvent";
-  const key =
-    prefix +
-    (keyboard
-      ? `key:${params.code ?? params.key ?? params.windowsVirtualKeyCode}`
-      : `mouse:${params.button}`);
-  if (params.type === "keyUp" || params.type === "mouseReleased") {
-    held.delete(key);
-    return;
-  }
-  if (!["rawKeyDown", "keyDown", "mousePressed"].includes(String(params.type)))
-    return;
-  held.set(key, {
-    debuggee,
-    method,
-    params: keyboard
-      ? {
-          ...params,
-          type: "keyUp",
-          modifiers: 0,
-          text: undefined,
-          unmodifiedText: undefined,
-          autoRepeat: false,
-        }
-      : { ...params, type: "mouseReleased", buttons: 0, modifiers: 0 },
-  });
-}
 const targetInfo = new Map<number, Record<string, unknown>>();
 const deliveredContexts = new Map<string, Map<number, string>>();
 let instanceId = "";
@@ -208,14 +155,12 @@ const detaching = new Map<number, Promise<void>>();
  * attach in that window would fail with "Another debugger is already attached", so attach waits.
  */
 function releaseDebugger(tabId: number, before?: () => Promise<unknown>) {
+  const cleanup = forgetRustBrowser(tabId);
   const previous = detaching.get(tabId);
   const done: Promise<void> = (async () => {
     await previous;
-    if (before)
-      await Promise.race([
-        before().catch(() => {}),
-        new Promise((resolve) => setTimeout(resolve, 5000)),
-      ]);
+    await cleanup;
+    if (before) await before();
     await chrome.debugger.detach({ tabId }).catch(() => {});
   })().finally(() => {
     if (detaching.get(tabId) === done) detaching.delete(tabId);
@@ -228,6 +173,7 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   if (tab.id === undefined) throw new Error("Tab has no ID");
   if (!scopes.get(clientId)?.has(tab.id))
     throw new Error("Tab is outside this connection's selected scope");
+  clientTabs.set(clientId, new Set(scopes.get(clientId)));
   let owners = attached.get(tab.id);
   if (!owners) {
     const tabId = tab.id;
@@ -249,6 +195,11 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
           await chrome.debugger.detach({ tabId }).catch(() => {});
           throw error;
         }
+        await chrome.debugger.sendCommand({ tabId }, "Target.setAutoAttach", {
+          autoAttach: true,
+          waitForDebuggerOnStart: false,
+          flatten: true,
+        });
         const created = new Set<string>();
         attached.set(tabId, created);
         const info = (await chrome.debugger.sendCommand(
@@ -288,16 +239,71 @@ async function attach(tab: chrome.tabs.Tab, clientId: string) {
   }
   return `tab-${tab.id}`;
 }
-async function detachClient(clientId: string) {
-  dropNativeChunks(clientId);
+function detachClient(clientId: string, exclude?: string): Promise<void> {
+  const prior = clientCleanup.get(clientId);
+  if (prior) return prior;
   const taskId = tasks.get(clientId);
   tasks.delete(clientId);
+  dropNativeChunks(clientId);
+  const cleanup = (async () => {
+    await quiescence.drain([clientId], [], exclude);
+    await detachSettledClient(clientId, taskId);
+    await quiescence.drain(
+      [clientId],
+      [...(clientTabs.get(clientId) ?? [])],
+      exclude,
+    );
+  })();
+  clientCleanup.set(clientId, cleanup);
+  void cleanup.then(
+    () => {
+      if (clientCleanup.get(clientId) === cleanup) {
+        clientCleanup.delete(clientId);
+        clientOwners.delete(clientId);
+        clientTabs.delete(clientId);
+      }
+    },
+    () => {},
+  );
+  return cleanup;
+}
+async function quiesceTask(
+  task: string,
+  exclude?: string,
+): Promise<() => void> {
+  const ids = [...tasks]
+    .filter(([, owner]) => owner === task)
+    .map(([id]) => id);
+  endingTasks.add(task);
+  await quiescence.within(quiescence.drain(ids, [], exclude), 5000);
+  return () => endingTasks.delete(task);
+}
+async function finishLegacyTask(task: string) {
+  stoppedTasks.add(task);
+  const ids = [...tasks]
+    .filter(([, owner]) => owner === task)
+    .map(([id]) => id);
+  await quiescence.drain(ids, [
+    ...new Set(ids.flatMap((id) => [...(scopes.get(id) ?? [])])),
+  ]);
+  await Promise.all(ids.map((id) => detachClient(id)));
+  await disposeRustBrowser({ task });
+  await endTask(task);
+}
+async function detachSettledClient(
+  clientId: string,
+  taskId: string | undefined,
+) {
+  dropNativeChunks(clientId);
+  await disposeRustBrowser({ client: clientId });
   await cancelClientDownloads(clientId);
   await releaseHeldInput(clientId);
   for (const key of deliveredContexts.keys())
     if (key.startsWith(`${clientId}:`)) deliveredContexts.delete(key);
   clients.delete(clientId);
   scopes.delete(clientId);
+  resources.delete(clientId);
+  scopeReady.delete(clientId);
   if (taskId)
     setTimeout(() => {
       if (![...tasks.values()].includes(taskId)) void endTask(taskId);
@@ -312,292 +318,26 @@ async function detachClient(clientId: string) {
     }
   }
 }
-async function command(clientId: string, message: Packet): Promise<unknown> {
-  if (!tasks.has(clientId))
-    throw new Error(
-      "client_disconnected: This browser client is no longer active",
-    );
-  const taskId = tasks.get(clientId);
-  if (
-    taskId &&
-    stoppedTasks.has(taskId) &&
-    ![
-      "MacOSComputerUse.endTask",
-      "MacOSComputerUse.listTabs",
-      "MacOSComputerUse.downloadCancel",
-      "Browser.close",
-    ].includes(message.method ?? "")
-  )
-    throw new Error(
-      "app_stopped_by_user: The user stopped this browser task; no command was sent.",
-    );
-  const params = message.params ?? {};
-  if (message.sessionId) {
-    const top = message.sessionId.startsWith("tab-");
-    const tabId = top
-      ? Number(message.sessionId.slice(4))
-      : nested.get(message.sessionId);
-    if (tabId === undefined || !attached.get(tabId)?.has(clientId))
-      throw new Error("Unknown or detached tab session");
-    await assertTabAllowed(tabId);
-    if (message.method === "Page.navigate") assertUrlAllowed(params.url);
-    const debuggee: chrome.debugger.Debuggee & { sessionId?: string } = top
-      ? { tabId }
-      : { tabId, sessionId: message.sessionId };
-    if (message.method?.startsWith("Input.")) {
-      await leaseTab(tabId, tasks.get(clientId) ?? clientId);
-      if (typeof params.x === "number" && typeof params.y === "number")
-        await updateCursor(
-          tabId,
-          params.x,
-          params.y,
-          params.type === "mousePressed",
-        );
-    }
-    if (taskId && stoppedTasks.has(taskId))
-      throw new Error("app_stopped_by_user: Input canceled before dispatch");
-    // Chrome exposes one debugger session per tab. Enabling Runtime for a second client
-    // does not emit the existing contexts again, so replay its current context inventory.
-    const replay =
-      top && message.method === "Runtime.enable" ? runtimeContexts(tabId) : [];
-    const result = await sendTrackedCommand(
-      clientId,
-      debuggee,
-      message.method ?? "",
-      params,
-    );
-    for (const context of replay) {
-      const data = context.context as { id: number };
-      // The page can navigate while a new client attaches. Never replay an expired context.
-      const alive = await chrome.debugger
-        .sendCommand(debuggee, "Runtime.evaluate", {
-          expression: "void 0",
-          contextId: data.id,
-          returnByValue: true,
-        })
-        .then(
-          () => true,
-          () => false,
-        );
-      if (alive)
-        emit(clientId, {
-          method: "Runtime.executionContextCreated",
-          params: context,
-          sessionId: message.sessionId,
-        });
-    }
-    return result;
-  }
-  switch (message.method) {
-    case "Browser.getVersion":
-      return {
-        protocolVersion: "1.3",
-        product:
-          navigator.userAgent.match(/Chrome\/[^ ]+/)?.[0] ?? "Chrome/130.0.0.0",
-        revision: "macos-computer-use",
-        userAgent: navigator.userAgent,
-        jsVersion: "V8",
-      };
-    case "Browser.getWindowForTarget": {
-      const tab = await chrome.tabs.get(
-        resolveTarget(clientId, params.targetId),
-      );
-      const win = await chrome.windows.get(tab.windowId);
-      return {
-        windowId: tab.windowId,
-        bounds: {
-          left: win.left,
-          top: win.top,
-          width: win.width,
-          height: win.height,
-          windowState: win.state,
-        },
-      };
-    }
-    case "Target.getBrowserContexts":
-      return { browserContextIds: [] };
-    case "Target.getTargetInfo":
-      return params.targetId
-        ? {
-            targetInfo: target(
-              await chrome.tabs.get(resolveTarget(clientId, params.targetId)),
-            ),
-          }
-        : {};
-    case "Target.getTargets":
-      return {
-        targetInfos: (await chrome.tabs.query({}))
-          .filter(
-            (tab) =>
-              eligible(tab) && scopes.get(clientId)?.has(tab.id as number),
-          )
-          .map(target),
-      };
-    case "Target.setDiscoverTargets": {
-      for (const tab of (await chrome.tabs.query({})).filter(
-        (tab) => eligible(tab) && scopes.get(clientId)?.has(tab.id as number),
-      ))
-        emit(clientId, {
-          method: "Target.targetCreated",
-          params: { targetInfo: target(tab) },
-        });
-      return {};
-    }
-    case "Target.setAutoAttach": {
-      clients.add(clientId);
-      for (const tab of (await chrome.tabs.query({})).filter(
-        (tab) => eligible(tab) && scopes.get(clientId)?.has(tab.id as number),
-      )) {
-        await attach(tab, clientId).catch((error) =>
-          port?.postMessage({
-            type: "diagnostic",
-            message: `Cannot attach tab ${tab.id}: ${String(error)}`,
-          }),
-        );
-      }
-      return {};
-    }
-    case "Target.attachToTarget": {
-      const tab = await chrome.tabs.get(
-        resolveTarget(clientId, params.targetId),
-      );
-      if (tab.id !== undefined) await assertTabAllowed(tab.id);
-      return { sessionId: await attach(tab, clientId) };
-    }
-    case "Target.createTarget": {
-      assertUrlAllowed(params.url);
-      const tab = await chrome.tabs.create({
-        url: typeof params.url === "string" ? params.url : "about:blank",
-        active: false,
-      });
-      try {
-        assertClientActive(clientId);
-        if (tab.id !== undefined) scopes.get(clientId)?.add(tab.id);
-        await attach(tab, clientId);
-      } catch (error) {
-        if (tab.id !== undefined)
-          await chrome.tabs.remove(tab.id).catch(() => {});
-        throw error;
-      }
-      return { targetId: target(tab).targetId };
-    }
-    case "Target.closeTarget":
-      await chrome.tabs.remove(resolveTarget(clientId, params.targetId));
-      return { success: true };
-    case "Target.activateTarget":
-      await chrome.tabs.update(resolveTarget(clientId, params.targetId), {
-        active: true,
-      });
-      return {};
-    case "Target.detachFromTarget": {
-      const id = Number(String(params.sessionId).replace(/^tab-/, ""));
-      attached.get(id)?.delete(clientId);
-      if (attached.get(id)?.size === 0) {
-        attached.delete(id);
-        await releaseDebugger(id);
-      }
-      return {};
-    }
-    case "Browser.close":
-      await detachClient(clientId);
-      return {};
-    case "MacOSComputerUse.listTabs":
-      return { tabs: await chrome.tabs.query({}) };
-    case "MacOSComputerUse.command": {
-      const tabId = Number(params.tabId);
-      if (!scopes.get(clientId)?.has(tabId))
-        throw new Error("Tab outside selected scope");
-      await assertTabAllowed(tabId);
-      if (params.method === "Page.navigate")
-        assertUrlAllowed((params.params as { url?: unknown } | undefined)?.url);
-      await leaseTab(tabId, tasks.get(clientId) ?? clientId);
-      if (taskId && stoppedTasks.has(taskId))
-        throw new Error(
-          "app_stopped_by_user: Command canceled before dispatch",
-        );
-      return sendTrackedCommand(
-        clientId,
-        { tabId },
-        String(params.method),
-        (params.params ?? {}) as Record<string, unknown>,
-      );
-    }
-    case "MacOSComputerUse.endTask":
-      if (taskId) await cancelTaskDownloads(taskId);
-      await endTask(tasks.get(clientId) ?? clientId);
-      if (taskId) stoppedTasks.delete(taskId);
-      return {};
-    case "MacOSComputerUse.downloadArm": {
-      const tabId = Number(params.tabId);
-      if (!scopes.get(clientId)?.has(tabId))
-        throw new Error("Tab outside selected scope");
-      return armDownload(
-        tabId,
-        clientId,
-        tasks.get(clientId) ?? clientId,
-        Number(params.timeoutMs ?? 30000),
-        (method, data) => emit(clientId, { method, params: data }),
-        async () => {
-          await attach(await chrome.tabs.get(tabId), clientId);
-          assertClientActive(clientId);
-        },
-      );
-    }
-    case "MacOSComputerUse.downloadRead": {
-      const tabId = Number(params.tabId);
-      if (!scopes.get(clientId)?.has(tabId))
-        throw new Error("Tab outside selected scope");
-      return readDownload(tabId, clientId, String(params.id));
-    }
-    case "MacOSComputerUse.downloadCancel": {
-      const tabId = Number(params.tabId);
-      if (!scopes.get(clientId)?.has(tabId))
-        throw new Error("Tab outside selected scope");
-      await cancelDownload(tabId, clientId);
-      return {};
-    }
-    case "MacOSComputerUse.markTab": {
-      const tabId = Number(params.tabId);
-      if (!scopes.get(clientId)?.has(tabId))
-        throw new Error("Tab outside selected scope");
-      if (params.mode !== "deliverable" && params.mode !== "handoff")
-        throw new Error("Unknown mark mode");
-      await markTab(tabId, params.mode);
-      return {};
-    }
-    case "MacOSComputerUse.openTab": {
-      assertUrlAllowed(params.url);
-      const tab = await chrome.tabs.create({
-        url: typeof params.url === "string" ? params.url : "about:blank",
-        active: params.visible === true,
-      });
-      try {
-        assertClientActive(clientId);
-      } catch (error) {
-        if (tab.id !== undefined)
-          await chrome.tabs.remove(tab.id).catch(() => {});
-        throw error;
-      }
-      if (tab.id !== undefined)
-        await leaseTab(
-          tab.id,
-          tasks.get(clientId) ?? clientId,
-          true,
-          typeof params.sessionName === "string"
-            ? params.sessionName
-            : undefined,
-        );
-      return { tab };
-    }
-    default:
-      return surfaceCommand(
-        message.method ?? "",
-        params,
-        tasks.get(clientId) ?? clientId,
-        scopes.get(clientId) ?? new Set(),
-      );
-  }
-}
+const command = createCommandHandler({
+  attached,
+  nested,
+  clients,
+  scopes,
+  tasks,
+  stoppedTasks,
+  assertClientActive,
+  sendTrackedCommand,
+  emit,
+  target,
+  resolveTarget,
+  eligible,
+  attach,
+  releaseDebugger,
+  releaseHeldInput,
+  detachClient,
+  quiesceTask,
+  diagnostic: (message) => port?.postMessage({ type: "diagnostic", message }),
+});
 async function connect() {
   clearTimeout(retryTimer);
   if (port || connecting) return;
@@ -630,6 +370,40 @@ async function connect() {
         }),
       );
       if (!packet) return;
+      if (port !== connection) return;
+      if (packet.type === "client_stop") {
+        for (const id of packet.clientIds ?? []) {
+          void detachClient(id).catch(() => {});
+        }
+        return;
+      }
+      if (packet.type === "task_end") {
+        const task = packet.taskId;
+        if (task) {
+          if (packet.cleanupId && packet.resource)
+            void quiescence
+              .finish({
+                cleanupId: packet.cleanupId,
+                taskId: task,
+                resource: packet.resource,
+              })
+              .catch(() =>
+                port?.postMessage({
+                  type: "task_cleanup_failed",
+                  cleanupId: packet.cleanupId,
+                  taskId: task,
+                  resource: packet.resource,
+                  code: "cleanup_storage_failed",
+                }),
+              );
+          else void finishLegacyTask(task).catch(() => {});
+        }
+        return;
+      }
+      if (packet.type === "rust_policy") {
+        setRustBrowserPolicy(packet.rules);
+        return;
+      }
       if (packet.type === "operator_stop") {
         if (packet.taskIds) {
           const affected = new Set(packet.taskIds);
@@ -645,16 +419,11 @@ async function connect() {
           })();
           return;
         }
-        const pausedClients = [...tasks.keys()];
         const pausedTasks = [...new Set(tasks.values())];
-        // Refuse commands already awaiting preparation, before async release.
-        tasks.clear();
-        const released = Promise.all(pausedClients.map(releaseHeldInput)).then(
-          () => Promise.all(pausedTasks.map((task) => endTask(task))),
-        );
-        for (const id of attached.keys())
-          void releaseDebugger(id, () => released);
-        attached.clear();
+        for (const task of pausedTasks) stoppedTasks.add(task);
+        void Promise.all(
+          pausedTasks.map((task) => finishLegacyTask(task)),
+        ).catch(() => {});
         return;
       }
       if (packet.type === "policy") {
@@ -662,6 +431,7 @@ async function connect() {
         return;
       }
       if (packet.type === "ready") {
+        setRustBrowserReady(packet.rustPolicy);
         retryDelay = 2000;
         void chrome.storage.session.set({ connected: true, error: null });
         void chrome.action.setBadgeText({ text: "ON" });
@@ -672,7 +442,22 @@ async function connect() {
           packet.clientId,
           new Set(packet.tabId === undefined ? [] : [packet.tabId]),
         );
-        tasks.set(packet.clientId, packet.taskId ?? packet.clientId);
+        const task = packet.taskId ?? packet.clientId;
+        if (quiescence.taskComplete(task)) stoppedTasks.delete(task);
+        tasks.set(packet.clientId, task);
+        clientOwners.set(packet.clientId, task);
+        clientTabs.set(packet.clientId, new Set(scopes.get(packet.clientId)));
+        if (packet.resource) {
+          resources.set(packet.clientId, {
+            taskId: task,
+            resource: packet.resource,
+          });
+          const ready = quiescence.register(task, packet.resource);
+          scopeReady.set(packet.clientId, ready);
+          void ready.catch(() => {
+            tasks.delete(packet.clientId);
+          });
+        }
         return;
       }
       if (packet.type === "disconnect") {
@@ -681,22 +466,28 @@ async function connect() {
       }
       if (packet.type !== "cdp" || !packet.message) return;
       const message = packet.message;
-      void command(packet.clientId, message).then(
-        (result) =>
-          emit(packet.clientId, {
-            id: message.id,
-            sessionId: message.sessionId,
-            result: result ?? {},
-          }),
-        (error) =>
-          emit(packet.clientId, {
-            id: message.id,
-            sessionId: message.sessionId,
-            error: { code: -32000, message: String(error) },
-          }),
-      );
+      void quiescence
+        .command(packet.clientId, message.id, async () => {
+          await scopeReady.get(packet.clientId);
+          return command(packet.clientId, message);
+        })
+        .then(
+          (result) =>
+            emit(packet.clientId, {
+              id: message.id,
+              sessionId: message.sessionId,
+              result: result ?? {},
+            }),
+          (error) =>
+            emit(packet.clientId, {
+              id: message.id,
+              sessionId: message.sessionId,
+              error: { code: -32000, message: String(error) },
+            }),
+        );
     });
     connection.onDisconnect.addListener(() => {
+      setRustBrowserReady(false, false);
       dropNativeChunks();
       const error = chrome.runtime.lastError?.message;
       console.warn("Native host disconnected", error);
@@ -705,19 +496,26 @@ async function connect() {
         error: error ?? "Desktop helper disconnected",
       });
       if (port === connection) port = undefined;
-      const oldClients = [...tasks.keys()];
-      const oldTasks = [...new Set(tasks.values())];
-      const oldTabs = [...attached.keys()];
-      tasks.clear();
-      const released = Promise.all(oldClients.map(releaseHeldInput)).then(() =>
-        Promise.all(oldTasks.map(endTask)),
-      );
-      for (const tabId of oldTabs) void releaseDebugger(tabId, () => released);
-      stoppedTasks.clear();
-      attached.clear();
-      clients.clear();
-      nested.clear();
-      scopes.clear();
+      const owned = [...resources.values()],
+        oldTasks = [...new Set(tasks.values())];
+      for (const task of oldTasks) stoppedTasks.add(task);
+      const terminalResources = new Set<string>();
+      for (const value of owned) {
+        const encoded = JSON.stringify(value.resource);
+        if (terminalResources.has(encoded)) continue;
+        terminalResources.add(encoded);
+        void quiescence
+          .finish({
+            cleanupId: crypto.randomUUID(),
+            taskId: value.taskId,
+            resource: value.resource,
+          })
+          .catch(() => {});
+      }
+      for (const task of oldTasks)
+        if (!owned.some((value) => value.taskId === task))
+          void finishLegacyTask(task).catch(() => {});
+
       void chrome.action.setBadgeText({ text: "OFF" });
       // Reconnect automatically (with backoff) after the desktop helper exits or crashes.
       clearTimeout(retryTimer);
@@ -726,8 +524,10 @@ async function connect() {
     });
     connection.postMessage({
       type: "hello",
-      // 3: enforces the user's blocked websites (site-policy.ts).
-      protocolVersion: 3,
+      // 4: Rust content operations require app-owned policy and an isolated DOM world.
+      protocolVersion: 4,
+      cleanupProtocolVersion: 1,
+      cleanupReceipts: await quiescence.receipts(),
       instanceId,
       name: "Chrome",
       userAgent: navigator.userAgent,
@@ -752,80 +552,19 @@ chrome.runtime.onInstalled.addListener(({ reason }) => {
 });
 chrome.runtime.onStartup.addListener(() => void connect());
 chrome.runtime.onInstalled.addListener(() => void connect());
-chrome.debugger.onEvent.addListener((source, method, params) => {
-  if (source.tabId === undefined) return;
-  if (downloadEvent(source, method, (params ?? {}) as Record<string, unknown>))
-    return;
-  recordEvent(
-    source.tabId,
-    method,
-    params as Record<string, unknown>,
-    source.sessionId,
-  );
-  if (
-    method === "Target.attachedToTarget" &&
-    params &&
-    typeof (params as { sessionId?: string }).sessionId === "string"
-  )
-    nested.set((params as { sessionId: string }).sessionId, source.tabId);
-  for (const clientId of attached.get(source.tabId) ?? [])
-    emit(clientId, {
-      method,
-      params: params as Record<string, unknown>,
-      sessionId: source.sessionId ?? `tab-${source.tabId}`,
-    });
-});
-chrome.debugger.onDetach.addListener((source, reason) => {
-  if (source.tabId === undefined) return;
-  void cancelTabDownload(source.tabId);
-  for (const clientId of attached.get(source.tabId) ?? [])
-    emit(clientId, {
-      method: "Target.detachedFromTarget",
-      params: {
-        sessionId: `tab-${source.tabId}`,
-        targetId:
-          targetInfo.get(source.tabId)?.targetId ?? String(source.tabId),
-        reason,
-      },
-    });
-  attached.delete(source.tabId);
-  forgetSurface(source.tabId);
-});
-chrome.tabs.onUpdated.addListener((id, change, tab) => {
-  if (!eligible(tab)) return;
-  if (change.status === "complete") void refreshBadge(id);
-  for (const clientId of clients) {
-    if (!scopes.get(clientId)?.has(id)) continue;
-    emit(clientId, {
-      method: "Target.targetInfoChanged",
-      params: { targetInfo: target(tab) },
-    });
-    if (!attached.get(id)?.has(clientId))
-      void attach(tab, clientId).catch(() => {});
-  }
-});
-chrome.tabs.onRemoved.addListener((id) => {
-  void cancelTabDownload(id);
-  forgetSurface(id);
-  forgetTab(id);
-  for (const clientId of clients)
-    if (scopes.get(clientId)?.has(id)) {
-      // tabs.onRemoved can arrive before debugger.onDetach. Playwright closes its Page
-      // from this event, and it needs the protocol target ID rather than Chrome's tab ID.
-      emit(clientId, {
-        method: "Target.detachedFromTarget",
-        params: {
-          sessionId: `tab-${id}`,
-          targetId: targetInfo.get(id)?.targetId ?? String(id),
-        },
-      });
-      emit(clientId, {
-        method: "Target.targetDestroyed",
-        params: { targetId: targetInfo.get(id)?.targetId ?? String(id) },
-      });
-    }
-  attached.delete(id);
-  targetInfo.delete(id);
+installBrowserDebugger({
+  attached,
+  nested,
+  clients,
+  scopes,
+  tasks,
+  stoppedTasks,
+  targetInfo,
+  emit,
+  target,
+  eligible,
+  attach,
+  trackTab: (tab, start) => quiescence.tab(tab, start),
 });
 trackTabs();
 void connect();

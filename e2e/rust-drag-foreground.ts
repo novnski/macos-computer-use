@@ -15,6 +15,11 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -164,13 +169,13 @@ let pointerBefore!: Point;
 const client = new Client({ name: "rust-drag-foreground", version: "1" });
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...processEnv(),
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
     MACOS_COMPUTER_USE_ENGINE_SESSION_ID: "drag-foreground-session",
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
-  },
+  }),
   stderr: "pipe",
 });
 const records: Record<string, unknown>[] = [];
@@ -204,18 +209,22 @@ try {
     "secondary user window full-screen",
   );
   pointerBefore = initialUser.hardwarePointer;
-  app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  app = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
-      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorPath,
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: policyPath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   app.stderr.on("data", (chunk) => {

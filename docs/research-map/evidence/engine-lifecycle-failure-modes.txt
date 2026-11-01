@@ -1,0 +1,75 @@
+Engine lifecycle IPC failure inventory (written before implementation)
+
+Boundary: shipped app engine Unix socket, real process identity and live request/session
+ownership. VM-only E2E; no host app launch, permission prompt or unit tests.
+
+1. Status must stay readable after stopping is admitted and must never register the
+   installer/status reader as an agent session or request that makes idle impossible.
+2. The engine process gets one instance UUID and one SHA256 of streamed executable bytes.
+   Clones share identity. Missing/unreadable identity refuses shutdown, never invents a
+   build version or kills a process by PID alone.
+3. Shutdown requires expectedInstanceId. Missing/malformed identity is invalid input;
+   another process instance refuses without changing admission or killing anything.
+4. Admission of stopping and ordinary requests must use the same CaptureAdmission lock.
+   Concurrent shutdown/request arrival either refuses shutdown or refuses new work.
+5. Active native requests, recording finalization, Vision/SCK callbacks, pending capture
+   confirmation, teach/workflow waiters, AgentDesk ownership and isolated browser cleanup
+   all keep the engine busy. Pure cached liveness reads must not prompt, capture or IPC.
+6. An MCP server registers SessionConnected before creating resources. TurnEnded does not
+   release that connected-session lease. Only acknowledged cleanup then SessionDisconnected
+   releases it. Disconnect cannot silently orphan background work or a failed cleanup.
+7. Shutdown refusal leaves the engine available. Repeated shutdown after stopping never
+   produces another accepted response that could trigger exit before the first reply.
+8. A direct handler result cannot mark exit ready. Only the accepted reply's bounded socket
+   write/flush attempt may release exit readiness, including a failed/lost peer write.
+   The transport then refreshes presentation so an idle GPUI subscriber wakes.
+9. Status must report accepted=false; only a successful shutdown admission reports true.
+   The response reports actual counts, pending confirmation and stopping state.
+10. UI capture restart and IPC shutdown use the same additional idle ownership checks.
+    Failed/unlaunched operator restart may resume admission, but cannot cancel an accepted
+    lifecycle shutdown or clear another operation's stop intent.
+11. The default socket and single-owner socket protections are unchanged. Neither stale
+    instance identity nor a busy engine permits forced signals or unrelated-process exit.
+
+Repeatable artifacts: engine-lifecycle-evidence.json captures status/refusal/acceptance,
+streamed executable SHA256 comparison, connected-session retention and drain notification.
+Central runner must also run native recording/perception, teach/workflow, AgentDesk and
+isolated-browser cleanup suites to establish every background liveness dependency.
+
+Startup/install race extension (failure cases before implementation)
+
+12. Installer holds the permanent per-destination-parent lock exclusively across owner
+    stop and bundle swap. App takes that exact lock shared through initial socket ownership.
+    Installer releases before relaunch; neither side unlinks/replaces the lock file.
+13. Another client can load the old app after stop acceptance but before swap. It must wait
+    without accepting engine calls/UI, then reject startup after the installed file changes.
+14. Current executable pathname may already name replacement bytes. Before any wait, pin
+    actual mapped main executable vnode identity through public dyld/libproc APIs and match
+    it to an opened descriptor. A pathname hash alone is never evidence of loaded code.
+15. A bundle replacement after pinning must be detected after the shared lock is acquired.
+    Failures reading mapped identity, descriptor, digest or revalidation all fail closed.
+    A new executable loaded after swap may proceed once the installer releases its lock.
+16. Private lock validation rejects symlinks, wrong ownership, nonregular files, broad
+    permissions and a changed inode at the lock path. Lock waiting is bounded and never
+    kills the installer or a busy engine. Helper child modes remain able to finish cleanup.
+17. The shared startup guard remains alive until engine/socket admission succeeds or fails.
+    Releasing it immediately after hashing would reintroduce a stop-before-bind race.
+18. Lifecycle buildId must reuse the pinned descriptor's digest. Lazy hashing of a replaced
+    pathname after startup lock waiting could misreport an old loaded process as new.
+19. The lock must have exactly mode 0600 and one link, not merely lack group/other bits.
+    Reject hard-linked lock aliases so another pathname cannot acquire the same admission.
+20. Compile-time ABI expectations and exact kernel result size must agree with an independent
+    C helper built against the guest's public SDK. The returned region must contain the actual
+    loaded image header; its vnode device/inode must equal the pinned executable descriptor.
+21. A bound socket does not prove operator feedback exists. Normal app startup requires
+    presentation in the same CaptureAdmission state before socket bind; until SystemUi marks
+    readiness, ordinary work and idle shutdown refuse. Session leases may register/release.
+    Status remains readable and distinguishes operator_presentation from explicit engine_only
+    diagnostics; production CLI rejects missing presentation/readiness or executable mismatch.
+22. Native operator confirmation/text dialogs retain an admission guard until actual native
+    answer/close. User interaction keeps idle shutdown busy even without an agent request;
+    admission refusal must prevent showing a new dialog after stopping is accepted.
+
+Additional repeatable artifact: startup-install-admission-evidence.json must establish old
+loaded-image rejection after swap, new-image admission after lock release, lock validation,
+bounded contention and installer exclusivity through actual engine socket startup.

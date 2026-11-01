@@ -3,18 +3,29 @@
 use std::{
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
 };
 
+use mcu_protocol::TraceContext;
 use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
+mod effects;
 mod isolate;
+mod isolate_setup;
+pub use effects::JsEffect;
+mod media;
+mod module_loader;
+mod output;
+mod utilities;
+mod utility_fs;
 use isolate::Isolate;
+pub use media::{image_dimensions, png_pixel};
+pub use output::{IMAGE_BYTES_LIMIT, JsImage, JsOutput, png_dimensions};
 
 pub const TEXT_LIMIT: usize = 24 * 1024;
 pub const CODE_LIMIT: usize = 256 * 1024;
@@ -22,6 +33,7 @@ pub const CODE_LIMIT: usize = 256 * 1024;
 /// Every binding must honor this control while blocked and must never replay a call.
 #[derive(Clone)]
 pub struct JsCallContext {
+    pub trace: TraceContext,
     pub generation: u64,
     pub deadline: Instant,
     pub cancellation: CancellationToken,
@@ -29,12 +41,26 @@ pub struct JsCallContext {
     pub reset_cancellation: CancellationToken,
     current_generation: Arc<AtomicU64>,
     reset_token: Arc<Mutex<CancellationToken>>,
+    effects: Arc<effects::CellEffects>,
+    app_content: Arc<AtomicBool>,
 }
 
 impl JsCallContext {
-    fn invalidate(&self) -> u64 {
+    /// Label only this executing cell when a binding reads or returns application data.
+    pub fn mark_app_content(&self) {
+        self.app_content.store(true, Ordering::Relaxed);
+    }
+    pub fn begin_effect(&self, operation: &'static str) -> Result<usize, JsError> {
+        self.check()?;
+        self.effects.begin(operation)
+    }
+
+    pub fn finish_effect(&self, index: usize, delivery: &'static str) {
+        self.effects.finish(index, delivery);
+    }
+    fn invalidate(&self) -> (u64, bool) {
         let mut token = self.reset_token.lock().expect("generation token");
-        if self
+        let advanced = self
             .current_generation
             .compare_exchange(
                 self.generation,
@@ -42,12 +68,12 @@ impl JsCallContext {
                 Ordering::SeqCst,
                 Ordering::SeqCst,
             )
-            .is_ok()
-        {
+            .is_ok();
+        if advanced {
             token.cancel();
             *token = CancellationToken::new();
         }
-        self.current_generation.load(Ordering::SeqCst)
+        (self.current_generation.load(Ordering::SeqCst), advanced)
     }
 
     pub fn check(&self) -> Result<(), JsError> {
@@ -69,12 +95,37 @@ impl JsCallContext {
 /// A binding adapter runs on the isolate thread. It receives the exact method and JSON args.
 /// Async transports can use a captured Tokio handle, passing the deadline/cancellation through.
 pub trait JsBridge: Send + Sync + 'static {
+    /// Retire external handles without blocking the JS/MCP executor.
+    fn reset(&self, _generation: u64) {}
     fn call(
         &self,
         method: &str,
         args: JsonValue,
         control: &JsCallContext,
     ) -> Result<JsonValue, JsError>;
+
+    /// Binary capture bypasses the bounded JSON value channel; it still belongs to the cell.
+    fn capture(&self, _args: JsonValue, control: &JsCallContext) -> Result<JsImage, JsError> {
+        control.check()?;
+        Err(JsError::new(
+            "unsupported_api",
+            "native capture is unavailable in this bridge",
+        ))
+    }
+
+    /// Stage browser upload bytes in the owning session's private Rust-managed files.
+    fn stage_upload(
+        &self,
+        _args: JsonValue,
+        _bytes: Vec<u8>,
+        control: &JsCallContext,
+    ) -> Result<JsonValue, JsError> {
+        control.check()?;
+        Err(JsError::new(
+            "unsupported_api",
+            "browser upload staging is unavailable in this bridge",
+        ))
+    }
 }
 
 #[derive(Default)]
@@ -98,21 +149,32 @@ impl JsBridge for UnsupportedBridge {
 pub struct JsError {
     pub code: &'static str,
     pub message: String,
+    pub details: Option<JsonValue>,
 }
 impl JsError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
+            details: None,
         }
+    }
+
+    pub fn with_details(mut self, details: JsonValue) -> Self {
+        self.details = Some(details);
+        self
     }
 }
 
 #[derive(Debug)]
 pub struct JsResult {
-    pub output: Vec<String>,
+    pub output: Vec<JsOutput>,
     pub error: Option<JsError>,
     pub generation: u64,
+    pub effects: Vec<JsEffect>,
+    pub read_app_content: bool,
+    pub guide_bytes: usize,
+    pub protected_output_indices: Vec<usize>,
 }
 
 struct Job {
@@ -120,16 +182,23 @@ struct Job {
     control: JsCallContext,
     reply: oneshot::Sender<JsResult>,
 }
+enum Command {
+    Execute(Box<Job>),
+    Fence(oneshot::Sender<()>),
+}
 struct SessionInner {
-    sender: Option<mpsc::SyncSender<Job>>,
+    active: Arc<Mutex<Option<JsCallContext>>>,
+    sender: Option<mpsc::SyncSender<Command>>,
     thread: Option<std::thread::JoinHandle<()>>,
     generation: Arc<AtomicU64>,
     reset_token: Arc<Mutex<CancellationToken>>,
     lifetime: CancellationToken,
+    bridge: Arc<dyn JsBridge>,
 }
 impl Drop for SessionInner {
     fn drop(&mut self) {
         self.lifetime.cancel();
+        self.bridge.reset(u64::MAX);
         // Close an idle receiver, then wait for cancellation and isolate destruction. Dropping
         // a JoinHandle would otherwise detach work beyond this session's lifetime.
         self.sender.take();
@@ -150,23 +219,43 @@ impl Default for JsSession {
 }
 impl JsSession {
     pub fn new(bridge: Arc<dyn JsBridge>, lifetime: CancellationToken) -> Self {
-        let (sender, receiver) = mpsc::sync_channel::<Job>(32);
+        let (sender, receiver) = mpsc::sync_channel::<Command>(32);
         let generation = Arc::new(AtomicU64::new(1));
         let reset_token = Arc::new(Mutex::new(CancellationToken::new()));
+        let lifecycle_bridge = bridge.clone();
+        let active = Arc::new(Mutex::new(None::<JsCallContext>));
+        let thread_active = active.clone();
         let thread = std::thread::Builder::new()
             .name("mcu-js".into())
             .spawn(move || {
                 let mut engine: Option<(u64, Isolate)> = None;
-                while let Ok(job) = receiver.recv() {
+                while let Ok(command) = receiver.recv() {
+                    let job = match command {
+                        Command::Execute(job) => job,
+                        Command::Fence(reply) => {
+                            // Ack follows destruction, not just the last cell's reply. Session
+                            // cleanup cancels lifetime/reset first, so later submissions cannot act.
+                            engine = None;
+                            *thread_active.lock().expect("active JavaScript cell") = None;
+                            let _ = reply.send(());
+                            continue;
+                        }
+                    };
                     let generation = job.control.generation;
                     if let Err(error) = job.control.check() {
                         let _ = job.reply.send(JsResult {
                             output: vec![],
                             error: Some(error),
                             generation,
+                            effects: vec![],
+                            read_app_content: job.control.app_content.load(Ordering::Relaxed),
+                            guide_bytes: 0,
+                            protected_output_indices: vec![],
                         });
                         continue;
                     }
+                    *thread_active.lock().expect("active JavaScript cell") =
+                        Some(job.control.clone());
                     if engine
                         .as_ref()
                         .is_none_or(|(active, _)| *active != generation)
@@ -175,10 +264,18 @@ impl JsSession {
                         match Isolate::new(bridge.clone()) {
                             Ok(isolate) => engine = Some((generation, isolate)),
                             Err(error) => {
+                                *thread_active.lock().expect("active JavaScript cell") = None;
                                 let _ = job.reply.send(JsResult {
                                     output: vec![],
                                     error: Some(error),
                                     generation,
+                                    effects: vec![],
+                                    read_app_content: job
+                                        .control
+                                        .app_content
+                                        .load(Ordering::Relaxed),
+                                    guide_bytes: 0,
+                                    protected_output_indices: vec![],
                                 });
                                 continue;
                             }
@@ -200,20 +297,26 @@ impl JsSession {
                         )
                     }) {
                         // Only the generation that failed may advance the epoch. A concurrent reset wins.
-                        job.control.invalidate();
+                        let (current, advanced) = job.control.invalidate();
+                        if advanced {
+                            bridge.reset(current);
+                        }
                         engine = None;
                     }
+                    *thread_active.lock().expect("active JavaScript cell") = None;
                     let _ = job.reply.send(result);
                 }
             })
             .expect("JavaScript isolate thread could not start");
         Self {
             inner: Arc::new(SessionInner {
+                active,
                 sender: Some(sender),
                 thread: Some(thread),
                 generation,
                 reset_token,
                 lifetime,
+                bridge: lifecycle_bridge,
             }),
         }
     }
@@ -224,7 +327,58 @@ impl JsSession {
         let generation = self.inner.generation.fetch_add(1, Ordering::SeqCst) + 1;
         token.cancel();
         *token = CancellationToken::new();
+        self.inner.bridge.reset(generation);
         generation
+    }
+
+    /// Wait for preceding jobs and isolate destruction. Cleanup must cancel the session's
+    /// lifetime and reset first; the fence also works while MCP handlers retain session clones.
+    pub async fn wait_for_idle(&self, timeout: Duration) -> Result<(), JsError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let (reply, response) = oneshot::channel();
+        let mut command = Command::Fence(reply);
+        loop {
+            match self
+                .inner
+                .sender
+                .as_ref()
+                .expect("live session sender")
+                .try_send(command)
+            {
+                Ok(()) => break,
+                Err(mpsc::TrySendError::Disconnected(_)) => {
+                    return Err(JsError::new(
+                        "runtime_failure",
+                        "JavaScript isolate stopped before its cleanup fence",
+                    ));
+                }
+                Err(mpsc::TrySendError::Full(returned)) => command = returned,
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(JsError::new(
+                    "timeout",
+                    "JavaScript cleanup queue did not settle before its deadline",
+                ));
+            }
+            tokio::time::sleep_until(
+                (tokio::time::Instant::now() + Duration::from_millis(1)).min(deadline),
+            )
+            .await;
+        }
+        tokio::time::timeout_at(deadline, response)
+            .await
+            .map_err(|_| {
+                JsError::new(
+                    "timeout",
+                    "JavaScript cleanup did not settle before its deadline",
+                )
+            })?
+            .map_err(|_| {
+                JsError::new(
+                    "runtime_failure",
+                    "JavaScript isolate stopped before acknowledging cleanup",
+                )
+            })
     }
 
     pub async fn execute(
@@ -233,6 +387,34 @@ impl JsSession {
         timeout: Duration,
         cancellation: CancellationToken,
     ) -> JsResult {
+        self.execute_traced(code, timeout, cancellation, TraceContext::root())
+            .await
+    }
+
+    pub async fn execute_traced(
+        &self,
+        code: String,
+        timeout: Duration,
+        cancellation: CancellationToken,
+        trace: TraceContext,
+    ) -> JsResult {
+        // MCP cancellation resolves at the client before native cleanup finishes. Enrol a
+        // newly submitted cell in the successor epoch, never in the cancelled active epoch.
+        // A cancelled queued cell is not the active cell and cannot reset its predecessor.
+        let active = self
+            .inner
+            .active
+            .lock()
+            .expect("active JavaScript cell")
+            .clone();
+        if let Some(active) = active
+            && (active.cancellation.is_cancelled() || Instant::now() >= active.deadline)
+        {
+            let (generation, advanced) = active.invalidate();
+            if advanced {
+                self.inner.bridge.reset(generation);
+            }
+        }
         let (generation, reset_cancellation) = {
             let token = self.inner.reset_token.lock().expect("generation token");
             (self.inner.generation.load(Ordering::SeqCst), token.clone())
@@ -241,6 +423,10 @@ impl JsSession {
             output: vec![],
             error: Some(error),
             generation,
+            effects: vec![],
+            read_app_content: false,
+            guide_bytes: 0,
+            protected_output_indices: vec![],
         };
         if code.len() > CODE_LIMIT {
             return fail(JsError::new(
@@ -250,6 +436,7 @@ impl JsSession {
         }
         let (reply, response) = oneshot::channel();
         let control = JsCallContext {
+            trace,
             generation,
             deadline: Instant::now()
                 + timeout.clamp(Duration::from_millis(1), Duration::from_secs(300)),
@@ -258,6 +445,8 @@ impl JsSession {
             current_generation: self.inner.generation.clone(),
             reset_cancellation,
             reset_token: self.inner.reset_token.clone(),
+            effects: Arc::new(effects::CellEffects::default()),
+            app_content: Arc::new(AtomicBool::new(false)),
         };
         if let Err(error) = control.check() {
             return fail(error);
@@ -267,11 +456,11 @@ impl JsSession {
             .sender
             .as_ref()
             .expect("live session sender")
-            .try_send(Job {
+            .try_send(Command::Execute(Box::new(Job {
                 code,
                 control,
                 reply,
-            }) {
+            }))) {
             Ok(()) => response.await.unwrap_or_else(|_| {
                 fail(JsError::new(
                     "runtime_failure",

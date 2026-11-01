@@ -1,0 +1,182 @@
+// Development-only Rust fixtures and manifest-bound aliases. Never copied into the product app.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { productExecutable, rustBuildManifest } from "./product-entrypoints.js";
+
+const args = process.argv.slice(2);
+assert.ok(
+  args.length === 0 || (args.length === 2 && args[0] === "--source-checkout"),
+  "usage: build-e2e-support.ts [--source-checkout ROOT]",
+);
+const root = await realpath(resolve(args[1] ?? resolve(import.meta.dir, "..")));
+const app = resolve(root, "build/macOS Computer Use Worker.app");
+const manifest = rustBuildManifest(app);
+const manifestPath = resolve(
+  app,
+  "Contents/Resources/rust-build-manifest.json",
+);
+const candidateDigest = createHash("sha256")
+  .update(await readFile(manifestPath))
+  .digest("hex");
+const env = { ...process.env, MACOS_COMPUTER_USE_APP_PATH: app };
+const directory = resolve(root, "build");
+await mkdir(directory, { recursive: true });
+await mkdir(resolve(root, "dist"), { recursive: true });
+// A universal product already compiled these explicit triples. Reuse its native triple rather
+// than creating a third target tree just for examples, within the shared build/storage guard.
+const target = manifest.universal
+  ? process.arch === "arm64"
+    ? "aarch64-apple-darwin"
+    : "x86_64-apple-darwin"
+  : undefined;
+const command = [
+  "python3",
+  resolve(root, "scripts/cargo.py"),
+  "build",
+  "--release",
+  "--locked",
+  "--bins",
+  "--examples",
+  ...(target ? ["--target", target] : []),
+  "-p",
+  "mcu-engine",
+  "-p",
+  "mcu-telemetry",
+  "-p",
+  "mcu-browser",
+  "-p",
+  "mcu-substitution-guard",
+];
+const log = resolve(directory, "e2e-support-build.log");
+const child = Bun.spawn(command, {
+  cwd: root,
+  env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "14.2" },
+  stdout: "pipe",
+  stderr: "pipe",
+});
+const [stdout, stderr, exit] = await Promise.all([
+  new Response(child.stdout).text(),
+  new Response(child.stderr).text(),
+  child.exited,
+]);
+await writeFile(log, `${stdout}${stderr}`);
+if (exit !== 0) {
+  console.error(
+    JSON.stringify({
+      outcome: "failed",
+      phase: "Rust E2E support build",
+      exit,
+      log,
+    }),
+  );
+  process.exit(exit);
+}
+const output = resolve(root, "target", ...(target ? [target] : []), "release");
+const products: {
+  path: string;
+  sha256: string;
+  bytes: number;
+  source: string;
+}[] = [];
+async function copy(source: string, path: string, origin: string) {
+  const destination = resolve(root, path);
+  await mkdir(dirname(destination), { recursive: true });
+  const temporary = `${destination}.${process.pid}.partial`;
+  await copyFile(source, temporary);
+  await chmod(temporary, 0o755);
+  await rename(temporary, destination);
+  const bytes = await readFile(destination);
+  products.push({
+    path,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes: bytes.length,
+    source: origin,
+  });
+}
+// Remove only the obsolete generated relocation of the bundle-sealed main.
+await rm(resolve(root, "dist/mcu-app"), { force: true });
+for (const [name, alias] of [
+  ["mcu-server", "mcu-server"],
+  ["mcu-gateway", "mcu-gateway"],
+  ["mcu-substitution-guard", "mcu-substitution-guard"],
+  ["mcu-browser-host", "mcu-browser-host"],
+] as const)
+  await copy(
+    productExecutable(root, name, env),
+    `dist/${alias}`,
+    `signed-bundle:${name}`,
+  );
+for (const [source, path] of [
+  ["examples/telemetry-probe", "build/rust-telemetry-probe"],
+  ["examples/rm044_transport_fixture", "dist/rm044-transport-fixture"],
+  ["examples/owner_protocol_fixture", "dist/mcu-owner-protocol-fixture"],
+  ["mcu-browser-probe", "dist/mcu-browser-probe"],
+] as const)
+  await copy(resolve(output, source), path, `guarded-rust-build:${source}`);
+assert.equal(
+  createHash("sha256")
+    .update(await readFile(manifestPath))
+    .digest("hex"),
+  candidateDigest,
+  "Signed candidate changed during support preparation",
+);
+for (const product of products.filter((product) =>
+  product.source.startsWith("signed-bundle:"),
+)) {
+  const name = product.source.slice("signed-bundle:".length);
+  const recorded = manifest.products.find(
+    (entry) => entry.path === `Contents/MacOS/${name}`,
+  );
+  const expected =
+    name === "macos-computer-use-worker" &&
+    recorded?.sealedByBundle === true &&
+    recorded.sha256 === undefined
+      ? createHash("sha256")
+          .update(await readFile(productExecutable(root, name, env)))
+          .digest("hex")
+      : recorded?.sha256;
+  assert.equal(
+    product.sha256,
+    expected,
+    "Support alias differs from the verified signed candidate",
+  );
+}
+const receipt = {
+  version: 1,
+  runtime: "rust",
+  developmentOnly: true,
+  bundleBuildId: manifest.buildId,
+  target: target ?? "native",
+  products,
+};
+for (const path of [
+  "build/e2e-support-manifest.json",
+  "dist/rust-build-manifest.json",
+]) {
+  const temporary = resolve(root, `${path}.${process.pid}.partial`);
+  await writeFile(temporary, `${JSON.stringify(receipt, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  await rename(temporary, resolve(root, path));
+}
+console.log(
+  JSON.stringify({
+    outcome: "passed",
+    runtime: "rust",
+    developmentOnly: true,
+    artifacts: products.length,
+    manifest: resolve(root, "build/e2e-support-manifest.json"),
+    log,
+  }),
+);

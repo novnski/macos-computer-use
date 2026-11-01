@@ -123,8 +123,11 @@ impl ForegroundPolicy {
 pub(crate) struct ForegroundLease {
     target_pid: i32,
     previous_pid: Option<i32>,
+    activated: bool,
     activation_method: String,
     previous_window: Option<AXUIElement>,
+    previous_space: Option<crate::native::DesktopSpaceBaseline>,
+    restore_intervention: Option<crate::action_contract::RestoreIntervention>,
     operation: &'static str,
     focus_guard: Arc<FocusGuard>,
     policy: Arc<ForegroundPolicy>,
@@ -139,9 +142,35 @@ impl ForegroundLease {
         duration: Duration,
         operation: &'static str,
     ) -> Result<Self, EngineError> {
+        if let Some((options, control)) = crate::action_contract::current() {
+            control.check_before_dispatch()?;
+            if focus::frontmost_pid() != Some(target.pid)
+                && input_idle_seconds() < options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0
+            {
+                return Err(EngineError::Remote {
+                    code: "user_not_idle".into(),
+                    message: "The user became active after lease acquisition; nothing was sent."
+                        .into(),
+                    outcome: mcu_protocol::Outcome::Refused,
+                });
+            }
+        }
         policy.authorize(operation)?;
+        let was_front = focus::frontmost_pid() == Some(target.pid);
         let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
-        let previous_window = previous_pid.and_then(focused_window);
+        let previous_space = crate::native::desktop_focus_baseline().filter(|baseline| {
+            Some(crate::native::desktop_focus_baseline_pid(baseline)) == previous_pid
+        });
+        let previous_window = if previous_space.is_none() {
+            previous_pid.and_then(focused_window)
+        } else {
+            None
+        };
+        let restore_intervention = crate::action_contract::restore_intervention();
+        if let Some((monitor, status)) = &restore_intervention {
+            monitor.validate(status)?;
+        }
+        policy.authorize(operation)?;
         focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
         let (activated, activation_method) = if focus::frontmost_pid() == Some(target.pid) {
             (true, "already_frontmost".to_string())
@@ -157,8 +186,11 @@ impl ForegroundLease {
         Ok(Self {
             target_pid: target.pid,
             previous_pid,
+            activated: !was_front,
             activation_method,
             previous_window,
+            previous_space,
+            restore_intervention,
             operation,
             focus_guard,
             policy,
@@ -175,31 +207,68 @@ impl ForegroundLease {
     }
 
     pub(crate) fn finish(mut self) -> ForegroundLeaseResult {
-        let (restored, restore_method, key_window_restored) = self.restore();
+        let (restored, restore_method, key_window_restored, space_restored) = self.restore();
         self.finished = true;
         ForegroundLeaseResult {
             target_pid: self.target_pid,
             previous_pid: self.previous_pid,
-            activated: true,
+            activated: self.activated,
             activation_method: self.activation_method.clone(),
             restored,
             restore_method,
-            previous_window_captured: self.previous_window.is_some(),
+            previous_window_captured: self.previous_window.is_some()
+                || self.previous_space.is_some(),
             key_window_restored,
+            space_restored,
         }
     }
 
-    fn restore(&self) -> (bool, String, Option<bool>) {
+    fn restore(&self) -> (bool, String, Option<bool>, Option<bool>) {
+        let owns_focus = || {
+            let current = focus::frontmost_pid();
+            (current == Some(self.target_pid) || current == self.previous_pid)
+                && self
+                    .restore_intervention
+                    .as_ref()
+                    .is_none_or(|(monitor, status)| monitor.validate(status).is_ok())
+        };
+        if !owns_focus() {
+            self.focus_guard.disallow(self.target_pid);
+            return (
+                false,
+                "user_focus_changed".into(),
+                None,
+                self.previous_space.as_ref().map(|_| false),
+            );
+        }
+        let previous_space = self.previous_space.as_ref().and_then(|baseline| {
+            if self.restore_intervention.is_some() {
+                crate::native::desktop_focus_after_owned_input(baseline, owns_focus)
+            } else {
+                Some(baseline.clone())
+            }
+        });
+        if self.previous_space.is_some() && previous_space.is_none() {
+            self.focus_guard.disallow(self.target_pid);
+            return (false, "user_input_during_restore".into(), None, Some(false));
+        }
         self.focus_guard.disallow(self.target_pid);
         let (restored, method) = match self.previous_pid {
+            Some(previous) if focus::frontmost_pid() == Some(previous) => {
+                (true, "already_restored".to_string())
+            }
             Some(previous) => focus::activate_pid(previous),
             None => (true, "no_previous_app".to_string()),
         };
+        if let Some(baseline) = previous_space {
+            let exact = restored && crate::native::desktop_restore_focus_baseline(&baseline);
+            return (restored, method, Some(exact), Some(exact));
+        }
         let key_window_restored = self
             .previous_window
             .as_ref()
             .map(|window| restored && restore_key_window(self.previous_pid, window));
-        (restored, method, key_window_restored)
+        (restored, method, key_window_restored, None)
     }
 }
 

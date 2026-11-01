@@ -36,6 +36,12 @@ import {
   type ToolResponse,
   type TraceEvent,
 } from "./rust-action-settle-helpers.js";
+import { keyBundle, pointerBundle } from "./rust-action-settle-support.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -47,9 +53,7 @@ const stopPath = resolve(privateDirectory, "stop");
 const appTracePath = resolve(privateDirectory, "app-trace.jsonl");
 const keyStatePath = resolve(privateDirectory, "key-state.json");
 const pointerStatePath = resolve(privateDirectory, "pointer-state.json");
-const keyBundle = "dev.novnski.macos-computer-use.fixture.action-settle-key";
-const pointerBundle =
-  "dev.novnski.macos-computer-use.fixture.action-settle-pointer";
+
 const keyDirectory = resolve(artifact, "Rust Key Settle Fixture.app");
 const pointerDirectory = resolve(artifact, "Rust Pointer Settle Fixture.app");
 const injector = resolve(artifact, "external-input");
@@ -74,7 +78,7 @@ const userFront = frontmostApp();
 const client = new Client({ name: "rust-action-settle-e2e", version: "1" });
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
+  env: migrationProbeEnvironment({
     ...processEnv(),
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
@@ -84,7 +88,7 @@ const transport = new StdioClientTransport({
     MACOS_COMPUTER_USE_SUITE: "rust-action-settle",
     MACOS_COMPUTER_USE_TASK_ID: "physical-successor-settlement",
     MACOS_COMPUTER_USE_EPISODE_ID: "single",
-  },
+  }),
   stderr: "pipe",
 });
 let keyFixture: BackgroundApp | undefined;
@@ -107,17 +111,21 @@ try {
     async () =>
       existsSync(pointerStatePath) ? (await readPointer()).pid : undefined,
   );
-  host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(root), ["--engine-host"], {
     cwd: root,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_TRACE_FILE: appTracePath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_TRACE_FILE: appTracePath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   host.stderr.on("data", (chunk) => {

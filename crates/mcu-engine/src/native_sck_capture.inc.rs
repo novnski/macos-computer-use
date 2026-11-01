@@ -1,8 +1,10 @@
+    #[derive(Clone)]
     struct RawCapture {
         width: u32,
         height: u32,
         pixels_per_point: f64,
         rgba: Vec<u8>,
+        source_time:(Instant,String),
     }
 
     fn capture_bounds_compatible(
@@ -33,11 +35,13 @@
         use objc2_screen_capture_kit::{
             SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
         };
+        let capture_job=CaptureJob::begin(control)?;
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let callback_control = control.clone();
         let deadline = Instant::now() + Duration::from_secs(8);
         let callback = RcBlock::new(move |content_ptr: *mut SCShareableContent,
                                           error_ptr: *mut objc2_foundation::NSError| {
+            let _native_job=&capture_job;
             if let Err(error) = capture_checkpoint(&callback_control) {
                 let _ = sender.send(Err(error));
                 return;
@@ -127,10 +131,11 @@
             let retained_configuration = configuration.clone();
             let image_control = callback_control.clone();
             let image_sender = sender.clone();
+            let image_job=capture_job.clone();
             let screenshot_callback = RcBlock::new(move |image_ptr: *mut objc2_core_graphics::CGImage,
                                                         error_ptr: *mut objc2_foundation::NSError| {
                 // Keep the content filter and configuration alive through completion.
-                let _keep_alive = (&retained_filter, &retained_configuration);
+                let _keep_alive = (&retained_filter, &retained_configuration, &image_job);
                 let result = if let Err(error) = capture_checkpoint(&image_control) {
                     Err(error)
                 } else if Instant::now() >= deadline {
@@ -209,6 +214,7 @@
         expected_width: usize,
         expected_height: usize,
     ) -> Result<RawCapture, EngineError> {
+        let source_time=(Instant::now(),chrono::Utc::now().to_rfc3339());
         let width = image.width();
         let height = image.height();
         if width == 0 || height == 0 || width > 16_384 || height > 16_384
@@ -244,5 +250,6 @@
             height: height as u32,
             pixels_per_point: scale,
             rgba,
+            source_time,
         })
     }

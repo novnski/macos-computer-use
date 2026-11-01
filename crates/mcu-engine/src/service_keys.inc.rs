@@ -37,13 +37,16 @@ impl LocalEngine {
         key: &str,
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
-        self.operator
-            .require_allowed(control.session_id(), None)?;
+        self.operator.require_allowed(control.session_id(), None)?;
         let app = native::resolve_target(target)?;
         self.require_operator(control, &app)?;
+        self.structured
+            .require_fresh_observation(control.session_id(), app.pid)?;
         let intervention_read = self.interventions.begin(app.pid);
         let prepared = match native::prepare_menu_key(&app, key, || {
             control.check_before_dispatch()?;
+            self.structured
+                .require_fresh_observation(control.session_id(), app.pid)?;
             self.require_operator(control, &app)
         }) {
             Ok(prepared) => prepared,
@@ -56,6 +59,8 @@ impl LocalEngine {
         let _focus = self.focus_guard.begin(control.session_id(), &app);
         let mut result = native::press_prepared_menu_key(prepared, || {
             control.check_before_dispatch()?;
+            self.structured
+                .require_fresh_observation(control.session_id(), app.pid)?;
             self.require_operator(control, &app)?;
             self.interventions.validate(&intervention)
         })?;
@@ -89,9 +94,7 @@ impl LocalEngine {
             observations.get(observation_id)
         }?;
         self.require_operator(control, &stored.app)?;
-        let _focus = self
-            .focus_guard
-            .begin(control.session_id(), &stored.app);
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let lease = match delivery {
             KeyDelivery::Background => None,
             KeyDelivery::ForegroundLease => Some(foreground::ForegroundLease::begin(

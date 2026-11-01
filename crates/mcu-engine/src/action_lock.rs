@@ -1,11 +1,39 @@
-use crate::EngineError;
+use crate::{EngineError, RequestControl};
+
+// The host admits eight connections. At most four may wait for input ownership,
+// leaving capacity for reads/cancellation alongside the one active mutation.
+#[cfg(target_os = "macos")]
+static WAITING_INPUT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(target_os = "macos")]
-pub struct ActionLock(std::fs::File);
+struct WaitingInput;
+
+#[cfg(target_os = "macos")]
+impl WaitingInput {
+    fn acquire() -> Result<Self, EngineError> {
+        use std::sync::atomic::Ordering;
+        WAITING_INPUT
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < 4).then_some(count + 1)
+            })
+            .map(|_| Self)
+            .map_err(|_| EngineError::ActionBusy)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for WaitingInput {
+    fn drop(&mut self) {
+        WAITING_INPUT.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub struct ActionLock(std::fs::File, crate::action_lock_health::LockHealth);
 
 #[cfg(target_os = "macos")]
 impl ActionLock {
-    pub fn acquire() -> Result<Self, EngineError> {
+    pub fn acquire_controlled(control: &RequestControl) -> Result<Self, EngineError> {
         use std::os::{
             fd::AsRawFd,
             unix::fs::{MetadataExt, OpenOptionsExt},
@@ -36,16 +64,40 @@ impl ActionLock {
                 "unsafe lock file".to_string(),
             ));
         }
-        let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        if result != 0 {
+        let started = std::time::Instant::now();
+        let mut waiting = None;
+        loop {
+            control.check_before_dispatch()?;
+            let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if result == 0 {
+                let health = crate::action_lock_health::LockHealth::acquired(&file, control);
+                let guard = Self(file, health);
+                // Cancellation can arrive between the precheck and lock acquisition.
+                control.check_before_dispatch()?;
+                return Ok(guard);
+            }
             let error = std::io::Error::last_os_error();
-            return if matches!(error.raw_os_error(), Some(libc::EWOULDBLOCK)) {
-                Err(EngineError::ActionBusy)
-            } else {
-                Err(EngineError::ActionLockUnavailable(error.to_string()))
-            };
+            if !matches!(error.raw_os_error(), Some(libc::EWOULDBLOCK)) {
+                return Err(EngineError::ActionLockUnavailable(error.to_string()));
+            }
+            let wait = control.input_wait().saturating_sub(started.elapsed());
+            if wait.is_zero() {
+                if crate::action_lock_health::recover_abandoned(&file, control)? {
+                    let health = crate::action_lock_health::LockHealth::acquired(&file, control);
+                    return Ok(Self(file, health));
+                }
+                return Err(crate::action_lock_health::busy(&file));
+            }
+            if waiting.is_none() {
+                waiting = Some(WaitingInput::acquire()?);
+            }
+            let pause = wait.min(std::time::Duration::from_millis(8));
+            std::thread::sleep(
+                control
+                    .remaining()
+                    .map_or(pause, |remaining| remaining.min(pause)),
+            );
         }
-        Ok(Self(file))
     }
 }
 
@@ -53,6 +105,7 @@ impl ActionLock {
 impl Drop for ActionLock {
     fn drop(&mut self) {
         use std::os::fd::AsRawFd;
+        self.1.clear(&self.0);
         let _ = unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
     }
 }
@@ -62,7 +115,7 @@ pub struct ActionLock;
 
 #[cfg(not(target_os = "macos"))]
 impl ActionLock {
-    pub fn acquire() -> Result<Self, EngineError> {
+    pub fn acquire_controlled(_control: &RequestControl) -> Result<Self, EngineError> {
         Err(EngineError::UnsupportedPlatform)
     }
 }

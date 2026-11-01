@@ -12,6 +12,7 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 import { gatewayDir, socketPath } from "./socket-dir.js";
 
@@ -102,21 +103,24 @@ export async function telemetryCorrelation(
     [fixtureState],
     async () => JSON.parse(await readFile(fixtureState, "utf8")).pid as number,
   );
-  const env = {
+  const env = privateEngineEnvironment(root, {
     ...baseEnv,
     MACOS_COMPUTER_USE_TRACE_FILE: trace,
     MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-    MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+    MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+    MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+    MACOS_COMPUTER_USE_GATEWAY_RUNTIME: "rust",
+    MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
+    MACOS_COMPUTER_USE_RUST_SERVER: resolve(root, "dist/mcu-server"),
     MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
     MACOS_COMPUTER_USE_READY_FILE: ready,
     MACOS_COMPUTER_USE_STOP_FILE: stop,
     MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDirectory,
-    // The migration gateway launches a configurable executable with one server argument. The
-    // Rust server ignores that legacy script argument; its mode and engine remain explicit.
-    MACOS_COMPUTER_USE_NODE_PATH: resolve(root, "dist/mcu-server"),
-    MACOS_COMPUTER_USE_LEGACY_SERVER: resolve(root, "dist/server.js"),
-  };
-  const app = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+    // Deliberately unusable compatibility paths prove the real Rust session backend.
+    MACOS_COMPUTER_USE_NODE_PATH: "/does-not-exist/node",
+    MACOS_COMPUTER_USE_LEGACY_SERVER: "/does-not-exist/server.js",
+  });
+  const app = spawn(appBinary(root), ["--engine-host"], {
     env,
     stdio: ["pipe", "pipe", "pipe"],
   });
@@ -152,22 +156,22 @@ export async function telemetryCorrelation(
   const postRm044Routes = [
     {
       operation: "menu",
-      tool: "mcu_rust_menu",
+      tool: "macos_menu",
       arguments: { action: "list", app: `${bundleId}.missing` },
     },
     {
-      operation: "display_screenshot",
-      tool: "mcu_rust_display_screenshot",
-      arguments: { display_id: 4_294_967_295 },
+      operation: "screenshot",
+      tool: "macos_screenshot",
+      arguments: { displayId: 4_294_967_295 },
     },
     {
-      operation: "recording_status",
-      tool: "mcu_rust_recording_status",
-      arguments: {},
+      operation: "record",
+      tool: "macos_record",
+      arguments: { action: "status" },
     },
     {
       operation: "permissions",
-      tool: "mcu_rust_permissions",
+      tool: "macos_permissions",
       arguments: {},
     },
   ].map((route) => ({
@@ -189,7 +193,7 @@ export async function telemetryCorrelation(
         }),
       );
       await direct.callTool({
-        name: "mcu_migration_status",
+        name: "macos_permissions",
         arguments: {},
         _meta: {
           "dev.novnski.macos-computer-use/trace": {
@@ -199,7 +203,7 @@ export async function telemetryCorrelation(
         },
       });
       await direct.callTool({
-        name: "mcu_migration_status",
+        name: "macos_permissions",
         arguments: {},
         _meta: {
           "dev.novnski.macos-computer-use/trace": {
@@ -254,7 +258,7 @@ export async function telemetryCorrelation(
     if (refused) assert.equal(refused.isError, true);
     const observed = await client.callTool(
       {
-        name: "mcu_rust_observe",
+        name: "macos_observe",
         arguments: { session_id: opened, app: bundleId, limit: 10 },
         _meta: {
           "dev.novnski.macos-computer-use/trace": {
@@ -268,24 +272,33 @@ export async function telemetryCorrelation(
     assert.equal(observed.isError, false, JSON.stringify(observed));
     for (const { operation, trace: sequenceTrace } of sequenceTraces) {
       const refusedSequence = await client.callTool({
-        name: `mcu_rust_${operation}`,
+        name: `macos_${operation}`,
         arguments:
           operation === "wait"
             ? {
                 session_id: opened,
                 app: `${bundleId}.missing`,
-                condition: {
-                  kind: "element_exists",
-                  identifier: "batch.increment",
-                },
-                timeout_ms: 1000,
+                conditions: [
+                  {
+                    kind: "element",
+                    state: "appears",
+                    match: { identifier: "batch.increment", exact: true },
+                  },
+                ],
+                timeoutMs: 1000,
               }
-            : {
-                session_id: opened,
-                observation_id: "00000000-0000-4000-8000-000000000000",
-                steps: [{ kind: "press", identifier: "batch.increment" }],
-                timeout_ms: 1000,
-              },
+            : operation === "batch"
+              ? {
+                  session_id: opened,
+                  app: bundleId,
+                  observationId: "00000000-0000-4000-8000-000000000000",
+                  steps: [{ type: "click", elementId: "0" }],
+                }
+              : {
+                  session_id: opened,
+                  action: "run",
+                  name: "telemetry-missing-workflow",
+                },
         _meta: {
           "dev.novnski.macos-computer-use/trace": {
             version: 1,
@@ -315,7 +328,7 @@ export async function telemetryCorrelation(
       );
     }
     const failed = await client.callTool({
-      name: "mcu_rust_observe",
+      name: "macos_observe",
       arguments: { session_id: opened, app: `${bundleId}.missing`, limit: 10 },
       _meta: {
         "dev.novnski.macos-computer-use/trace": {
@@ -361,7 +374,10 @@ export async function telemetryCorrelation(
     }
     const inherited = events.find(
       (event) =>
-        event.traceId === incoming.traceId && event.event === "span_end",
+        event.traceId === incoming.traceId &&
+        event.event === "span_end" &&
+        event.component === "mcu-server" &&
+        event.fields?.operation === "mcp.macos_permissions",
     );
     assert.equal(JSON.stringify(events).includes(unknownTool), false);
     assert.equal(inherited?.parentSpanId, incoming.spanId);
@@ -374,7 +390,7 @@ export async function telemetryCorrelation(
       (event) =>
         event.component === "mcu-gateway-proxy" &&
         event.event === "span_end" &&
-        event.fields?.operation === "mcp.mcu_rust_observe",
+        event.fields?.operation === "mcp.macos_observe",
     );
     assert.ok(proxy?.traceId, "gateway proxy recorded observe span");
     assert.equal(proxy.traceId, gatewayIncoming.traceId);
@@ -452,7 +468,7 @@ export async function telemetryCorrelation(
       assert.equal(
         spans.find((event) => event.component === "mcu-server")?.fields
           ?.operation,
-        `mcp.rust_${operation}`,
+        `mcp.macos_${operation}`,
       );
       sequenceSpanCounts[operation] = spans.length;
     }
@@ -486,7 +502,7 @@ export async function telemetryCorrelation(
       assert.equal(
         spans.find((event) => event.component === "mcu-server")?.fields
           ?.operation,
-        `mcp.rust_${route.operation}`,
+        `mcp.macos_${route.operation}`,
       );
       postRm044SpanCounts[route.operation] = spans.length;
     }

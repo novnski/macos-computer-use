@@ -6,6 +6,11 @@ import { mkdtemp } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import {
+  productExecutable,
+  productLaunch,
+  rustBuildManifest,
+} from "../../scripts/product-entrypoints.js";
 
 const run = promisify(execFile);
 
@@ -105,7 +110,7 @@ export const runnerState = resolve(
 );
 
 /**
- * Copies this checkout's Node runtime, dist/, node_modules/ and signed worker into a guest's
+ * Copies this checkout's signed Rust bundle and matching browser extension into a guest's
  * `root`. The worker keeps the host's signing identity, so a guest's TCC rows for it (keyed by its
  * designated requirement) survive every new build.
  */
@@ -116,24 +121,37 @@ export async function stageBuild(
   rsync: (from: string, to: string) => Promise<void>,
   log: (line: string) => void,
 ): Promise<void> {
-  await ssh(`mkdir -p ${quote(root)}`);
-  // The host's Node install (bin/node plus its lib), copied as the guest's runtime.
-  const nodeBinary = realpathSync((await run("which", ["node"])).stdout.trim());
-  const nodeHome = resolve(nodeBinary, "../..");
-  // A Homebrew Node links libraries under /opt/homebrew that the guest does not have.
-  const links = (await execLocal("otool", ["-L", nodeBinary])).stdout;
-  if (/\/opt\/homebrew|\/usr\/local\/(opt|Cellar)/.test(links))
-    throw new Error(
-      `${nodeBinary} links Homebrew libraries; use an official Node build (nodejs.org, fnm, nvm)`,
-    );
-  log("Staging Node, dist/, node_modules/ and the worker into the guest...");
-  await rsync(`${nodeHome}/`, `${root}/node/`);
-  await rsync(`${resolve(checkout, "dist")}/`, `${root}/dist/`);
-  await rsync(`${resolve(checkout, "node_modules")}/`, `${root}/node_modules/`);
-  await rsync(
-    `${resolve(checkout, "build/macOS Computer Use Worker.app")}`,
-    `${root}/`,
+  if (root !== "/Users/admin/mcu")
+    throw new Error("Unexpected benchmark product directory");
+  const created = await ssh(`mkdir -p ${quote(root)}`);
+  if (created.code !== 0)
+    throw new Error("Cannot create benchmark product directory");
+  const app = resolve(checkout, "build/macOS Computer Use Worker.app");
+  rustBuildManifest(app);
+  productExecutable(checkout, "mcu", {
+    ...process.env,
+    MACOS_COMPUTER_USE_APP_PATH: app,
+  });
+  await run("codesign", ["--verify", "--deep", "--strict", app]);
+  log("Staging the signed Rust bundle and its matching browser extension...");
+  await rsync(app, `${root}/`);
+  // This is the benchmark's dedicated product directory, never a user or system runtime.
+  const retired = await ssh(
+    `test ${quote(root)} = /Users/admin/mcu && rm -rf -- ${quote(`${root}/node`)} ${quote(`${root}/node_modules`)} ${quote(`${root}/dist`)} && mkdir -p ${quote(`${root}/dist/extension`)}`,
   );
+  if (retired.code !== 0)
+    throw new Error("Cannot retire legacy benchmark runtimes");
+  await rsync(
+    `${app}/Contents/Resources/mcp/extension/`,
+    `${root}/dist/extension/`,
+  );
+  const registered = await ssh(
+    `${quote(`${root}/macOS Computer Use Worker.app/Contents/MacOS/mcu`)} install-browser --all --replace --json`,
+  );
+  if (registered.code !== 0)
+    throw new Error(
+      `Rust native-host registration failed: ${registered.stderr.slice(-1000)}`,
+    );
   // The guest is disposable and its auto-allow helper answers macOS prompts, so the worker may
   // bring apps forward and may raise the Automation prompt for a script's first use of an app.
   await ssh(
@@ -224,15 +242,17 @@ export class LocalProvider implements Provider {
     return [
       {
         name: "local server",
-        ok: existsSync(resolve(this.checkout, "dist/server.js")),
-        detail: resolve(this.checkout, "dist/server.js"),
+        ok: existsSync(
+          resolve(this.appPath, "Contents/Resources/rust-build-manifest.json"),
+        ),
+        detail: this.appPath,
       },
     ];
   }
   async start(episode: string): Promise<Guest> {
     if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
       throw new Error("Mock fixtures run only inside a test VM");
-    const socketDir = await mkdtemp(resolve(tmpdir(), "rn-"));
+    const socketDir = realpathSync(await mkdtemp(resolve(tmpdir(), "rn-")));
     const socket = resolve(socketDir, "w.sock");
     const { queryWorker } = await import("../../src/native.js");
     const { removeStoppedSocket, waitForConsentSettled } = await import(
@@ -242,15 +262,15 @@ export class LocalProvider implements Provider {
       id: `local-${episode}`,
       exec: (command, timeoutMs = 60000, input) =>
         execLocal("/bin/sh", ["-c", command], { timeoutMs, input }),
-      mcp: {
-        command: "node",
-        args: [resolve(this.checkout, "dist/server.js")],
-        env: {
-          MACOS_COMPUTER_USE_APP_PATH: this.appPath,
-          MACOS_COMPUTER_USE_SOCKET_PATH: socket,
-          MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
-        },
-      },
+      mcp: productLaunch(this.checkout, "mcp", {
+        ...process.env,
+        MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+        MACOS_COMPUTER_USE_E2E_VM: "1",
+        MACOS_COMPUTER_USE_E2E_TEST_GRANTS: "1",
+        MACOS_COMPUTER_USE_APP_PATH: this.appPath,
+        MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+        MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+      }),
       dispose: async () => {
         await waitForConsentSettled(() => queryWorker("permissions", socket));
         await queryWorker("shutdown_if_idle", socket).catch(() => {});

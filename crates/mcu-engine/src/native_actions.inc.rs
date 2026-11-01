@@ -253,6 +253,7 @@
             expected.identifier.as_deref(),
             expected.title.as_deref(),
             expected.description.as_deref(),
+            (!expected.secure).then_some(expected.text.as_deref()).flatten(),
         ]
         .into_iter()
         .flatten()
@@ -308,6 +309,7 @@
             || current.identifier != expected.identifier
             || current.title != expected.title
             || current.description != expected.description
+            || current.text != expected.text
             || current.secure != expected.secure
             || current.settable != expected.settable
             || current.value != expected.value
@@ -335,6 +337,7 @@
         started: Instant,
     ) -> ActionResult {
         ActionResult {
+            focus_guard_events:Vec::new(),
             app,
             element_id: element_id.to_string(),
             action: action.to_string(),
@@ -349,8 +352,11 @@
             key_route: None,
             pointer_route: None,
             scroll: None,
+            ax_scroll:None,
+            context_menu:None,
             drag: None,
             typing: None,
+            paste: None,
             substitutions: None,
             effect: None,
             post_read_error: None,

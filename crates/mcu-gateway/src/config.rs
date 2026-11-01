@@ -2,10 +2,11 @@ use std::{
     env,
     fs::{self, OpenOptions},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::PathBuf,
     time::Duration,
 };
 
+use crate::runtime::SessionRuntime;
 use thiserror::Error;
 
 pub const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
@@ -17,12 +18,24 @@ pub enum ConfigError {
     Io(#[from] std::io::Error),
     #[error("gateway socket path is too long; use MACOS_COMPUTER_USE_GATEWAY_DIR")]
     SocketPathTooLong,
+    #[error("HOME must be an absolute user home or set MACOS_COMPUTER_USE_GATEWAY_DIR")]
+    MissingHome,
     #[error("gateway directory must be owned by the current user and mode 0700")]
     UnsafeDirectory,
     #[error("MACOS_COMPUTER_USE_GATEWAY_IDLE_MS must be an integer of at least 1000")]
     InvalidIdleTimeout,
     #[error("cannot locate dist/server.js; set MACOS_COMPUTER_USE_LEGACY_SERVER during migration")]
     MissingLegacyServer,
+    #[error("Rust gateway backend requires a built mcu-server; no legacy fallback is allowed")]
+    MissingRustServer,
+    #[error(
+        "Rust gateway backend requires an absolute MACOS_COMPUTER_USE_ENGINE_SOCKET for the running app-owned engine"
+    )]
+    MissingEngineSocket,
+    #[error(
+        "MACOS_COMPUTER_USE_GATEWAY_RUNTIME must be legacy or rust with a regular session executable"
+    )]
+    InvalidRuntime,
 }
 
 #[derive(Clone, Debug)]
@@ -30,16 +43,26 @@ pub struct Config {
     pub directory: PathBuf,
     pub socket_path: PathBuf,
     pub idle_timeout: Duration,
-    pub node: PathBuf,
-    pub legacy_server: PathBuf,
+    pub runtime: SessionRuntime,
+    pub runtime_identity: String,
 }
 
 impl Config {
     pub fn load() -> Result<Self, ConfigError> {
         let current_exe = env::current_exe()?;
-        let directory = env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| default_gateway_directory(&current_exe));
+        let runtime = SessionRuntime::load(&current_exe)?;
+        let runtime_identity = runtime.identity()?;
+        let directory = match env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR") {
+            Some(directory) => PathBuf::from(directory),
+            None => {
+                let default = default_gateway_directory()?;
+                if runtime.name() == "rust" {
+                    default.with_file_name("gateway-rust")
+                } else {
+                    default
+                }
+            }
+        };
         let socket_path = directory.join("ipc.sock");
         if socket_path.as_os_str().as_encoded_bytes().len() > 100 {
             return Err(ConfigError::SocketPathTooLong);
@@ -51,24 +74,12 @@ impl Config {
         if idle_ms < 1000 {
             return Err(ConfigError::InvalidIdleTimeout);
         }
-        let legacy_server = env::var_os("MACOS_COMPUTER_USE_LEGACY_SERVER")
-            .map(PathBuf::from)
-            .or_else(|| sibling_legacy_server(&current_exe))
-            .or_else(|| {
-                env::current_dir()
-                    .ok()
-                    .map(|root| root.join("dist/server.js"))
-                    .filter(|path| path.is_file())
-            })
-            .ok_or(ConfigError::MissingLegacyServer)?;
         Ok(Self {
             directory,
             socket_path,
             idle_timeout: Duration::from_millis(idle_ms),
-            node: env::var_os("MACOS_COMPUTER_USE_NODE_PATH")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("node")),
-            legacy_server,
+            runtime,
+            runtime_identity,
         })
     }
 
@@ -99,15 +110,10 @@ impl Config {
     }
 }
 
-fn default_gateway_directory(current_exe: &Path) -> PathBuf {
-    current_exe
-        .parent()
-        .and_then(Path::parent)
-        .map(|root| root.join("build/gateway"))
-        .unwrap_or_else(|| PathBuf::from("build/gateway"))
-}
-
-fn sibling_legacy_server(current_exe: &Path) -> Option<PathBuf> {
-    let candidate = current_exe.parent()?.join("server.js");
-    candidate.is_file().then_some(candidate)
+fn default_gateway_directory() -> Result<PathBuf, ConfigError> {
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or(ConfigError::MissingHome)?;
+    Ok(home.join("Library/Caches/macos-computer-use/gateway"))
 }

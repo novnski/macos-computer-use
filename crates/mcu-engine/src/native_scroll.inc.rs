@@ -61,6 +61,7 @@
             options.pointer_route,
             options.delivery,
         )?;
+        pointer_policy_guard(&prepared,foreground,&[prepared.point])?;
         let session = wheel_session();
         let (delta_x, delta_y) = wheel_deltas(options.direction, options.amount, session.inverted);
         let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
@@ -83,6 +84,7 @@
             .transpose()?;
         let effect_before = prepare_scroll_effect(&prepared.element, options.direction);
         consume()?;
+        revalidate_coordinate_target(state, &prepared)?;
         if foreground {
             refresh_foreground_target(&mut prepared)
                 .map_err(|error| EngineError::ForegroundPointerPreparation(error.to_string()))?;

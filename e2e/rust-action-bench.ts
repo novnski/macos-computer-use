@@ -26,6 +26,12 @@ import {
 } from "./rust-action-bench-readiness.js";
 import { actionPerfReport } from "./rust-action-bench-report.js";
 import { preparePerfRun } from "./rust-action-bench-setup.js";
+import type {
+  Action,
+  FixtureState,
+  Observation,
+} from "./rust-action-bench-support.js";
+import { bundleId, validTiming } from "./rust-action-bench-support.js";
 import {
   actionPerfScenarios,
   actionPerfVersion,
@@ -39,6 +45,11 @@ import {
   processEnv,
   resultText,
 } from "./rust-action-settle-helpers.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 
@@ -76,7 +87,7 @@ const fixtureBinary = resolve(
   fixtureDirectory,
   "Contents/MacOS/rust-action-perf-fixture",
 );
-const bundleId = "dev.novnski.macos-computer-use.fixture.rust-action-perf";
+
 const { metadata, provenanceError } = await preparePerfRun(
   checkout,
   artifact,
@@ -102,35 +113,6 @@ async function persist() {
 }
 await persist();
 
-type FixtureState = {
-  pid: number;
-  active: boolean;
-  mode: string;
-  commandSerial: number;
-  generation: number;
-  visibleGeneration: number;
-  events: string[];
-  successorReads: number;
-  readPasses: number;
-  hungReads: number;
-  hungCompleted: number;
-  hungDurationMs: number;
-};
-type Observation = {
-  observationId: string;
-  elements: { identifier?: string; value?: string; text?: string }[];
-};
-type Action = {
-  dispatched?: boolean;
-  requiresObservation?: boolean;
-  observationId?: string;
-  postReadError?: string | null;
-  elapsedMs?: number;
-  elements?: Observation["elements"];
-  effect?: { kind?: string; settled?: boolean; settleMs?: number };
-};
-const validTiming = (value: number | null) =>
-  typeof value === "number" && Number.isFinite(value) && value >= 0;
 const readState = async (): Promise<FixtureState> =>
   JSON.parse(await readFile(statePath, "utf8"));
 let fixture: BackgroundApp | undefined;
@@ -167,16 +149,20 @@ try {
   fixture = await launchInBackground(fixtureDirectory, [statePath], async () =>
     existsSync(statePath) ? (await readState()).pid : undefined,
   );
-  host = spawn(resolve(checkout, "dist/mcu-app"), ["--engine-host"], {
+  host = spawn(appBinary(checkout), ["--engine-host"], {
     cwd: checkout,
-    env: {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
-      MACOS_COMPUTER_USE_READY_FILE: readyPath,
-      MACOS_COMPUTER_USE_STOP_FILE: stopPath,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
+    env: privateEngineEnvironment(
+      root,
+      {
+        ...processEnv(),
+        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+        MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
+        MACOS_COMPUTER_USE_READY_FILE: readyPath,
+        MACOS_COMPUTER_USE_STOP_FILE: stopPath,
+        MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      },
+      "engine-host",
+    ),
     stdio: ["pipe", "pipe", "pipe"],
   });
   host.stderr.on("data", (chunk) => {
@@ -191,7 +177,7 @@ try {
   const transport = new StdioClientTransport({
     command: resolve(checkout, "dist/mcu-server"),
     stderr: "pipe",
-    env: {
+    env: migrationProbeEnvironment({
       ...processEnv(),
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
@@ -201,7 +187,7 @@ try {
       MACOS_COMPUTER_USE_SUITE: "rust-action-perf",
       MACOS_COMPUTER_USE_TASK_ID: "sample",
       MACOS_COMPUTER_USE_EPISODE_ID: role,
-    },
+    }),
   });
   transport.stderr?.on("data", (chunk) => {
     stderr += String(chunk);

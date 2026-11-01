@@ -5,6 +5,7 @@ fn handle_connection(
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
 ) {
+    let received = std::time::Instant::now();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(35)));
     let frame = match read_frame(&mut stream, max_frame_bytes) {
@@ -39,7 +40,17 @@ fn handle_connection(
             return;
         }
     };
-    let (id, trace, timeout_ms, deadline_monotonic_ns, session_id, request) = match message {
+    let (
+        id,
+        trace,
+        timeout_ms,
+        deadline_monotonic_ns,
+        session_id,
+        input_wait_ms,
+        activity_client,
+        activity_summary,
+        request,
+    ) = match message {
         EngineMessage::Cancel { id } => {
             // Hold the registration guard until the pending cancel is recorded. Otherwise a
             // call can register and check pending between these two operations, losing Stop.
@@ -65,6 +76,9 @@ fn handle_connection(
             timeout_ms,
             deadline_monotonic_ns,
             session_id,
+            input_wait_ms,
+            activity_client,
+            activity_summary,
             request,
         } => (
             id,
@@ -72,10 +86,42 @@ fn handle_connection(
             timeout_ms,
             deadline_monotonic_ns,
             session_id,
+            input_wait_ms,
+            activity_client,
+            activity_summary,
             *request,
         ),
     };
-    let mut timeout = Duration::from_millis(timeout_ms.clamp(1, 120_000));
+    let _work = if matches!(&request, EngineRequest::Health) {
+        None
+    } else {
+        match WorkPermit::acquire() {
+            Some(permit) => Some(permit),
+            None => {
+                let _ = write_reply(
+                    &mut stream,
+                    &EngineReply::failure(
+                        id,
+                        "engine_busy",
+                        "engine work limit reached".into(),
+                        Outcome::Refused,
+                    ),
+                    max_frame_bytes,
+                );
+                return;
+            }
+        }
+    };
+    let ceiling = if matches!(&request,EngineRequest::Structured(options) if options.action=="shortcut_run")
+    {
+        305_000
+    } else if matches!(&request, EngineRequest::ActionContract(_)) {
+        215_000
+    } else {
+        120_000
+    };
+    let ceiling = ceiling.max(crate::workflow_request_budget_ms(&request).unwrap_or(0));
+    let mut timeout = Duration::from_millis(timeout_ms.clamp(1, ceiling));
     if let Some(deadline) = deadline_monotonic_ns {
         // An unavailable clock fails closed. Old clients without the optional field retain
         // their bounded relative timeout; new clients never gain budget while in transit.
@@ -83,7 +129,58 @@ fn handle_connection(
             deadline.saturating_sub(monotonic_nanos().unwrap_or(u64::MAX)),
         ));
     }
-    let control = RequestControl::with_timeout_for_session(timeout, session_id);
+    if input_wait_ms > 5_000 {
+        let _ = write_json_line(
+            &mut stream,
+            &EngineReply::failure(
+                id,
+                "invalid_input",
+                "input_wait_ms must be at most 5000".to_string(),
+                Outcome::Refused,
+            ),
+        );
+        return;
+    }
+    if deadline_monotonic_ns.is_none() {
+        timeout = timeout.saturating_sub(received.elapsed());
+    }
+    let owner_started = std::time::Instant::now();
+    let peer = match crate::process_owner::socket_peer_owner(&stream) {
+        Ok(peer) => peer,
+        Err(error) => {
+            let _ = write_reply(
+                &mut stream,
+                &EngineReply::failure(id, error.code(), error.to_string(), error.outcome()),
+                max_frame_bytes,
+            );
+            return;
+        }
+    };
+    timeout = timeout.saturating_sub(owner_started.elapsed());
+    let control = RequestControl::with_timeout_for_session(timeout, session_id)
+        .with_input_wait(Duration::from_millis(input_wait_ms))
+        .with_activity(activity_client.as_deref(), activity_summary.as_deref())
+        .with_received_at(received)
+        .with_peer_owner(peer);
+    // Refuse before admission if this host cannot carry the bounded lifecycle reply.
+    // Substituting a frame-size error after accepting stop would strand a stopping engine.
+    if matches!(
+        &request,
+        EngineRequest::Lifecycle(crate::LifecycleRequest::ShutdownIfIdle { .. })
+    ) && max_frame_bytes < 1024
+    {
+        let _ = write_reply(
+            &mut stream,
+            &EngineReply::failure(
+                id,
+                "engine_reply_too_large",
+                "Lifecycle shutdown requires a reply budget of at least 1024 bytes".into(),
+                Outcome::Refused,
+            ),
+            max_frame_bytes,
+        );
+        return;
+    }
     let mut registered = controls
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -139,7 +236,14 @@ fn handle_connection(
     }
     let reply = match engine.handle_controlled(request, trace, control) {
         Ok(response) => EngineReply::success(id, response),
-        Err(error) => EngineReply::failure(id, error.code(), error.to_string(), error.outcome()),
+        Err(error) => {
+            let mut reply =
+                EngineReply::failure(id, error.code(), error.to_string(), error.outcome());
+            if let Some(failure) = reply.error.as_mut() {
+                failure.details = error.details().cloned();
+            }
+            reply
+        }
     };
     controls
         .lock()
@@ -149,7 +253,16 @@ fn handle_connection(
     if let Some(monitor) = monitor {
         let _ = monitor.join();
     }
+    let accepted_shutdown = match &reply.data {
+        Some(EngineResponse::Lifecycle(status)) if status.accepted => Some(status.instance_id),
+        _ => None,
+    };
     let _ = write_reply(&mut stream, &reply, max_frame_bytes);
+    // This includes a failed peer write: the attempt has completed and no request is
+    // orphaned. Never publish exit readiness before the accepted reply is attempted.
+    if let Some(instance_id) = accepted_shutdown {
+        engine.lifecycle_reply_drained(instance_id);
+    }
 }
 
 fn write_reply(
@@ -157,9 +270,9 @@ fn write_reply(
     reply: &EngineReply,
     max_frame_bytes: usize,
 ) -> Result<(), ProtocolError> {
-    let mut encoded = serde_json::to_vec(reply)?;
+    let mut encoded = crate::safe_json::to_vec(reply)?;
     if encoded.len() > max_frame_bytes {
-        encoded = serde_json::to_vec(&EngineReply::failure(
+        encoded = crate::safe_json::to_vec(&EngineReply::failure(
             reply.id,
             "engine_reply_too_large",
             format!("engine reply exceeds {max_frame_bytes} bytes"),

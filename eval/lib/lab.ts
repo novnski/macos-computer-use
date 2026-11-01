@@ -1,3 +1,7 @@
+import { type Build, guestProductFiles } from "./product.js";
+
+export type { Build } from "./product.js";
+
 // Benchmark family names alias ONE long-lived headless macOS 15 VM.
 // No episode, suite, golden or spare disks. See docs/features/reusable-vm.md.
 //
@@ -230,7 +234,7 @@ export async function labReboot(root: string, lab: Lab): Promise<void> {
  * stray system alerts and Finder's windows, and clears loginwindow's relaunch list.
  */
 export const softResetScript = [
-  "pkill -f '/mcu/dist/[s]erver.js' 2>/dev/null",
+  "pkill -f '/mcu/macOS Computer Use Worker.app/Contents/MacOS/[m]cu-server' 2>/dev/null",
   "pkill -x macos-computer-use-worker 2>/dev/null",
   "pkill -x UserNotificationCenter 2>/dev/null",
   "pkill -x 'System Settings' 2>/dev/null",
@@ -273,11 +277,6 @@ async function screenLocked(lab: Lab): Promise<boolean> {
   return read.stdout.trim() !== "0" && read.stdout.trim() !== "";
 }
 
-export type Build = {
-  commit: string;
-  serverTree: string;
-  workerBuildId: string;
-};
 /** Copies this checkout's build into the running lab and checks its grants and policy. */
 export async function labSync(
   root: string,
@@ -286,6 +285,7 @@ export async function labSync(
   log: (line: string) => void,
 ): Promise<void> {
   const guestRoot = labDefaults.guestRoot;
+  await labSsh(lab, softResetScript, 60000);
   await stageBuild(
     root,
     guestRoot,
@@ -354,6 +354,13 @@ export async function labReset(
   log: (line: string) => void,
 ): Promise<void> {
   await labUp(root, lab);
+  // Only the restore script is needed before restoring the baseline. Staging the whole
+  // product here would immediately discard it and repeat the same sync after reboot.
+  await rsyncTo(
+    lab,
+    resolve(root, "eval/lab/refresh.sh"),
+    `${labDefaults.guestRoot}/refresh.sh`,
+  );
   await labSsh(lab, softResetScript, 60000);
   const restored = await labSsh(
     lab,
@@ -400,13 +407,43 @@ function labGuest(lab: Lab, id: string): Guest {
       args: [
         "-T",
         ...sshArgs(lab),
-        `env MACOS_COMPUTER_USE_APP_PATH=${quote(app)} MACOS_COMPUTER_USE_WORKER_MODE=daemon ${quote(`${root}/node/bin/node`)} ${quote(`${root}/dist/server.js`)}`,
+        `env MACOS_COMPUTER_USE_E2E_RUNTIME=rust MACOS_COMPUTER_USE_MIGRATION_PROBE=0 MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER=1 MACOS_COMPUTER_USE_APP_PATH=${quote(app)} ${quote(`${app}/Contents/MacOS/mcu`)} mcp`,
       ],
     },
     dispose: async () => {},
   };
 }
 
+async function verifyGuestProduct(lab: Lab, expected: Build) {
+  const files = guestProductFiles(labDefaults.guestRoot);
+  const checked = await labSsh(
+    lab,
+    files
+      .map(
+        (path) =>
+          `test -f ${quote(path)} && /usr/bin/shasum -a 256 ${quote(path)}`,
+      )
+      .join(" && "),
+    30000,
+  );
+  const hashes = checked.stdout
+    .trim()
+    .split("\n")
+    .map((line) => line.split(/\s+/)[0]);
+  if (
+    checked.code !== 0 ||
+    hashes.join(",") !==
+      [
+        expected.serverTree,
+        expected.workerBuildId,
+        expected.cliBuildId,
+        expected.manifestSha256,
+      ].join(",")
+  )
+    throw new Error(
+      "Guest signed Rust product differs from the approved host build; synchronize before any paid call",
+    );
+}
 /** Runs every episode in one long-lived lab VM, one after another. */
 export class LabProvider implements Provider {
   readonly name = "lab" as const;
@@ -429,7 +466,11 @@ export class LabProvider implements Provider {
     const held = await labBuild(this.lab);
     const matches =
       !this.expected ||
-      (held.serverTree === this.expected.serverTree &&
+      (held.runtime === "rust" &&
+        held.version === 2 &&
+        held.cliBuildId === this.expected.cliBuildId &&
+        held.manifestSha256 === this.expected.manifestSha256 &&
+        held.serverTree === this.expected.serverTree &&
         held.workerBuildId === this.expected.workerBuildId);
     checks.push({
       name: "lab build",
@@ -438,6 +479,17 @@ export class LabProvider implements Provider {
         ? `guest holds ${held.commit}`
         : `guest holds ${held.commit ?? "no build"}, this checkout is ${this.expected?.commit}: bun eval/runner.ts lab sync ${this.lab.name}`,
     });
+    if (matches && this.expected) {
+      try {
+        await verifyGuestProduct(this.lab, this.expected);
+      } catch (error) {
+        checks.push({
+          name: "lab Rust executable identity",
+          ok: false,
+          detail: String(error),
+        });
+      }
+    }
     return checks;
   }
   async start(episode: string): Promise<Guest> {
@@ -474,11 +526,12 @@ export class LabProvider implements Provider {
     );
     if (settings.code !== 0)
       throw new Error(`Benchmark settings reset failed: ${settings.stderr}`);
+    if (this.expected) await verifyGuestProduct(this.lab, this.expected);
     const guest = labGuest(this.lab, `${this.lab.vm}-${episode}`);
     guest.dispose = async () => {
       await labSsh(
         this.lab,
-        "pkill -f '/mcu/dist/[s]erver.js'; pkill -x macos-computer-use-worker; true",
+        "pkill -f '/mcu/macOS Computer Use Worker.app/Contents/MacOS/[m]cu-server'; pkill -x macos-computer-use-worker; true",
         30000,
       );
     };
