@@ -43,10 +43,20 @@ Build/check logs are stored under `/Volumes/iulianT7/mcu-vm/consolidation-202611
 
 ## Cleanup and resuming work
 
-The user authorized removal of all non-main local and remote branches and all linked worktrees. Cleanup occurs only after the pushed main commit contains every original branch/stash head and remote readback matches the local commit.
+The user authorized removal of all non-main local and remote branches and all linked worktrees. Cleanup followed verified push of `23185018bb4d8218a62faa39a7116bf133ee308e`, containing every original branch/stash head. GitHub readback matched the local commit.
 
-The 19 linked worktrees had no uncommitted source. Their 33 untracked dependency links pointed to the primary checkout's node_modules or eval/node_modules. Unlinking those entries must preserve both targets. Each worktree is re-inventoried, then removed through the repository's guarded maintenance flow. The primary checkout and its artifacts, research, prepared evaluation environment, baseline archive and VM recovery tools are retained.
+The 19 linked worktrees had no uncommitted source. Their 33 untracked dependency links pointed to the primary checkout's node_modules or eval/node_modules. Unlinking those entries must preserve both targets. Each worktree was re-inventoried and removed through the repository's guarded maintenance flow. The primary checkout and its artifacts, research, prepared evaluation environment, baseline archive and VM recovery tools are retained.
 
 After cleanup, old checkpoint worktree paths and branch names are historical references. Use current main plus this report and the branch manifest. Original source can be inspected with `git show <recorded-head>:<path>`; do not recreate all old worker branches to resume the simplicity-first plan.
 
 The earlier planning documents' first inventory phase is partly satisfied by this consolidation. Architecture simplification, final runtime verification, performance acceptance and signed delivery still require execution.
+
+## Verified cleanup result
+
+- Removed all 19 linked worktrees; only the primary main checkout remains.
+- Deleted all 30 non-main local branches and all three non-main remote branches. GitHub lists only main.
+- Removed 33 dependency symlinks while preserving the primary node_modules and eval/node_modules targets.
+- Both safety-stash entries were dropped only after their complete commit ancestry was verified in pushed main.
+- Every original branch head in the committed manifest remains reachable from main.
+- All four project VMs are stopped. No paid benchmarks or host installation ran.
+- Detailed before/after inventories and per-worktree guarded removal receipts remain in the external consolidation evidence directory.
