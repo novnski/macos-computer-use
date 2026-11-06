@@ -1,5 +1,6 @@
 // VM-only late AX negatives against a real AppKit fixture and the real engine socket.
 // Failure inventory: /tmp/mcu-wave1-late-ax-single-failure-inventory.md (design time).
+
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -20,6 +21,7 @@ import {
 import { staleAcknowledgementGuidance } from "./rust-stale-ack-guidance.js";
 import { harness } from "./rust-workflows-harness.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 
 assert.equal(
   process.env.MACOS_COMPUTER_USE_E2E_VM,
@@ -33,7 +35,7 @@ assert.equal(
   "1",
 );
 const h = await harness({ suite: "rust-late-ax-negatives" });
-const socket = resolve(h.privateDir, "late-engine.sock");
+const socket = socketPath("late-engine.sock");
 const ready = resolve(h.privateDir, "late-ready");
 const stop = resolve(h.privateDir, "late-stop");
 const trace = resolve(h.privateDir, "late-trace.jsonl");

@@ -27,11 +27,11 @@ outside their dependency tree are not reusable. No timestamps or Git commit alon
 reuse. A later guest receipt links the original preparation and retains new build provenance;
 guest permissions, readiness, fixture cleanup and shutdown still run normally.
 
-Preparation can also be reused with `vm bench 15 --prepared <path> ...`. Repeat `--suite` to
+Preparation can also be reused with `vm bench 27 --prepared <path> ...`. Repeat `--suite` to
 run benchmark families serially in the same canonical VM, with one aggregate `--max-usd` cap:
 
 ```sh
-bun run vm bench 15 --suite macarena --suite osworld-port --max-usd 5 --approved --plan
+bun run vm bench 27 --suite macarena --suite osworld-port --max-usd 5 --approved --plan
 ```
 
 The example only prints a plan. Executing benchmarks still requires explicit authorization
@@ -52,7 +52,7 @@ ordinary suite; unknown/runtime changes broaden to the full ordinary matrix. Exp
 the canonical ordinary matrix shared with the low-level runner. Benchmarks and performance
 lanes are manual; `--suite rust-action-perf --approved --max-usd 1` includes its paired lane.
 The cost cap records authorization for a manual lane; it does not estimate local compute.
-Paid benchmark families use the existing capped `vm bench 15` entrypoint.
+Paid benchmark families use the existing capped `vm bench 27` entrypoint.
 
 Host check, Rust lint, eval typecheck and build finish before boot. Signed worker, runtime
 inputs and test helpers sync with content checksums. Host research, Git history, Cargo

@@ -139,6 +139,19 @@
         Ok(matches[0].0.clone())
     }
 
+    // macOS 27 answers kAXErrorFailure for the subrole of some plain controls, such as Calculator's
+    // buttons, which would otherwise refuse every screenshot of that window. A secure field keeps a
+    // text-entry role, so a failure is ignored only for these known non-editable roles, and their
+    // children are still scanned. Text-entry and unknown roles still fail closed.
+    fn capture_role_cannot_be_secure(role: &str) -> bool {
+        matches!(role, "AXButton" | "AXMenuButton" | "AXPopUpButton" | "AXCheckBox" | "AXRadioButton"
+            | "AXDisclosureTriangle" | "AXStaticText" | "AXImage" | "AXGroup" | "AXToolbar" | "AXSplitter"
+            | "AXSplitGroup" | "AXScrollArea" | "AXScrollBar" | "AXValueIndicator" | "AXSlider" | "AXTabGroup"
+            | "AXList" | "AXOutline" | "AXTable" | "AXRow" | "AXColumn" | "AXCell" | "AXWindow" | "AXSheet"
+            | "AXMenuBar" | "AXMenuBarItem" | "AXMenu" | "AXMenuItem" | "AXLayoutArea" | "AXLayoutItem" | "AXLink"
+            | "AXHeading" | "AXProgressIndicator" | "AXBusyIndicator" | "AXLevelIndicator" | "AXRadioGroup")
+    }
+
     // Privacy walks never read values or descendants of secure fields. Missing optional subrole
     // is normal; errors reading role/children, unreadable secure geometry or any bound fail closed.
     fn capture_secure_regions(window: &AXUIElement, control: &RequestControl) -> Result<Vec<ElementFrame>, EngineError> {
@@ -160,6 +173,7 @@
             let secure = match subrole {
                 Ok(value) => value == kAXSecureTextFieldSubrole,
                 Err(error) if is_absent_ax_attribute(&error) => false,
+                Err(accessibility::Error::Ax(code)) if code == kAXErrorFailure && capture_role_cannot_be_secure(&role) => false,
                 Err(_) => return Err(EngineError::CapturePrivacyIncomplete("subrole unreadable".into())),
             };
             if secure {

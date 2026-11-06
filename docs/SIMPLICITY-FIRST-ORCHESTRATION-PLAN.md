@@ -1,5 +1,7 @@
 # Parallel coding session plan
 
+> **Historical (2026-11-06).** The chats, branch and owners below no longer exist. Work now runs from `main` with one owner and the macOS 27 VM. Current status is in [the tracker](RUST-MIGRATION-TASKS.md).
+
 Prepared 1 November 2026 from the execution plan, five work packages, release gates and main consolidation checkpoint. This document schedules that work; `RUST-MIGRATION-TASKS.md` remains the canonical status tracker. No implementation threads, builds or VMs were started while preparing this plan.
 
 ## Starting point and models

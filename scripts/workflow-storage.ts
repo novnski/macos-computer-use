@@ -132,7 +132,13 @@ export async function storageOverview(root = workflowRoot()) {
     worktrees: worktrees(root),
     ...machines,
     problems,
-    preservedLegacyScopes: ["mcu-macos-15", "mcu-macos-27", "mcu-macos-27b"]
+    preservedLegacyScopes: [
+      "mcu-macos-14",
+      "mcu-macos-15",
+      "mcu-macos-26",
+      "mcu-macos-27",
+      "mcu-macos-27b",
+    ]
       .map((name) => resolve(vmState, name, "out"))
       .filter(existsSync),
     legacyPolicy:

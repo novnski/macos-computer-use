@@ -72,7 +72,7 @@ export async function verifySystemPredispatchCancellation(
 ) {
   const records: Record<string, unknown>[] = [];
   const artifact = resolve(lab.privateDirectory, "predispatch-cancel.json");
-  const socket = resolve(lab.privateDirectory, "engine.sock");
+  const socket = lab.socket;
   try {
     for (const action of ["activate", "quit"]) {
       const snapshot = data<Snapshot>(

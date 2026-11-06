@@ -170,12 +170,7 @@ impl LocalEngine {
                 .iter()
                 .find(|window| window.window_id == capture.window_id)
                 .cloned()
-                .ok_or_else(|| {
-                    perception::error(
-                        "capture_mismatch",
-                        "Captured window was absent from the paired observation",
-                    )
-                })?;
+                .ok_or_else(|| perception::captured_window_absent(capture.window_id, &after))?;
             let now = Instant::now();
             let returned_image = prepared.is_some();
             // A request exposing text/marks needs an AX/visual observation as well as pixel

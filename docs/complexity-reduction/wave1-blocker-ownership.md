@@ -1,5 +1,7 @@
 # Wave 1 blocker ownership and continuous execution
 
+> **Historical (2026-11-06).** The chats, branch and owners below no longer exist. Work now runs from `main` with one owner and the macOS 27 VM. Current status is in [the tracker](../RUST-MIGRATION-TASKS.md).
+
 User direction on 1 November 2026: finish all remaining Wave 1 blockers, make the failing E2Es green, then proceed directly through Wave 2 without another launch confirmation. Use GPT-6.1 Terra at max reasoning for coding chats; additional chats are authorized. Push, publication, host UI tests and new VMs remain outside this authorization.
 
 The existing shared checkout is `codex/simplicity-first-wave1`, based on `faf66681`. Preserve the uncommitted integrated C1/C4 work. The previous focused passes and unresolved gates are recorded in `artifacts/simplicity-wave1-20261101/SUMMARY.md`; they are a starting checkpoint, not the new completion criterion.

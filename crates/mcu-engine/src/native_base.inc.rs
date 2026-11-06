@@ -6,7 +6,7 @@
 
     use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
     use accessibility_sys::{
-        kAXErrorAttributeUnsupported, kAXErrorCannotComplete, kAXErrorNoValue,
+        kAXErrorAttributeUnsupported, kAXErrorCannotComplete, kAXErrorFailure, kAXErrorNoValue,
         AXIsProcessTrusted, AXUIElementCopyElementAtPosition,
         AXUIElementRef, AXValueCreate, AXValueGetType, AXValueGetValue, AXValueRef,
         kAXMenuBarAttribute, kAXMenuBarItemRole, kAXMenuItemCmdCharAttribute,
@@ -372,7 +372,8 @@
         if elements.is_empty() && timed_out_reads > 0 {
             return Err(EngineError::AppUnresponsive(timed_out_reads));
         }
-        let windows = observed_windows(app.pid, &elements,&window_ids);
+        let mut windows = observed_windows(app.pid, &elements,&window_ids);
+        append_unreached_windows(app.pid, &mut windows, &window_ids);
         let (native_blockers, blocker_scan) = if options.include_blockers {
             external_blockers(Some(&app))
         } else {

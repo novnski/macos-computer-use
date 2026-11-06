@@ -69,16 +69,9 @@ if (["prepare", "check", "bench"].includes(action)) {
   if (action !== "bench" && suites.length)
     throw new Error(`Unknown preparation option: ${suites.join(" ")}`);
 }
-if (action === "bench" && managedVm(version) !== "mcu-macos-15")
-  throw new Error(
-    "Benchmark tools are provisioned in the canonical macOS 15 VM",
-  );
+if (action === "bench") managedVm(version);
 const benchmark = action === "bench" ? benchmarkPlan(suites) : undefined;
 if (benchmark && suites.includes("--plan")) {
-  if (managedVm(version) !== "mcu-macos-15")
-    throw new Error(
-      "Benchmark tools are provisioned in the canonical macOS 15 VM",
-    );
   console.log(
     JSON.stringify(
       { vm: managedVm(version), ...benchmark, preparedReceipt },
@@ -94,12 +87,12 @@ bun run vm verify [--plan] [--all] [--suite name] [--os version] [--prepared pat
 bun run vm maintain --plan [--worktree path]
 bun run vm maintain --retire path --approved-sha256 digest
 bun run vm status|check|recover
-bun run vm run <14|15|26|27> [suite...]  # check/build, refresh, E2E, stop
-bun run vm refresh <version>           # reinstall existing build, verify grants, stop
-bun run vm bench 15 --suite macarena [--suite osworld-port] --max-usd 5 --approved [--prepared path] [--plan]
-bun run vm baseline 15                 # ONE verified app/settings baseline, never a VM copy
-bun run vm stop <version>
-No routine command creates, copies or downloads a VM. See docs/features/reusable-vm.md.`;
+bun run vm run 27 [suite...]           # check/build, refresh, E2E, stop
+bun run vm refresh 27                  # reinstall existing build, verify grants, stop
+bun run vm bench 27 --suite macarena [--suite osworld-port] --max-usd 5 --approved [--prepared path] [--plan]
+bun run vm baseline 27                 # ONE verified app/settings baseline, never a VM copy
+bun run vm stop 27
+macOS 27 is the only VM. No routine command creates, copies or downloads a VM. See docs/features/reusable-vm.md.`;
 
 if (action === "help" || action === "--help") {
   console.log(help);
@@ -136,10 +129,6 @@ if (action === "help" || action === "--help") {
   if (action === "run")
     for (const suite of suites)
       if (!allSuites[suite]) throw new Error(`Unknown suite ${suite}`);
-  if ((action === "bench" || action === "baseline") && vm !== "mcu-macos-15")
-    throw new Error(
-      "Benchmark tools are provisioned in the canonical macOS 15 VM",
-    );
   acquireVmLease(`${action} ${vm} ${suites.join(" ")}`);
   // Refuse before creating more session/build logs. Stop remains available at capacity.
   if (action !== "stop") {

@@ -106,7 +106,7 @@ The supported paid path is the aggregate orchestrator, with one remaining allowa
 selected families and infrastructure attempts:
 
 ```sh
-bun run vm bench 15 --suite macarena --suite macosworld-port --suite osworld-port \
+bun run vm bench 27 --suite macarena --suite macosworld-port --suite osworld-port \
   --max-usd 25 --approved
 ```
 

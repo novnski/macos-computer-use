@@ -152,10 +152,11 @@ export async function stageBuild(
     throw new Error(
       `Rust native-host registration failed: ${registered.stderr.slice(-1000)}`,
     );
-  // The guest is disposable and its auto-allow helper answers macOS prompts, so the worker may
-  // bring apps forward and may raise the Automation prompt for a script's first use of an app.
+  // The guest is disposable and its auto-allow helper answers macOS prompts, so the app may bring
+  // apps forward and may raise the Automation prompt for a script's first use of an app. The
+  // foreground policy is app-owned; with no user present, the lab seeds the file the engine loads.
   await ssh(
-    "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always && defaults write dev.novnski.macos-computer-use.worker AutomationPrompt allow",
+    `printf '%s\\n' '{"mode":"always","idleSeconds":30}' > ${quote(`${root}/foreground-policy.json`)} && defaults write dev.novnski.macos-computer-use.worker AutomationPrompt allow`,
   );
 }
 

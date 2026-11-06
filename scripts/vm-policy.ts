@@ -12,7 +12,7 @@ import {
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
-export const vmVersions = ["14", "15", "26", "27"] as const;
+export const vmVersions = ["27"] as const;
 export const vmState = resolve(homedir(), "Library/Caches/mcu-vm");
 const lock = resolve(vmState, "workflow.lock");
 type Owner = { pid: number; token: string; label: string; startedAt: string };

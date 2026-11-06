@@ -79,7 +79,7 @@ export async function documentLayoutEvidence(
     assert.equal(
       selection.windows[0]?.windowId,
       windowId,
-      "Namedwindow was not walkedfirst under the one-node budget",
+      `Named window was not walked first under the one-node budget: ${JSON.stringify(selected).slice(0, 800)}`,
     );
   }
 

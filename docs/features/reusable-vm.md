@@ -1,9 +1,9 @@
-# One reusable VM per macOS version
+# One reusable macOS 27 VM
 
 ## Failure contracts (written before implementation)
 
 1. Routine build, test, refresh and benchmark commands must never clone, pull, create or delete a VM.
-2. Only `mcu-macos-14`, `mcu-macos-15`, `mcu-macos-26` and `mcu-macos-27` are managed targets.
+2. `mcu-macos-27` is the only managed target.
    One job owns the VM workflow at a time, across checkouts. A busy owner fails immediately;
    a crash must not authorize a concurrent job or leave an unreported running guest.
 3. Host checks finish before boot. E2E tests, fixtures, permissions and benchmarks run only in
@@ -16,7 +16,7 @@
    intermediates, old artifacts or a second VM disk into a guest.
 7. Every session gate stops its VM even on failure/interruption and retains logs, timings,
    exact selected suites, build identity and a final machine inventory outside the guest.
-8. Cleanup inventories and verifies stopped targets first, retains four version targets and
+8. Cleanup inventories and verifies stopped targets first, retains the one target and
    historical result artifacts, and measures actual filesystem free space before and after.
    APFS clone allocation totals are not a promise of recoverable space.
 9. Swift compile reuse must invalidate on source/header, producer, compiler/SDK, architecture,
@@ -25,11 +25,12 @@
 
 ## Policy
 
-This replaces the older two-test-VM/two-lab/golden-copy workflow, including local operator
-scripts. VMs belong to OS versions, never features, branches, suites or benchmark families.
-macOS 15 hosts all three benchmark families sequentially; macOS 27 is the default E2E target.
-The other existing version targets are retained for explicit compatibility checks. No new
-version is downloaded or provisioned by a test command.
+macOS 27 on Apple Silicon is the only target (user decision, 2026-11-06), to reach a stable
+build sooner. `mcu-macos-27` is the only VM. It runs the E2E suites and hosts all three benchmark
+families sequentially. Other macOS versions are deferred until the user asks for them, and their
+VMs were retired. This replaces the older multi-version, two-test-VM, two-lab and golden-copy
+workflows, including local operator scripts. A VM is never per feature, branch, suite or benchmark
+family. No new version is downloaded or provisioned by a test command.
 
 See [workflow maintenance](workflow-maintenance.md) for the three daily commands,
 source/build receipts, storage ownership and protected worktree retirement.
@@ -43,7 +44,6 @@ bun run vm prepare                                 # checks/build now; no VM
 bun run vm verify --prepared /absolute/session/prepared.json --suite native-actions
 bun run vm run 27 vm-workflow native native-actions  # core + the feature's suites
 bun run vm run 27                                   # full ordinary matrix, sequential
-bun run vm run 14 native                            # deliberate compatibility check
 bun run vm refresh 27                               # existing build; no rebuild
 bun run vm status
 ```
@@ -88,7 +88,7 @@ The first sync seeds dependencies; subsequent syncs transfer changes and deletio
 Abandoned tarballs from the retired implementation are removed under the workflow lease.
 The spaced app basename travels in rsync's binary protocol, preserving guest fixture caches.
 
-One exchange root per OS lives at `~/Library/Caches/mcu-vm/<vm>/out/` for result artifacts.
+One exchange root lives at `~/Library/Caches/mcu-vm/<vm>/out/` for result artifacts.
 Unique result directories avoid virtiofs stale-file reads. Session logs and
 timings are under `~/Library/Caches/mcu-vm/sessions/<stamp>/result.json`. The guest's timestamped
 `summary.json`, suite logs and fixture artifacts remain outside its disk. A session always
@@ -102,40 +102,30 @@ new runs and preserve guest evidence until the host verifies and acknowledges ex
 
 ## Permissions and reinstall
 
-Ordinary refresh preserves TCC and toolchains. On the SIP-disabled development images,
-`prepare`/`run` stage the worker and grant Accessibility, Screen Capture and PostEvent to its
-designated signing requirement and Terminal. They verify real permission APIs afterward.
-On the SIP-enabled macOS 15 image, use stopped-disk repair once (or after a signing change):
+Ordinary refresh preserves TCC and toolchains. SIP is off in this guest, so `prepare`/`run` stage
+the worker and grant Accessibility, Screen Capture and PostEvent to its designated signing
+requirement and Terminal, then verify real permission APIs afterward. SSH sessions used by the
+benchmarks hold Accessibility, Screen Capture, PostEvent and Automation grants through
+`sshd-keygen-wrapper`. An absent grant is a failed readiness result, never a pass or a reason to
+ask for a VM password. Reinstall is simply `refresh`: no uninstall/recreate, host `install:local`
+or new VM.
 
-```sh
-bun run vm stop 15
-bun scripts/vm-permissions.ts 15
-bun run vm refresh 15
-```
+The guest agent is Homebrew's `tart-guest-agent` 0.15.0, a persistent login agent with no clipboard
+sharing. `tart exec <vm> /bin/echo ready` is the harmless readback (always bound probes with a
+timeout). No agent reinstall is needed on refresh. These development dependencies are not product
+runtime dependencies.
 
-The repair refuses any running VM, attaches only that canonical guest disk, updates the existing
-guest TCC database with code requirements, and unmounts/ejects it. It does not disable SIP or
-access host TCC. Existing benchmark SSH/Scripts-helper Automation/data grants stay in the
-retained prepared macOS 15 image. `lab sync` checks worker permissions and foreground policy.
-An absent grant is a failed readiness result, never a pass or a reason to ask for a VM password.
-Reinstall is simply `refresh`: no uninstall/recreate, host `install:local` or new VM.
-
-The macOS 15 guest agent was installed once as a login LaunchAgent, with `--run-rpc` only
-(no clipboard agent), from official `cirruslabs/tart-guest-agent` v0.15.0. Its downloaded
-`tart-guest-agent-darwin-all.tar.gz` SHA-256 was verified as
-`eb47f402f18e742a8ea96344115ca776179f9c4c67494bc0c46a10a68db280b7`.
-The binary is `/Users/admin/vm-tools/guest-agent/tart-guest-agent`; its persistent LaunchAgent
-is `/Library/LaunchAgents/org.cirruslabs.tart-guest-agent.plist`. `tart exec <vm> /bin/echo ready`
-is the harmless readback (always bound probes with a timeout). No agent reinstall is needed
-on refresh. These development dependencies are not product runtime dependencies.
+Terminal's window restore is turned off in the guest
+(`defaults write com.apple.Terminal NSQuitAlwaysKeepsWindows -bool false`). E2E sessions run through
+Terminal, and with restore on, every cold boot reopened the windows of all earlier sessions.
 
 ## Guest Agent recovery without replacing a VM
 
 `bun scripts/vm-rescue.ts prepare 27` is one-time preparation after a known-good E2E run
-(already completed for **14, 15, 26 and 27**). It enables the guest's SSH service, installs the
+(already completed for macOS 27). It enables the guest's SSH service, installs the
 existing evaluator's public key, and saves the working agent binary/configuration with SHA-256
 under `~/Library/Application Support/macos-computer-use/agent-recovery/<vm>/`. There is one
-small tool backup per version; no disk, user-data or VM copy. Preserve this durable directory.
+small tool backup; no disk, user-data or VM copy. Preserve this durable directory.
 
 Some Cirrus Data volumes are encrypted, so stopped-disk repair is not a general solution.
 The rescue path uses gvproxy/localhost SSH independently of the Guest Agent and keeps the VPN
@@ -163,18 +153,18 @@ and installs the pinned `eval/osworld/requirements.txt` into the ignored `eval/.
 Neither that host-only venv nor the vendor catalog is copied into E2E guests. Deleting a runner
 worktree must never delete the only configured benchmark dependency environment again.
 
-MacArena, macOSWorld and OSWorld use the same `mcu-macos-15` (15.6.1) image. The `macarena`
+MacArena, macOSWorld and OSWorld use the same `mcu-macos-27` image. The `macarena`
 and `osworld` lab names are compatibility aliases for that disk and SSH port 2202; `osworld2`
 is rejected. SSH and Chrome debugging use gvproxy, preserving the host VPN. Switch between
 E2E sharing and benchmark networking by stopping the guest first.
 
 ```sh
 # ONE-TIME only, after inspecting a known-good prepared guest (already done on this machine):
-bun run vm baseline 15
+bun run vm baseline 27
 # Explicit budget/authorization required, one family at a time:
-bun run vm bench 15 --suite macarena --max-usd 5 --approved
-bun run vm bench 15 --suite macosworld-port --max-usd 5 --approved
-bun run vm bench 15 --suite osworld-port --max-usd 5 --approved
+bun run vm bench 27 --suite macarena --max-usd 5 --approved
+bun run vm bench 27 --suite macosworld-port --max-usd 5 --approved
+bun run vm bench 27 --suite osworld-port --max-usd 5 --approved
 ```
 
 Supply the model credential through the existing environment/secret provider; never put it in
@@ -195,7 +185,7 @@ Capture omits macOS extended metadata/ACL blobs and system-owned secure-control-
 preferences, validates both tar streams before publishing, and records SHA-256 digests.
 The settings data/modes are restored through a bounded temporary directory; application
 recovery streams only missing apps out of the single installer archive, avoiding a second
-18 GB application staging tree. The retained baseline is about 7.2 GiB, already prepared.
+application staging tree.
 
 This is a bounded file reset, not a forensic OS revert. Unknown changes to system services,
 users, application internals or unlisted data need diagnosis/reinstallation in the same guest;
@@ -203,6 +193,28 @@ do not silently bless them as a new baseline or claim cross-round comparability.
 OS/baseline/build with reports. New baseline scores are needed before comparison with the old
 separate-image setup. A damaged baseline or permission/readiness failure is infrastructure,
 not a model/product failure.
+
+### macOS 27 benchmark environment
+
+Moved in place on 2026-11-06 from the retired macOS 15 image. `tart set --disk-size 130` grew the
+existing disk and kept its recovery partition. The move imported these into the guest:
+
+- GIMP, Google Chrome, Pages, Numbers, Keynote, LibreOffice, Thunderbird, VS Code and VLC.
+- Miniconda with its `server` environment, at the same path the OSWorld harness activates.
+- `socat`, `~/Benchmark_Backup`, and those apps' first-run settings.
+
+The baseline is 2.2 GiB. All three families passed a no-model setup and grading smoke at $0 (session
+`2026-11-06T12-39-39-924Z`). Scores from macOS 15 rounds are not comparable, so a new baseline
+score is needed before claiming any change.
+
+Limitations:
+
+- Xcode 16.4 was left out to save 12 GB, so the one Xcode task (`3c1ab04a`) cannot pass yet.
+- GIMP and Chrome fail `codesign --deep --strict` after the file-level copy, but both launch.
+
+The source archive stays at `/Volumes/iulianT7/mcu-vm/macos15-benchmark-environment/`, including the
+Xcode bundle. The foreground policy is app-owned in the Rust product, so with no user present the
+lab seeds `/Users/admin/mcu/foreground-policy.json` set to `always`.
 
 ## Crashes and storage discipline
 
@@ -219,7 +231,7 @@ bun scripts/vm-storage.ts --retired-utm-dir /Volumes/iulianT7/macos-computer-use
 bun scripts/vm-storage.ts --apply --retired-utm-dir /Volumes/iulianT7/macos-computer-use/vms
 ```
 
-The cleanup refuses running Tart/UTM guests, verifies all four keepers first, limits deletion
+The cleanup refuses running Tart/UTM guests, verifies the keeper first, limits deletion
 to the named retired project VMs/bundles, and saves before/after inventories and measured free
 space under `artifacts/vm-storage-*/result.json`. It never deletes exchange/evidence directories.
 
@@ -237,7 +249,7 @@ Never replay an uncertain UI action. Observe after recovery. Never delete a VM t
 agent socket: stop/cold-start, check the LaunchAgent via SSH, reinstall it in the same disk if
 necessary, then run bounded readiness and permission checks.
 
-Keep exactly four canonical VM disks, all stopped when idle. No local golden copies, UTM
+Keep exactly one canonical VM disk, stopped when idle. No local golden copies, UTM
 sources/bases, per-episode disks, second test VM or spare lab. `eval/lab/from-utm.py` and the
 UTM clone provider are disabled. Old local `gate.sh`, `lab-round.sh` and `merge.sh` operators
 are retired; use the versioned session CLI. Preserve historical reports and failed artifacts;
@@ -247,6 +259,8 @@ Never copy Git history, Cargo targets, whole host build directories or VM disks 
 or retain transfer tarballs after sync.
 
 ## Research and verification record
+
+The sections below describe the 2026-10-22 multi-version layout and are kept as history.
 
 The 2026-10-22 audit found 11 Tart VMs (about 518 GiB summed allocated blocks), six retired UTM
 bundles (about 318 GiB), and about 192 GiB of exchange/evidence files. These sums overlap APFS

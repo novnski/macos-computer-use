@@ -368,6 +368,24 @@ pub(crate) fn error(code: &str, message: &str) -> crate::EngineError {
         outcome: mcu_protocol::Outcome::Refused,
     }
 }
+/// IDs and counts only: window titles are application content.
+pub(crate) fn captured_window_absent(
+    window_id: u32,
+    observation: &crate::Observation,
+) -> crate::EngineError {
+    let observed = observation
+        .windows
+        .iter()
+        .map(|window| window.window_id)
+        .collect::<Vec<_>>();
+    error(
+        "capture_mismatch",
+        &format!(
+            "Captured window was absent from the paired observation (captured {window_id}, observed {observed:?}, {} elements)",
+            observation.elements.len(),
+        ),
+    )
+}
 pub(crate) fn valid_region(value: ElementFrame) -> Result<(), crate::EngineError> {
     if ![
         value.x,

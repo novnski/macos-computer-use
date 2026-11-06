@@ -1,5 +1,5 @@
-// Benchmark runner: all families use ONE canonical macOS 15 VM, sequentially.
-// Use bun run vm bench 15 --suite <family> --max-usd <cap> --approved.
+// Benchmark runner: all families use ONE canonical macOS 27 VM, sequentially.
+// Use bun run vm bench 27 --suite <family> --max-usd <cap> --approved.
 // See docs/features/reusable-vm.md. UTM base/episode cloning is retired.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -197,7 +197,7 @@ if (command === "keygen") {
   const lab = labs[labName];
   if (!lab)
     throw new Error(
-      "--lab is macarena or osworld (the same canonical macOS 15 VM)",
+      "--lab is macarena or osworld (the same canonical macOS 27 VM)",
     );
   const provider = new LabProvider(root, lab, build);
   const checks = await provider.preflight();

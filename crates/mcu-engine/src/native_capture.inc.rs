@@ -281,13 +281,17 @@ fn observed_windows(pid: i32, elements: &[ObservedElement],window_ids:&HashMap<u
         // removal bind the CG row to a window the app actually exposes through Accessibility.
         let Some(index) = accessibility_windows
             .iter()
-            .position(|(frame, accessibility_title,exact_id)| {
-                exact_id.is_none_or(|id|id==window_id)
-                    && (frame.width - bounds.size.width).abs() < 2.0
-                    && (frame.height - bounds.size.height).abs() < 2.0
-                    && core_graphics_title.as_ref().is_none_or(|title| {
-                        accessibility_title.is_empty() || accessibility_title == title
-                    })
+            .position(|(frame, accessibility_title,exact_id)| match exact_id {
+                // The window server's own number identifies this window. CoreGraphics bounds can
+                // include a one-point compositor border (macOS 27), so sizes need not agree.
+                Some(id) => *id == window_id,
+                None => {
+                    (frame.width - bounds.size.width).abs() <= 2.0
+                        && (frame.height - bounds.size.height).abs() <= 2.0
+                        && core_graphics_title.as_ref().is_none_or(|title| {
+                            accessibility_title.is_empty() || accessibility_title == title
+                        })
+                }
             })
         else {
             continue;
@@ -308,6 +312,60 @@ fn observed_windows(pid: i32, elements: &[ObservedElement],window_ids:&HashMap<u
         });
     }
     windows
+}
+
+/// Windows the row limit never reached: a large window can use the whole budget, and the rest are
+/// still this app's windows. Their exact IDs were read from the roots before the walk, so no further
+/// Accessibility reads are needed, and they follow the walked windows.
+fn append_unreached_windows(pid: i32, windows: &mut Vec<ObservedWindow>, window_ids: &HashMap<u64, u32>) {
+    let mut unreached = window_ids.values().copied()
+        .filter(|id| !windows.iter().any(|window| window.window_id == *id))
+        .collect::<Vec<_>>();
+    if unreached.is_empty() {
+        return;
+    }
+    unreached.sort_unstable();
+    let Some(list) = create_window_list(kCGWindowListExcludeDesktopElements, kCGNullWindowID) else { return; };
+    let Some(descriptions) = create_description_from_array(list) else { return; };
+    // SAFETY: these are immortal CoreGraphics key constants, as in observed_windows.
+    let owner_key = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
+    let layer_key = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
+    let number_key = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
+    let bounds_key = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+    let title_key = unsafe { CFString::wrap_under_get_rule(kCGWindowName) };
+    let on_screen_key = unsafe { CFString::wrap_under_get_rule(kCGWindowIsOnscreen) };
+    for description in descriptions.iter() {
+        if dictionary_number(&description, &owner_key) != Some(i64::from(pid))
+            || dictionary_number(&description, &layer_key) != Some(0)
+        {
+            continue;
+        }
+        let Some(window_id) = dictionary_number(&description, &number_key)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|id| unreached.binary_search(id).is_ok())
+        else {
+            continue;
+        };
+        let Some(bounds) = description
+            .find(&bounds_key)
+            .and_then(|value| value.downcast::<CFDictionary>())
+            .and_then(|value| CGRect::from_dict_representation(&value))
+        else {
+            continue;
+        };
+        windows.push(ObservedWindow {
+            window_id,
+            title: dictionary_string(&description, &title_key).unwrap_or_default(),
+            bounds: WindowBounds {
+                x: bounds.origin.x,
+                y: bounds.origin.y,
+                width: bounds.size.width,
+                height: bounds.size.height,
+            },
+            on_screen: dictionary_bool(&description, &on_screen_key).unwrap_or(false),
+            match_strategy: "window_id".to_string(),
+        });
+    }
 }
 
 fn dictionary_number(dictionary: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<i64> {

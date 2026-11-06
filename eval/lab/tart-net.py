@@ -7,8 +7,8 @@ State: ~/Library/Caches/mcu-vm/<vm>/ (sockets, gvproxy.log, tart.log)."""
 import json, os, signal, socket, subprocess, sys, time
 
 vm, ssh_port, extra = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
-if vm not in ["mcu-macos-14", "mcu-macos-15", "mcu-macos-26", "mcu-macos-27"]:
-    sys.exit("Only canonical version VMs are allowed; no per-suite copies")
+if vm != "mcu-macos-27":
+    sys.exit("Only the canonical macOS 27 VM is allowed; no per-suite copies")
 inventory = json.loads(subprocess.check_output(["tart", "list", "--format", "json"]))
 if any(row["State"] == "running" for row in inventory):
     sys.exit("Stop the running VM before starting benchmark networking")

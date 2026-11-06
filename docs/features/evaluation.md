@@ -106,9 +106,9 @@ Read [OSWorld port (`--suite osworld-port`)](evaluation-osworld.md).
 
 ## Reusable version VMs (2026-10-22)
 
-The current policy and commands are in [reusable-vm.md](reusable-vm.md). Keep exactly one
-VM per target OS version (14, 15, 26, 27), one running at a time. Build/check before boot;
-run selected E2Es once at session end. All benchmark families share macOS 15 sequentially.
+The current policy and commands are in [reusable-vm.md](reusable-vm.md). macOS 27 is the only
+target and `mcu-macos-27` the only VM (2026-11-06). Build/check before boot; run selected E2Es
+once at session end. All benchmark families share that VM sequentially.
 The active entry point is `bun run vm`. The shared lease is enforced by both the E2E
 entry point and benchmark runner, across checkouts.
 

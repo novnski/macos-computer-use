@@ -49,7 +49,7 @@ export async function verifyRm044Transport(
     "central gate must build/sign/stage the mcu-engine rm044_transport_fixture example",
   );
   signForTests(resolve(lab.root, "dist/rm044-transport-fixture"));
-  const socket = resolve(lab.privateDirectory, "engine.sock");
+  const socket = lab.socket;
   const target = { kind: "pid", pid };
   const path = ["Lifecycle", "Rename Window private-734296"];
   const records: object[] = [];

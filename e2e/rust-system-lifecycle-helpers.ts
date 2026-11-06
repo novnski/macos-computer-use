@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { fixtureCleanup } from "./rust-system-lifecycle-cleanup.js";
 import { signForTests } from "./sign.js";
+import { socketPath } from "./socket-dir.js";
 
 export type Bounds = { X: number; Y: number; Width: number; Height: number };
 export type Window = {
@@ -145,7 +146,7 @@ async function setupInVM(
     "Contents/MacOS/rust-system-lifecycle-fixture",
   );
   const fixturePath = resolve(privateDirectory, "fixture.json");
-  const socket = resolve(privateDirectory, "engine.sock");
+  const socket = socketPath("engine.sock");
   const ready = resolve(privateDirectory, "ready");
   const stop = resolve(privateDirectory, "stop");
   const operator = resolve(privateDirectory, "operator.json");
@@ -466,6 +467,7 @@ async function setupInVM(
     root,
     artifact,
     privateDirectory,
+    socket,
     bundlePath,
     bundleId,
     binary,

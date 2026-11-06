@@ -38,6 +38,7 @@ Neither the old build pass nor a historical focused E2E pass certifies later sou
 - One shared native app plus one MCP process per direct client is accepted. Report the full process topology, including gateway/helpers where present. Do not add a process per ordinary tool call.
 - Browser and JavaScript facilities stay optional and lazy. Keep separate processes where permission, fault containment or lifecycle requires them; simplify duplication without merging unrelated session authority.
 - Deliver a local signed release. Public notarization is outside this release.
+- Target macOS 27 on Apple Silicon only (user decision, 2026-11-06). Development, E2E tests and benchmarks all use the one `mcu-macos-27` VM. Other macOS versions and Intel are deferred until the user asks for them.
 - Use VM display coverage. Physical mixed-density displays and native 90°/270° rotation are outside this release; state that boundary in the final report.
 - The paid benchmark authorization is $25 total across families, comparisons and retries. Recorded spend at pause was $0; reconcile the live ledger before resuming.
 - Preserve observation freshness, one-use action authority, target identity, secure-field handling, intervention checks, Stop/Pause, cancellation, deadlines and refused/dispatched/verified/unknown outcomes. Uncertain actions must never be automatically replayed.

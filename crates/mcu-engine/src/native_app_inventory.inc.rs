@@ -187,7 +187,7 @@ fn collect_application_inventory(
     }
     let diagnostic_requested = probe.is_some();
     let mut entries = Vec::new();
-    let mut live = InventoryLive { pids: HashMap::new(), paths: HashSet::new(), suppressed: HashSet::new(), unknown_bundles: HashSet::new(), unidentified: false, retained_bytes: 0 };
+    let mut live = InventoryLive { pids: HashMap::new(), paths: HashSet::new(), suppressed: HashSet::new(), unknown_bundles: HashSet::new(), unverified_paths: HashSet::new(), unidentified: false, retained_bytes: 0 };
     let raw_match_count = workspace.raw_count;
     let raw_matches = workspace.raw.as_ref().map(inventory_diagnostic_decision).into_iter().collect();
     inventory_identity_diagnostic_origin("workspace");

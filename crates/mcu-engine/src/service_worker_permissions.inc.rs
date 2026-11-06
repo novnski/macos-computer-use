@@ -42,10 +42,14 @@ impl LocalEngine {
         capabilities["platform"] = serde_json::to_value(platform)
             .map_err(|error| EngineError::Transport(error.to_string()))?;
         control.check_before_dispatch()?;
+        // The live idle timer is left out, so repeated reads compare equal when nothing changed.
+        let foreground = self.foreground_policy.status();
         let mut result = serde_json::json!({
             "automationPrompt":permissions.automation_prompt,
             "testMode":crate::private_engine_configuration()?.is_some(),
             "accessibility":permissions.accessibility,"screenRecording":permissions.screen_recording,
+            "foregroundPolicy":{"mode":foreground.mode,"idleSeconds":foreground.idle_seconds,
+                "persistent":foreground.persistent,"changeableBy":foreground.changeable_by},
             "simulation":if simulated_missing_grants(){Some("missing_grants_vm_only")}else{None},
             "passive":!recheck_screen_capture,"screenCapture":permissions.screen_capture,
             "screenRecordingUsable":usable,"screenRecordingUsableKnown":usable.is_some(),

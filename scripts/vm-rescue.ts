@@ -29,9 +29,7 @@ import {
 
 const [action, version = "27"] = process.argv.slice(2);
 if (action !== "prepare" && action !== "repair")
-  throw new Error(
-    "usage: bun scripts/vm-rescue.ts prepare|repair <14|15|26|27>",
-  );
+  throw new Error("usage: bun scripts/vm-rescue.ts prepare|repair 27");
 const vm = managedVm(version);
 acquireVmLease(`agent rescue ${action} ${vm}`);
 assertOnlyTargetRunning(vm);

@@ -4,7 +4,7 @@ Continue from the [simplicity first execution plan](SIMPLICITY-FIRST-EXECUTION-P
 
 ## Phase 4 Verify the complete candidate before retirement
 
-1. Finish host source checks, guarded Rust formatting/Clippy, eval typecheck and signed universal packaging. Check the catalog against the newly built binary.
+1. Finish host source checks, guarded Rust formatting/Clippy, eval typecheck and signed arm64 packaging. Check the catalog against the newly built binary.
 2. Rerun the five originally failing suites: protocol, permissions, CLI, doctor and rust-app. Include their real native/fixture dependencies. Diagnose CaptureProbe with safe error information and an independent capture oracle; stored grants are insufficient.
 3. Run the full ordinary matrix on macOS 27 against one immutable candidate. Include direct MCP and gateway coverage, real browser connections, operator UI artifacts, reset/disconnect/crash cases and all retained behavior.
 4. Exercise package-only clean installation into the existing guest test environment, upgrade and rollback. Do not create another VM. Verify signatures, helper placement, entitlement/identity stability, executable entrypoints, manifests, browser registration and retained permissions.
@@ -21,11 +21,11 @@ For each removal, show the replacement, the accepted E2E, remaining imports/buil
 
 Inspect packaged and live product dependencies. No external Node/Bun or legacy Swift worker should be needed by a migrated product episode; dev runners and platform libraries are classified separately. Remove obsolete copy lists and legacy default launchers as their replacements pass.
 
-Rebuild from the retired-source tree. Rerun the full ordinary macOS 27 matrix and installation/rollback checks because the source and packaging changed. Then run the declared compatibility matrix on existing macOS 14, 15 and 26 guests sequentially. Its minimum scope includes startup, real permissions/capture, native actions, browser/JS paths, public interfaces and install/rollback; run the full ordinary matrix on any OS whose change scope or uncertainty requires it. The report must list exact selected suites per OS.
+Rebuild from the retired-source tree. Rerun the full ordinary macOS 27 matrix and installation/rollback checks because the source and packaging changed. Other macOS versions are deferred by the user's 2026-11-06 decision: this release is built and verified for macOS 27 only, and the final report states that boundary. Coverage on other versions is future work, started only when the user asks.
 
-Verify both Mach-O architectures and signatures. Distinguish universal-binary build verification from runtime architecture coverage; an Apple Silicon VM does not prove execution on Intel.
+Verify the arm64 Mach-O files and signatures. Intel and universal builds are deferred with the other macOS versions.
 
-**Exit:** final source/build receipts, complete macOS 27 results, explicit supported-OS coverage and a distribution inventory proving the retired runtime is absent.
+**Exit:** final source/build receipts, complete macOS 27 results, the macOS 27 support statement and a distribution inventory proving the retired runtime is absent.
 
 ## Phase 6 Measure performance and task cost
 
@@ -59,11 +59,11 @@ Use the project-local credential without displaying or committing it. Do not rev
 
 ## Phase 7 Deliver and clean up
 
-Prepare the exact local signed release, checksums, install/upgrade/rollback instructions, compatibility matrix, supported JavaScript surface and release notes. Update the canonical tracker and link final evidence. Include an explicit disposition for all five reduction proposals.
+Prepare the exact local signed release, checksums, install/upgrade/rollback instructions, the macOS 27 support statement, supported JavaScript surface and release notes. Update the canonical tracker and link final evidence. Include an explicit disposition for all five reduction proposals.
 
 Prepare a reviewable merge/push result under existing authorization. Use `gh` for GitHub reads and SSH for Git transfers. Do not infer publication authorization from this planning request. If merge resolution changes source, rerun affected gates; rebuild and bind final evidence to the delivered commit. Verify the actual remote/delivered SHA after authorized Git operations.
 
-Retire disposable worktrees only after their unique source is reachable from preserved commits and their evidence/environments have verified destinations. Use `bun run vm maintain --plan --worktree <path>` and the documented digest-guarded workflow. Preserve main's canonical path, baseline archives, recovery tools and benchmark environments. Stop all four VMs and confirm no owned test/build processes remain.
+Retire disposable worktrees only after their unique source is reachable from preserved commits and their evidence/environments have verified destinations. Use `bun run vm maintain --plan --worktree <path>` and the documented digest-guarded workflow. Preserve main's canonical path, baseline archives, recovery tools and benchmark environments. Stop the VM and confirm no owned test/build processes remain.
 
 **Exit:** delivered artifact and source identity agree, all in-scope gates pass, each conditional item has evidence, authorized remote state is verified and cleanup readback is saved.
 
@@ -99,7 +99,7 @@ Each accepted package retains: source/build manifest, selected-suite list, fixtu
 - [ ] C1 documentation, C2 capture artifacts, C3 search projection and C4 contract pilot accepted; measured expansion decisions recorded.
 - [ ] C5 shipped-artifact decision accepted; relevant packaging work verified.
 - [ ] Every in-scope native/browser/JS/workflow/UI/delivery capability accepted in Rust.
-- [ ] Full final-source matrix, compatibility, install and rollback evidence complete.
+- [ ] Full final-source macOS 27 matrix, install and rollback evidence complete.
 - [ ] Replaced runtime code removed with independent contract coverage preserved.
 - [ ] Fixed performance gates and bounded task-cost evaluation complete.
 - [ ] Signed artifact, final source, checksums and reproduction instructions agree.

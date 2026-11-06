@@ -4,11 +4,13 @@ struct InventoryLive {
     paths: HashSet<std::path::PathBuf>,
     suppressed: HashSet<std::path::PathBuf>,
     unknown_bundles: HashSet<String>,
+    unverified_paths: HashSet<std::path::PathBuf>,
     unidentified: bool,
     retained_bytes: usize,
 }
 enum InventoryLivePath {
     Gone,
+    Filtered,
     Running { path: Option<std::path::PathBuf>, bundle_id: Option<String> },
 }
 fn inventory_system_ui(bundle: Option<&str>) -> bool {
@@ -68,13 +70,48 @@ fn inventory_gone_or_incomplete(pid: i32, started: u64) -> Result<InventoryLiveP
         Err(_) => Err(inventory_app_error("running application kernel identity is unavailable")),
     }
 }
+// AppKit also lists background processes owned by other users, whose kernel birth reads return
+// EPERM. One AppKit places outside regular, accessory and recognized system UI apps can never be a
+// live row, so it must not fail the whole inventory. It is not proof that an app is stopped, so its
+// identity is kept: an installed row it could match stays incomplete. Everything else fails closed.
+fn inventory_unreadable_background(pid: i32, live: &mut InventoryLive) -> Result<bool, EngineError> {
+    // SAFETY: kill(pid, 0) sends no signal. EPERM proves the process exists under another user.
+    let other_user = (unsafe { libc::kill(pid, 0) }) != 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM);
+    if !other_user { return Ok(false); }
+    let Some(native) = inventory_appkit_pid(pid, false)? else { return Ok(false); };
+    if native.pid != pid || native.terminated || native.policy != 2 || inventory_system_ui(native.bundle.as_deref()) {
+        return Ok(false);
+    }
+    let path = match native.path.as_deref().map(std::fs::canonicalize) {
+        Some(Ok(path)) => Some(path),
+        Some(Err(error)) if error.kind() != std::io::ErrorKind::NotFound => return Ok(false),
+        _ => None,
+    };
+    let bundle = native.bundle.filter(|id| !id.is_empty());
+    if path.is_none() && bundle.is_none() { live.unidentified = true; }
+    if let Some(path) = path {
+        if path.as_os_str().len() > 4096 { return Err(inventory_app_error("running path exceeds limit")); }
+        inventory_account(live, path.as_os_str().len() + 128)?;
+        live.unverified_paths.insert(path);
+    }
+    if let Some(bundle) = bundle {
+        if bundle.len() > 2048 { return Err(inventory_app_error("application inventory field or entry limit exceeded")); }
+        inventory_account(live, bundle.len() + 128)?;
+        live.unknown_bundles.insert(bundle);
+    }
+    Ok(true)
+}
 fn inventory_live_app(pid: i32, live: &mut InventoryLive,
                       entries: &mut Vec<super::ApplicationInventoryEntry>) -> Result<InventoryLivePath, EngineError> {
     if pid <= 0 || process_missing(pid) { return Ok(InventoryLivePath::Gone); }
     let started = match inventory_process_started(pid) {
         Ok(started) => started,
         Err(_) if process_missing(pid) => return Ok(InventoryLivePath::Gone),
-        Err(error) => return Err(error),
+        Err(error) => {
+            if inventory_unreadable_background(pid, live)? { return Ok(InventoryLivePath::Filtered); }
+            return Err(error);
+        }
     };
     let Some(native) = inventory_appkit_pid(pid, false)? else {
         return inventory_gone_or_incomplete(pid, started);
@@ -159,6 +196,9 @@ fn inventory_suppress(live: &mut InventoryLive, path: &std::path::Path) -> Resul
 fn inventory_reconcile_installed(control: &RequestControl, bundle_id: &str, bundle_id_is_path: bool,
     canonical: &std::path::Path, live: &mut InventoryLive,
     entries: &mut Vec<super::ApplicationInventoryEntry>) -> Result<bool, EngineError> {
+    if live.unverified_paths.contains(canonical) {
+        return Err(inventory_app_error("installed application running identity is unknown"));
+    }
     if bundle_id_is_path {
         if live.paths.contains(canonical) { inventory_suppress(live, canonical)?; return Ok(true); }
         if live.unidentified || !live.unknown_bundles.is_empty() {
@@ -173,6 +213,7 @@ fn inventory_reconcile_installed(control: &RequestControl, bundle_id: &str, bund
         control.check_before_dispatch()?;
         match inventory_live_app(pid, live, entries)? {
             InventoryLivePath::Gone => continue,
+            InventoryLivePath::Filtered => return Err(inventory_app_error("running bundle path is unavailable")),
             InventoryLivePath::Running { bundle_id: actual, .. } if actual.as_deref() != Some(bundle_id) =>
                 return Err(inventory_app_error("running bundle identity changed during inventory")),
             InventoryLivePath::Running { path: None, .. } => return Err(inventory_app_error("running bundle path is unavailable")),

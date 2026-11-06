@@ -45,6 +45,9 @@ async function cli(
 }
 await cli(["scripts/vm.ts", "help"], /No routine command creates/, true);
 for (const name of [
+  "mcu-macos-14",
+  "mcu-macos-15",
+  "mcu-macos-26",
   "mcu-macos-27b",
   "mcu-macos-27-granted",
   "mcu-osworld2",
@@ -60,7 +63,7 @@ await cli(
   ["eval/runner.ts", "run", "--approved"],
   /VM-per-episode runs are forbidden/,
 );
-await cli(["scripts/vm.ts", "bench", "27"], /canonical macOS 15/);
+await cli(["scripts/vm.ts", "bench", "15"], /Unmanaged VM/);
 await cli(["scripts/vm-rescue.ts", "repair", "mcu-osworld2"], /Unmanaged VM/);
 await cli(
   ["eval/runner.ts", "mock"],

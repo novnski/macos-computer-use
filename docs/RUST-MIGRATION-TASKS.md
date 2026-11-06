@@ -1,6 +1,6 @@
 # Rust migration task tracker
 
-Updated: 2026-11-01. Current execution branch: `codex/simplicity-first-wave1`, from consolidated main `faf66681`. This is the canonical resume point for the Rust
+Updated: 2026-11-06. Execution happens on `main` with one owner and one VM, `mcu-macos-27`. This is the canonical resume point for the Rust
 migration governed by [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence details live in
 [`docs/rust-migration/`](rust-migration/); this file owns active/pending work and ordering. Completed
 rows are append-only in the [completion ledger](rust-migration/completed-tasks.md).
@@ -9,57 +9,87 @@ rows are append-only in the [completion ledger](rust-migration/completed-tasks.m
 
 - `pending`: scoped but not currently active. Partial implementation/evidence is named explicitly;
   it does not establish production parity. The row names the dependency and completion gate.
-- `in_progress`: a task with a named owner, disjoint file scope and an explicit next validation
-  step. The user authorized parallel coding chats on 2026-11-01; shared files and verification
-  remain serialized by the orchestrator.
+- `in_progress`: the task currently being worked on, with an explicit next validation step.
 - `blocked`: work cannot advance without a named external condition. A hard problem is not a block.
 - `complete`: implementation, required host checks, VM E2E artifact, documentation and the task's
   commit are all present. A proof-of-concept can complete its own task without completing a later
   production-cutover task.
 
 Every implementation commit updates this tracker in the same commit. Completed tasks are never
-silently reopened: add a follow-up task or change the status with a written reason. The orchestrator
-owns reviewed checkpoint commits on the execution branch. Push, merge and publication require
-their own authorization. E2E suites run only in the SSD-backed Tart test VMs.
+silently reopened: add a follow-up task or change the status with a written reason. Push, merge
+and publication require their own authorization. E2E suites run only in the SSD-backed macOS 27
+Tart VM.
 
-## Active simplicity-first session (2026-11-01)
+## Current state (2026-11-06)
 
-The user authorized continuous implementation: make the remaining Wave 1 suites fully green,
-then proceed directly to Wave 2 without another launch confirmation. All coding chats now use
-`gpt-6.1-terra` with `max` reasoning. Coordinator: `01a1972c-501a-76c2-8594-ee286825fd32`;
-shared branch `codex/simplicity-first-wave1`, source base `faf66681c150a88d9d74e34cd6f0eef5d0a78e5c`.
-See [current blocker ownership](complexity-reduction/wave1-blocker-ownership.md) for exact
-file boundaries and chat IDs. The older [parallel session plan](SIMPLICITY-FIRST-ORCHESTRATION-PLAN.md)
-remains the wave/dependency plan; its original model/launch statements are historical.
+**Scope decision.** The user narrowed the work to macOS 27 on Apple Silicon to reach a stable
+build sooner. Development, E2E tests and benchmarks all use the one `mcu-macos-27` VM. Other
+macOS versions and Intel are deferred until the user asks for them. See
+[the VM guide](features/reusable-vm.md).
 
-| Package / scope | Implementation and evidence | Current acceptance |
+**Where the plan stands.** Follow the [execution plan](SIMPLICITY-FIRST-EXECUTION-PLAN.md) and
+[release gates](SIMPLICITY-FIRST-RELEASE-GATES.md). Wave 1 is unfinished, and Wave 2 (C2 capture
+artifacts, C3 native search projection, C5 complete packaging) has not started. Nothing here is
+release acceptance. No paid benchmark spend is recorded.
+
+**Latest evidence.** 24 of 45 Wave 1 suites pass on macOS 27 with the current working tree. This
+combines the full run with the targeted rerun that fixed `rust-system-lifecycle`.
+
+| Run | Result | Results under `/Volumes/iulianT7/mcu-vm/mcu-macos-27/out/` |
 | --- | --- | --- |
-| C4 / RM-080, RM-050, RM-062 | Canonical set-value contract and typed adapters integrated; session-owned consumption fixed; published schema unchanged | Dedicated production MCP/JS/CLI/batch/saved-workflow E2E passed with 95 evidence entries; foreign-session refusal and one-request lost-reply proof retained. Broader batch/workflow suites under repair. |
-| C1 / RM-050, RM-080 | Topic registry, bounded recovery and typed output integrated; failed-guide debt and error-code decoration corrected | Documentation, Rust JS and shared cancellation passed. Broader runtime's obsolete Node process assertions are being replaced by independent Rust lifecycle checks. |
-| C5 / RM-063, RM-081 | Node chunk splitting is inapplicable; required extension icons now generated before signing | Extension handshake passed. Full manifest/package-only install/upgrade/rollback remains Wave 2 work. |
-| Native / CLI | Missing-focus classification corrected; native error metadata preserved | Scroll-result oracle, input/substitutions and explicit crash recovery under repair; no weakened effects assertions. |
-| Browser | Current signed extension is selected; first content request still loses its connection | Host lease adoption, authenticated cleanup and crash recovery under implementation; independent lifecycle E2E is separately owned. |
-| Perception / protocol | Generic pair-refusal evidence retained; OCR optional-word deserialize omission identified | Exact coherence diagnostics and real OCR/default/includeWords correction prepared for VM verification. |
-| Activity | Saved receipt contains actual panels/notices; legacy association and journal reads diverge | Session-scoped UI/retention integration and independent window/privacy/power assertions under repair. |
+| Run 5, 2026-11-01, 44 suites | 16 passed | `2026-11-01T22-25-44-578Z` |
+| Fresh baseline, 2026-11-06, 45 suites | 21 passed | `2026-11-06T12-46-53-154Z` |
+| With the fixes below, 45 suites | 23 passed | `2026-11-06T13-52-00-867Z` |
+| Targeted rerun, 7 suites | `rust-system-lifecycle` passes; 5 of 7 pass | `2026-11-06T14-17-29-154Z` |
 
-The immutable prior-run index is `artifacts/simplicity-wave1-20261101/SUMMARY.md` with
-machine-readable `verification.json`. Latest core passes are not full Wave 1 or release acceptance.
-Four prior VM workflows retained their own failed/passed receipts; all guests stopped afterward.
-The dedicated compiler-cache E2E passed all 12 checks after scoped guest-cache reclamation.
-The host compiler aggregate budget is now 32 GiB (cache 8 GiB, reservation 4 GiB unchanged).
-The [protected-key settlement contract](features/native-substitution-settlement.md) records its bounded observation and Unicode difference units.
-Host source, strict Rust lint, eval checks, signed build and compiled catalog checks passed for
-that checkpoint. Scoped dormant-code annotations keep unfinished unrelated helpers explicit.
+**Fixed 2026-11-06.** None of these weaken a safety check, and each is covered by the suites named.
 
-Workers may edit only their assigned files and must report ready/frozen before coordinated
-source checks/build and the single macOS 27 VM lane. No unit tests or host UI/E2Es. The coordinator
-owns shared integration, the tracker, registration, Git and VM scheduling. No push, merge or
-publication is authorized by this coding continuation.
+- App list: a background process owned by another user no longer fails the whole list. Regular,
+  accessory, system UI, same-user and possibly matching installed apps still fail closed.
+- Screenshots: `kAXErrorFailure` on the subrole of a known non-editable control, such as a Calculator
+  button, no longer refuses the image. Text-entry and unknown roles still refuse (`perception`).
+- Window list: an exact window number now matches regardless of the 2 pt compositor border on macOS
+  27, and the row limit no longer hides other windows (`perception`, `rust-perception`).
+- `macos_permissions` reports the stable `foregroundPolicy` fields again, which the benchmark
+  readiness check needs (`documentation`, benchmark smoke).
+- Long socket paths moved to the shared short-path helper (`rust-late-ax-negatives`,
+  `rust-system-lifecycle`).
 
-C4 deterministic in-flight pre-dispatch Stop ordering and native AX setter count remain separate
-proof obligations; current lost-reply evidence establishes one engine mutation request/no replay.
-Generator maintenance savings are not established by declaration counts. Preserve those limits
-while closing the failing suites; do not silently mark them complete.
+**Remaining Wave 1 failures,** from `2026-11-06T13-52-00-867Z`:
+
+| Suite | First error |
+| --- | --- |
+| `native` | `stale_observation`: observation ID not known to this session |
+| `perception-fingerprint` | `capture_privacy_incomplete` where the test expects `observation_changed` |
+| `rust-perception` | `observation_changed` while pairing native pixels |
+| `batch` (10 cases) | First case: stale refusal does not name the batch's replacement observation |
+| `workflows` (2 cases) | First case: OCR replay ends in `observation_incomplete` |
+| `native-actions` | 123/126: hover popup text, sheet capture, JS successor handling |
+| `ax-actions` | 76/78 |
+| `rust-browser-api` | `clear files` cell: delivery unverified |
+| `rust-pointer-foreground`, `rust-key-window-lease` | Lease and policy results, including `hardware_generation_changed`; do not relax or rebase the guard from correlation |
+| `rust-retained-contracts` | `element_changed`; passed in one targeted run, so check for test-order dependence |
+| `system-ui` (2 cases) | App inventory: `getApp` with the returned PID |
+| `rust-native-batch-transport` | See its `result.json` |
+| `rust-dock-role-policy` | `AXDockItem` target exposes no `AXPress` action |
+| `rust-structured-actions`, `rust-native-compatibility` | Assertions at `rust-structured-actions.ts:318` and `rust-native-rich-paste.ts:253` |
+| `rust-saved-workflows` | `tool not found` (-32602) |
+| `rust-successor-faults` | Intermittent `first_fail: recovery observation`; same failure in Run 5 |
+| `rust-ax-primitives` | Vertical scroll geometry does not match the actual viewport |
+| `rust-workflows` | Assertion at `rust-workflows.ts:264` |
+| `inventory-identity-census` | Reports `incomplete`; the `EPERM` cause still needs confirming |
+
+**Other open items:**
+
+- C4: deterministic in-flight pre-dispatch Stop ordering and the native AX setter count are separate unproven obligations.
+- C5: manifest and package-only install, upgrade and rollback are Wave 2.
+- Publication authority exists only as drafts in the checkpoint archive: atomic paired publication, alias disposition, per-cell provenance and fencing, system-authority cleanup, reset and cancellation ordering, concurrent recovery. Earlier sequential-ACK drafts have blocking review findings.
+- Opt-in tooltip OCR is an unfinished proposal.
+- Fixture-gated capture and pairing diagnostics remain in source. Remove or deliberately keep them before distribution.
+
+Older proposals and handoffs are preserved in the checkpoint archive. They include superseded and
+blocked drafts, so review each one before applying it. The parallel chats, owners and
+`codex/simplicity-first-wave1` branch described in older documents no longer exist.
 
 ## Historical paused integration checkpoint (2026-11-01)
 
@@ -120,12 +150,12 @@ they do not certify later source changes.
 | RM-014 | pending | RM-060, RM-061, RM-062 | Prepare the production GPUI app candidate with the embedded Rust engine; packaging acceptance is RM-063 and default selection is RM-081. | Gate: signed candidate identity launches and all interface/setup E2Es pass. |
 | RM-025 | pending | RM-025A, RM-025B | Replace proof capture with production capture parity: ScreenCaptureKit, first-capture confirmation, protected/privacy exclusions, multi-display scale/rotation and video/session paths. | `RM-025A` complete; `RM-025B` owns remaining display/video/session and performance gates. |
 | RM-025A | complete | RM-023, RM-035 | Exact still-window ScreenCaptureKit pixels with privacy exclusions, secure-region masking, geometry/alpha/off-display validation, cancellation caller recovery and no replay. | `f21a897`–`fa67c46`; five-suite VM pass `2026-10-21T09-01-11-923Z`; exact-source focused pass `09-06-06-109Z`. |
-| RM-025B | pending | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | [Integrated checkpoint](features/rust-capture-integration.md) through `d585e98`; functional and alternating performance gates pass; physical multi-display/rotation is blocked on stock Tart. Sampled 1–5 fps recording does not establish continuous-stream or session activity parity. |
+| RM-025B | pending | RM-025A | Port whole-display and video/session capture, first-confirmation handling, physical multi-display scale/rotation and alternating performance evidence. | [Integrated checkpoint](features/rust-capture-integration.md) through `d585e98`; functional and alternating performance gates pass; physical multi-display/rotation is out of release scope per the execution plan (was blocked) on stock Tart. Sampled 1–5 fps recording does not establish continuous-stream or session activity parity. |
 | RM-040 | pending | RM-040A, RM-040B, RM-040C, RM-040D | Complete background/foreground keyboard, chords, holds and typed-text routes. | Gate: all native-actions and Chromium keyboard cases pass. |
 | RM-040D | complete | RM-040D1, RM-040D2, RM-040D3 | Add typed-text routing, substitutions policy, line semantics and readback without logging text. | D1-D3 integrated gate `2026-10-21T07-31-27-744Z`; final D3 HEAD `4b0d424`. |
 | RM-040D2 | complete | RM-040D1, RM-040C | Observed foreground/key delivery, one-line Return/Tab and multiline semantics, focus settlement and Chromium safe background value/foreground trusted-key routes. | [D2 contract/evidence](features/rust-type-text-d2.md); `5ea830e`; focused 23/23; touched regression plus final D1 pass; exact matrix 38/39 with pre-action fixture exception and isolated read-budget pass. |
 | RM-040D3 | complete | RM-040D2 | App-domain substitution suspension with independent crash owner, journal recovery, exact conditional restoration and substitution readback. | Focused 26/26 `2026-10-21T07-22-56-912Z`; integrated parent gate `07-31-27-744Z`; `0ac5ca7`–`4b0d424`. |
-| RM-043 | complete | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | [Rust native workflows](features/rust-native-workflows.md); `662af61`–`30f50c7`; canonical VM gate `2026-10-21T10-18-58-693Z`; split 36-suite regression recorded above. |
+| RM-043 | pending | RM-039, RM-040, RM-042 | Port batch, waits and workflows with per-step authority, cancellation, deadlines and repeatable artifacts. | [Rust native workflows](features/rust-native-workflows.md); `662af61`–`30f50c7`; canonical VM gate `2026-10-21T10-18-58-693Z`; split 36-suite regression recorded above.. Reopened 2026-11-06: the `batch`, `workflows`, `rust-workflows` and `rust-saved-workflows` suites failed in Run 5 on later source. |
 | RM-044 | pending | RM-024, RM-037 | Port broader AX/system operations: menus, structured actions, system UI, app lifecycle, topology and blocker reads. | [Menu/lifecycle subset](features/rust-rm044-integration.md) integrated through `313e87d`; native domain gates pass. Full production schemas and remaining surfaces stay open. |
 | RM-045 | pending | RM-025, RM-044 | Port OCR, marks, visual targeting and perception-budget behavior. | Gate: OCR/marks suites pass without focus or privacy regressions. |
 | RM-050 | pending | RM-010, RM-015 | Complete `mcu-js` and native bindings: persistent state, promises, compatibility, output and cancellation. Browser operations integrate through RM-051–RM-053; production publication follows in RM-080. | [Integrated checkpoint](features/rust-javascript.md) through `a6786dc`; app/action/PNG candidate in RM-090 awaits VM evidence. Full API/format and production parity stay open. |
@@ -143,20 +173,15 @@ they do not certify later source changes.
 | RM-082 | pending | RM-081, RM-083 | Delete retired TypeScript/Swift runtime code only after every observable contract has a Rust owner and E2E deletion artifact. | Gate: distributable contains no runtime Node/Bun/Swift dependency. |
 | RM-083 | pending | RM-081 | Run all configured build/check/format gates and every E2E suite on the exact cutover commit, including clean install and rollback. | Gate: one complete immutable VM artifact set. |
 | RM-084 | pending | RM-082, RM-071 | Simplify the benchmark runner around Rust trace taxonomy and shorten product/runner/infrastructure triage. | Gate: smoke round produces correlated phase breakdowns. |
-| RM-085 | pending | RM-084, RM-072 | Resume smoke/full benchmark rounds, fix measured regressions and update the dashboard until scores and iteration latency stop improving. | Gate: final comparison, clean lab shutdown and key revocation. |
-| RM-090 | pending | RM-015, RM-071 | Implement preparation reuse, capped benchmark batching, Rust JS native app/actions/images, bounded input waiting and the Rust gateway session backend; retain the consolidated gap/adoption plan. | Host checks/build now; new VM E2E evidence deferred at the user's request. No production cutover or legacy deletion. |
+| RM-085 | pending | RM-084, RM-072 | Run the bounded benchmark comparison on macOS 27 within the $25 authorization, fix measured regressions and update the dashboard. | Gate: reconciled spend ledger, final comparison and clean VM shutdown. Do not revoke a shared key. |
+| RM-090 | pending | RM-015, RM-071 | Implement preparation reuse, capped benchmark batching, Rust JS native app/actions/images, bounded input waiting and the Rust gateway session backend; retain the consolidated gap/adoption plan. | Host checks/build now; VM E2E evidence resumes with the Wave 1 baseline. No production cutover or legacy deletion. |
 
 ## Next task order
 
-Paused by user request. The pause checkpoint above supersedes the historical ordering below.
-
-Finish RM-090's host preparation, retain its receipt and run its deferred guest gate when VM
-verification resumes. Continue independent integration despite the physical display acceptance
-blocker; never substitute that independent progress for the missing display evidence.
-
-With `RM-024`, `RM-039` and `RM-040D` complete, advance through `RM-025`, then
-native workflows (`RM-043`–`RM-045`), JavaScript/browser
-(`RM-050`–`RM-053`), production app/CLI
-(`RM-060`–`RM-063`), cutover/retirement (`RM-080`–`RM-083`), and benchmark cleanup
-(`RM-084`, `RM-085`). Observability tasks `RM-071` and `RM-072` travel with those phases rather
-than waiting until the end.
+1. Fix the remaining Wave 1 failures listed above, rerunning the full 45 suites to catch regressions.
+2. Add the Xcode task exclusion or restore Xcode before the first paid benchmark.
+3. Finish the publication authority work, then remove or keep the temporary diagnostics.
+4. Start Wave 2: C2 capture artifacts, C3 native search projection, C5 complete packaging.
+5. Complete remaining features: `RM-025`, `RM-044`, `RM-045`, `RM-050`–`RM-053`, `RM-060`–`RM-063`.
+6. Cut over and retire: `RM-080`–`RM-083`, `RM-012`, `RM-014`. Then performance and benchmarks:
+   `RM-072`, `RM-084`, `RM-085`.

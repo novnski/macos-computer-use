@@ -32,7 +32,8 @@ They do not use Codex, ChatGPT, or LUNA at runtime.
 
 ## Install
 
-The installed product requires macOS 14.2 or later. Source builds and verification
+The installed product requires macOS 14.2 or later, but development and testing currently
+cover macOS 27 on Apple Silicon only. Source builds and verification
 also require Xcode command-line tools, Bun, the pinned Rust toolchain, Node 22–25
 for development tooling, and a local Apple Development or Developer ID signing
 identity. These build and test tools are not copied into the app.

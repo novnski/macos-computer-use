@@ -2,7 +2,7 @@ import { type Build, guestProductFiles } from "./product.js";
 
 export type { Build } from "./product.js";
 
-// Benchmark family names alias ONE long-lived headless macOS 15 VM.
+// Benchmark family names alias ONE long-lived headless macOS 27 VM.
 // No episode, suite, golden or spare disks. See docs/features/reusable-vm.md.
 //
 // Networking is gvproxy's userspace stack (eval/lab/tart-net.py): the guest's Ethernet frames go
@@ -40,13 +40,13 @@ export type Lab = {
 export const labs: Record<string, Lab> = {
   macarena: {
     name: "macarena",
-    vm: "mcu-macos-15",
+    vm: "mcu-macos-27",
     sshPort: 2202,
     chromiumPort: 29222,
   },
   osworld: {
     name: "osworld",
-    vm: "mcu-macos-15",
+    vm: "mcu-macos-27",
     sshPort: 2202,
     chromiumPort: 29222,
   },
@@ -407,7 +407,7 @@ function labGuest(lab: Lab, id: string): Guest {
       args: [
         "-T",
         ...sshArgs(lab),
-        `env MACOS_COMPUTER_USE_E2E_RUNTIME=rust MACOS_COMPUTER_USE_MIGRATION_PROBE=0 MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER=1 MACOS_COMPUTER_USE_APP_PATH=${quote(app)} ${quote(`${app}/Contents/MacOS/mcu`)} mcp`,
+        `env MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE=${quote(`${root}/foreground-policy.json`)} MACOS_COMPUTER_USE_E2E_RUNTIME=rust MACOS_COMPUTER_USE_MIGRATION_PROBE=0 MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER=1 MACOS_COMPUTER_USE_APP_PATH=${quote(app)} ${quote(`${app}/Contents/MacOS/mcu`)} mcp`,
       ],
     },
     dispose: async () => {},
