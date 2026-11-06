@@ -245,6 +245,7 @@ impl LocalEngine {
         if let Some(lease) = data.get("foregroundLease").cloned() {
             data["lease"] = serde_json::json!({"mode":"lease","activated":lease["activated"],"idleThresholdMs":options.options.lease_idle_ms.unwrap_or(2_000),"idleTimeoutMs":options.options.lease_timeout_ms.unwrap_or(15_000),"idleWaitMs":lease_wait_ms,"restored":{"app":if lease["restored"]==true {"restored"} else {"unconfirmed"},"keyWindow":if lease["keyWindowRestored"]==true {"restored"} else {"unconfirmed"},"space":if lease["spaceRestored"]==true {"restored"} else if lease.get("spaceRestored").is_none() {"unavailable"} else {"unconfirmed"}},"detail":lease});
         }
+        contract_qt_route_hint(&app, stored.as_ref(), &wire, &mut data);
         if options.options.include_screenshot {
             if is_late {
                 // A paired image supersedes the late successor. Retire the unpublished family
@@ -311,9 +312,7 @@ impl LocalEngine {
                 control,
             ));
             #[cfg(target_os = "macos")]
-            let case35_diagnostic = native::case35_capture_diagnostic_take();
-            #[cfg(not(target_os = "macos"))]
-            let case35_diagnostic: Option<serde_json::Value> = None;
+            let mut case35_diagnostic = native::case35_capture_diagnostic_take();
             match paired {
                 Ok(pair) => {
                     let observation = pair.observation;
@@ -352,7 +351,13 @@ impl LocalEngine {
                         }
                         Err(error) => {
                             self.discard_perception_publication(&paired_id, created_capture_id.as_deref(), control);
-                            let failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
+                            let mut failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
+                            #[cfg(target_os = "macos")]
+                            if matches!(&error, EngineError::WindowNotFound)
+                                && let Some(diagnostic) = native::case35_capture_diagnostic_finish(case35_diagnostic.take(), app.pid, app.bundle_id.as_deref(), control)
+                            {
+                                failure["case35CaptureDiagnostic"] = diagnostic;
+                            }
                             data["screenshotError"] = failure.clone();
                             data["screenshot"] = serde_json::json!({"error":failure});
                         }
@@ -360,8 +365,9 @@ impl LocalEngine {
                 }
                 Err(error) => {
                     let mut failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
+                    #[cfg(target_os = "macos")]
                     if matches!(&error, EngineError::WindowNotFound)
-                        && let Some(diagnostic) = case35_diagnostic
+                        && let Some(diagnostic) = native::case35_capture_diagnostic_finish(case35_diagnostic.take(), app.pid, app.bundle_id.as_deref(), control)
                     {
                         failure["case35CaptureDiagnostic"] = diagnostic;
                     }

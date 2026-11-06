@@ -77,7 +77,8 @@ Required artifacts are the VM exchange `summary.json` and suite logs, menu `resu
 lifecycle `summary.json` with `expected:24`, `count:24`, `ok:true`. The canonical exchange above
 contains both passing suite rows.
 The lock-contention check additionally saves the before/after native fixture state under the
-lifecycle artifact's `private/lock-contention.json`; both `action_busy` replies are preserved in
+lifecycle artifact's `private/lock-contention.json`; the `action_busy` replies, and the
+`operator_paused` replies sent while Pause and the lock holder overlap, are preserved in
 `private/receipts.json`.
 The [transport follow-up](rust-rm044-transport.md) requires staging its test-side client example
 before VM sync and adds `private/rm044-transport.json`. Saturated menu/system cancellation and

@@ -118,28 +118,22 @@ fn send_terminal(
     }
     if encoded.len() > max_frame_bytes { return Err(std::io::Error::other("engine terminal frame too large")); }
     encoded.push(b'\n');
+    let _wait = SendWait::limit(stream, Duration::from_millis(100))?;
     let mut written = 0;
     while written < encoded.len() {
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
+        if std::time::Instant::now() >= deadline {
             return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "engine terminal write timed out"));
         }
-        // SAFETY: the slice and fd are live; MSG_DONTWAIT does not modify shared descriptor flags.
+        // SAFETY: the slice and fd are live, and send writes nothing through them.
         let result = unsafe {
             libc::send(stream.as_raw_fd(), encoded[written..].as_ptr().cast(), encoded.len() - written,
-                libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL)
+                libc::MSG_NOSIGNAL)
         };
         if result > 0 { written += result as usize; continue; }
         if result == 0 { return Err(std::io::Error::other("terminal socket closed")); }
         let error = std::io::Error::last_os_error();
-        if error.kind() == std::io::ErrorKind::Interrupted { continue; }
-        if error.kind() != std::io::ErrorKind::WouldBlock { return Err(error); }
-        let mut poll = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-        let millis = remaining.as_millis().clamp(1, 1000) as i32;
-        // SAFETY: poll receives one live descriptor and a finite timeout.
-        let ready = unsafe { libc::poll(&raw mut poll, 1, millis) };
-        if ready < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-            return Err(std::io::Error::last_os_error());
+        if !matches!(error.kind(), std::io::ErrorKind::Interrupted | std::io::ErrorKind::WouldBlock) {
+            return Err(error);
         }
     }
     Ok(())
@@ -149,13 +143,14 @@ fn send_progress(stream: &UnixStream, frame: &EngineProgressFrame) -> std::io::R
     let mut bytes = serde_json::to_vec(frame).map_err(std::io::Error::other)?;
     bytes.push(b'\n');
     if bytes.len() > 1024 { return Err(std::io::Error::other("oversized progress frame")); }
+    let _wait = SendWait::limit(stream, Duration::from_millis(20))?;
     let mut written = 0;
     let deadline = std::time::Instant::now() + Duration::from_millis(100);
     while written < bytes.len() {
-        // SAFETY: the slice and socket remain live, and MSG_DONTWAIT never changes shared fd flags.
+        // SAFETY: the slice and socket remain live, and send writes nothing through them.
         let result = unsafe {
             libc::send(stream.as_raw_fd(), bytes[written..].as_ptr().cast(), bytes.len() - written,
-                libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL)
+                libc::MSG_NOSIGNAL)
         };
         if result > 0 { written += result as usize; continue; }
         if result == 0 { return Err(std::io::Error::other("progress socket closed")); }
@@ -163,14 +158,34 @@ fn send_progress(stream: &UnixStream, frame: &EngineProgressFrame) -> std::io::R
         if error.kind() == std::io::ErrorKind::Interrupted { continue; }
         if error.kind() != std::io::ErrorKind::WouldBlock { return Err(error); }
         if written == 0 { return Ok(()); } // No bytes sent: discard this update safely.
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() { return Err(error); }
-        let mut poll = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-        // SAFETY: poll references one live descriptor and a finite timeout.
-        let ready = unsafe { libc::poll(&raw mut poll, 1, remaining.as_millis().min(100) as i32) };
-        if ready <= 0 { return Err(std::io::Error::other("partial progress write timed out")); }
+        if std::time::Instant::now() >= deadline {
+            return Err(std::io::Error::other("partial progress write timed out"));
+        }
     }
     Ok(())
+}
+
+/// Bounds how long one send may wait for buffer space. On macOS MSG_DONTWAIT does not do this: a
+/// large AF_UNIX send with it sat blocked until its peer closed, so a slow reader could hold a
+/// terminal past its total budget. SO_SNDTIMEO belongs to the socket rather than the shared
+/// descriptor flags, so the reader is unaffected, and a send that times out reports what it took.
+struct SendWait<'a> {
+    stream: &'a UnixStream,
+    previous: Option<Duration>,
+}
+
+impl<'a> SendWait<'a> {
+    fn limit(stream: &'a UnixStream, wait: Duration) -> std::io::Result<Self> {
+        let previous = stream.write_timeout()?;
+        stream.set_write_timeout(Some(wait))?;
+        Ok(Self { stream, previous })
+    }
+}
+
+impl Drop for SendWait<'_> {
+    fn drop(&mut self) {
+        let _ = self.stream.set_write_timeout(self.previous);
+    }
 }
 
 // A macOS AF_UNIX peer close can make SO_RCVTIMEO fail with EINVAL even though

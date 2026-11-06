@@ -58,9 +58,18 @@ pub(super) fn context_menu(
         .find(|row| row.id == options.element_id);
     let listed =
         observed.is_some_and(|row| row.actions.iter().any(|action| action == "AXShowMenu"));
+    // Observations skip the action read for most roles, such as an AXGroup view with a menu, so
+    // such a row's empty list proves nothing. An explicit request then rests on the fresh list
+    // below, checked before anything is consumed or sent. A row whose list was read must still
+    // list the action, and auto never picks this route from an unread row.
+    let unread = observed.is_some_and(|row| {
+        !row.role
+            .as_deref()
+            .is_some_and(|role| row_reads_actions(role, row.identifier.as_deref()))
+    });
     let use_show = matches!(options.menu_method, ContextMenuMethod::ShowMenu)
         || (matches!(options.menu_method, ContextMenuMethod::Auto) && listed);
-    if use_show && !listed {
+    if use_show && !listed && !unread {
         return Err(EngineError::ActionUnsupported("AXShowMenu".into()));
     }
     let target = if use_show {
@@ -94,6 +103,7 @@ pub(super) fn context_menu(
     let pointer_before = hardware_pointer_location()?;
     let started = Instant::now();
     let mut opener_uncertain = false;
+    let mut opener_ax_error = None;
     // Dropped after menu cleanup, including on error returns.
     let mut opener_focus = None;
     let mut result = if let Some(target) = target {
@@ -103,7 +113,12 @@ pub(super) fn context_menu(
             .map_err(|e| EngineError::ActionPreparation(e.to_string()))?;
         consume()?;
         if let Err(error) = target.element.perform_action(&CFString::new("AXShowMenu")) {
-            opener_uncertain = precise_ax_code(&error) == kAXErrorCannotComplete;
+            let code = precise_ax_code(&error);
+            opener_ax_error = Some(code);
+            // A timed-out opener can show its menu late, and AppKit returns -25205 after running
+            // other AX handlers (docs/features/ax-actions.md). Find that menu; never replay.
+            opener_uncertain =
+                code == kAXErrorCannotComplete || code == kAXErrorAttributeUnsupported;
             if !opener_uncertain {
                 let (closed, close_error) =
                     context_cleanup(&state.app, &before, None, Duration::ZERO);
@@ -226,7 +241,7 @@ pub(super) fn context_menu(
     );
     let final_check = checkpoint();
     let pointer_after = hardware_pointer_location().ok();
-    let report = serde_json::json!({"method":if use_show{"show_menu"}else{"right_click"},"items":items,"truncated":truncated,"chosen":chosen,"selectionAttempted":attempted,"closed":closed,"openMs":started.elapsed().as_millis() as u64,"shownAfterMs":shown_after,"menuSeen":menu.is_some(),"foundBy":if menu.is_some(){Some("accessibility")}else{None},"menuWindows":windows,"frontmostChanged":super::focus::frontmost_pid()!=front_before,"pointerMoved":pointer_after.is_some_and(|p|(p.x-pointer_before.x).abs()>0.5||(p.y-pointer_before.y).abs()>0.5),"closeError":close_error,"lateMenuPossible":opener_uncertain&&menu.is_none()});
+    let report = serde_json::json!({"method":if use_show{"show_menu"}else{"right_click"},"items":items,"truncated":truncated,"chosen":chosen,"selectionAttempted":attempted,"closed":closed,"openMs":started.elapsed().as_millis() as u64,"shownAfterMs":shown_after,"menuSeen":menu.is_some(),"foundBy":if menu.is_some(){Some("accessibility")}else{None},"menuWindows":windows,"frontmostChanged":super::focus::frontmost_pid()!=front_before,"pointerMoved":pointer_after.is_some_and(|p|(p.x-pointer_before.x).abs()>0.5||(p.y-pointer_before.y).abs()>0.5),"closeError":close_error,"lateMenuPossible":opener_uncertain&&menu.is_none(),"openerAxError":opener_ax_error});
     if let Err(error) = operation.and(final_check) {
         let mut failure = ax_primitive_error(
             error.code(),

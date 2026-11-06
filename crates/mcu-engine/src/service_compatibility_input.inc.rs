@@ -153,6 +153,14 @@ impl LocalEngine {
                                 message: format!("The point ({x}, {y}) is outside the observed app windows; nothing was sent. If they are pixels of the last screenshot of this app ({width}x{height}), they are the screen point ({screen_x:.0}, {screen_y:.0}). Observe again and use screen points, or the coordinate space of a fresh screenshot."),
                                 outcome: Outcome::Refused,
                             }
+                        } else if stored.windows.is_empty() {
+                            // The Dock and similar system UI draw their items without a window.
+                            let identity = stored.app.bundle_id.as_deref().unwrap_or(&stored.app.name);
+                            EngineError::Remote {
+                                code: "outside_app_window".into(),
+                                message: format!("{} has no window to capture or click by coordinates. Nothing was sent. Use its elements from macos_observe {{app: \"{identity}\"}} instead (a Dock item: macos_click its element to open it, cua performSecondaryAction(index, \"AXShowMenu\") in js for its menu).", stored.app.name),
+                                outcome: Outcome::Refused,
+                            }
                         } else { EngineError::PointerOutsideWindow });
                     }
                     Err(error) => return Err(error),

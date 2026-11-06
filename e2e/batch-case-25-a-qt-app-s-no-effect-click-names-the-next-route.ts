@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import type { Json } from "./batch-support.js";
 export async function scenario25(suiteContext: {
   reset: typeof import("./batch.js").reset;
   dir: typeof import("./batch.js").dir;
@@ -49,8 +50,46 @@ export async function scenario25(suiteContext: {
     elementId: noop.elementId,
   });
   ok(pressed, "AXPress on No-op");
-  assert.equal(pressed.data.effect.kind, "no_visible_change");
-  assert.match(pressed.data.message, /is a Qt app/, pressed.data.message);
+  const { kind } = pressed.data.effect;
+  if (kind !== "no_visible_change") {
+    // Evidence only: the assertion below still fails. Two reads with no action between them show
+    // whether the tree differs by itself. Element IDs, roles and field names, never values.
+    await Bun.sleep(2100);
+    const first: Json = await observe();
+    await Bun.sleep(1300);
+    const second: Json = await observe();
+    const rows = (read: Json) =>
+      new Map<string, Json>(
+        read.elements.map((row: Json) => [row.elementId, row]),
+      );
+    const before = rows(first);
+    const after = rows(second);
+    const differences = [...new Set([...before.keys(), ...after.keys()])]
+      .map((elementId) => {
+        const left = before.get(elementId);
+        const right = after.get(elementId);
+        const fields = Object.keys({ ...left, ...right }).filter(
+          (key) => JSON.stringify(left?.[key]) !== JSON.stringify(right?.[key]),
+        );
+        return {
+          elementId,
+          role: (left ?? right)?.role,
+          subrole: (left ?? right)?.subrole,
+          fields: left && right ? fields : left ? ["removed"] : ["added"],
+        };
+      })
+      .filter((row) => row.fields.length > 0);
+    await writeFile(
+      resolve(dir, "qt-effect-read-twice.json"),
+      JSON.stringify(differences, null, 2),
+    );
+  }
+  assert.equal(kind, "no_visible_change", `effect ${JSON.stringify({ kind })}`);
+  assert.match(
+    String(pressed.data.message),
+    /is a Qt app/,
+    `keys: ${Object.keys(pressed.data).join()}`,
+  );
   const named = pressed.data.message.match(/x (-?\d+), y (-?\d+)\)/);
   assert.ok(named, pressed.data.message);
   assert.ok(

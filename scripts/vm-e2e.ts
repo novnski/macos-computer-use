@@ -31,6 +31,7 @@ import {
 } from "./vm-e2e-host.js";
 import { allSuites, ordinarySuites } from "./vm-e2e-suites.js";
 import { approveCapture, pinDisplay } from "./vm-e2e-swift.js";
+import { resetTerminalWindows } from "./vm-terminal-session.js";
 import { timed, timedSync, vmPhases } from "./vm-timing.js";
 
 /**
@@ -97,6 +98,7 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
   process.on("SIGINT", sigint);
   process.on("SIGTERM", sigterm);
   try {
+    console.log(resetTerminalWindows());
     guest(`open -a Terminal "${shared}/out/${stamp}/run.command"`);
     const deadline = Date.now() + timeoutMs;
     let nextGuard = 0;

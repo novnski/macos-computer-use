@@ -45,6 +45,7 @@ const lab = await setup({ suite: "rust-native-compatibility", expected });
 const sessions = fixtureSessions(lab);
 const passed: string[] = [];
 const evidence: Record<string, unknown>[] = [];
+const unsettledReads: Record<string, unknown>[] = [];
 const secret = "native-input-private-892743";
 let failure: unknown;
 let cleanupFailure: unknown;
@@ -165,6 +166,7 @@ try {
   );
   assert(started.confirmed);
   const pid = started.app.pid;
+  const launchedAt = Date.now();
   const observe = async () =>
     data<Observation>(
       await lab.call({
@@ -176,6 +178,51 @@ try {
         requestWebAccessibility: false,
       }),
     );
+  const quartzRows = (
+    observation: Observation,
+    axWindow: Observation["elements"][number],
+  ) =>
+    observation.windows.filter(
+      (row) =>
+        axWindow.frame &&
+        row.title === axWindow.title &&
+        Math.abs(row.bounds.Width - axWindow.frame.width) < 1 &&
+        Math.abs(row.bounds.Height - axWindow.frame.height) < 1,
+    );
+  // macOS 27 animates a window as it is ordered in. A read a few hundred ms after launch can see
+  // its CoreGraphics row up to 2 pt off the frame Accessibility already reports, and the row then
+  // settles. The engine refuses a point action on such an observation, with nothing sent. Reading
+  // again is passive and replays nothing, and a window that never agrees still fails here. Every
+  // unsettled read stays in the artifacts: IDs and geometry only, never window titles.
+  const settledObserve = async () => {
+    const deadline = Date.now() + 3_000;
+    let agreedAt: number | undefined;
+    for (;;) {
+      const observation = await observe();
+      const axWindows = observation.elements.filter(
+        (row) => row.role === "AXWindow" && row.frame,
+      );
+      if (
+        axWindows.length > 0 &&
+        axWindows.every((row) => quartzRows(observation, row).length === 1)
+      ) {
+        agreedAt ??= Date.now();
+        if (Date.now() - agreedAt >= 150) return observation;
+      } else {
+        agreedAt = undefined;
+        unsettledReads.push({
+          atMs: Date.now() - launchedAt,
+          axFrames: axWindows.map(({ id, frame }) => ({ id, frame })),
+          quartz: observation.windows.map(({ windowId, bounds }) => ({
+            windowId,
+            bounds,
+          })),
+        });
+      }
+      assert(Date.now() < deadline, "AX and Quartz windows settle within 3 s");
+      await Bun.sleep(100);
+    }
+  };
   const click = (observation: Observation, target: Record<string, unknown>) =>
     lab.call({
       method: "compatibility_action",
@@ -202,12 +249,7 @@ try {
         axY < row.frame.y + row.frame.height,
     );
     assert(axWindow?.frame);
-    const candidates = observation.windows.filter(
-      (row) =>
-        row.title === axWindow.title &&
-        Math.abs(row.bounds.Width - axWindow.frame!.width) < 1 &&
-        Math.abs(row.bounds.Height - axWindow.frame!.height) < 1,
-    );
+    const candidates = quartzRows(observation, axWindow);
     assert.equal(
       candidates.length,
       1,
@@ -215,6 +257,11 @@ try {
     );
     const window = candidates[0];
     assert(window);
+    assert.equal(
+      window.windowId,
+      windowNumbers.get(axWindow.title ?? ""),
+      "the paired Quartz row is the app's own NSWindow",
+    );
     return {
       kind: "point",
       x: axX,
@@ -226,7 +273,11 @@ try {
       },
     };
   };
-  let observation = await observe();
+  let observation = await settledObserve();
+  // AppKit's own window numbers, independent of the engine's pairing. Titles are unique here.
+  const windowNumbers = new Map(
+    (await lab.readFixture()).windows.map((row) => [row.title, row.windowId]),
+  );
   const before = (await fixture()).compatibilityClicks;
   const target = point(observation, "compat.increment");
   const clicked = data<{ pointerRoute: { point: { x: number; y: number } } }>(
@@ -245,11 +296,31 @@ try {
   assert.equal((await click(observation, target)).ok, false);
   assert.equal((await fixture()).compatibilityClicks, before + 1);
   pass("coordinate authority cannot replay");
-  observation = await observe();
+  observation = await settledObserve();
   assert.equal(
     (await click(observation, { kind: "point", x: -99999, y: -99999 })).ok,
     false,
   );
+  // Twin A and Twin B share one frame, so a bare point there names two real windows.
+  const twin = observation.elements.find(
+    (row) => row.role === "AXWindow" && row.title === "Twin A",
+  )?.frame;
+  const fixedWindow = observation.windows.find((row) => row.title === "Fixed");
+  assert(twin && fixedWindow);
+  const overlap = {
+    kind: "point",
+    x: twin.x + twin.width / 2,
+    y: twin.y + twin.height / 2,
+  };
+  for (const ambiguous of [
+    await click(observation, overlap),
+    await click(observation, { ...overlap, windowId: fixedWindow.windowId }),
+  ]) {
+    assert.equal(ambiguous.ok, false);
+    assert.equal(ambiguous.error?.code, "invalid_input");
+    assert.equal(ambiguous.error?.outcome, "refused");
+  }
+  assert.equal((await fixture()).compatibilityClicks, before + 1);
   data(await click(observation, point(observation, "compat.increment")));
   await eventually(
     fixture,
@@ -257,7 +328,7 @@ try {
     "valid action after rejected coordinates",
   );
   pass("off-window points refuse without consuming valid authority");
-  observation = await observe();
+  observation = await settledObserve();
   data(await click(observation, point(observation, "compat.text")));
   observation = await observe();
   const typed = await lab.call({
@@ -331,7 +402,7 @@ try {
   assert.equal(all.matched, false);
   pass("all mode cannot pass from only one satisfied condition", all);
   await lab.command("pulse-on-increment");
-  observation = await observe();
+  observation = await settledObserve();
   const transient = data<{ expectation: { result: string } }>(
     await lab.call({
       method: "action_contract",
@@ -483,7 +554,7 @@ try {
   }
   await writeFile(
     resolve(lab.privateDirectory, "native-compatibility.json"),
-    JSON.stringify({ passed, evidence }, null, 2),
+    JSON.stringify({ passed, evidence, unsettledReads }, null, 2),
   );
   await writeFile(
     resolve(lab.artifact, "summary.json"),
@@ -497,6 +568,10 @@ try {
         expected,
         count: passed.length,
         passed,
+        windowSettle: {
+          unsettledReads: unsettledReads.length,
+          first: unsettledReads[0] ?? null,
+        },
         error: failure === undefined ? null : String(failure),
         cleanupError:
           cleanupFailure === undefined ? null : String(cleanupFailure),

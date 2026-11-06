@@ -69,7 +69,17 @@ Notifications and Dock (read-only)
 - Posting a fixture notification requires the fixture bundle's notification authorization, which
   shows a system prompt. The E2E does not post one or click prompts and records that it skipped.
 - Dock not running or reorganised: return what AX exposes; the running indicator is `null` when the
-  item does not expose `AXIsApplicationRunning`.
+  item does not expose `AXIsApplicationRunning`. Separators, folders, minimized windows and the
+  Trash do not have it (`-25205`), so `null` there does not make the read `truncated`; any other
+  read failure still does.
+- `running` is the Dock's own flag, not a process lookup. A full run on macOS 27 read `false` for
+  the live Finder, the only such row, 16 minutes after `rust-quit-protected` launched and closed a
+  stand-in with Finder's bundle ID in the same boot. The inferred mechanism is that the Dock's one
+  Finder item follows the newest process with that ID and loses its state when that process exits.
+  E2E fixtures therefore never borrow the bundle ID of an app with a permanent Dock item.
+  `rust-quit-protected` uses `com.apple.TextInputMenuAgent` and records the real Finder's row after
+  its setup probe launched and closed that stand-in and again while it runs; the check in this suite
+  stays the oracle. The real Finder's own `app_protected` refusal is in native-actions case 42.
 - Round 3 (1dac89be, 5a6b33d6: "remove … from the Dock"): `macos_observe {app: "com.apple.dock"}`
   was empty, because observing walks an app's windows and the Dock has none. An app without
   Accessibility windows is now observed through its own children (menu bar left out), so Dock
@@ -93,6 +103,40 @@ Native code: `native/SystemUI.swift` (dispatched from `native/Worker.swift` as `
 `notifications`, `dock_items`, and `list_apps` with `includeBackground`). MCP tools and the
 `cua.systemUI` API: `src/system-ui.ts`. E2E: `e2e/system-ui.ts` with the accessory fixture
 `e2e/SystemUIFixture.swift` (`dev.novnski.macos-computer-use.fixture.system-ui`).
+
+The Rust engine implements the same contract: lists in
+`crates/mcu-engine/src/native_desktop_menus.inc.rs`, actions in
+`crates/mcu-engine/src/native_desktop_menu_action.inc.rs`, reads in
+`crates/mcu-engine/src/native_desktop_ax.inc.rs`.
+
+- Replies carry `status`, `frontmostBefore`, `frontmostAfter`, `frontmostUnchanged`, `closed`,
+  `menuClosed`, `closedBy`, `requiresObservation`, `elapsedMs` and `message`. The `open_menu` route
+  adds `menuOpened`; the `attached_menu` route opens nothing and leaves it out.
+- `select` on an item whose press opens no menu fails with `menu_not_opened`, outcome `unknown`,
+  because the item's own action may have run. `open` reports the same press as `menuOpened: false`.
+- An `open_menu` failure keeps its code and says the menu is closed. Once a press that could have
+  run something was sent (a leaf, or a status item with no menu seen), the outcome is `unknown`.
+  A menu that cannot be confirmed closed fails with `menu_cleanup_failed`, outcome `unknown`, and
+  its cleanup is retried; the press is never repeated.
+- Pause is checked before the list, so a list that Pause also invalidated reports `operator_paused`.
+- The own item is listed with `itemId: "self"` from the app's last presentation snapshot, only in a
+  system-wide list. Acting on it always answers `self_target_refused`, even from an incomplete list.
+- `macos_notifications` walks Notification Center's windows only, and `macos_notifications` and
+  `macos_dock` mark an unreadable element `truncated` instead of failing the call, because macOS 27
+  can fail plain attributes with `kAXErrorFailure`.
+- `macos_screenshot` of system UI without a window fails with `window_not_found` and says it is
+  system UI. A coordinate click on an observation without windows fails with `outside_app_window`
+  and points at its elements.
+
+### Starting a stopped copy
+
+`cua.launch` and `macos_start_app` bind a live process by PID, bundle, executable and
+`launchDate`. A name or activation state can change while a process starts, and is not identity.
+A process that has not finished launching is not enrolled or accepted until its executable matches,
+bounded by the launch deadline. The unknown outcome names the field that differed:
+`launched_identity_changed:executable`, `:running_process`, `:launched_before_dispatch` or
+`:enrolled_process`. In the verified VM the reply also carries `launchDiagnostic`, with the polls
+before the executable matched and the display fields that changed.
 
 ### Tools
 

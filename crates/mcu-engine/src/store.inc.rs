@@ -8,6 +8,8 @@ enum ObservationAuthorityKind {
 struct StoredObservation {
     owner_session: String,
     publicly_exposed: bool,
+    // A batch body shows this AX ID beside its paired capture; only that ACK may publish it.
+    paired_public: bool,
     freshness_generation: u64,
     authority_family: String,
     authority_kind: ObservationAuthorityKind,
@@ -119,6 +121,7 @@ impl ObservationStore {
             StoredObservation {
                 owner_session: owner_session.to_owned(),
                 publicly_exposed: false,
+                paired_public: false,
                 freshness_generation,
                 authority_family,
                 authority_kind: ObservationAuthorityKind::Observation,
@@ -225,6 +228,7 @@ impl ObservationStore {
         let mut capture = original;
         capture.authority_kind = ObservationAuthorityKind::Capture;
         capture.publicly_exposed = false;
+        capture.paired_public = false;
         capture.capture_space = Some(size);
         self.active_order.push_back(alias.clone());
         self.active.insert(alias, capture);
@@ -242,6 +246,7 @@ impl ObservationStore {
         let private_id = Uuid::new_v4().to_string();
         stored.authority_family = private_id.clone();
         stored.publicly_exposed = false;
+        stored.paired_public = false;
         self.active_order.push_back(private_id.clone());
         self.active.insert(private_id.clone(), stored);
         Ok(private_id)
@@ -271,20 +276,59 @@ impl ObservationStore {
         }
     }
 
+    /// A batch result shows this AX ID beside its paired capture, so the server's acceptance of
+    /// that capture also covers this ID. It only selects a row for guidance; it grants nothing.
+    fn mark_paired_public(&mut self, id: &str, owner_session: &str) {
+        if let Some(row) = self.active.get_mut(id).filter(|row| {
+            row.owner_session == owner_session
+                && row.authority_kind == ObservationAuthorityKind::Observation
+        }) {
+            row.paired_public = true;
+        }
+    }
+
     /// Called only after the exact ID has passed the server's publication acknowledgement.
-    /// A capture ACK marks that capture as exposed, but never publishes its private AX tree.
+    /// A capture ACK marks that capture as exposed, but never publishes a private AX tree. The
+    /// one exception is an AX row a batch result showed beside this capture (mark_paired_public).
     fn mark_published(&mut self, id: &str, owner_session: &str) {
         let Some(stored) = self.active.get_mut(id).filter(|row| row.owner_session == owner_session) else {
             return;
         };
         stored.publicly_exposed = true;
-        if stored.authority_kind != ObservationAuthorityKind::Observation {
+        let published = if stored.authority_kind == ObservationAuthorityKind::Observation {
+            id.to_owned()
+        } else {
+            let family = stored.authority_family.clone();
+            let Some((paired, row)) = self.active.iter_mut().find(|(_, row)| {
+                row.paired_public
+                    && row.authority_family == family
+                    && row.owner_session == owner_session
+                    && row.authority_kind == ObservationAuthorityKind::Observation
+            }) else {
+                return;
+            };
+            row.publicly_exposed = true;
+            paired.clone()
+        };
+        let Some(app) = self.active.get(&published).map(|row| row.app.clone()) else {
             return;
-        }
+        };
         for retired in self.retired.values_mut() {
-            if retired.publicly_exposed && retired.owner_session == owner_session && retired.matches_app(&stored.app) {
-                retired.published_replacement = Some(id.to_owned());
+            if retired.publicly_exposed && retired.owner_session == owner_session && retired.matches_app(&app) {
+                retired.published_replacement = Some(published.clone());
             }
+        }
+    }
+
+    /// Both IDs are live rows of one owner-bound authority family (an AX look and its capture).
+    fn same_live_family(&self, first: &str, second: &str, owner_session: &str) -> bool {
+        match (self.active.get(first), self.active.get(second)) {
+            (Some(a), Some(b)) => {
+                a.owner_session == owner_session
+                    && b.owner_session == owner_session
+                    && a.authority_family == b.authority_family
+            }
+            _ => false,
         }
     }
 

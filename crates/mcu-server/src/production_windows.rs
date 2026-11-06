@@ -1,5 +1,58 @@
 use serde_json::{Value, json};
 
+use super::production::PublicError;
+
+/// A window or launch read that issued no authority says why, in codes and counts. The input was
+/// valid and nothing was sent, so reading again later is not a replay.
+pub fn read_withheld(state: &Value) -> PublicError {
+    let intervention = &state["intervention"];
+    let quiet = intervention["quietRemainingMs"].as_u64().unwrap_or(0);
+    let (code, message) = if intervention["available"] != true {
+        (
+            "intervention_monitor_unavailable",
+            "The app's input monitor is unavailable; nothing was sent. Restore Accessibility \
+             access, then try again."
+                .to_string(),
+        )
+    } else if quiet > 0 {
+        (
+            "user_interaction_active",
+            format!(
+                "Input reached this app; nothing was sent. Wait at least {quiet} ms, then try again."
+            ),
+        )
+    } else if intervention["requiresRequery"] == true {
+        (
+            "user_intervention_requires_observation",
+            "Input reached this app during the read; nothing was sent. Try again.".to_string(),
+        )
+    } else {
+        (
+            "observation_incomplete",
+            "This app's window list could not be read completely; nothing was sent. Inspect the \
+             app before deciding what to do."
+                .to_string(),
+        )
+    };
+    let mut details = json!({
+        "delivery": "not_delivered",
+        "truncated": state["truncated"],
+        "monitorAvailable": intervention["available"],
+        "requiresRequery": intervention["requiresRequery"],
+        "quietRemainingMs": quiet,
+        "lastSource": intervention["lastSource"],
+        "windowCount": state["windows"].as_array().map_or(0, Vec::len),
+    });
+    if let Some(gap) = state.get("readDiagnostic") {
+        details["readDiagnostic"] = gap.clone();
+    }
+    PublicError {
+        code: code.into(),
+        message,
+        details,
+    }
+}
+
 pub fn window(value: &mut Value) {
     if value.get("id").is_none() {
         return;

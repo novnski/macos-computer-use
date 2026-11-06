@@ -309,6 +309,9 @@ pub struct SystemSnapshot {
     pub windows: Vec<SystemWindow>,
     pub displays: Vec<SystemDisplay>,
     pub truncated: bool,
+    /// Private VM only: codes and counts explaining an incomplete window read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_diagnostic: Option<serde_json::Value>,
     pub intervention: Option<InterventionStatus>,
     pub unsupported: Vec<String>,
     pub content_policy: String,

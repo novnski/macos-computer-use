@@ -1,6 +1,7 @@
 include!("service_capture_only_successor.inc.rs");
 include!("service_capture_guard.inc.rs");
 include!("service_observation_refresh.inc.rs");
+include!("service_observation_timing.inc.rs");
 struct SuccessorRead<'a> {
     before: Option<&'a [ObservedElement]>,
     settle_cap: Duration,
@@ -170,6 +171,7 @@ impl LocalEngine {
         let mut structural_retry_used = false;
         let mut last_complete: Option<Observation> = None;
         let mut candidate_active = false;
+        let mut timing = SuccessorReadTiming::default();
         let prior = Arc::new(before.unwrap_or(&[]).to_vec());
         let wait = SuccessorWait {
             control,
@@ -179,6 +181,7 @@ impl LocalEngine {
         };
         let selected = loop {
             self.successor_checkpoint(control, app, intervention, lease)?;
+            let read_started = Instant::now();
             let native_read =
                 match self.bounded_successor_read(&next_options, ttl, deadline, &prior, &wait)? {
                     PassiveSuccessorRead::Completed(result) => *result,
@@ -193,6 +196,7 @@ impl LocalEngine {
                         break None;
                     }
                 };
+            timing.note_read(read_started.elapsed());
             match native_read {
                 Ok((observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
@@ -257,11 +261,15 @@ impl LocalEngine {
                     } else {
                         Duration::from_millis(75)
                     };
-                    if remaining <= quiet + read_headroom {
+                    if remaining <= quiet + read_headroom
+                        && !timing.take_confirmation(candidate_active, remaining, quiet)
+                    {
                         self.successor_quiet_wait(remaining, control, app, intervention, lease)?;
-                        break last_complete;
+                        break last_complete.take();
                     }
+                    let quiet_started = Instant::now();
                     self.successor_quiet_wait(quiet, control, app, intervention, lease)?;
+                    timing.note_quiet(quiet, quiet_started.elapsed());
                 }
                 Err(error) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
@@ -270,6 +278,14 @@ impl LocalEngine {
                 }
             }
         };
+        // A confirmation that could not finish adds nothing: this is the same healthy cap.
+        let selected = if selected.is_none() && timing.confirm_read {
+            post_read_error = None;
+            last_complete
+        } else {
+            selected
+        };
+        timing.emit(&self.telemetry, settled, candidate_active, started);
         if let Some(mut observation) = selected {
             observation.intervention = self.interventions.finish(intervention_read, true);
             self.successor_checkpoint(control, app, intervention, lease)?;

@@ -37,3 +37,27 @@ export const resultText = (result: ToolResult) =>
     .filter((item) => item.type === "text")
     .map((item) => item.text)
     .join("\n");
+
+// A cell reply is [data notice?, session guide?, written text]. Only the written text is data, and
+// it parses only if the cell wrote JSON.stringify(value): nodeRepl.write inspects objects, it does
+// not serialize them. Anything other than exactly one written block fails instead of being picked.
+const replyFraming = [
+  /^\[macOS Computer Use\] /,
+  /^Computer Use: persistent JavaScript\n/,
+];
+export const cellJson = (result: ToolResult) => {
+  const written = result.content
+    .filter((item) => item.type === "text")
+    .map((item) => item.text)
+    .filter((text) => !replyFraming.some((frame) => frame.test(text)));
+  if (result.isError === true || written.length !== 1)
+    throw new Error(
+      `expected one written JSON block, got ${written.length} (isError ${result.isError === true})`,
+    );
+  try {
+    return JSON.parse(written[0]);
+  } catch {
+    // Keeps the caller's line in the stack; JSON.parse's own error loses it under Bun.
+    throw new Error(`written block is not JSON (${written[0].length} chars)`);
+  }
+};

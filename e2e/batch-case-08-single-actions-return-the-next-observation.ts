@@ -8,7 +8,7 @@ export async function scenario8(suiteContext: {
   ok: typeof import("./batch.js").ok;
   eventually: typeof import("./batch.js").eventually;
   events: typeof import("./batch.js").events;
-  center: typeof import("./batch.js").center;
+  command: typeof import("./batch.js").command;
 }) {
   const {
     reset,
@@ -19,7 +19,7 @@ export async function scenario8(suiteContext: {
     ok,
     eventually,
     events,
-    center,
+    command,
   } = suiteContext;
 
   await reset();
@@ -35,25 +35,28 @@ export async function scenario8(suiteContext: {
   const next = String(first.data.observationId ?? "");
   assert.equal(next.length, 36, JSON.stringify(first.data));
   assert.notEqual(next, observation.observationId);
-  assert.equal(first.data.requiresObservation, undefined);
-  assert.equal(first.data.elements, undefined, "nothing new appeared");
+  // A Rust successor is a complete read: `requiresObservation: false` and every current row, each
+  // with an ID the next action can use (docs/features/rust-action-successors.md). Swift returned
+  // neither the flag nor rows when nothing new appeared.
+  assert.equal(first.data.requiresObservation, false);
+  assert.equal(first.data.truncated, false, JSON.stringify(first.data));
+  assert.ok(
+    (first.data.elements as string[]).some((line) =>
+      line.includes(`[${increment.elementId}] AXButton "Increment"`),
+    ),
+    "the successor lists the pressed control under its ID",
+  );
   const reused = await call("macos_click", {
     observationId: observation.observationId,
     elementId: increment.elementId,
   });
   assert.equal(reused.error?.code, "stale_observation");
-  // The refusal names the action that used it and the ID it returned; the ID leads the
-  // result (section 11aa).
-  assert.match(
-    reused.error?.message ?? "",
-    new RegExp(
-      `used by an earlier click.*observationId it returned \\(${next}\\) is the current observation`,
-    ),
-  );
-  assert.ok(
-    Object.keys(first.data).indexOf("observationId") <= 1,
-    Object.keys(first.data).join(),
-  );
+  // The refusal names the returned ID; the Rust store does not track the action that spent it, so
+  // the retired "used by an earlier click" wording is gone (docs/features/tool-loop.md, 11aa).
+  const refusal = reused.error?.message ?? "";
+  assert.ok(refusal.includes(next), refusal);
+  assert.match(refusal, /do not replay/);
+  assert.equal(reused.error?.details?.replay, false);
   // The returned ID authorizes the next action on an element seen before.
   const second = await call("macos_click", {
     observationId: next,
@@ -87,15 +90,20 @@ export async function scenario8(suiteContext: {
       !value.panelOpen && events(value, "panel_closed", startedAt).length === 1,
     "panel closed",
   );
-  // An element carried over from the observation that moved since is refused.
-  const shifted = await call("macos_click", {
-    observationId: String(closed.data.observationId),
-    elementId: element(observation, "AXButton", "Shift target").elementId,
-  });
-  ok(shifted, "shift the target");
+  // A frame that changed after the authorizing read is refused. A Rust successor re-reads every
+  // row, so this needs a change the read did not see, not an ID carried across an action.
+  const widenAt = Date.now();
+  const authorizing = await observe();
+  const target = element(authorizing, "AXButton", "Target");
+  await command("widen_target");
+  await eventually(
+    readState,
+    (value) => events(value, "target_widened", widenAt).length > 0,
+    "target widened",
+  );
   const moved = await call("macos_click", {
-    observationId: String(shifted.data.observationId),
-    elementId: element(observation, "AXButton", "Target").elementId,
+    observationId: authorizing.observationId,
+    elementId: target.elementId,
   });
   assert.equal(
     moved.error?.code,
@@ -103,7 +111,8 @@ export async function scenario8(suiteContext: {
     JSON.stringify(moved.error),
   );
   assert.equal(moved.data.observationId, undefined, "no ID after a refusal");
-  // A window that resized drops out: coordinates planned before are refused.
+  // The successor's windows are read after the action, so coordinates are checked against where
+  // the windows are now (docs/features/tool-loop.md, section 1b): beyond the grown window, nothing.
   await reset();
   const fresh = await observe();
   const grown = await call("macos_click", {
@@ -112,23 +121,31 @@ export async function scenario8(suiteContext: {
   });
   ok(grown, "grow the window");
   const countBefore = (await readState()).count;
+  const frame = element(fresh, "AXWindow").bounds;
   const point = await call("macos_click", {
     observationId: String(grown.data.observationId),
-    ...center(element(fresh, "AXButton", "Increment")),
+    x: frame.x + frame.width + 40,
+    y: frame.y + 20,
   });
   assert.equal(
     point.error?.code,
     "outside_app_window",
     JSON.stringify(point.error),
   );
-  assert.match(String(point.error?.message), /moved, resized or opened/);
+  assert.match(String(point.error?.message), /nothing was sent/);
   await Bun.sleep(300);
   const after = await readState();
   assert.equal(after.count, countBefore, "the coordinate click never ran");
   assert.equal(
     events(after, "target_pressed", startedAt).length,
     0,
-    "the moved target was never pressed",
+    "the changed target was never pressed",
+  );
+  // Last, so the safety checks above still report if this ordering regresses: the ID leads the
+  // result so a reader of a shortened result still sees it (docs/features/tool-loop.md, 11aa).
+  assert.ok(
+    Object.keys(first.data).indexOf("observationId") <= 1,
+    Object.keys(first.data).join(),
   );
   return {
     first: first.data,

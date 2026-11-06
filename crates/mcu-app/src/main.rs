@@ -151,9 +151,10 @@ fn main() -> ExitCode {
             if let Some(path) = &operator
                 && let Ok(source) = std::fs::read_to_string(path)
                 && let Ok(command) = serde_json::from_str::<OperatorCommand>(&source)
-                && std::fs::remove_file(path).is_ok()
             {
+                // Removing the file is the receipt, so a caller that sees it gone sees the new state.
                 engine.apply_operator_command(command);
+                let _ = std::fs::remove_file(path);
             }
             std::thread::sleep(Duration::from_millis(20));
         }

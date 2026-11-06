@@ -49,52 +49,56 @@ fn batch_resize_unique<'a>(
 }
 
 #[cfg(target_os = "macos")]
-fn batch_resize_candidate_safe(
+fn batch_resize_candidate_refusal(
     initial: &StoredObservation,
     stored: &StoredObservation,
     original: &ObservedElement,
     observation: &Observation,
-) -> bool {
-    let Some(old) = batch_resize_unique(&stored.elements, original) else { return false; };
-    let Some(now) = batch_resize_unique(&observation.elements, original) else { return false; };
+) -> Option<&'static str> {
+    let Some(old) = batch_resize_unique(&stored.elements, original) else { return Some("source_target_not_unique"); };
+    let Some(now) = batch_resize_unique(&observation.elements, original) else { return Some("target_absent_from_read"); };
     let same_identity_fields = |row: &ObservedElement| {
         row.role == original.role && row.subrole == original.subrole && row.identifier == original.identifier
             && row.title == original.title && row.description == original.description && row.text == original.text
     };
     if initial.elements.iter().filter(|row| same_identity_fields(row)).count() != 1
         || observation.elements.iter().filter(|row| same_identity_fields(row)).count() != 1
-    { return false; }
+    { return Some("identity_not_unique"); }
     if observation.app.pid != stored.app.pid || observation.app.name != stored.app.name
-        || observation.app.bundle_id != stored.app.bundle_id || old.role != now.role
-        || old.subrole != now.subrole || old.identifier != now.identifier || old.title != now.title
+        || observation.app.bundle_id != stored.app.bundle_id
+    { return Some("app_changed"); }
+    if old.role != now.role || old.subrole != now.subrole || old.identifier != now.identifier || old.title != now.title
         || old.description != now.description || old.text != now.text || old.secure != now.secure
         || old.settable != now.settable || old.value != now.value
         || old.value_fingerprint != now.value_fingerprint || old.selected_text_range != now.selected_text_range
-        || old.enabled != now.enabled || old.actions != now.actions
-    { return false; }
-    let (Some(start), Some(before), Some(after)) = (original.frame, old.frame, now.frame) else { return false; };
+        || old.enabled != now.enabled
+    { return Some("target_changed"); }
+    if old.actions != now.actions { return Some("actions_changed"); }
+    let (Some(start), Some(before), Some(after)) = (original.frame, old.frame, now.frame) else { return Some("frame_missing"); };
     if ![start.x, start.y, start.width, start.height, before.x, before.y, before.width, before.height,
          after.x, after.y, after.width, after.height].iter().all(|v| v.is_finite())
         || start.width < 1.0 || start.height < 1.0 || before.width < 1.0 || before.height < 1.0
         || after.width < 1.0 || after.height < 1.0
-        || (start.x - after.x).abs() > 1.0 || (start.y - after.y).abs() > 1.0
+    { return Some("frame_invalid"); }
+    if (start.x - after.x).abs() > 1.0 || (start.y - after.y).abs() > 1.0
         || (before.x - after.x).abs() > 1.0 || (before.y - after.y).abs() > 1.0
-        || ((before.width - after.width).abs() <= 1.0 && (before.height - after.height).abs() <= 1.0)
-    { return false; }
-    let Some(start_path) = batch_resize_path(&initial.elements, original) else { return false; };
-    let Some(old_path) = batch_resize_path(&stored.elements, old) else { return false; };
-    let Some(now_path) = batch_resize_path(&observation.elements, now) else { return false; };
-    if start_path != old_path || old_path != now_path { return false; }
-    let Some(root) = start_path.last().map(|row| &row.id) else { return false; };
+    { return Some("target_moved"); }
+    if (before.width - after.width).abs() <= 1.0 && (before.height - after.height).abs() <= 1.0 { return Some("size_unchanged"); }
+    let Some(start_path) = batch_resize_path(&initial.elements, original) else { return Some("path_unavailable"); };
+    let Some(old_path) = batch_resize_path(&stored.elements, old) else { return Some("path_unavailable"); };
+    let Some(now_path) = batch_resize_path(&observation.elements, now) else { return Some("path_unavailable"); };
+    if start_path != old_path || old_path != now_path { return Some("path_changed"); }
+    let Some(root) = start_path.last().map(|row| &row.id) else { return Some("path_unavailable"); };
     let frame = |elements: &[ObservedElement]| elements.iter().find(|row| &row.id == root).and_then(|row| row.frame);
     if !batch_resize_frame_same(frame(&initial.elements), frame(&observation.elements))
         || !batch_resize_frame_same(frame(&stored.elements), frame(&observation.elements))
-    { return false; }
-    if stored.windows.is_empty() || stored.windows.len() != observation.windows.len() { return false; }
-    stored.windows.iter().zip(&observation.windows).all(|(prior, current)| {
+    { return Some("window_frame_changed"); }
+    if stored.windows.is_empty() || stored.windows.len() != observation.windows.len() { return Some("window_count_changed"); }
+    let same_windows = stored.windows.iter().zip(&observation.windows).all(|(prior, current)| {
         prior.window_id == current.window_id && prior.title == current.title
             && prior.on_screen == current.on_screen && batch_window_same(prior.bounds, current.bounds)
-    })
+    });
+    (!same_windows).then_some("window_changed")
 }
 
 #[cfg(target_os = "macos")]
@@ -159,9 +163,21 @@ impl LocalEngine {
         control.check_before_dispatch()?;
         self.check_refresh_source(&source, control)?;
         self.interventions.validate(&initial.intervention)?;
-        if !complete || observation.truncated || observation.truncated_by_time || observation.app_unresponsive.is_some()
-            || !batch_resize_candidate_safe(initial, &source.expected, original, &observation)
-        {
+        let refusal = if !complete {
+            Some("read_incomplete")
+        } else if observation.truncated || observation.truncated_by_time {
+            Some("read_truncated")
+        } else if observation.app_unresponsive.is_some() {
+            Some("app_unresponsive")
+        } else {
+            batch_resize_candidate_refusal(initial, &source.expected, original, &observation)
+        };
+        if let Some(reason) = refusal {
+            // A fixed code only, never app content, so a refused refresh can be explained.
+            self.telemetry
+                .event(mcu_telemetry::Level::Debug, "batch_resize_refused", None)
+                .label("reason", mcu_telemetry::SafeLabel::from_static(reason))
+                .emit();
             return Err(EngineError::ElementChanged);
         }
         // The read is hidden and cannot acknowledge intervention or publish a look.

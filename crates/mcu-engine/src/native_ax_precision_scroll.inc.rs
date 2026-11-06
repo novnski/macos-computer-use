@@ -47,12 +47,13 @@ pub(super) fn precise_scroll(
         dispatched: false,
     };
     dispatch.check()?;
-    let legacy = precise_legacy_scrollers(&mut || dispatch.check())?;
+    let preferred = precise_legacy_scrollers(&mut || dispatch.check())?;
     let area = precise_enclosing(
         &target.element,
         matches!(options.mode, ScrollToMode::Reveal),
         &mut || dispatch.check(),
     )?;
+    let legacy = precise_area_legacy(&area, target.app.pid, preferred);
     let before = precise_geometry(&area, target.app.pid, legacy).ok_or_else(|| {
         ax_primitive_error(
             "scroll_geometry_unavailable",
@@ -88,6 +89,10 @@ pub(super) fn precise_scroll(
         )?,
     };
     report["mode"] = serde_json::json!(options.mode);
+    report["scrollerStyle"] = serde_json::json!({
+        "preferredLegacy": preferred,
+        "legacy": precise_area_legacy(&area, target.app.pid, preferred),
+    });
     dispatch.check()?;
     let mut result = action_result(target.app, &options.element_id, "AXScrollTo", started);
     result.dispatched = dispatch.dispatched;
@@ -142,9 +147,11 @@ fn precise_position<
         }
     }
     let mut after = precise_settle(area, pid, legacy, before, None, dispatch)?;
-    if before.vertical.content.is_none() || before.horizontal.content.is_none() {
-        precise_measure(area, pid, before, &frames, &after);
-        after = precise_geometry(area, pid, legacy).ok_or_else(|| {
+    precise_measure(area, pid, before, &frames, &after);
+    let proven = precise_area_legacy(area, pid, legacy);
+    if proven != legacy || before.vertical.content.is_none() || before.horizontal.content.is_none()
+    {
+        after = precise_geometry(area, pid, proven).ok_or_else(|| {
             ax_primitive_error(
                 "scroll_geometry_unavailable",
                 "The moved area's geometry became unreadable.",

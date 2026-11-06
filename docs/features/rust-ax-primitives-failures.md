@@ -24,8 +24,18 @@
 - A context menu already exists, cannot be opened/discovered, has ambiguous or
   disabled items, or disappears before selection. Do not select an unverified item.
   Bound tree depth, items, reads, popup probes, settling and cleanup.
-- A menu appears only after an opener's AX timeout. This is an uncertain opener;
-  discover its actual menu before deciding, never replay the opener.
+- A menu appears only after an opener's AX timeout, or after AXShowMenu returned
+  -25205, which AppKit also returns after running other handlers. This is an uncertain
+  opener; discover its actual menu before deciding, never replay the opener. The
+  report carries the AX code as `openerAxError`.
+- `menuMethod: "show_menu"` targets a row whose role observations do not read actions
+  for, such as an AXGroup view with a menu: its empty list proves nothing, so the
+  explicit request rests on the target's fresh action list, checked after identity and
+  before consumption, and refuses `unsupported_action` with nothing sent if it is
+  absent. A row whose list was read must still list AXShowMenu. `auto` chooses
+  AXShowMenu only from a listed row, and an explicit `show_menu` never takes a pointer
+  lease. macOS 27.2: an accessibility-element NSView lists AXShowMenu only when it has
+  a menu.
 - Cancellation, disconnect, Stop, policy changes, intervention or app death occurs
   during any read/write/selection. Stop further action, clean up only the menu this
   call opened, report whether an item was chosen and whether the menu closed.

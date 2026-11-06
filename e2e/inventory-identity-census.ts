@@ -14,6 +14,113 @@ import { dirname, resolve } from "node:path";
 import { engineInventoryProbe } from "./inventory-engine-wire.js";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 
+type CensusRow = {
+  pid?: number;
+  possiblePublicCandidate?: boolean;
+  wouldEnterCurrentInventory?: number;
+  directAppkit?: {
+    present?: boolean;
+    policy?: number;
+    terminated?: boolean;
+    recognizedSystemUi?: boolean;
+    hasBundleId?: number;
+    hasBundlePath?: number;
+  };
+  bsd?: { errno?: number | null };
+  killZero?: { errno?: number | null };
+  shortBsd?: { effectiveUid?: number | null };
+};
+type CensusScan = {
+  outcome?: string;
+  observerEffectiveUid?: number;
+  durationNs?: number;
+  failureRowsDropped?: number;
+  counts?: Record<string, number | null>;
+  workspaceFailures?: CensusRow[];
+  censusCandidateFailures?: CensusRow[];
+  censusOtherFailures?: CensusRow[];
+};
+const EPERM = 1;
+const ESRCH = 3;
+
+// The inventory may skip an unreadable process only as another user's background process
+// (InventoryLivePath::Filtered). Any other row it could enter has to fail the list closed.
+function filteredContractViolations(row: CensusRow, observerUid?: number) {
+  const reasons: string[] = [];
+  const owner = row.shortBsd?.effectiveUid;
+  if (row.bsd?.errno !== EPERM) reasons.push("birth_read_not_eperm");
+  if (row.killZero?.errno !== EPERM) reasons.push("kill_zero_not_eperm");
+  if (typeof owner !== "number" || owner === observerUid)
+    reasons.push("owner_not_another_user");
+  if (row.possiblePublicCandidate) reasons.push("public_candidate");
+  if (!row.directAppkit?.present) reasons.push("no_direct_appkit_record");
+  if (row.directAppkit?.policy !== 2) reasons.push("not_background_policy");
+  if (row.directAppkit?.terminated) reasons.push("terminated");
+  if (row.directAppkit?.recognizedSystemUi)
+    reasons.push("recognized_system_ui");
+  return reasons;
+}
+
+// Names why the census binary reported incomplete. It explains the result and changes no verdict.
+function incompleteCauses(scan: CensusScan) {
+  const counts = scan.counts ?? {};
+  const causes: string[] = [];
+  if (scan.failureRowsDropped)
+    causes.push(`diagnostic_rows_dropped:${scan.failureRowsDropped}`);
+  for (const key of [
+    "appkitLookupExceptions",
+    "appkitScalarExceptions",
+    "topLevelAppkitException",
+  ])
+    if (counts[key]) causes.push(`${key}:${counts[key]}`);
+  if (counts.procListErrno != null)
+    causes.push(`proc_list_errno:${counts.procListErrno}`);
+  if (!counts.workspaceSnapshotCount) causes.push("workspace_snapshot_empty");
+  if ((scan.durationNs ?? 0) >= 10_000_000_000) causes.push("deadline_reached");
+  return causes;
+}
+
+// IDs, uids and errno values only. Every process the census could not read is accounted for here.
+function identityEvidence(scan: CensusScan) {
+  const other = scan.censusOtherFailures ?? [];
+  const rows = [
+    ...(scan.workspaceFailures ?? []),
+    ...(scan.censusCandidateFailures ?? []),
+    ...other,
+  ];
+  const decisive = rows.filter(
+    (row) => row.wouldEnterCurrentInventory || row.possiblePublicCandidate,
+  );
+  const live = decisive.filter((row) => row.killZero?.errno !== ESRCH);
+  const judged = live.map((row) => ({
+    row,
+    reasons: filteredContractViolations(row, scan.observerEffectiveUid),
+  }));
+  const otherRowsByOwner: Record<string, number> = {};
+  for (const row of other) {
+    const key = `uid=${row.shortBsd?.effectiveUid ?? "unknown"} birthErrno=${row.bsd?.errno ?? "none"} killErrno=${row.killZero?.errno ?? "none"}`;
+    otherRowsByOwner[key] = (otherRowsByOwner[key] ?? 0) + 1;
+  }
+  return {
+    observerEffectiveUid: scan.observerEffectiveUid ?? null,
+    filteredBackground: judged
+      .filter((entry) => entry.reasons.length === 0)
+      .map(({ row }) => ({
+        pid: row.pid,
+        effectiveUid: row.shortBsd?.effectiveUid,
+        policy: row.directAppkit?.policy,
+        hasBundleId: row.directAppkit?.hasBundleId,
+        hasBundlePath: row.directAppkit?.hasBundlePath,
+      })),
+    violations: judged
+      .filter((entry) => entry.reasons.length > 0)
+      .map(({ row, reasons }) => ({ pid: row.pid, reasons })),
+    exitedDuringScan: decisive.length - live.length,
+    otherRowsByOwner,
+    incompleteCauses: incompleteCauses(scan),
+  };
+}
+
 const root = resolve(import.meta.dir, "..");
 const vm = process.env.MACOS_COMPUTER_USE_E2E_VM;
 const hypervisor = spawnSync(
@@ -60,6 +167,7 @@ await writeFile(
   `${compile.stdout ?? ""}${compile.stderr ?? ""}`.slice(0, 30_000),
 );
 let scan: unknown = null;
+let identityContract: ReturnType<typeof identityEvidence> | null = null;
 let runStatus: number | null = null;
 let censusStderrBytes = 0;
 if (compile.error || compile.status !== 0) {
@@ -73,10 +181,19 @@ if (compile.error || compile.status !== 0) {
   });
   runStatus = run.status;
   try {
-    const parsed = JSON.parse(run.stdout) as { outcome?: string } | null;
+    const parsed = JSON.parse(run.stdout) as CensusScan | null;
     if (!parsed || !["complete", "incomplete"].includes(parsed.outcome ?? ""))
       throw new Error("invalid census shape");
-    scan = parsed;
+    identityContract = identityEvidence(parsed);
+    // The owner histogram above covers every row; the artifact keeps a bounded sample of them.
+    const other = parsed.censusOtherFailures ?? [];
+    scan = {
+      ...parsed,
+      censusOtherFailures: other.slice(0, 16),
+      censusOtherFailuresTotal: other.length,
+    };
+    if (identityContract.violations.length)
+      failures.push("unreadable_row_outside_filtered_contract");
   } catch {
     failures.push(
       `invalid_or_missing_census_output: ${String(run.error ?? run.status)}`,
@@ -291,6 +408,7 @@ await writeFile(
       compileStatus: compile.status,
       runStatus,
       censusStderrBytes,
+      identityContract,
       scan,
       sameProcess,
       worker: {

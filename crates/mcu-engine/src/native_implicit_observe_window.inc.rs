@@ -1,3 +1,21 @@
+    const IMPLICIT_WINDOW_UNMATCHED: &str = "AX window did not match an owned window";
+
+    // AppKit documents that NSRunningApplication keeps a varying property until the next turn of
+    // the main run loop, and an engine host runs none, so it can stay stale either way. The app
+    // answers AXHidden live. A read that fails proves nothing; AppKit answers instead, and the
+    // Accessibility reads that follow report an unresponsive app.
+    fn implicit_observe_ax_hidden(pid: i32) -> Option<bool> {
+        let root = AXUIElement::application(pid);
+        let mut budget =
+            NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(100));
+        budget.per_read = Duration::from_millis(100);
+        let attribute = AXAttribute::<CFType>::new(&CFString::new("AXHidden"));
+        budget
+            .read(&root, || root.attribute(&attribute))
+            .and_then(|value| value.downcast::<CFBoolean>())
+            .map(bool::from)
+    }
+
     // Only implicit observe-with-image requests use this readiness check. A hidden app waits
     // even if its window is minimized; explicit/direct and other-Space capture stay eligible.
     fn implicit_observe_hidden(pid: i32, started: u64) -> Result<bool, EngineError> {
@@ -9,7 +27,7 @@
         if app.isTerminated() {
             return Err(EngineError::ApplicationNotFound);
         }
-        Ok(app.isHidden())
+        Ok(implicit_observe_ax_hidden(pid).unwrap_or_else(|| app.isHidden()))
     }
 
     pub(super) fn implicit_observe_require_identity(
@@ -97,6 +115,8 @@
         let Some(window) = selected else {
             return Ok(false);
         };
+        // Capture takes a sheet's owner, so judge the same window here.
+        let window = capture_sheet_owner(window, pid, &mut budget, control)?;
         let frame = frame_budgeted(&window, &mut budget).ok_or_else(|| {
             if Instant::now() >= deadline && budget.timed_out() == 0 {
                 EngineError::CaptureTimeout
@@ -123,7 +143,7 @@
         }
         match matches {
             0 => Err(EngineError::CapturePrivacyIncomplete(
-                "AX window did not match an owned window".into(),
+                IMPLICIT_WINDOW_UNMATCHED.into(),
             )),
             1 => Ok(true),
             _ => Err(super::perception::error(
@@ -173,6 +193,15 @@
                         if Instant::now() >= wait_deadline {
                             return Ok((started, false));
                         }
+                    }
+                    // macOS 27 publishes a new window's CoreGraphics row after its AX frame. Keep
+                    // waiting within the cap; a mismatch that outlasts it still refuses.
+                    Err(EngineError::CapturePrivacyIncomplete(reason))
+                        if reason == IMPLICIT_WINDOW_UNMATCHED
+                            && Instant::now() < wait_deadline =>
+                    {
+                        control.check_before_dispatch()?;
+                        last_absent_at = None;
                     }
                     Err(error) => {
                         control.check_before_dispatch()?;

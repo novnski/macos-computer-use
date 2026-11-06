@@ -15,6 +15,9 @@ export async function terminalHealthyCapScenarios(context: {
   dir: typeof import("./batch.js").dir;
 }) {
   const { run, reset, readState, observe, call, app, dir } = context;
+  // The previous scenario just killed its own fixture app. Both failures of the first case below
+  // followed it (a later successor read overran); Run 5, which never got that far, passed.
+  await Bun.sleep(1000);
   async function setup() {
     // Prior case teardown may still own the shared input lock. Observe its release;
     // never replay an action or bypass a busy lock.

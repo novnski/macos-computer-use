@@ -64,6 +64,9 @@ pub enum EngineRequest {
     },
     BrowserPolicy {
         browser_pid: i32,
+        /// The browser host launched this as a headless isolated browser, which AppKit never lists.
+        #[serde(default)]
+        isolated: bool,
     },
     DesktopRead(DesktopReadOptions),
     DesktopAction(DesktopActionOptions),

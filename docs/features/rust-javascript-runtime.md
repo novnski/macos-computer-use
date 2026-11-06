@@ -30,7 +30,10 @@ background errors after draining the cell's jobs; attaching a handler in that sa
 drain does not produce a false failure. Timer callbacks also assimilate thenables.
 Output from `console` and `nodeRepl.write` shares
 a 24 KiB UTF-8 byte limit and a truncation notice. Object inspection has bounded
-depth/property counts, handles cycles, and does not invoke property getters.
+depth/property counts, handles cycles, and does not invoke property getters. That
+inspected text is for reading and is not JSON, so a caller that parses a cell's output
+writes `JSON.stringify(value)`. A cell that read app content also gets a separate
+`[macOS Computer Use]` data notice block before its output.
 Private scanner, inspection, Promise and timer operations retain their original
 built-ins; private Promise chains also use a frozen internal species. Changing
 public prototypes cannot retain old timers, intercept private microtask scheduling,

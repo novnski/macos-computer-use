@@ -40,6 +40,7 @@ const h = await harness({
 const workflowDir = resolve(h.privateDir, "saved");
 await mkdir(workflowDir, { mode: 0o700 });
 await chmod(workflowDir, 0o700);
+// The probe routes retained public tools only under this explicit full profile.
 const a = await h.connect("saved-a", {
   MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
   MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
@@ -132,7 +133,7 @@ try {
   const replay = await success("run", {
     name: "recorded",
     params: { [param]: "Parameterized replay" },
-    options: { stepTimeoutMs: 2000 },
+    stepTimeoutMs: 2000,
   });
   assert.equal(replay.status, "completed", JSON.stringify(replay));
   assert.equal(replay.completedSteps, 2);
@@ -142,7 +143,7 @@ try {
   const cached = await success("run", {
     name: "recorded",
     params: { [param]: "Cached replay" },
-    options: { stepTimeoutMs: 2000 },
+    stepTimeoutMs: 2000,
   });
   assert.equal(cached.status, "completed");
   assert.ok(
@@ -184,7 +185,7 @@ try {
   const divergence = await success("run", {
     name: "divergent",
     params: { [param]: "unused" },
-    options: { stepTimeoutMs: 500 },
+    stepTimeoutMs: 500,
   });
   assert.equal(divergence.status, "diverged");
   assert.equal(divergence.code, "expectation_failed");
@@ -221,7 +222,7 @@ try {
   const missingReport = await success("run", {
     name: "missing",
     params: { [param]: "unused" },
-    options: { stepTimeoutMs: 100 },
+    stepTimeoutMs: 250,
   });
   assert.equal(missingReport.code, "target_not_found");
   assert.equal(missingReport.completedSteps, 0);
@@ -264,7 +265,7 @@ try {
   await h.reset();
   const captionReplay = await success("run", {
     name: "static-caption",
-    options: { stepTimeoutMs: 1000 },
+    stepTimeoutMs: 1000,
   });
   assert.equal(
     captionReplay.status,
@@ -534,7 +535,7 @@ try {
     scenario: "batch-expectation-no-replay",
     result: stoppedData,
   });
-  await lateSavedWorkflowScenarios({ h, a, b, workflowDir, saved });
+  await lateSavedWorkflowScenarios({ h, a, workflowDir, saved });
 
   await success("record", { name: "cancelled" });
   await setName("discard me");

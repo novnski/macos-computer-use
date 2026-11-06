@@ -261,7 +261,15 @@ try {
   ]);
   assert.equal(unknown.status, "uncertain");
   assert.equal(unknown.stoppedAt, 0);
-  assert.equal(unknown.steps[0]?.dispatched, null);
+  assert.equal(unknown.steps.length, 1, JSON.stringify(unknown.steps));
+  assert.equal(unknown.steps[0]?.status, "uncertain");
+  // docs/features/rust-native-workflows.md: null is unknown delivery. A step that never answered
+  // must not claim delivery, even though the fixture later proves that this one press arrived.
+  assert.equal(
+    unknown.steps[0]?.dispatched,
+    null,
+    JSON.stringify(unknown.steps[0]),
+  );
   assert.equal(unknown.observationId, null);
   await eventually(
     h.readState,

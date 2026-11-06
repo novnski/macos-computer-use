@@ -71,6 +71,7 @@ paths and device/inode/size/modification/change/permission/ownership metadata fo
 Info.plist and executable; it is
 not a cryptographic code-signature attestation. The live app identity additionally binds PID,
 bundle, executable and public `NSRunningApplication.launchDate` across every mutation.
+`start_app` compares the same four fields ([details](system-ui.md#starting-a-stopped-copy)).
 Fresh identity prefers a live direct exact-PID result, otherwise one Workspace snapshot capped at
 4,096 entries. After successful pre-consumption validation the request retains that native process
 handle. Common/window rechecks, Activate/Quit dispatch and confirmation revalidate it without any

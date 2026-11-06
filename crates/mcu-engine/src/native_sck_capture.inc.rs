@@ -122,20 +122,26 @@
                     return;
                 }
             };
-            if !capture_bounds_compatible(
+            let live_compatible = capture_bounds_compatible(
                 live_bounds.origin.x,
                 live_bounds.origin.y,
                 live_bounds.size.width,
                 live_bounds.size.height,
                 expected_bounds,
-            ) || !capture_bounds_compatible(
+            );
+            let snapshot_compatible = capture_bounds_compatible(
                 frame.origin.x,
                 frame.origin.y,
                 frame.size.width,
                 frame.size.height,
                 expected_bounds,
-            ) {
-                let _ = sender.send(Err(EngineError::CapturePrivacyIncomplete("ScreenCaptureKit window geometry changed".into())));
+            );
+            if !live_compatible || !snapshot_compatible {
+                let _ = sender.send(Err(EngineError::CapturePrivacyIncomplete(format!(
+                    "ScreenCaptureKit window geometry changed; live_ok={live_compatible}; snapshot_ok={snapshot_compatible}; live={}; snapshot={}",
+                    capture_bounds_delta(live_bounds.origin.x, live_bounds.origin.y, live_bounds.size.width, live_bounds.size.height, expected_bounds),
+                    capture_bounds_delta(frame.origin.x, frame.origin.y, frame.size.width, frame.size.height, expected_bounds),
+                ))));
                 return;
             }
             if !scale.is_finite() || scale <= 0.0 || !frame.size.width.is_finite()

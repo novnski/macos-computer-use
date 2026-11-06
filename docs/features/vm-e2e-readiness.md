@@ -22,6 +22,8 @@ is not product, fixture or suite evidence.
    not automatically stop that Terminal shell, so it can continue driving UI after the gate ends.
 2. SIGINT or SIGTERM must terminate the exact stamped `run.command`, its descendants and only the
    test worker/fixture/server processes in that VM. A broad host or user-process kill is forbidden.
+   Separately, a new session stops the guest's idle Terminal when no session is running, to clear
+   its windows (see [the reusable VM guide](reusable-vm.md)).
 3. Interrupted runs must not write `DONE` or a passing summary. Their partial logs and artifacts
    remain evidence, while the next run starts without an older worker holding action state.
 4. SIGKILL cannot run cleanup; operators must still perform guest process readback after an

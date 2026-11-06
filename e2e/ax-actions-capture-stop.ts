@@ -16,6 +16,7 @@ type Context = {
   statePath: typeof import("./ax-actions.js").statePath;
   fixturePid: typeof import("./ax-actions.js").fixturePid;
   state: typeof import("./ax-actions.js").state;
+  fixtureCommand: typeof import("./ax-actions.js").fixtureCommand;
   app: typeof import("./ax-actions.js").app;
   call: typeof import("./ax-actions.js").call;
   callOn: typeof import("./ax-actions.js").callOn;
@@ -170,6 +171,7 @@ export async function captureStopGate(context: Context) {
     dir,
     app,
     state,
+    fixtureCommand,
     statePath,
     fixturePid,
     call,
@@ -285,6 +287,14 @@ export async function captureStopGate(context: Context) {
     path: ["Actions", "Delegate Command"],
   };
   try {
+    // FirstClickField counts its own mouse-downs. While the field is first responder its field
+    // editor takes the click and the count never moves, so it gives up focus first.
+    await fixtureCommand("blur");
+    assert.equal(
+      (await state()).fieldFocused,
+      false,
+      "fixture field was blurred before capture",
+    );
     const peerLook = await callOn(peer, "macos_observe", {
       app: app(),
       format: "json",

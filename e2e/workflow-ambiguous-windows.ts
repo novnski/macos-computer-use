@@ -88,6 +88,33 @@ export async function workflowAmbiguousWindows(context: {
         return evidence.onScreen;
       };
 
+      // WindowServer bounds keep moving for a moment after a window opens (macOS 27: 298x230,
+      // then 300x232). This case proves refusal for two stable windows; a moving window fails
+      // closed with observation_incomplete instead.
+      const settledWindows = async (expected: number) => {
+        let previous = "";
+        let stableSince = Date.now();
+        const settled = await h.until(
+          async () => {
+            const windows = await onScreenWindows(expected);
+            const bounds = JSON.stringify(
+              windows
+                .map((window: Json) => [window.windowId, window.bounds])
+                .sort((a: Json, b: Json) => a[0] - b[0]),
+            );
+            if (bounds !== previous) {
+              previous = bounds;
+              stableSince = Date.now();
+            }
+            return { windows, stableMs: Date.now() - stableSince };
+          },
+          (value) => value.stableMs >= 500,
+          5000,
+        );
+        assert.ok(settled.stableMs >= 500, `bounds never settled: ${previous}`);
+        return settled.windows;
+      };
+
       try {
         await fixtureCommand("close_duplicate_window");
         await h.layout("normal");
@@ -158,7 +185,7 @@ nodeRepl.write(JSON.stringify({result: ambiguitySaved}));`,
         assert.equal(openEvent?.title, "Workflow Fixture");
         assert.equal(openEvent?.visible, true);
         duplicateId = openEvent.windowId;
-        const windowsBefore = await onScreenWindows(2);
+        const windowsBefore = await settledWindows(2);
         assert.ok(
           windowsBefore.some(
             (window: Json) => window.windowId === openEvent.windowId,

@@ -118,6 +118,141 @@ impl ForegroundPolicy {
             status.mode, status.input_idle_seconds, status.idle_seconds
         )))
     }
+
+    /// `never` does not depend on the target, so a direct pointer request refuses it before
+    /// reading the target, as contract preflight and the key lease already do. Idle-based
+    /// modes stay with the lease's ordered checks, and the lease still authorizes for itself.
+    pub(crate) fn refuse_never(&self, operation: &str) -> Result<(), EngineError> {
+        if matches!(self.status().mode, ForegroundMode::Never) {
+            self.authorize(operation)?;
+        }
+        Ok(())
+    }
+}
+
+/// True only in the verified private VM. Diagnostics behind this gate report IDs, counts, codes
+/// and geometry deltas, never titles, values or text.
+pub(crate) fn private_vm_diagnostics() -> bool {
+    std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
+        && crate::private_engine_configuration()
+            .ok()
+            .flatten()
+            .is_some()
+}
+
+const LEASE_TRACE_ROWS: usize = 16;
+const LEASE_TRACE_INPUT_TYPES: [u32; 16] =
+    [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 22, 23, 24, 25, 26, 27];
+
+#[derive(Clone, Copy, PartialEq)]
+struct HidCounters {
+    all: u32,
+    null: u32,
+    input: u32,
+}
+
+impl HidCounters {
+    fn read() -> Self {
+        Self {
+            all: hid_counter(u32::MAX),
+            null: hid_counter(0),
+            input: LEASE_TRACE_INPUT_TYPES
+                .iter()
+                .fold(0_u32, |sum, event_type| {
+                    sum.wrapping_add(hid_counter(*event_type))
+                }),
+        }
+    }
+}
+
+/// Places a hardware-generation change among the lease's phases and checkpoints for the VM run.
+/// It reads the guard's public counter and never feeds, rebases or relaxes any decision.
+struct LeaseCounterTrace {
+    started: std::time::Instant,
+    rows: Vec<(String, u128, HidCounters)>,
+    last: Option<(String, u128, HidCounters)>,
+    checkpoints: u32,
+    dropped: u32,
+}
+
+impl LeaseCounterTrace {
+    fn for_verified_vm() -> Option<Mutex<Self>> {
+        private_vm_diagnostics().then(|| {
+            Mutex::new(Self {
+                started: std::time::Instant::now(),
+                rows: Vec::with_capacity(LEASE_TRACE_ROWS),
+                last: None,
+                checkpoints: 0,
+                dropped: 0,
+            })
+        })
+    }
+
+    fn push(&mut self, row: (String, u128, HidCounters)) {
+        if self.rows.len() < LEASE_TRACE_ROWS {
+            self.rows.push(row);
+        } else {
+            self.dropped = self.dropped.saturating_add(1);
+        }
+    }
+
+    fn mark(&mut self, phase: &str) {
+        let row = (
+            phase.to_string(),
+            self.started.elapsed().as_millis(),
+            HidCounters::read(),
+        );
+        self.push(row.clone());
+        self.last = Some(row);
+    }
+
+    /// Unchanged checkpoints only count. A change records the samples on both sides of it.
+    fn checkpoint(&mut self) {
+        self.checkpoints = self.checkpoints.saturating_add(1);
+        let row = (
+            format!("cp{}", self.checkpoints),
+            self.started.elapsed().as_millis(),
+            HidCounters::read(),
+        );
+        if let Some(prior) = self.last.clone()
+            && prior.2 != row.2
+        {
+            if self.rows.last().is_none_or(|last| last.0 != prior.0) {
+                self.push(prior);
+            }
+            self.push(row.clone());
+        }
+        self.last = Some(row);
+    }
+
+    fn summary(&self, rebase: bool) -> String {
+        let rows = self
+            .rows
+            .iter()
+            .map(|(phase, at, counters)| {
+                format!(
+                    "{phase}@{at}:{}/{}/{}",
+                    counters.all, counters.null, counters.input
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "rebase={};checkpoints={};dropped={};ms:all/null/input={rows}",
+            u8::from(rebase),
+            self.checkpoints,
+            self.dropped
+        )
+    }
+}
+
+fn mark_lease_trace(trace: &Option<Mutex<LeaseCounterTrace>>, phase: &str) {
+    if let Some(trace) = trace {
+        trace
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .mark(phase);
+    }
 }
 
 pub(crate) struct ForegroundLease {
@@ -132,6 +267,7 @@ pub(crate) struct ForegroundLease {
     operation: &'static str,
     focus_guard: Arc<FocusGuard>,
     policy: Arc<ForegroundPolicy>,
+    trace: Option<Mutex<LeaseCounterTrace>>,
     finished: bool,
 }
 
@@ -157,11 +293,14 @@ impl ForegroundLease {
             }
         }
         policy.authorize(operation)?;
+        let trace = LeaseCounterTrace::for_verified_vm();
+        mark_lease_trace(&trace, "begin");
         let was_front = focus::frontmost_pid() == Some(target.pid);
         let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
         let previous_space = crate::native::desktop_focus_baseline().filter(|baseline| {
             Some(crate::native::desktop_focus_baseline_pid(baseline)) == previous_pid
         });
+        mark_lease_trace(&trace, "baseline");
         let previous_window = if previous_space.is_none() {
             previous_pid.and_then(focused_window)
         } else {
@@ -192,6 +331,7 @@ impl ForegroundLease {
             }
             return Err(EngineError::ForegroundActivationFailed);
         }
+        mark_lease_trace(&trace, "activated");
         Ok(Self {
             target_pid: target.pid,
             previous_pid,
@@ -204,11 +344,18 @@ impl ForegroundLease {
             operation,
             focus_guard,
             policy,
+            trace,
             finished: false,
         })
     }
 
     pub(crate) fn checkpoint(&self) -> Result<(), EngineError> {
+        if let Some(trace) = &self.trace {
+            trace
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .checkpoint();
+        }
         self.policy.authorize(self.operation)?;
         if focus::frontmost_pid() != Some(self.target_pid) {
             return Err(EngineError::ForegroundChanged);
@@ -217,6 +364,7 @@ impl ForegroundLease {
     }
 
     pub(crate) fn finish(mut self) -> ForegroundLeaseResult {
+        mark_lease_trace(&self.trace, "finish");
         let (restored, restore_method, key_window_restored, space_restored, reason) =
             self.restore();
         self.finished = true;
@@ -231,20 +379,36 @@ impl ForegroundLease {
                 || self.previous_space.is_some(),
             previous_key_window_id: self.previous_key_window_id,
             key_window_restored,
-            restore_diagnostic: (std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
-                && crate::private_engine_configuration()
-                    .ok()
-                    .flatten()
-                    .is_some())
-            .then(|| reason.to_string()),
+            restore_diagnostic: self.trace.as_ref().map(|trace| {
+                let trace = trace
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                format!(
+                    "{reason};{}",
+                    trace.summary(self.restore_intervention.is_some())
+                )
+            }),
             space_restored,
         }
+    }
+
+    /// macOS hands an exited target's foreground to an app of its choosing, or briefly to none, so
+    /// a third app in front is the user's choice only if input arrived. With no hardware input
+    /// since the baseline the lease still owes the user their app, window and Space. Without a
+    /// baseline nothing proves that, so focus stays where it is.
+    fn exited_target_released_focus(&self) -> bool {
+        self.previous_space
+            .as_ref()
+            .is_some_and(crate::native::desktop_focus_input_unchanged)
+            && crate::native::process_terminated(self.target_pid)
     }
 
     fn restore(&self) -> (bool, String, Option<bool>, Option<bool>, &'static str) {
         let owns_focus = || {
             let current = focus::frontmost_pid();
-            (current == Some(self.target_pid) || current == self.previous_pid)
+            (current == Some(self.target_pid)
+                || current == self.previous_pid
+                || self.exited_target_released_focus())
                 && self
                     .restore_intervention
                     .as_ref()
@@ -286,11 +450,13 @@ impl ForegroundLease {
             None => (true, "no_previous_app".to_string()),
         };
         if let Some(baseline) = previous_space {
+            mark_lease_trace(&self.trace, "pre_gate");
             let (exact, reason) = if restored {
                 crate::native::desktop_restore_focus_baseline_diagnostic(&baseline)
             } else {
                 (false, "previous_app_activation_failed")
             };
+            mark_lease_trace(&self.trace, "post_gate");
             return (restored, method, Some(exact), Some(exact), reason);
         }
         let key_window_restored = self
@@ -373,6 +539,15 @@ fn persist(path: &PathBuf, policy: StoredPolicy) -> Result<(), std::io::Error> {
     fs::rename(temporary, path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     Ok(())
+}
+
+fn hid_counter(event_type: u32) -> u32 {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
+    }
+    // SAFETY: read-only query of the HID-system event counter; it takes no pointers.
+    unsafe { CGEventSourceCounterForEventType(1, event_type) }
 }
 
 fn input_idle_seconds() -> f64 {

@@ -392,6 +392,23 @@ export async function phase1(suiteContext: {
     "app_required",
   );
 
+  // The armed read must be this fixture's first attached-menu read. On macOS 27 a read that followed
+  // an earlier attached read settled without calling menuWillOpen, so the slow callback never ran.
+  // The attached read below is now the later read and still has to return the full menu.
+  if (productRuntime() === "rust") {
+    state = await verifyInflightDesktopReadCancellation({
+      fixtureState,
+      statePath,
+      until,
+      fixturePid: () => suiteContext.fixturePid,
+      expect,
+      fixtureItems,
+      fixtureId,
+      unchangedFixture,
+      records,
+    });
+  }
+
   // Attached menu read for one exact owner (no menu is shown).
   const attached = await fixtureItems(fixtureId, true);
   const attachedMenu = attached.menu?.attachedMenu ?? [];
@@ -414,20 +431,6 @@ export async function phase1(suiteContext: {
   state = await fixtureState();
   records.push({ menuOpensAfterAttachedRead: state.menuOpens });
   expect("attached read leaves no menu open", state.menuOpen === false, state);
-
-  if (productRuntime() === "rust") {
-    state = await verifyInflightDesktopReadCancellation({
-      fixtureState,
-      statePath,
-      until,
-      fixturePid: () => suiteContext.fixturePid,
-      expect,
-      fixtureItems,
-      fixtureId,
-      unchangedFixture,
-      records,
-    });
-  }
 
   // attached_menu route: choose entries without opening any menu (no menu tracking).
   const beforeDirect = await fixtureState();

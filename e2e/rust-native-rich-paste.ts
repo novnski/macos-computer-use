@@ -116,6 +116,8 @@ export async function verifyNativeRichPaste(
       compatibilityRichBold: boolean;
       compatibilityKeyDowns: number;
       compatibilityKeyUps: number;
+      compatibilityLastKeyDown: Record<string, boolean | number>;
+      compatibilityPasteCalls: number;
     };
   let observation = await observe();
   let element = observation.elements.find(
@@ -227,12 +229,14 @@ export async function verifyNativeRichPaste(
       observation = await observe();
     }
     const before = (await clipboard({ kind: "read" })).items;
+    const keyDownsBefore = (await fixture()).compatibilityKeyDowns;
     const text =
       format === "html"
         ? "<b>rich-html-marker</b>"
         : "**rich-markdown-marker**";
     const result = data<{
       paste: { verified: boolean; clipboardRestoration: string };
+      effect?: { kind: string };
     }>(
       await lab.call(
         {
@@ -250,7 +254,20 @@ export async function verifyNativeRichPaste(
         15000,
       ),
     );
-    assert(result.paste.verified);
+    if (!result.paste.verified) {
+      const state = await fixture();
+      assert.fail(
+        `${format} paste unverified: ${JSON.stringify({
+          keyDownsBefore,
+          keyDowns: state.compatibilityKeyDowns,
+          lastKeyDown: state.compatibilityLastKeyDown,
+          pasteCalls: state.compatibilityPasteCalls,
+          richLength: state.compatibilityRich.length,
+          effect: result.effect?.kind,
+          restoration: result.paste.clipboardRestoration,
+        })}`,
+      );
+    }
     assert.equal(result.paste.clipboardRestoration, "restored");
     const actual = await eventually(
       fixture,

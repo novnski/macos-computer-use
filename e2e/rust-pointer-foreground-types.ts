@@ -34,6 +34,12 @@ export type Observation = {
     identifier?: string;
     frame?: { x: number; y: number; width: number; height: number };
   }[];
+  windows?: { windowId?: number; bounds?: unknown; onScreen?: boolean }[];
+  intervention?: {
+    requiresRequery: boolean;
+    quietRemainingMs: number;
+    lastSource: string;
+  };
 };
 
 export type PointerResult = {
@@ -57,4 +63,5 @@ export type PointerResult = {
 export type OperatorStatus = {
   paused: boolean;
   foregroundPolicy?: { mode?: string };
+  focusGuard?: { targets: { pid: number; inFlight: number }[] };
 };

@@ -88,9 +88,14 @@ impl LocalEngine {
             panel.started = Instant::now();
             panel.last_poll = Instant::now();
         }
+        // The operator app reports on every presentation pass and that pass wakes on this signal.
+        // Refreshing for an unchanged report would spin its main-thread loop and starve AppKit.
+        let changed = panel.presentation.as_ref() != Some(&presentation);
         panel.presentation = Some(presentation);
         drop(panels);
-        self.refresh_presentation();
+        if changed {
+            self.refresh_presentation();
+        }
         true
     }
     pub(crate) fn teach_control(

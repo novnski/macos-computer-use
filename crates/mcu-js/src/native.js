@@ -1,5 +1,5 @@
 // Construct the facade before user code; state and authority remain closure-owned.
-function nativeBindings(call, encode, capture, emitImage, write, documentation, emitNativeImage, acceptNativeImage,stage,writeObserved) {
+function nativeBindings(call, encode, capture, emitImage, write, documentation, emitNativeImage, acceptNativeImage,stage,writeObserved,cellEpoch) {
   const bridgeCall=call;
   const normalizeError=error=>{
     const code=own(own(error,"details"),"nativeCode");
@@ -61,7 +61,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
       return ["x","y","width","height"].every(key=>finite(left.frame[key])&&finite(right.frame[key])&&Math.abs(left.frame[key]-right.frame[key])<=1);
     };
     const signature=(state,values)=>stringify([state.app.pid,state.windows.map(row=>[row.windowId,row.bounds]),state.elements.map(row=>[row.role,row.subrole,row.identifier,row.title,row.description,row.frame,...(values?[row.value,row.focused]:[])])]);
-    const context={identity,options,emitOption,clone,own,stringify,keys,integer,apply,settleSafe,emitNativeImage,acceptNativeImage,deliverImages,stage,writeObserved,writeState,pristine:()=>trustedBinding&&pristine(),outputFailure,screenshotFailure:result=>own(own(result,"screenshot"),"error")!==undefined,appTarget:()=>appTarget(identity),
+    const context={identity,cellEpoch,options,emitOption,clone,own,stringify,keys,integer,apply,settleSafe,emitNativeImage,acceptNativeImage,deliverImages,stage,writeObserved,writeState,pristine:()=>trustedBinding&&pristine(),outputFailure,screenshotFailure:result=>own(own(result,"screenshot"),"error")!==undefined,appTarget:()=>appTarget(identity),
       current(){if(!observed)error("observation_required: read fresh state before acting; the previous authority was consumed");return observed;},
       production(){if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;return production;},
       remember(state,image){observed=state;reference=state;refreshedFrom=undefined;visualTargets=undefined;requiresExplicitRead=false;if(image!==undefined){screenshot=image;imageInvalid=false;}},
@@ -72,7 +72,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
         visualTargets=ids;
       },
       setReadOptions(value){readOptions=clone(value);delete readOptions.app;},
-      refresh(targetHint){
+      refresh(targetHint,successor){
         if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;
         if(!production)return;
         if(requiresExplicitRead)error("observation_required: the previous outcome is uncertain; explicitly read fresh state before continuing");
@@ -86,7 +86,8 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
           }
         }
         visualTargets=undefined;
-        const fresh=call("native.refresh",{app:identity,...readOptions,...(before?{observationId:before.observationId}:{})});
+        const source=successor??before?.observationId;
+        const fresh=call("native.refresh",{app:identity,...readOptions,...(source?{observationId:source}:{})});
         if(before&&before.app.pid!==fresh.app.pid)error("app_changed: explicitly read state before continuing");
         observed=fresh;reference=fresh;refreshedFrom=before;
       },

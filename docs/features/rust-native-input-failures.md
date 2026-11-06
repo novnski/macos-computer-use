@@ -75,11 +75,25 @@ minimize/unminimize/close, actual guard state, and cancellation after a keydown 
 native receipts in the same run directory. These scenarios require the parent's integrated build
 and canonical VM execution; static checks alone do not mark them passed.
 
+On macOS 27 a window's CoreGraphics row can sit up to 2 pt off its Accessibility frame for a few
+hundred milliseconds after the window is ordered in, narrower or wider, and then settles. A point
+action on an observation taken in that moment refuses with nothing sent, so the suite observes again
+until the rows agree, for at most 3 s, and reports every unsettled read as `windowSettle` in the
+summary (IDs and geometry only). Its oracle stays strict: one Quartz row with the AX title and a size
+under 1 pt apart, and that row's number must be the fixture's own `NSWindow` number. A bare point in
+the shared frame of Twin A and Twin B, and a point naming a window that does not contain it, both
+refuse with `invalid_input`. Hidden 1920x30 layer-0 rows cannot reach this check, because an
+observation's `windows` list holds only rows paired with an AX window.
+
 Window readback now includes actual subrole/modal/protection, main/focused state, visibility,
 display/Space IDs, exact match strategy, and separate AX/Quartz frames. An unavailable property is
 null. Public title output is capped at 1000 characters while authority retains a private full-title
 fingerprint, so a changed suffix cannot reuse a stale prefix. Exact owned app panels are managed
 only through independently supported native capabilities; protected system dialogs still refuse.
+`NSPanel` defaults to `hidesOnDeactivate = true`, so a default panel in an inactive app is off screen
+and has no `AXWindows` row. The engine correctly omits it and does not activate the app to reveal it.
+The fixture's panels turn that default off, and the suite first requires the fixture's own `isVisible`
+and `NSWindow` number, so a panel the fixture never showed is not mistaken for a missing engine row.
 
 Window results retain before/after, actual foreground PIDs, native order/main/focus observations,
 matched/settled/closed/sheet state, requested display placement and saved full-screen frame
@@ -102,6 +116,14 @@ display even when Agent Desk is disabled. It is not an Agent Desk adoption reque
   pointer events must refuse; an observed enabled AXPress or settable text/cell focus can use its
   actual Accessibility operation. A foreground pointer lease retains the normal pointer restoration
   and cancellation owners. Do not infer real VCL correctness from a fake framework marker fixture.
+- A client that cancels a foreground action sees its rejection at once, yet the engine owns input
+  until the button is released and the user's app, window and Space are back. A new action in that
+  time is refused with `action_busy`, sends nothing and keeps its observation. Operator status
+  shows the end: `focusGuard.targets[].inFlight` returns to 0.
+- A foreground target can exit during a hold. macOS then gives the foreground to an app of its
+  choosing, or briefly to none, so a third app in front is the user's choice only if input arrived.
+  With no hardware input since the lease's baseline, the lease restores the user's app, window and
+  Space. With input, or with no baseline, it leaves focus where it is.
 - GTK can route a covered-window coordinate to a different window of the same app. Check the live
   ordered owned window list before dispatch and after consumption, including every drag segment.
   Require an explicit raise and fresh observation; do not quietly raise inside a click or report a

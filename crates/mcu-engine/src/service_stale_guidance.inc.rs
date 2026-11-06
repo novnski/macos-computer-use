@@ -41,8 +41,11 @@ impl LocalEngine {
                             && self.structured.require_explicit_observation(
                                 owner, candidate.app.pid, candidate.freshness_generation,
                             ).is_ok()
+                            // A batch's accepted look is its capture ID; the capture and the
+                            // AX ID it was shown beside are one family.
                             && self.structured.published_look_id(owner, candidate.app.pid)
-                                .is_ok_and(|id| id == replacement)
+                                .is_ok_and(|id| id == replacement
+                                    || store.same_live_family(&id, &replacement, owner))
                     };
                 if current {
                     format!("This observation is no longer usable. A previously returned current observationId for this session is {replacement}. Review that result before deciding what to do; do not replay an uncertain action.")

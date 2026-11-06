@@ -21,11 +21,12 @@ pub(super) fn desktop_spawn(
             loop {
                 let command = receiver.recv_timeout(Duration::from_millis(150));
                 let stop = objc2::rc::autoreleasepool(|_| match command {
-                    Ok(DesktopCommand::Read(options, control, reply)) => {
+                    Ok(DesktopCommand::Read(options, own_status_item, control, reply)) => {
                         // The desktop owner is a separate thread; carry the passive request
                         // control into its scoped policy reads without weakening actions.
-                        let result = policy_scope(&control, true, false, false)
-                            .and_then(|_scope| owner.read_desktop(options, &control));
+                        let result = policy_scope(&control, true, false, false).and_then(|_scope| {
+                            owner.read_desktop(options, own_status_item, &control)
+                        });
                         let _ = reply.send(result);
                         false
                     }
@@ -152,6 +153,7 @@ impl DesktopOwner {
     fn read_desktop(
         &mut self,
         options: DesktopReadOptions,
+        own_status_item: Option<DesktopValue>,
         control: &RequestControl,
     ) -> Result<DesktopValue, EngineError> {
         self.allowed(control, None)?;
@@ -170,6 +172,7 @@ impl DesktopOwner {
                 target.as_ref(),
                 include_menus,
                 limit.clamp(1, 500),
+                own_status_item,
                 control,
             ),
             DesktopReadOptions::Notifications { limit } => {
@@ -251,8 +254,12 @@ fn desktop_process_identity(
     ensure_retained_target_allowed(app, &process)?;
     let date: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> =
         unsafe { objc2::msg_send![&*process, launchDate] };
-    let date = date.ok_or(EngineError::ElementIdentityUnavailable)?;
-    let launched_at: f64 = unsafe { objc2::msg_send![&*date, timeIntervalSince1970] };
+    // launchDate is nil for processes not started through LaunchServices: Finder, Dock, Control
+    // Center and other login agents. Their kernel birth time identifies the same process.
+    let launched_at: f64 = match date {
+        Some(date) => unsafe { objc2::msg_send![&*date, timeIntervalSince1970] },
+        None => input_process_started(app.pid)? as f64 / 1_000_000.0,
+    };
     if !launched_at.is_finite() || launched_at <= 0.0 {
         return Err(EngineError::ElementIdentityUnavailable);
     }

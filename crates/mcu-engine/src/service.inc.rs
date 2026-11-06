@@ -83,7 +83,8 @@ impl EngineService for LocalEngine {
                         | EngineRequest::AgentDesk(_)
                 ) {
                 let started = Instant::now();
-                let acquired = action_lock::ActionLock::acquire_controlled(&control);
+                let acquired = action_lock::ActionLock::acquire_controlled(&control)
+                    .map_err(|error| self.paused_outranks_busy(error));
                 span.count(
                     "inputWaitMs",
                     started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,

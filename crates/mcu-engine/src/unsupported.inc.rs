@@ -8,6 +8,7 @@ mod native {
     #[derive(Clone)]pub(crate) struct DesktopSpaceBaseline;
     pub(crate) fn desktop_focus_baseline()->Option<DesktopSpaceBaseline>{None}
     pub(crate) fn desktop_focus_baseline_pid(_baseline:&DesktopSpaceBaseline)->i32{0}
+    pub(crate) fn desktop_focus_input_unchanged(_baseline:&DesktopSpaceBaseline)->bool{false}
     pub(crate) fn desktop_space_changed(_baseline:&DesktopSpaceBaseline)->bool{false}
     pub(crate) fn desktop_restore_focus_baseline(_baseline:&DesktopSpaceBaseline)->bool{false}
     pub(crate) fn desktop_restore_focus_baseline_diagnostic(_baseline:&DesktopSpaceBaseline)->(bool,&'static str){(false,"unsupported")}
@@ -62,7 +63,7 @@ mod native {
         _control: &super::RequestControl,
         _checkpoint: impl Fn() -> Result<(), super::EngineError>,
         _launched: impl Fn(&super::RunningApplication),
-    ) -> Result<super::RunningApplication, super::EngineError> {
+    ) -> Result<(super::RunningApplication, Option<serde_json::Value>), super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     pub(super) fn place_start_windows(
@@ -80,6 +81,7 @@ mod native {
         _app: &super::RunningApplication,
         _control: &super::RequestControl,
         _checkpoint: impl Fn() -> Result<(), super::EngineError>,
+        _exit_checkpoint: impl Fn() -> Result<(), super::EngineError>,
     ) -> Result<serde_json::Value, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
@@ -130,6 +132,12 @@ mod native {
             true
         }
     }
+    pub(super) fn wait_observer_counts() -> (usize, usize) {
+        (0, 0)
+    }
+    pub(super) fn is_qt_app(_app: &super::RunningApplication) -> bool {
+        false
+    }
     pub(super) fn wait_observer(
         _app: Option<&super::RunningApplication>,
         _baseline: &[super::ObservedElement],
@@ -161,6 +169,9 @@ mod native {
         _expected: &super::system::AppIdentity,
     ) -> Result<(), super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
+    }
+    pub(super) fn take_window_read_gap(_pid: i32) -> Option<serde_json::Value> {
+        None
     }
     pub(super) fn system_read(
         _options: &super::SystemReadOptions,
@@ -197,6 +208,12 @@ mod native {
         RequestControl, RunningApplication, ScreenCapture, ScrollOptions, SelectTextOptions,
         StoredObservation, TypeTextOptions,
     };
+
+    pub(super) fn resolve_headless_browser(
+        _pid: i32,
+    ) -> Result<super::RunningApplication, EngineError> {
+        Err(EngineError::UnsupportedPlatform)
+    }
 
     pub(super) fn resolve_target(
         _target: &super::AppTarget,

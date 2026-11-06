@@ -182,6 +182,19 @@ fn executable() -> Option<PathBuf> {
 fn quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
+/// A signed app keeps its executables in `Contents/MacOS` and the extension under
+/// `Contents/Resources/mcp`. Only a development directory holds them side by side.
+fn extension_directory(executables: &Path) -> PathBuf {
+    let bundled = executables.file_name() == Some(std::ffi::OsStr::new("MacOS"));
+    match executables.parent() {
+        Some(contents)
+            if bundled && contents.file_name() == Some(std::ffi::OsStr::new("Contents")) =>
+        {
+            contents.join("Resources/mcp/extension")
+        }
+        _ => executables.join("extension"),
+    }
+}
 fn write(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -222,7 +235,7 @@ fn prepare(
         })
         .ok_or_else(fail)?;
     let host = dist.join("mcu-browser-host");
-    let extension = dist.join("extension");
+    let extension = extension_directory(&dist);
     if !host.is_file() {
         return Err(fail());
     }

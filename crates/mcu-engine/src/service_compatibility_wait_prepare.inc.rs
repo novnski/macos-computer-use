@@ -1,4 +1,32 @@
+static ACTIVE_COMPATIBILITY_WAITS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+static ACTIVE_WAIT_FILE_SOURCES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+struct WaitActivity {
+    file_sources: usize,
+}
+impl WaitActivity {
+    fn enter(file_sources: usize) -> Self {
+        ACTIVE_COMPATIBILITY_WAITS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        ACTIVE_WAIT_FILE_SOURCES.fetch_add(file_sources, std::sync::atomic::Ordering::AcqRel);
+        Self { file_sources }
+    }
+}
+impl Drop for WaitActivity {
+    fn drop(&mut self) {
+        ACTIVE_COMPATIBILITY_WAITS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+        ACTIVE_WAIT_FILE_SOURCES.fetch_sub(self.file_sources, std::sync::atomic::Ordering::AcqRel);
+    }
+}
+fn active_compatibility_waits() -> usize {
+    ACTIVE_COMPATIBILITY_WAITS.load(std::sync::atomic::Ordering::Acquire)
+}
+fn active_wait_file_sources() -> usize {
+    ACTIVE_WAIT_FILE_SOURCES.load(std::sync::atomic::Ordering::Acquire)
+}
+
 pub(crate) struct CompatibilityWaitSeed {
+    _activity: WaitActivity,
     app: Option<RunningApplication>,
     intervention: Option<InterventionStatus>,
     states: Vec<CompatibilityWaitState>,
@@ -82,6 +110,13 @@ impl LocalEngine {
             None
         };
         Ok(CompatibilityWaitSeed {
+            _activity: WaitActivity::enter(
+                options
+                    .conditions
+                    .iter()
+                    .filter(|condition| matches!(condition, CompatibilityWaitCondition::File { .. }))
+                    .count(),
+            ),
             app,
             intervention,
             states,

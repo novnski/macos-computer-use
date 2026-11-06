@@ -5,6 +5,32 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
 
+type PopupNode = {
+  ownerPid?: number;
+  content?: string;
+  truncated?: boolean;
+  attributes?: { attribute: string; error: number; text?: string }[];
+  childrenError?: number;
+  children?: PopupNode[];
+};
+
+// kAXErrorAttributeUnsupported and kAXErrorNoValue mean the attribute is absent, not unread.
+const AX_ABSENT = new Set([-25205, -25212]);
+const axAnswered = (code: number | undefined) =>
+  code === 0 || (code !== undefined && AX_ABSENT.has(code));
+
+// Collects the popup's exposed text. False means a read was cut short or failed, so absence of
+// text from this tree proves nothing.
+function collectPopupText(node: PopupNode, texts: string[]): boolean {
+  if (node.content !== undefined || node.truncated === true) return false;
+  if (!node.attributes || !axAnswered(node.childrenError)) return false;
+  for (const row of node.attributes) {
+    if (!axAnswered(row.error)) return false;
+    if (row.text) texts.push(row.text);
+  }
+  return (node.children ?? []).every((child) => collectPopupText(child, texts));
+}
+
 // VM only: the effect oracle is the fixture's tracking callback and its independently
 // sampled WindowServer popup id, not the requested point or the returned route metadata.
 export async function foregroundHover(suite: {
@@ -214,6 +240,21 @@ export async function foregroundHover(suite: {
     samples: { windowId: number; layer: number; elapsedMs: number }[];
     queryFailures: number;
     timedOut: boolean;
+    axDiagnostics?: {
+      applicationChildren?: {
+        children?: {
+          axWindowId?: number;
+          role?: string;
+          popup?: PopupNode;
+        }[];
+      };
+    }[];
+    pixelProbe?: {
+      outcome?: string;
+      windowId?: number;
+      pid?: number;
+      ocrLines?: { text?: string }[];
+    };
   };
   assert.equal(popupProbe.queryFailures, 0);
   assert.equal(popupProbe.timedOut, false);
@@ -239,15 +280,65 @@ export async function foregroundHover(suite: {
       2,
     ),
   );
-  assert.ok(
-    popupProbe.samples.some((sample) =>
-      tooltip.appeared?.some(
-        (row) =>
-          row.windowId === sample.windowId &&
-          row.text?.includes("Fixture tool tip text"),
-      ),
+  // docs/features/native-actions.md: a help tag's text comes from AX of that app only. Whether the
+  // system exposes any is an OS fact, so two independent reads of the exact popup decide: AX says
+  // what the engine must report, and exact-window OCR proves this popup is the fixture's tool tip.
+  // macOS 27's AXHelpTag exposes no text, so there the engine must omit it, never substitute AXHelp.
+  const expectedTip = "Fixture tool tip text";
+  const appeared = (tooltip.appeared ?? []).filter((row) =>
+    popupProbe.samples.some((sample) => sample.windowId === row.windowId),
+  );
+  assert.equal(
+    appeared.length,
+    1,
+    `engine and probe must name one popup: ${JSON.stringify(tooltip.appeared)}`,
+  );
+  const popupRow = appeared[0];
+  assert.ok(popupRow);
+  const popupReads = (popupProbe.axDiagnostics ?? []).flatMap((diagnostic) =>
+    (diagnostic.applicationChildren?.children ?? []).filter(
+      (child) => child.axWindowId === popupRow.windowId && child.popup,
     ),
-    JSON.stringify({ popupProbe, tooltip }),
+  );
+  const popupSummary = JSON.stringify({
+    windowId: popupRow.windowId,
+    reads: popupReads.map((read) => ({
+      role: read.role,
+      owner: read.popup?.ownerPid,
+      codes: read.popup?.attributes?.map((row) => row.error),
+      childrenError: read.popup?.childrenError,
+    })),
+  });
+  assert.ok(popupReads.length > 0, `no AX read of the popup: ${popupSummary}`);
+  const axTexts: string[] = [];
+  for (const read of popupReads) {
+    assert.equal(read.role, "AXHelpTag", popupSummary);
+    assert.equal(read.popup?.ownerPid, fixturePid, popupSummary);
+    assert.ok(
+      read.popup && collectPopupText(read.popup, axTexts),
+      popupSummary,
+    );
+  }
+  if (axTexts.length > 0) {
+    assert.ok(
+      popupRow.text?.some((text) => axTexts.includes(text)) &&
+        popupRow.text.includes(expectedTip),
+      `AX exposes popup text the engine did not report: ${popupSummary}`,
+    );
+  } else {
+    assert.equal(
+      popupRow.text,
+      undefined,
+      `AX exposes no popup text, so the engine must not supply any: ${popupSummary}`,
+    );
+  }
+  const pixels = popupProbe.pixelProbe;
+  assert.equal(pixels?.outcome, "captured", JSON.stringify(pixels?.outcome));
+  assert.equal(pixels?.windowId, popupRow.windowId);
+  assert.equal(pixels?.pid, fixturePid);
+  assert.ok(
+    pixels?.ocrLines?.some((line) => line.text?.includes(expectedTip)),
+    `OCR of the exact popup did not read its tool tip (${pixels?.ocrLines?.length ?? 0} lines)`,
   );
   return {
     previous,

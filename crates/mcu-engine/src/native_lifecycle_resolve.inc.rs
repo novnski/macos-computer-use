@@ -23,6 +23,18 @@ fn lifecycle_installed_path(query: &str) -> Result<String, EngineError> {
             .ok_or(EngineError::ApplicationNotFound);
     }
     let workspace = NSWorkspace::sharedWorkspace();
+    // A running bundle ID names that exact copy; LaunchServices' default may be another copy of
+    // the same ID. Several running copies stay ambiguous and prepare_start refuses them.
+    let running = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(query))
+        .iter()
+        .collect::<Vec<_>>();
+    if let [native] = running.as_slice()
+        && let Some(path) = native.bundleURL().and_then(|url| url.path())
+    {
+        return std::fs::canonicalize(path.to_string())
+            .map(|path| path.to_string_lossy().into_owned())
+            .map_err(|_| EngineError::ApplicationNotFound);
+    }
     let bundle: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = unsafe {
         objc2::msg_send![&*workspace,URLForApplicationWithBundleIdentifier:&*NSString::from_str(query)]
     };

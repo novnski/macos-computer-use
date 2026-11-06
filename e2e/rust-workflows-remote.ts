@@ -3,7 +3,11 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { eventually, processEnv } from "./rust-action-settle-helpers.js";
+import {
+  eventually,
+  processEnv,
+  resultText,
+} from "./rust-action-settle-helpers.js";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import type { harness } from "./rust-workflows-harness.js";
 import {
@@ -179,8 +183,16 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
         ],
       })
       .then(
-        () => "unexpected success",
-        (error: unknown) => String(error),
+        (reply) => ({
+          replied: true,
+          isError: reply.isError === true,
+          text: resultText(reply),
+        }),
+        (error: unknown) => ({
+          replied: false,
+          isError: true,
+          text: String(error),
+        }),
       );
     await eventually(
       h.readState,
@@ -193,7 +205,17 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
       assert.equal(releaseConnections.receipt.unexpectedReplies, 0);
       await h.terminateServer(remote);
       await remote.close().catch(() => {});
-      assert.match(await disconnected, /closed|disconnect|transport|cancel/i);
+      const ending = await disconnected;
+      assert.match(ending.text, /closed|disconnect|transport|cancel/i);
+      if (ending.replied) {
+        // After SIGTERM rmcp still drains handler replies for 2 s, so the client can receive the
+        // run's own reply instead of a closed connection. Delivery truth then rests on that
+        // reply: it must be an error that reports unknown delivery, never a finished run.
+        assert.equal(ending.isError, true, ending.text);
+        assert.match(ending.text, /^workflow_failed: /);
+        assert.match(ending.text, /delivery is unknown/i);
+        assert.match(ending.text, /do not replay/i);
+      }
       await eventually(
         h.actionLockAvailable,
         Boolean,
@@ -209,6 +231,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     const recovery = await h.connect("remote-recovery", {
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
     });
+    let refusedRecoveryReads = 0;
     const recoveredObservation = await eventually(
       async () => {
         try {
@@ -217,6 +240,7 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
           // Closing the inert peers wakes their frame readers; observe until their admission
           // slots are released. This retries only a passive read, never the cancelled input.
           if (!/correlation|engine_busy/.test(String(error))) throw error;
+          refusedRecoveryReads++;
           return undefined;
         }
       },
@@ -233,8 +257,15 @@ export async function remoteScenarios(h: Awaited<ReturnType<typeof harness>>) {
     );
     assert.equal(recovered.status, "completed");
     assert.equal((await h.readState()).count, 2);
+    const ending = await disconnected;
     h.scenarios.push({
       scenario: "saturated remote disconnect stops input and releases lock",
+      disconnect: {
+        replied: ending.replied,
+        isError: ending.isError,
+        code: ending.text.split(":", 1)[0],
+      },
+      refusedRecoveryReads,
       saturation: releaseConnections.receipt,
     });
     await recovery.close();

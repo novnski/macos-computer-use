@@ -329,7 +329,7 @@
         let current = elements
             .iter()
             .find(|element| element.id == element_id)
-            .ok_or(EngineError::ElementChanged)?;
+            .ok_or_else(|| pointer_element_changed(format!("gate=target_walk_absent;rows={};truncated={validation_truncated}", elements.len())))?;
         if current.role != expected.role
             || current.subrole != expected.subrole
             || current.identifier != expected.identifier
@@ -343,13 +343,13 @@
             || current.selected_text_range != expected.selected_text_range
             || !same_frame(current.frame, expected.frame)
         {
-            return Err(EngineError::ElementChanged);
+            return Err(pointer_element_changed(format!("gate=target_walk;fields={}", pointer_changed_fields(current, expected))));
         }
         if current.enabled == Some(false) {
             return Err(EngineError::ElementDisabled);
         }
         if structural_scroll && (current.parent_id!=expected.parent_id || current.child_count!=expected.child_count || current.identity_hash!=expected.identity_hash){return Err(EngineError::ElementChanged);}
-        let element = selected.ok_or(EngineError::ElementChanged)?;
+        let element = selected.ok_or_else(|| pointer_element_changed("gate=target_walk_unselected".to_string()))?;
         if unnamed_focused && !has_identity{
             type_focus_matches(&element,app.pid)?;
             let window=if current.role.as_deref()==Some("AXWindow"){element.clone()}else{element.window().or_else(|_|element.top_level_ui_element()).map_err(|_|EngineError::PointerWindowUnavailable)?};

@@ -1,7 +1,20 @@
 // VM E2E fault proxy: forwards real engine calls, alters only the selected transport boundary.
 
 import { randomUUID } from "node:crypto";
-import { createConnection, createServer, type Socket } from "node:net";
+import {
+  createConnection,
+  createServer,
+  type IpcNetConnectOpts,
+  type Socket,
+} from "node:net";
+
+// Bun 1.3.8 refills its socket buffer on every read(), whatever size was asked for: a read(1) lets
+// one more 8 KiB kernel read in. Measured against a plain AF_UNIX writer over 11 s: 100 ms ticks
+// absorb 958 KB (a slow peer in name only), 1 s ticks absorb 164 KB, and adding the 1 KiB
+// high-water mark below absorbs 106 KB. The trickle peer therefore accepts about 8 KiB per second,
+// which still makes writer progress within each of the engine's one-second polls.
+const TRICKLE_READ_INTERVAL_MS = 1000;
+const TRICKLE_HIGH_WATER_BYTES = 1024;
 
 export type FaultMode =
   | "coalesce"
@@ -46,6 +59,7 @@ export async function batchFaultProxy(
     trickleStarts: 0,
     trickleReads: 0,
     trickleReleased: 0,
+    trickleBytes: 0,
     sawTerminalPrefix: false,
     completeTerminalAfterTrickle: false,
     batchPeerClosedBeforeTerminal: 0,
@@ -96,6 +110,7 @@ export async function batchFaultProxy(
       rawHeader = "";
     let requestId: string | undefined;
     const inspectRaw = (part: Buffer) => {
+      receipt.trickleBytes += part.length;
       for (const byte of part) {
         if (byte === 10) {
           if (/"ok":(?:true|false)/.test(rawHeader))
@@ -113,8 +128,16 @@ export async function batchFaultProxy(
       client.destroy();
       upstream?.destroy();
     };
+    // A cancel connection writes one frame and closes at once. A real socket keeps that frame
+    // readable after the close, so forward it before dropping the upstream.
+    let clientGone = false;
+    let upstreamOpen = false;
+    const dropUpstream = () => {
+      clientGone = true;
+      if (!upstream || upstreamOpen) upstream?.destroy();
+    };
     client.on("error", () => upstream?.destroy());
-    client.on("end", () => upstream?.destroy());
+    client.on("end", dropUpstream);
     client.on("close", () => {
       if (batch && coalescingClose && paused)
         receipt.coalescedClosedBeforeResume++;
@@ -126,7 +149,7 @@ export async function batchFaultProxy(
         releaseBatch = undefined;
       }
       if (batch && !terminal) receipt.batchPeerClosedBeforeTerminal++;
-      upstream?.destroy();
+      dropUpstream();
       sockets.delete(client);
     });
     client.on("data", (chunk: Buffer) => {
@@ -177,7 +200,13 @@ export async function batchFaultProxy(
         receipt.batchRequests++;
         receipt.requestedProgress.push(value.progress === true);
       }
-      upstream = createConnection(enginePath);
+      upstream =
+        mode === "trickle"
+          ? createConnection({
+              path: enginePath,
+              highWaterMark: TRICKLE_HIGH_WATER_BYTES,
+            } as IpcNetConnectOpts)
+          : createConnection(enginePath);
       sockets.add(upstream);
       upstream.on("error", () => client.destroy());
       upstream.on("close", () => {
@@ -186,8 +215,10 @@ export async function batchFaultProxy(
         if (!trickling && !terminalHeld && !coalescingClose) client.end();
       });
       upstream.on("connect", () => {
+        upstreamOpen = true;
         upstream?.write(request);
         request = Buffer.alloc(0);
+        if (clientGone) upstream?.end();
       });
       let pump = () => {};
       const processPart = (part: Buffer) => {
@@ -258,7 +289,7 @@ export async function batchFaultProxy(
                   trickled.push(part);
                   receipt.trickleReads += part.length;
                 }
-              }, 100);
+              }, TRICKLE_READ_INTERVAL_MS);
               trickleDeadline = setTimeout(() => {
                 clearTrickle();
                 trickling = false;
@@ -337,7 +368,7 @@ export async function batchFaultProxy(
             };
             terminalHold = setTimeout(() => {
               void releaseBatch?.().catch(() => {});
-            }, 15000);
+            }, 45000);
             return;
           }
           if (mode === "coalesce" && held.length) {

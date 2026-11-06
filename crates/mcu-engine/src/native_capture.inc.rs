@@ -158,10 +158,13 @@ fn capture_with_implicit_guard(
     };
     capture_checkpoint(control)?;
     let redacted_regions = capture_secure_regions(&window, control)?;
-    if before != redacted_regions || capture_window_frame(&window, control)? != frame {
-        return Err(EngineError::CapturePrivacyIncomplete(
-            "window or secure fields changed during capture".into(),
-        ));
+    let frame_changed = capture_window_frame(&window, control)? != frame;
+    if before != redacted_regions || frame_changed {
+        return Err(EngineError::CapturePrivacyIncomplete(format!(
+            "window or secure fields changed during capture; regions_before={}; regions_after={}; frame_changed={frame_changed}",
+            before.len(),
+            redacted_regions.len(),
+        )));
     }
     redact_capture_rgba(
         &mut raw.rgba,
@@ -199,9 +202,16 @@ fn capture_with_implicit_guard(
     };
     if (current_bounds.origin.x, current_bounds.origin.y, current_bounds.size.width, current_bounds.size.height)
         != (bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height) {
-        return Err(EngineError::CapturePrivacyIncomplete(
-            "window geometry changed before image return".into(),
-        ));
+        return Err(EngineError::CapturePrivacyIncomplete(format!(
+            "window geometry changed before image return; {}",
+            capture_bounds_delta(
+                current_bounds.origin.x,
+                current_bounds.origin.y,
+                current_bounds.size.width,
+                current_bounds.size.height,
+                bounds,
+            ),
+        )));
     }
     capture_checkpoint(control)?;
     Ok(ScreenCapture {

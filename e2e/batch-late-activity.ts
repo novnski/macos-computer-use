@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -50,12 +50,15 @@ export async function verifyLateActivity(
   const { root, dir, env, readState, reset } = ctx;
   const socket = socketPath("la.sock");
   const engineSocket = `${socket}.engine`;
-  const activityDir = resolve(dir, "late-activity-journal");
-  const appTrace = resolve(dir, "late-activity-app.jsonl");
-  const publicTrace = resolve(dir, "late-activity-public.jsonl");
-  const rawTrace = resolve(dir, "late-activity-raw.jsonl");
-  const ready = resolve(dir, "late-activity.ready");
-  const stop = resolve(dir, "late-activity.stop");
+  // Telemetry refuses a trace directory that is not 0700; the suite's artifact folder is 0755.
+  const privateDir = resolve(dir, "late-activity-private");
+  mkdirSync(privateDir, { mode: 0o700 });
+  const activityDir = resolve(privateDir, "journal");
+  const appTrace = resolve(privateDir, "app.jsonl");
+  const publicTrace = resolve(privateDir, "public.jsonl");
+  const rawTrace = resolve(privateDir, "raw.jsonl");
+  const ready = resolve(privateDir, "ready");
+  const stop = resolve(privateDir, "stop");
   const artifact = resolve(dir, "late-activity-result.json");
   const menu = resolve(dir, "late-activity-menu");
   let configured: Record<string, string>;

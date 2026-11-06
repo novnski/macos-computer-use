@@ -13,6 +13,7 @@ import {
   launchInBackground,
 } from "./focus-guard.js";
 import { verifyFixturePairDiagnostics } from "./perception-fixture-diagnostics.js";
+import { verifyTitlebarChurnPair } from "./perception-titlebar-churn.js";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
@@ -304,6 +305,17 @@ try {
     },
     fixturePairDiagnostics,
   );
+  const titlebarChurn = {
+    tolerated: [] as unknown[],
+    refused: [] as unknown[],
+  };
+  evidence.titlebarChurn = titlebarChurn;
+  await verifyTitlebarChurnPair({
+    client,
+    app: bundleId,
+    statePath,
+    ...titlebarChurn,
+  });
   assertUserFocusKept(focus, "Perception fingerprint fixture");
   outcome = "passed";
 } catch (caught) {

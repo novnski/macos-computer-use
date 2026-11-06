@@ -8,6 +8,8 @@
         timeouts: u8,
         allowance_used: bool,
         structural_incomplete: bool,
+        structural_reads: u16,
+        first_structural_failure: Option<(u16, i32)>,
         touched: Vec<AXUIElement>,
     }
 
@@ -20,6 +22,8 @@
                 timeouts: 0,
                 allowance_used: false,
                 structural_incomplete: false,
+                structural_reads: 0,
+                first_structural_failure: None,
                 touched: Vec::new(),
             }
         }
@@ -61,12 +65,19 @@
             operation: impl FnMut() -> Result<T, accessibility::Error>,
         ) -> Option<T> {
             let result = self.read_result(element, operation);
+            self.structural_reads = self.structural_reads.saturating_add(1);
             if result.as_ref().is_none_or(|result| {
                 result.as_ref().err().is_some_and(|error| {
                     !allow_absent || !is_absent_ax_attribute(error)
                 })
             }) {
                 self.structural_incomplete = true;
+                let code = match &result {
+                    Some(Err(accessibility::Error::Ax(code))) => *code,
+                    _ => 0,
+                };
+                self.first_structural_failure
+                    .get_or_insert((self.structural_reads, code));
             }
             result?.ok()
         }

@@ -1,4 +1,5 @@
 include!("service_perception_fixture_diff.inc.rs");
+include!("service_perception_titlebar_pair.inc.rs");
 
 // A refused pair must not reveal any AX content in its diagnostic. The JSON keys here
 // are the fixed, serde-derived observation/window field names; values are never emitted.
@@ -155,8 +156,14 @@ fn perception_validate_pair(
     let unresponsive = before.app_unresponsive.is_some() || after.app_unresponsive.is_some();
     let before_elements = serde_json::to_value(&before.elements);
     let after_elements = serde_json::to_value(&after.elements);
+    let mut titlebar_refusal = None;
     let elements_changed = match (&before_elements, &after_elements) {
-        (Ok(before), Ok(after)) => before != after,
+        (Ok(before_rows), Ok(after_rows)) => {
+            before_rows != after_rows && {
+                titlebar_refusal = perception_titlebar_publication(before, after).err();
+                titlebar_refusal.is_some()
+            }
+        }
         _ => true,
     };
     // Public AX values are bounded to 4,000 characters; the retained fingerprint covers the
@@ -204,6 +211,11 @@ fn perception_validate_pair(
             &after.elements,
             max_depth.clamp(1, 32),
         );
+        // A fixed code naming which title-bar rule refused. VM only; a real client never sees it.
+        let titlebar_difference = titlebar_refusal
+            .filter(|_| crate::foreground::private_vm_diagnostics())
+            .map(|code| format!(", titlebar_publication={code}"))
+            .unwrap_or_default();
         let fixture_difference = perception_fixture_unshared_metadata(before, after)
             .map(|value| format!(", fixture_unshared={value}"))
             .unwrap_or_default();
@@ -213,7 +225,7 @@ fn perception_validate_pair(
                 "App content or geometry changed while pairing native pixels; observe again \
                  (app_identity={app_changed}, timed_out={timed_out}, truncation_changed={truncation_changed}, \
                  before_truncated={}, after_truncated={}, unresponsive={unresponsive}, duplicate_ids={duplicate_ids}, value_fingerprint_changed={value_fingerprint_changed}, \
-                 element_fields={element_fields}, window_fields={window_fields}, identity_difference={identity_difference}{fixture_difference})",
+                 element_fields={element_fields}, window_fields={window_fields}, identity_difference={identity_difference}{titlebar_difference}{fixture_difference})",
                 before.truncated, after.truncated,
             ),
         ));

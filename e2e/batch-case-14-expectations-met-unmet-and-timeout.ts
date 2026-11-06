@@ -275,6 +275,10 @@ export async function scenario14(suiteContext: {
   // Every expectation wait released its resources.
   const feedback = await call("macos_feedback");
   const waits = feedback.data.waits;
+  assert.ok(
+    waits,
+    `macos_feedback reports no waits (docs/features/waits.md); keys: ${Object.keys(feedback.data).join()}`,
+  );
   assert.equal(waits.active, 0, JSON.stringify(waits));
   for (const key of [
     "axObservers",

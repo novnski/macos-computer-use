@@ -112,6 +112,18 @@ pub(crate) fn holder_details() -> Option<serde_json::Value> {
     }
     holder(&file).map(|row| details(&row))
 }
+/// Bounded wait for whoever holds input to let go while `still_waiting` holds. Reads the holder
+/// row through its own descriptor and never takes the lock, so it cannot refuse an action.
+pub(crate) fn wait_for_input_release(limit: Duration, still_waiting: impl Fn() -> bool) -> bool {
+    let until = Instant::now() + limit;
+    while holder_details().is_some() && still_waiting() {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    true
+}
 pub(crate) fn busy(file: &File) -> EngineError {
     match holder(file) {
         Some(row) => EngineError::Structured {

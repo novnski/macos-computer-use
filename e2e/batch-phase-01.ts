@@ -187,7 +187,7 @@ export async function phase1(suiteContext: {
       ok,
       eventually,
       events,
-      center,
+      command,
     }),
   );
 

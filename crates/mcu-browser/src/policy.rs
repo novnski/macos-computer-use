@@ -242,6 +242,7 @@ impl PolicyAuthority {
         &self,
         task: &str,
         browser_pid: u32,
+        isolated: bool,
         expected: &str,
     ) -> Result<PolicyBundle, BrowserError> {
         if self.identity().as_deref() != Some(expected) {
@@ -254,7 +255,10 @@ impl PolicyAuthority {
                 .map_err(|_| BrowserError::Policy("browser_policy_unavailable"))?;
             let reply = engine.handle_with_id(
                 uuid::Uuid::new_v4(),
-                EngineRequest::BrowserPolicy { browser_pid: pid },
+                EngineRequest::BrowserPolicy {
+                    browser_pid: pid,
+                    isolated,
+                },
                 TraceContext::root(),
                 RequestControl::with_timeout_for_session(Duration::from_secs(2), task),
             );

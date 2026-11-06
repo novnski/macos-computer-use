@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { processEnv } from "./rust-action-settle-helpers.js";
-import { TrackedStdio } from "./rust-browser-resource-support.js";
+import { ValvedStdio } from "./rust-mcp-output-valve.js";
 import { eventually } from "./rust-startup-install-wire.js";
 
 type Trace = { event?: string; traceId?: string; monotonicMicros?: number };
@@ -31,7 +31,7 @@ export async function cancelWhileOutputBlocked(input: {
     name: "native-batch-cancel-congested",
     version: "1",
   });
-  const transport = new TrackedStdio(resolve(input.root, "dist/mcu-server"), {
+  const transport = new ValvedStdio(resolve(input.root, "dist/mcu-server"), {
     ...processEnv(),
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
@@ -69,10 +69,7 @@ export async function cancelWhileOutputBlocked(input: {
       ],
     };
     const child = transport.child;
-    assert(
-      child?.pid && child.stdout,
-      "the MCP child and output pipe are test-owned",
-    );
+    assert(child?.pid, "the MCP child and its output valve are test-owned");
     const command = execFileSync(
       "/bin/ps",
       ["-p", String(child.pid), "-o", "command="],
@@ -106,7 +103,7 @@ export async function cancelWhileOutputBlocked(input: {
       }
       onmessage?.(message);
     };
-    child.stdout.pause();
+    transport.pauseOutput();
     const fillers = Array.from({ length: 16 }, () =>
       client
         .callTool(
@@ -157,7 +154,7 @@ export async function cancelWhileOutputBlocked(input: {
     );
     assert(requestId !== undefined, "captured the actual batch request ID");
     assert(
-      child.stdout.isPaused() && settledFillers < fillers.length && !exited,
+      transport.outputPaused && settledFillers < fillers.length && !exited,
       "output remains paused with unrelated replies pending and the child alive",
     );
     const cancelledAt = Date.now();
@@ -172,7 +169,7 @@ export async function cancelWhileOutputBlocked(input: {
       "server observed cancellation before output resumed",
       4000,
     );
-    assert(child.stdout.isPaused() && !exited);
+    assert(transport.outputPaused && !exited);
     const observedIndex = observed.findIndex(
       (event) => event.event === "mcp_progress_cancel_observed",
     );
@@ -186,8 +183,8 @@ export async function cancelWhileOutputBlocked(input: {
       1,
       "the second click has not executed at cancellation",
     );
-    const bufferedBytes = child.stdout.readableLength;
-    child.stdout.resume();
+    const bufferedBytes = transport.heldBytes;
+    transport.resumeOutput();
     const fillerResults = await Promise.all(fillers);
     assert(
       fillerResults.some((value) => value && value.isError !== true),
@@ -248,7 +245,7 @@ export async function cancelWhileOutputBlocked(input: {
     };
   } finally {
     controller.abort();
-    transport.child?.stdout.resume();
+    transport.resumeOutput();
     await client.close().catch(() => {});
   }
 }

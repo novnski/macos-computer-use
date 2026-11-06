@@ -124,7 +124,8 @@ capability registry so an agent knows what this Mac supports before it starts a 
     turn an app's menu-bar item off. The worker infers this from geometry and window
     occlusion and shows the agent cursor on the target window as a fallback cue.
 41. **Pause.** While paused, every non-passive method is refused (`operator_paused`),
-    including the clipboard.
+    including the clipboard. Pause takes effect before its own cleanup runs, and it answers
+    before lock contention: a paused request never reports `action_busy`, whatever holds input.
 
 ## Behavior
 

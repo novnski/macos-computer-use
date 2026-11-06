@@ -15,7 +15,7 @@ import {
   verifyRecordingTimeline,
   verifyTraceCaps,
 } from "./rust-browser-service-retained";
-import { resultText } from "./rust-js-connection";
+import { cellJson } from "./rust-js-connection";
 
 type Result = Awaited<ReturnType<Client["callTool"]>>;
 type Harness = {
@@ -30,14 +30,26 @@ type Harness = {
   root: string;
   serverEnv: Record<string, string>;
 };
-const parsed = (value: Result) => JSON.parse(resultText(value));
+const parsed = cellJson;
 export async function verifyRustBrowserServices(h: Harness) {
+  const evidence: Record<string, unknown> = { complete: false };
+  try {
+    await verifyServices(h, evidence);
+    evidence.complete = true;
+  } finally {
+    // A failed run keeps the steps it finished, so the next failure shows how far it got.
+    await writeFile(
+      resolve(h.artifact, "services-evidence.json"),
+      JSON.stringify(evidence, null, 2),
+    );
+  }
+}
+async function verifyServices(h: Harness, evidence: Record<string, unknown>) {
   const { cell, page, url, artifact } = h;
-  const evidence: Record<string, unknown> = {};
   await page.bringToFront();
   const network = parsed(
     await cell(
-      `await tab.dev.network.start({maxRequests:20}); await tab.dev.trace.start({maxDurationMs:10000,maxBytes:4194304}); nodeRepl.write(await tab.dev.trace.status());`,
+      `await tab.dev.network.start({maxRequests:20}); await tab.dev.trace.start({maxDurationMs:10000,maxBytes:4194304}); nodeRepl.write(JSON.stringify(await tab.dev.trace.status()));`,
     ),
   );
   assert.equal(network.state, "running");
@@ -58,7 +70,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   });
   const trace = parsed(
     await cell(
-      "var traceResult=await tab.dev.trace.stop(); nodeRepl.write(traceResult);",
+      "var traceResult=await tab.dev.trace.stop(); nodeRepl.write(JSON.stringify(traceResult));",
     ),
   );
   assert(trace.path && trace.summaryPath);
@@ -83,7 +95,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   evidence.trace = { ...trace, path: trace.path };
   const summary = parsed(
     await cell(
-      "nodeRepl.write(await tab.dev.network.stop({slowest:10,failed:10}));",
+      "nodeRepl.write(JSON.stringify(await tab.dev.network.stop({slowest:10,failed:10})));",
     ),
   );
   assert(summary.requests >= 2);
@@ -96,7 +108,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   );
   await new Promise((r) => setTimeout(r, 1400));
   const auto = parsed(
-    await cell("nodeRepl.write(await tab.dev.trace.stop());"),
+    await cell("nodeRepl.write(JSON.stringify(await tab.dev.trace.stop()));"),
   );
   assert.equal(auto.autoStopped, true);
   assert(auto.bytes <= 1048576);
@@ -119,7 +131,9 @@ export async function verifyRustBrowserServices(h: Harness) {
   );
   await new Promise((r) => setTimeout(r, 650));
   const recording = parsed(
-    await cell("nodeRepl.write(await tab.recording.stop({keepFrames:true}));"),
+    await cell(
+      "nodeRepl.write(JSON.stringify(await tab.recording.stop({keepFrames:true})));",
+    ),
   );
   const gif = await readFile(recording.path);
   assert.equal(gif.subarray(0, 6).toString(), "GIF89a");
@@ -253,7 +267,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   evidence.copiedRecording = await verifyCopiedRecording(retainedHarness);
   const clipboard = parsed(
     await cell(
-      "await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:'rich-browser-clipboard'},{mimeType:'text/html',text:'<b>rich-browser-clipboard</b>'}]}]); nodeRepl.write(await tab.clipboard.read());",
+      "await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:'rich-browser-clipboard'},{mimeType:'text/html',text:'<b>rich-browser-clipboard</b>'}]}]); nodeRepl.write(JSON.stringify(await tab.clipboard.read()));",
     ),
   );
   assert(
@@ -267,7 +281,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   );
   const largeClipboard = parsed(
     await cell(
-      "var clipboardLargeText='R'.repeat(1200000); await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:clipboardLargeText},{mimeType:'text/html',text:'<p>large rich clipboard</p>'}]}]); var clipboardLargeItems=await tab.clipboard.read(); if(!clipboardLargeItems.some(item=>item.entries.some(entry=>entry.mimeType==='text/plain'&&entry.text===clipboardLargeText)))throw new Error('rich clipboard >1MiB changed'); nodeRepl.write({bytes:clipboardLargeText.length,formats:clipboardLargeItems.flatMap(item=>item.entries.map(entry=>entry.mimeType))});",
+      "var clipboardLargeText='R'.repeat(1200000); await tab.clipboard.write([{entries:[{mimeType:'text/plain',text:clipboardLargeText},{mimeType:'text/html',text:'<p>large rich clipboard</p>'}]}]); var clipboardLargeItems=await tab.clipboard.read(); if(!clipboardLargeItems.some(item=>item.entries.some(entry=>entry.mimeType==='text/plain'&&entry.text===clipboardLargeText)))throw new Error('rich clipboard >1MiB changed'); nodeRepl.write(JSON.stringify({bytes:clipboardLargeText.length,formats:clipboardLargeItems.flatMap(item=>item.entries.map(entry=>entry.mimeType))}));",
     ),
   );
   await cell(
@@ -293,7 +307,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   };
   const media = parsed(
     await cell(
-      "nodeRepl.write(await tab.playwright.locator('#service-media').downloadMedia());",
+      "nodeRepl.write(JSON.stringify(await tab.playwright.locator('#service-media').downloadMedia()));",
     ),
   );
   assert.equal((await readFile(media.path)).subarray(1, 4).toString(), "PNG");
@@ -306,7 +320,7 @@ export async function verifyRustBrowserServices(h: Harness) {
   evidence.media = media;
   const awaitedDownload = parsed(
     await cell(
-      `var nextDownload=tab.playwright.waitForEvent('download',{timeout:10000}); await tab.playwright.getByRole('link',{name:'Download fixture',exact:true}).click(); var completedDownload=await nextDownload; var copiedPath=${JSON.stringify(resolve(artifact, "download-copy.txt"))}; await completedDownload.saveAs(copiedPath); var downloadStream=await completedDownload.createReadStream(); var streamed=[]; for await(var part of downloadStream)streamed.push(...part); nodeRepl.write({path:await completedDownload.path(),filename:completedDownload.suggestedFilename(),url:completedDownload.url(),failure:await completedDownload.failure(),streamed,copiedPath});`,
+      `var nextDownload=tab.playwright.waitForEvent('download',{timeout:10000}); await tab.playwright.getByRole('link',{name:'Download fixture',exact:true}).click(); var completedDownload=await nextDownload; var copiedPath=${JSON.stringify(resolve(artifact, "download-copy.txt"))}; await completedDownload.saveAs(copiedPath); var downloadStream=await completedDownload.createReadStream(); var streamed=[]; for await(var part of downloadStream)streamed.push(...part); nodeRepl.write(JSON.stringify({path:await completedDownload.path(),filename:completedDownload.suggestedFilename(),url:completedDownload.url(),failure:await completedDownload.failure(),streamed,copiedPath}));`,
     ),
   );
   assert.equal(
@@ -331,12 +345,22 @@ export async function verifyRustBrowserServices(h: Harness) {
   await h.context.addCookies([
     { name: "logged_in_canary", value: "user-profile-secret", url },
   ]);
+  // The fixture root holds a password field, and page evaluation refuses such a document, so
+  // this check needs its own page. It also shows what the server received over HTTP.
+  const cookieUrl = new URL("/isolated-cookies", url).href;
+  assert(
+    (await h.context.cookies(cookieUrl)).some(
+      (cookie) => cookie.name === "logged_in_canary",
+    ),
+    "the user's profile would send the canary, so an empty isolated result means something",
+  );
   const isolated = parsed(
     await cell(
-      `var privateBrowser=await cua.getBrowser({isolated:true}); var privateTab=await privateBrowser.tabs.new({url:${JSON.stringify(url)}}); await privateTab.playwright.waitForLoadState('domcontentloaded'); nodeRepl.write({id:privateBrowser.id,cookies:await privateTab.playwright.evaluate(()=>document.cookie),visible:(await cua.listBrowsers()).map(b=>b.id)});`,
+      `var privateBrowser=await cua.getBrowser({isolated:true}); var privateTab=await privateBrowser.tabs.new({url:${JSON.stringify(cookieUrl)}}); await privateTab.playwright.waitForLoadState('domcontentloaded'); nodeRepl.write(JSON.stringify({id:privateBrowser.id,cookies:await privateTab.playwright.evaluate(()=>document.cookie),requestCookies:await privateTab.playwright.locator('#cookies').textContent(),visible:(await cua.listBrowsers({emit:false})).map(b=>b.id)}));`,
     ),
   );
   assert.equal(isolated.cookies, "");
+  assert.equal(isolated.requestCookies, "");
   assert(
     isolated.visible.includes(isolated.id),
     "the owner can inventory its isolated endpoint",
@@ -373,7 +397,9 @@ export async function verifyRustBrowserServices(h: Harness) {
     h.isolatedRoot,
     async (id) => {
       const listed = parsed(
-        await cell("nodeRepl.write(await cua.listBrowsers());"),
+        await cell(
+          "nodeRepl.write(JSON.stringify(await cua.listBrowsers({emit:false})));",
+        ),
       );
       assert(
         !listed.some((browser: { id: string }) => browser.id === id),
@@ -384,9 +410,5 @@ export async function verifyRustBrowserServices(h: Harness) {
         /browser_transport_unavailable|select one/,
       );
     },
-  );
-  await writeFile(
-    resolve(artifact, "services-evidence.json"),
-    JSON.stringify(evidence, null, 2),
   );
 }

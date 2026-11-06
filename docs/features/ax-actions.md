@@ -137,6 +137,13 @@ it. `page` (auto) uses the scroll bar (visible − 10 pt, like AppKit). AX page
 actions are used only when no settable scroll bar exists, and they fail with
 `page_direction_inverted` after the first page that moved the wrong way.
 
+These routes read the element's live action list, not the observation's. An observation
+row lists actions only for roles that may have them: an `AXScrollArea` row lists none, and
+an `AXStaticText` row lists them only when it has an identifier. A stock label has none, so
+the most common row pays for no extra read. `macos_secondary_action` takes only an action
+the row listed and the element still declares. It has no readback to judge by, so AppKit's
+-25205 after the handler ran reports `accessibility_action_outcome_unknown`, never a replay.
+
 ### Menus in a background app
 
 | Strategy | Window-responder command enabled? | Ran? | Disturbance |
@@ -181,4 +188,4 @@ in that run. Their rows in the table above come from the earlier ungated run
   they can differ from the app's clip origin by up to 2 pt; scroll-bar values are
   exact readbacks.
 - A command that opens a modal panel may activate the app itself; this is
-  reported (`appActivated`, `frontmostChanged`) but was not exercised.
+  reported in the result's `app.active` but was not exercised.

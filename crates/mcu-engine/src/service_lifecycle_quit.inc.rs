@@ -30,10 +30,23 @@ impl LocalEngine {
             .interventions
             .finish(self.interventions.begin(app.pid), true);
         let _focus = self.focus_guard.begin(control.session_id(), &app);
-        let mut result = native::quit_application(&options, &app, control, || {
-            self.require_operator(control, &app)?;
-            self.interventions.validate(&intervention)
-        })?;
+        let key = native::target_key(&app);
+        let mut result = native::quit_application(
+            &options,
+            &app,
+            control,
+            || {
+                self.require_operator(control, &app)?;
+                self.interventions.validate(&intervention)
+            },
+            // Stop, Pause and the user's intervention still end the exit wait. Identity and policy
+            // go through the retained process handle there, not a fresh lookup of a dying PID.
+            || {
+                self.operator
+                    .require_allowed(control.session_id(), key.as_deref())?;
+                self.interventions.validate(&intervention)
+            },
+        )?;
         let ids = self
             .observation_store()
             .active

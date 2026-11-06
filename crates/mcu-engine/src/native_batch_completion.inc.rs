@@ -178,6 +178,8 @@ impl LocalEngine {
             if id != authority {
                 self.observation_store().retire(&authority);
             }
+            // The body shows this ID beside its paired capture, the ID the server acknowledges.
+            self.observation_store().mark_paired_public(&id, control.session_id());
             output["observationId"] = json!(id);
             output["requiresObservation"] = json!(false);
         } else {

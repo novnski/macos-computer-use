@@ -135,18 +135,6 @@
                 .read(element, || element.is_settable(&AXAttribute::value()))
         })
         .flatten();
-        let actions = role
-            .as_deref()
-            .filter(|role| may_have_actions(role))
-            .and_then(|_| traversal.budget.read(element, || element.action_names()))
-            .map(|actions| {
-                actions
-                    .iter()
-                    .take(32)
-                    .map(|action| action.to_string().chars().take(128).collect())
-                    .collect()
-            })
-            .unwrap_or_default();
         let selected_text_range = (!secure && role.as_deref().is_some_and(may_have_text_selection))
             .then(|| {
                 ax_range_budgeted(
@@ -168,6 +156,18 @@
             .budget
             .read(element, || element.identifier())
             .map(|value| value.to_string());
+        let actions = role
+            .as_deref()
+            .filter(|role| row_reads_actions(role, identifier.as_deref()))
+            .and_then(|_| traversal.budget.read(element, || element.action_names()))
+            .map(|actions| {
+                actions
+                    .iter()
+                    .take(32)
+                    .map(|action| action.to_string().chars().take(128).collect())
+                    .collect()
+            })
+            .unwrap_or_default();
         let enabled = traversal
             .budget
             .read(element, || element.enabled())
@@ -269,6 +269,14 @@
             .map(|number| number.to_string())
     }
 
+    // Whether an observation read this row's action names; an unread row's empty list means nothing.
+    // Text is the most common row, and a stock label declares nothing an agent needs. Only text an
+    // app gave an identifier pays for this read; every row already read that identifier.
+    fn row_reads_actions(role: &str, identifier: Option<&str>) -> bool {
+        may_have_actions(role)
+            || (role == "AXStaticText" && identifier.is_some_and(|id| !id.is_empty()))
+    }
+
     fn may_have_actions(role: &str) -> bool {
         matches!(
             role,
@@ -277,6 +285,7 @@
                 | "AXCell"
                 | "AXComboBox"
                 | "AXDisclosureTriangle"
+                | "AXDockItem"
                 | "AXLink"
                 | "AXMenuItem"
                 | "AXPopUpButton"

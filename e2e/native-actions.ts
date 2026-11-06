@@ -281,6 +281,10 @@ export async function call(name: string, args: Record<string, unknown> = {}) {
     entry.error = reply.error && {
       code: reply.error.code,
       message: reply.error.message,
+      // Holder pid, method, client label and timing, so a refusal names what held input.
+      ...(reply.error.code === "action_busy"
+        ? { holder: reply.error.details }
+        : {}),
     };
     return reply;
   } catch (error) {

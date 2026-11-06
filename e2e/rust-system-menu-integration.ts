@@ -144,14 +144,34 @@ export async function verifySystemMenuIntegration(
       await raise(beforeList.snapshot, beforeList.window.id),
       "action_busy",
     );
+    // Pause answers first whatever holds input, so this reply does not depend on lock timing.
+    await lab.operatorCommand({ action: "pause" });
+    refused(
+      await lab.call({ method: "menu_invoke", target, path }),
+      "operator_paused",
+    );
+    refused(
+      await raise(beforeList.snapshot, beforeList.window.id),
+      "operator_paused",
+    );
+    await lab.operatorCommand({ action: "resume" });
+    refused(
+      await raise(beforeList.snapshot, beforeList.window.id),
+      "action_busy",
+    );
     const after = await lab.readFixture();
     assert.equal(after.menuInvocations, before.menuInvocations);
     assert.deepEqual(
       after.windows,
       before.windows,
-      "lock refusals dispatch no native mutation",
+      "lock and pause refusals dispatch no native mutation",
     );
-    return { before, after, refused: ["menu_invoke", "system_action"] };
+    return {
+      before,
+      after,
+      refused: ["menu_invoke", "system_action"],
+      pausedRefused: ["menu_invoke", "system_action"],
+    };
   });
   await writeFile(
     resolve(lab.privateDirectory, "lock-contention.json"),

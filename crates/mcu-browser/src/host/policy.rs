@@ -28,7 +28,12 @@ pub(super) async fn authorize_packet(state: &State, packet: &mut Value) -> bool 
         return false;
     };
     let rules = authority
-        .authorize(&task, state.endpoint.browser_pid, &identity)
+        .authorize(
+            &task,
+            state.endpoint.browser_pid,
+            state.endpoint.isolated.is_some(),
+            &identity,
+        )
         .await;
     let mut clients = state.clients.lock().expect("browser clients lock");
     let Some(client) = clients
@@ -123,7 +128,12 @@ pub(super) async fn watch(state: Arc<State>) {
                 return;
             }
             match authority
-                .authorize(&task, state.endpoint.browser_pid, &identity)
+                .authorize(
+                    &task,
+                    state.endpoint.browser_pid,
+                    state.endpoint.isolated.is_some(),
+                    &identity,
+                )
                 .await
             {
                 Ok(rules) => {

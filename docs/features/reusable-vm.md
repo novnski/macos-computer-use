@@ -115,9 +115,15 @@ sharing. `tart exec <vm> /bin/echo ready` is the harmless readback (always bound
 timeout). No agent reinstall is needed on refresh. These development dependencies are not product
 runtime dependencies.
 
-Terminal's window restore is turned off in the guest
-(`defaults write com.apple.Terminal NSQuitAlwaysKeepsWindows -bool false`). E2E sessions run through
-Terminal, and with restore on, every cold boot reopened the windows of all earlier sessions.
+E2E sessions run through Terminal, which keeps a window for each finished session. macOS reopens
+those windows at every login even with `NSQuitAlwaysKeepsWindows` off: `evidence.windowList` in the
+activity suite shows consecutive window IDs from one launch, growing by three per boot to 129 rows
+on 2026-11-06. An app with more than 64 windows correctly refuses `macos_activate_app` as
+`observation_incomplete`, so this broke the native suite. `scripts/vm-terminal-session.ts` therefore
+starts each Terminal session by stopping Terminal, deleting its saved state and setting
+`ApplePersistenceIgnoreState`. It waits up to 3 s for the previous session to exit and leaves a live
+session alone. A signal needs no Automation grant and shows no prompt. Each session prints one
+`terminal-reset:` line; afterwards `evidence.windowList` should hold one Terminal row.
 
 ## Guest Agent recovery without replacing a VM
 

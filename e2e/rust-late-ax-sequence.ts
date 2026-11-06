@@ -74,7 +74,7 @@ export async function lateNativeSequence(context: {
     observationId?: string;
     steps: {
       status: string;
-      dispatched?: boolean;
+      dispatched?: boolean | null;
       errorCode?: string;
       message?: string;
     }[];
@@ -83,7 +83,7 @@ export async function lateNativeSequence(context: {
   assert.equal(data.stoppedAt, 0);
   assert.equal(data.steps.length, 1);
   assert.equal(data.steps[0]?.status, "uncertain");
-  assert.equal(data.steps[0]?.dispatched, true);
+  assert.equal(data.steps[0]?.dispatched, null);
   assert.equal(
     data.steps[0]?.errorCode,
     "accessibility_action_outcome_unknown",

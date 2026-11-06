@@ -164,7 +164,10 @@ impl MigrationServer {
         };
         let with_image =
             name == "macos_screenshot" || args["includeScreenshot"] == true || !marks.is_null();
-        let response = self.public_request("perceive",json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args,name=="macos_screenshot"),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot"}),cancellation).await?;
+        // Only this tool can present a tree without its image (`screenshotSkipped` below). The
+        // engine still limits the wait to a paired read with no window, OCR or marks.
+        let allow_missing = name == "macos_observe" && args["includeScreenshot"] == true;
+        let response = self.public_request("perceive",json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args,name=="macos_screenshot"),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot","allowMissingScreenshot":allow_missing}),cancellation).await?;
         let EngineResponse::Perception(perception) = response else {
             return Err(PublicError::invalid("mismatched perception response"));
         };
@@ -257,6 +260,12 @@ impl MigrationServer {
             let summaries = [
                 perception.screenshot.as_ref().map(observation_image_text),
                 perception.ocr.as_ref().map(observation_ocr_text),
+                perception.screenshot_skipped.as_ref().map(|skipped| {
+                    format!(
+                        "[No screenshot: {}. This observation is the tree alone; take macos_screenshot for pixels.]",
+                        skipped.code
+                    )
+                }),
             ]
             .into_iter()
             .flatten()
@@ -272,6 +281,9 @@ impl MigrationServer {
             }
         }
         let mut extras = json!({});
+        if let Some(skipped) = perception.screenshot_skipped {
+            extras["screenshotSkipped"] = serde_json::to_value(skipped).unwrap();
+        }
         if let Some(ocr) = perception.ocr {
             extras["ocr"] = serde_json::to_value(ocr).unwrap();
         }
@@ -296,6 +308,10 @@ impl MigrationServer {
         if summarized_extras {
             content_extras.as_object_mut().unwrap().remove("ocr");
             content_extras.as_object_mut().unwrap().remove("screenshot");
+            content_extras
+                .as_object_mut()
+                .unwrap()
+                .remove("screenshotSkipped");
         }
         if !content_extras.as_object().unwrap().is_empty() {
             let mut merged = false;

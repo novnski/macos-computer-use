@@ -108,7 +108,13 @@ Each item lists the failure and the required behaviour. Codes follow
     re-raise with a 2-second fallback, so a stuck main thread cannot make the worker
     unkillable.
 26. **turn_ended / client disconnect.** Release that session's windows. Destroy the
-    display when no session still references it.
+    display when no session still references it. A release with nothing placed, pending or
+    unsaved takes no input lock and touches no journal, so closing an idle session cannot refuse
+    another session's action with `action_busy`. `turn_ended` still lets an action of its own
+    session finish first: it waits up to 4 s, without taking the lock, while that session has
+    another request in flight and input is held, then fails with `turn_action_still_holds_input`
+    (outcome unknown). Disconnect does not wait: it cancels the session's requests first, and the
+    lease stays until they finish.
 27. **Operator Stop or Pause.** Restore every window and destroy the display.
     **Stop using <app>** restores that app's windows only.
 28. **Target app exits.** Drop its windows from the journal; the desk stays.

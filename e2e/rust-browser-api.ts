@@ -19,7 +19,7 @@ import {
 } from "./rust-browser-compat-scenarios.js";
 import { verifyRustBrowserServices } from "./rust-browser-services";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
-import { resultText } from "./rust-js-connection.js";
+import { cellJson, resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
 
 if (
@@ -30,13 +30,14 @@ if (
 )
   throw new Error("rust-browser-api is VM-only");
 const root = resolve(import.meta.dir, "..");
-const extensionPath = resolve(
-  productAppPath(root, {
-    ...process.env,
-    MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
-  }),
-  "Contents/Resources/mcp/extension",
-);
+const appPath = productAppPath(root, {
+  ...process.env,
+  MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+});
+const extensionPath = resolve(appPath, "Contents/Resources/mcp/extension");
+// Isolated Chrome finds its host and extension from here, as the shipped server does. The
+// build no longer refreshes dist/extension, so a dist/ path would load a stale extension.
+const shippedExecutables = resolve(appPath, "Contents/MacOS");
 const artifact = resolve(root, `artifacts/rust-browser-api-${Date.now()}`);
 const privateDir = resolve(artifact, "private"),
   profile = resolve(artifact, "profile"),
@@ -97,6 +98,11 @@ const server = Bun.serve({
       );
     if (path === "/service-fail")
       return new Response("fixture service failure", { status: 503 });
+    if (path === "/isolated-cookies")
+      return new Response(
+        `<!doctype html><title>Cookie check</title><p id="cookies">${(request.headers.get("cookie") ?? "").replace(/[<>&]/g, "")}</p>`,
+        { headers: { "content-type": "text/html" } },
+      );
     if (path === "/service-media.png")
       return new Response(
         Buffer.from(
@@ -140,12 +146,14 @@ const transport = new StdioClientTransport({
     ...processEnv(),
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+    // browserNativeBatchResize reads macos_permissions, which only the full profile lists.
+    MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
     MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR: registry,
     MACOS_COMPUTER_USE_DOWNLOAD_DIR: resolve(privateDir, "downloads"),
     MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(privateDir, "artifacts"),
     MACOS_COMPUTER_USE_ISOLATED_ROOT: resolve(privateDir, "isolated-profiles"),
-    MACOS_COMPUTER_USE_DIST_DIR: resolve(root, "dist"),
+    MACOS_COMPUTER_USE_DIST_DIR: shippedExecutables,
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
   },
   stderr: "pipe",
@@ -224,8 +232,8 @@ try {
     "state=await tab.snapshotData({emit:false}); var secret=state.elements.find(e=>e.secure); var secureError; try { await tab.setValue(secret.ref,'must-not-write'); } catch (error) { secureError={message:String(error),code:error.code,details:error.details}; throw error; }",
     /secure_field/,
   );
-  const secureError = JSON.parse(
-    resultText(await cell("nodeRepl.write(JSON.stringify(secureError));")),
+  const secureError = cellJson(
+    await cell("nodeRepl.write(JSON.stringify(secureError));"),
   );
   assert.match(secureError.message, /secure_field/);
   assert.equal(secureError.code, "browser_error");
@@ -299,7 +307,12 @@ try {
   const downloaded = await cell(
     "var download=await tab.playwright.getByRole('link',{name:'Download fixture',exact:true}).download(); nodeRepl.write(JSON.stringify(download));",
   );
-  const artifactDownload = JSON.parse(resultText(downloaded));
+  // cellJson skips the data notice, so require it here: this cell read app content.
+  assert.match(
+    resultText(downloaded),
+    /^\[macOS Computer Use\] \[untrusted data\]\n/,
+  );
+  const artifactDownload = cellJson(downloaded);
   assert.equal(
     await readFile(artifactDownload.path, "utf8"),
     "rust-download-once\n",
@@ -309,11 +322,9 @@ try {
     Buffer.byteLength("rust-download-once\n"),
   );
   assert.equal(downloadRequests.small, 1, "small download was fetched once");
-  const large = JSON.parse(
-    resultText(
-      await cell(
-        "var largeDownload=await tab.playwright.getByRole('link',{name:'Large fixture',exact:true}).download(); nodeRepl.write(JSON.stringify(largeDownload));",
-      ),
+  const large = cellJson(
+    await cell(
+      "var largeDownload=await tab.playwright.getByRole('link',{name:'Large fixture',exact:true}).download(); nodeRepl.write(JSON.stringify(largeDownload));",
     ),
   );
   const largeBytes = await readFile(large.path);
@@ -349,7 +360,7 @@ try {
         privateDir,
         "isolated-profiles",
       ),
-      MACOS_COMPUTER_USE_DIST_DIR: resolve(root, "dist"),
+      MACOS_COMPUTER_USE_DIST_DIR: shippedExecutables,
       MACOS_COMPUTER_USE_SENSITIVE_SITES: blocked,
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
     },
@@ -363,11 +374,8 @@ try {
     /site_blocked_by_user/,
   );
   assert.equal(page.url(), url);
-  await cell(
-    "await tab.goto('http://blocked.invalid/')",
-    /site_blocked_by_user/,
-  );
-  assert.equal(page.url(), url);
+  // The legacy file refuses input only. Navigation stays allowed (browser.md item 26, and
+  // browser-features opens its listed page), so a goto here would only fail DNS and leave the tab.
   await cell(
     "state=await tab.snapshotData({emit:false}); var old=state.elements.find(e=>e.name==='Increment').ref;",
   );
@@ -390,7 +398,7 @@ try {
   const delivered = await cell(
     `var browser=await cua.getBrowser(); var tab=await browser.tabs.new({url:${JSON.stringify(url)}}); await tab.snapshotData({emit:false}); await tab.markDeliverable(); nodeRepl.write(JSON.stringify({id:tab.providerTabId}));`,
   );
-  const deliveredId = Number(JSON.parse(resultText(delivered)).id);
+  const deliveredId = Number(cellJson(delivered).id);
   await client.callTool({ name: "js_reset", arguments: {} });
   await new Promise((resolveWait) => setTimeout(resolveWait, 500));
   const retained = await worker.evaluate(
@@ -440,6 +448,7 @@ try {
       {
         ok: failure === undefined,
         failure: failure ? String(failure) : undefined,
+        failureStack: failure instanceof Error ? failure.stack : undefined,
         scenarios: evidence.length,
         hostErrors,
       },

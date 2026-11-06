@@ -29,7 +29,11 @@ type Result = {
   dispatched?: boolean | null;
   replay?: boolean;
 };
-const lab = await setup();
+// Earlier suites leave their copies of the default fixture registered with LaunchServices. A bundle
+// ID lookup can then name another copy than the running process, so this run owns a unique ID.
+const lab = await setup({
+  bundleId: `dev.novnski.macos-computer-use.fixture.rust-retained-contracts.${process.pid}`,
+});
 const sessions = fixtureSessions(lab);
 const originalFocus = frontmostApp();
 const passed: string[] = [];

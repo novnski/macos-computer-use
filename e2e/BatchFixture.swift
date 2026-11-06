@@ -50,8 +50,8 @@ final class Swatch: NSView {
     override func accessibilityPerformPress() -> Bool { fixture?.record("target_pressed"); return true }
 }
 
-/// A slider whose value Accessibility reads but cannot set, like System Settings' Output volume
-/// (round 3, 2c70d1c2): it moves only by AXIncrement and AXDecrement, in steps of 0.0625.
+/// A slider whose value Accessibility reads but cannot set, like System Settings' Output volume:
+/// it moves only by AXIncrement and AXDecrement, in steps of 0.0625.
 final class StepSlider: NSView {
     weak var fixture: BatchFixture?
     var level = 0.75 { didSet { needsDisplay = true } }
@@ -96,14 +96,14 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
     var spacerWidth: NSLayoutConstraint!
     var panel: NSWindow?
     let stepSlider = StepSlider()
-    /// The dialog "Dialog press" shows while its press is still running (dialogPress).
     var dialog: NSWindow?
     var qtStandIn: UnsafeMutableRawPointer?
     var clicks = 0
     var workflowDuplicate: NSButton?
     var events: [[String: Any]] = []
+    var publishedName = ""
     var processed = Set<String>()
-    /// Windows open on a display without the pointer, away from where the user is working.
+    /// Windows open on a display without the pointer.
     lazy var screen: NSScreen? = NSScreen.screens.first { !NSMouseInRect(NSEvent.mouseLocation, $0.frame, false) } ?? NSScreen.screens.first
     var area: NSRect { screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 800) }
 
@@ -210,8 +210,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             self.record("panel_opened")
         }
     }
-    /// The panel at once, with a control of its own: an action's next observation lists it
-    /// (docs/features/tool-loop.md, section 1).
+    /// The panel at once, with its own control: the next observation lists it.
     @objc func openNow() {
         guard panel == nil else { return }
         let other = NSWindow(contentRect: NSRect(x: area.minX + 540, y: area.maxY - 300, width: 280, height: 140),
@@ -225,13 +224,11 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         panel = other
         record("panel_opened", ["now": true])
     }
-    /// Busy for 7 s inside the press, longer than an AX request waits: AXPress answers -25204
-    /// although the press happens (docs/features/tool-loop.md, section 11j).
+    /// Busy 7 s inside the press, past an AX request's wait: AXPress answers -25204.
     @objc func slowPress() { record("slow_started"); Thread.sleep(forTimeInterval: 7); record("slow_pressed") }
     @objc func closePanel() { panel?.close(); panel = nil; record("panel_closed") }
-    /// Shows a dialog and keeps the press running until it is dismissed (8 s at most), as Script
-    /// Editor's Run button does for `display dialog` (round 3, 8887a199): AXPress answers -25204
-    /// although the press happened, while the app still answers other reads.
+    /// Shows a dialog and keeps the press running until dismissed (8 s at most), as Script Editor's
+    /// Run does: AXPress answers -25204, other reads still work.
     @objc func dialogPress() {
         guard dialog == nil else { return }
         let other = NSWindow(contentRect: NSRect(x: area.minX + 540, y: area.maxY - 340, width: 280, height: 140),
@@ -269,14 +266,27 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             entry["minimized"] = window.isMiniaturized; entry["windowId"] = window.windowNumber
         }
         events.append(entry)
+        writeState()
+    }
+
+    func writeState() {
         guard !statePath.isEmpty else { return }
+        publishedName = name.stringValue
         let state: [String: Any] = ["pid": Int(getpid()), "active": NSApp.isActive, "events": events, "count": clicks,
             "name": self.name.stringValue, "slider": slider.doubleValue, "canvasDots": canvas.dots.count,
             "panelOpen": panel?.isVisible ?? false, "targetPresent": swatch != nil, "stepSlider": stepSlider.level, "dialogOpen": dialog != nil]
         if let data = try? JSONSerialization.data(withJSONObject: state) { try? data.write(to: URL(fileURLWithPath: statePath), options: .atomic) }
     }
 
+    /// macOS 27 applies hide and unhide later. Waits up to 2 s; the caller records what AppKit says.
+    func whenHidden(_ hidden: Bool, _ deadline: Date = Date() + 2, _ done: @escaping () -> Void) {
+        if (NSApp.isHidden == hidden && window.isVisible != hidden) || Date() >= deadline { done(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.whenHidden(hidden, deadline, done) }
+    }
+
     func poll() {
+        // An AX value set sends no action.
+        if (name.currentEditor()?.string ?? name.stringValue) != publishedName { writeState() }
         let directory = (statePath as NSString).deletingLastPathComponent
         let prefix = (statePath as NSString).lastPathComponent + ".cmd."
         let files = ((try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [])
@@ -291,7 +301,6 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Resets between cases so each starts from the same layout.
     func perform(_ parts: [String]) {
         switch parts.first ?? "" {
         case "workflow_duplicate", "workflow_growing":
@@ -306,13 +315,12 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             }
             record(parts[0])
         case "workflow_timeline":
-            // A real native state transition beyond the former 35 s remote cap, with no input
-            // sent by the wait. Both waits stay within their individual 30 s bounds.
+            // A native state change past the former 35 s cap, with no input from the wait.
             DispatchQueue.main.asyncAfter(deadline: .now() + 18) { self.openNow() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 36) { self.closePanel() }
             record("workflow_timeline")
         case "workflow_reset":
-            // The original batch suite intentionally keeps cumulative counts across reset.
+            // The batch suite keeps cumulative counts across reset.
             clicks = 0
             count.stringValue = "Count: 0"
             fallthrough
@@ -337,7 +345,7 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
             window.makeFirstResponder(nil)
             record("unfocused")
         case "widen_target":
-            // Wider in place: the same left edge (a field narrowing or growing as a toolbar changes).
+            // Wider in place: the same left edge.
             swatch?.width = 140
             swatch?.invalidateIntrinsicContentSize()
             window.layoutIfNeeded()
@@ -345,18 +353,18 @@ final class BatchFixture: NSObject, NSApplicationDelegate {
         case "hide_window":
             // Hide the app without activating; 0 keeps it hidden.
             NSApp.hide(nil)
-            record("window_hidden")
+            whenHidden(true) { self.record("window_hidden") }
             if let ms = Double(parts.count > 1 ? parts[1] : "0"), ms > 0 {
                 DispatchQueue.main.asyncAfter(deadline: .now() + ms / 1000) {
                     NSApp.unhideWithoutActivation(); self.perform(["widen_target"])
-                    self.window.displayIfNeeded(); self.record("window_shown", ["source": "scheduled"])
+                    self.whenHidden(false) { self.window.displayIfNeeded(); self.record("window_shown", ["source": "scheduled"]) }
                 }
             }
         case "show_window":
             NSApp.unhideWithoutActivation()
-            record("window_shown", ["source": "cleanup"])
+            whenHidden(false) { self.record("window_shown", ["source": "cleanup"]) }
         case "qt_stand_in":
-            // A file mapped at a Qt framework's path, as a Qt app maps QtCore (native/QtApps.swift).
+            // A file mapped at a Qt framework's path, as a Qt app maps QtCore.
             let fd = open(parts.count > 1 ? parts[1] : "", O_RDONLY)
             let base = fd >= 0 ? mmap(nil, 4096, PROT_READ, MAP_PRIVATE, fd, 0) : nil
             if fd >= 0 { close(fd) }

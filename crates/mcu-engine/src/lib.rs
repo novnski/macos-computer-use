@@ -281,7 +281,9 @@ mod native {
     include!("native_diagnostic.inc.rs");
     include!("native_desktop.inc.rs");
     include!("native_desktop_ax.inc.rs");
+    include!("native_desktop_dock.inc.rs");
     include!("native_desktop_menus.inc.rs");
+    include!("native_desktop_menu_action.inc.rs");
     include!("native_desktop_topology.inc.rs");
     include!("native_desktop_placement.inc.rs");
     include!("native_desktop_focus.inc.rs");
@@ -291,6 +293,7 @@ mod native {
     include!("native_desk_windows.inc.rs");
     include!("native_desk_journal.inc.rs");
     include!("native_system_reads.inc.rs");
+    include!("native_system_read_gap.inc.rs");
     include!("native_structured.inc.rs");
     include!("native_structured_prompt.inc.rs");
     include!("native_system_window_metadata.inc.rs");
@@ -371,6 +374,7 @@ mod native {
     include!("native_observation_roots.inc.rs");
     include!("native_observation.inc.rs");
     include!("native_app_inventory.inc.rs");
+    include!("native_qt_apps.inc.rs");
     include!("native_wait_observer.inc.rs");
     include!("native_wait_workspace.inc.rs");
 }

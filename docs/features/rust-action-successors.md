@@ -9,6 +9,10 @@ has one monotonic deadline: the earlier of the request deadline and 1.3 seconds.
 perform one bounded read; adaptive AXPress/key/pointer routes may poll inside that same deadline.
 
 - a complete changed adaptive read becomes a candidate and must survive a 75 ms quiet confirmation;
+- when a slow read leaves less than the usual 75 ms + 250 ms headroom, a pending candidate still
+  gets one confirmation if 75 ms + this paired read's fastest read (floor 40 ms) fits before the
+  same deadline. It follows the same rule. If it cannot finish, for any reason, the result is the
+  healthy cap below;
 - a healthy cap returns an effect with `settled: false`, `requiresObservation: true` and no ID or
   rows. Its diagnostic kind may be changed or unchanged;
 - first/later native errors, time-cut or structurally incomplete reads return dispatched success,
@@ -41,6 +45,15 @@ cap modes. The final artifact proved:
 - healthy cap: 1.305 s, unsettled effect, no authority;
 - every original ID replayed as stale without another AXPress, and every cleared mode recovered from
   a fresh observation.
+
+### Fixture main-thread stalls on macOS 27
+
+Runs on 2026-11-06 showed the fixture's main thread stalling for 284-669 ms around a recovery, which
+missed the 1,300 ms budget. The stalls stopped once the guest's Terminal no longer reopened 129
+saved windows at login (`scripts/vm-terminal-session.ts`): the next runs measured 0 ms in every
+scenario and settled near 780 ms. The recovery oracle therefore stays strict: an unsettled recovery
+is a regression. The fixture still samples its main thread during any stall and writes
+`private/<mode>.json.stalls.jsonl`, with module and symbol names only.
 
 Focused pass:
 `~/Library/Caches/mcu-vm/mcu-macos-27/out/2026-10-20T20-51-14-719Z/summary.json`.

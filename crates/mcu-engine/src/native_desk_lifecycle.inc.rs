@@ -31,6 +31,14 @@ struct NativeDeskWindow {
     reapplied: bool,
 }
 impl NativeAgentDesk {
+    /// Nothing placed, pending or unsaved, so a release would send nothing and find no journal
+    /// entry to clear. The journal file lock alone does not count: every engine holds it from start.
+    fn has_nothing_to_release(&self) -> bool {
+        self.display.is_none()
+            && self.targets.is_empty()
+            && !self.journal_dirty
+            && self.recovery_pending.is_empty()
+    }
     fn has_active(&self) -> bool {
         self.journal_dirty
             || self.display.is_some()
@@ -246,6 +254,12 @@ impl DesktopOwner {
         pid: Option<i32>,
         window_id: Option<u32>,
     ) -> Vec<DesktopValue> {
+        // Only this owner thread changes the desk, so the answer cannot go stale. Session close and
+        // Pause reach here even when no Agent Desk was used; holding the cross-process input lock
+        // through a journal fsync would refuse other sessions with action_busy.
+        if self.desk.has_nothing_to_release() {
+            return Vec::new();
+        }
         let cleanup_control = RequestControl::with_timeout(Duration::from_secs(5))
             .with_input_wait(Duration::from_secs(4));
         let Ok(_lock) = super::action_lock::ActionLock::acquire_controlled(&cleanup_control) else {

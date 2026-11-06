@@ -6,7 +6,7 @@ impl ServerHandler for MigrationServer {
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
-        if self.migration_probe {
+        if self.migration_probe && !self.catalog.probe_public_tool(name) {
             Self::tool_router().get(name).cloned()
         } else {
             self.catalog.tool(name)
@@ -47,7 +47,9 @@ impl ServerHandler for MigrationServer {
             .peer_info()
             .map(|info| info.client_info.name.clone());
         let trace = incoming_request_trace(&request, &context);
-        if self.migration_probe {
+        // A full-profile probe's public tools take the same production path and engine checks as
+        // connected mode, so one session can mix them with its focused `mcu_rust_*` routes.
+        if self.migration_probe && !self.catalog.probe_public_tool(&request.name) {
             let call = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
             return REQUEST_TRACE
                 .scope(trace, Self::tool_router().call(call))

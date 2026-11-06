@@ -7,6 +7,7 @@ import {
   frontmostApp,
 } from "./focus-guard.js";
 import type { Observation } from "./run.js";
+import { expectActivationRefused } from "./run-activation-policy.js";
 export async function phase4(suiteContext: {
   daemonRun: typeof import("./run.js").daemonRun;
   steps: typeof import("./run.js").steps;
@@ -125,13 +126,21 @@ export async function phase4(suiteContext: {
   );
   // Foreground steps activated the fixture on purpose: hand the user's app the foreground back
   // before checking that no test app kept it.
-  if (foregroundTests && suiteContext.restoreApp) {
+  if (foregroundTests && daemonRun && suiteContext.restoreApp) {
     await call("macos_activate_app", { app: suiteContext.restoreApp });
     await eventually(
       async () => frontmostApp(),
       (front) => front.bundleId === suiteContext.restoreApp,
       "user app restored after foreground steps",
     ).catch(() => {});
+  } else if (foregroundTests && suiteContext.restoreApp) {
+    steps.push({
+      activationRefusal: await expectActivationRefused(
+        call,
+        steps,
+        suiteContext.restoreApp,
+      ),
+    });
   }
   steps.push({ userFocus: assertUserFocusKept(userFront, "native E2E") });
   suiteContext.outcome = "passed";

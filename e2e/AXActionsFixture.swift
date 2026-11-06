@@ -30,6 +30,7 @@ final class RevealableRow: NSView {
     override func draw(_ dirtyRect: NSRect) { (text as NSString).draw(at: NSPoint(x: 2, y: 2), withAttributes: [.font: NSFont.systemFont(ofSize: 13)]) }
     override func isAccessibilityElement() -> Bool { true }
     override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityIdentifier() -> String { text }
     override func accessibilityValue() -> Any? { text }
     override func accessibilityActionNames() -> [NSAccessibility.Action] { [NSAccessibility.Action(rawValue: "AXScrollToVisible")] }
     override func accessibilityPerformAction(_ action: NSAccessibility.Action) {

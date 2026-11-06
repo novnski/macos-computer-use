@@ -109,6 +109,22 @@ pub(super) fn flush_edits(
     }
 }
 
+/// A secure field's value is never read, so `AXValueChanged` is the only evidence of an edit, and
+/// one entry can raise it several times. Adjacent secret edits of one target are one entry: replay
+/// hands that step to the user either way. Any other step between them keeps both. Returns a count.
+#[cfg(target_os = "macos")]
+pub(super) fn merge_repeated_secret_edits(steps: &mut Vec<Value>) -> usize {
+    let before = steps.len();
+    steps.dedup_by(|later, earlier| {
+        later["do"] == "set_value"
+            && earlier["do"] == "set_value"
+            && flag(later, "secret", false)
+            && flag(earlier, "secret", false)
+            && later["target"] == earlier["target"]
+    });
+    before - steps.len()
+}
+
 #[cfg(target_os = "macos")]
 pub(super) fn stamp_steps(steps: &mut [Value], started: Instant) {
     for step in steps {

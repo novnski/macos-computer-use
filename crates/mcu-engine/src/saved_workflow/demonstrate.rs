@@ -7,7 +7,10 @@ mod native_demo;
 #[cfg(target_os = "macos")]
 mod support;
 #[cfg(target_os = "macos")]
-use support::{flush_edits, push_edit, record_window_changes, stamp_steps, sweep_inputs};
+use support::{
+    flush_edits, merge_repeated_secret_edits, push_edit, record_window_changes, stamp_steps,
+    sweep_inputs,
+};
 #[cfg(target_os = "macos")]
 struct Edit {
     step: Value,
@@ -374,6 +377,9 @@ impl LocalEngine {
                 );
             }
             stamp_steps(&mut steps, started);
+            // After the loop: `last_click` indexes are no longer used. Before compiling, so step
+            // IDs, parameters and legacy events all describe the merged list.
+            let merged_secret_edits = merge_repeated_secret_edits(&mut steps);
             let events = if demonstration_id.is_empty() {
                 None
             } else {
@@ -399,6 +405,7 @@ impl LocalEngine {
                 status
             });
             output["events"] = json!(seen_events);
+            output["mergedSecretEdits"] = json!(merged_secret_edits);
             output["saved"] = json!(save);
             output["shown"] = shown;
             if let Some(events) = events {

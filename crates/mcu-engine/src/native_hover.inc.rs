@@ -224,7 +224,12 @@ fn hover_report(
         {
             return Err(appkit_hover_refusal(&prepared, state.coordinate_target.is_some()));
         }
-        pointer_window_bounds(prepared.app.pid,prepared.window_id,true).map_err(|_|EngineError::Remote{code:"hover_window_not_visible".into(),message:"Hover needs an on-screen non-minimized window".into(),outcome:mcu_protocol::Outcome::Refused})?;
+        // Without a lease nothing brings the window forward, so there is nothing to hover. A lease
+        // switches to the window's Space first, and refresh_foreground_target requires the window
+        // on screen before any event exists. CoreGraphics omits a window on another Space until then.
+        if !foreground {
+            pointer_window_bounds(prepared.app.pid,prepared.window_id,true).map_err(|_|EngineError::Remote{code:"hover_window_not_visible".into(),message:"Hover needs an on-screen non-minimized window".into(),outcome:mcu_protocol::Outcome::Refused})?;
+        }
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
         let mut event = (!foreground)

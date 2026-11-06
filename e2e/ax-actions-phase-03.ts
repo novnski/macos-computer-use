@@ -144,6 +144,7 @@ export async function phase3(suiteContext: {
           statePath,
           fixturePid: suiteContext.fixturePid,
           state,
+          fixtureCommand,
           app,
           call,
           callOn,
@@ -196,7 +197,7 @@ export async function phase3(suiteContext: {
   // ---- cua API ----
   await check(
     "cua scrollTo/scrollIntoView/scrollPage/getMenu/invokeMenu",
-    async () => scenario29({ call, app }),
+    async () => scenario29({ call, app, state, until }),
   );
 
   await focusKept("cua API");

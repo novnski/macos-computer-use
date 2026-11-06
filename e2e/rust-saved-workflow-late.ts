@@ -8,6 +8,7 @@ import {
   resultText,
   type ToolResponse,
 } from "./rust-action-settle-helpers.js";
+import { crossSessionFreshnessScenarios } from "./rust-saved-workflow-shared-engine.js";
 import type { harness } from "./rust-workflows-harness.js";
 
 // The MCP envelopes are dynamic and are checked below before use.
@@ -23,11 +24,10 @@ function decode(
 export async function lateSavedWorkflowScenarios(context: {
   h: Awaited<ReturnType<typeof harness>>;
   a: Client;
-  b: Client;
   workflowDir: string;
   saved: Record<string, unknown>;
 }) {
-  const { h, a, b, workflowDir, saved } = context;
+  const { h, a, workflowDir, saved } = context;
   let recording = false;
   const receipts: Json[] = [];
   async function receipt(phase: string, value: unknown) {
@@ -206,7 +206,8 @@ export async function lateSavedWorkflowScenarios(context: {
     );
     const replayResponse = await workflow("run", {
       name: "late-workflow-sentinel",
-      options: { useCache: false, stepTimeoutMs: 1500 },
+      useCache: false,
+      stepTimeoutMs: 1500,
     });
     assert.notEqual(replayResponse.isError, true, resultText(replayResponse));
     const report = decode(replayResponse);
@@ -251,7 +252,7 @@ export async function lateSavedWorkflowScenarios(context: {
       assert.equal(sequence.stoppedAt, 0);
       assert.equal(sequence.steps.length, 1);
       assert.equal(sequence.steps[0].status, "uncertain");
-      assert.equal(sequence.steps[0].dispatched, true);
+      assert.equal(sequence.steps[0].dispatched, null);
       assert.equal(
         sequence.steps[0].errorCode,
         "accessibility_action_outcome_unknown",
@@ -276,78 +277,8 @@ export async function lateSavedWorkflowScenarios(context: {
       );
     }
 
-    // A fully completed batch with a confirmed change must not invent a new gate for another session.
-    await h.reset();
-    await h.observe(b);
-    let fresh = await h.observe(a);
-    let increment = fresh.elements.find(
-      (item) => item.identifier === "batch.increment",
-    );
-    assert.ok(increment);
-    const completed = await call("macos_batch", {
-      app: String(h.fixture.pid),
-      observationId: fresh.observationId,
-      steps: [{ type: "click", elementId: increment.id }],
-    });
-    assert.notEqual(completed.isError, true, resultText(completed));
-    const completedData = decode(completed);
-    assert.equal(completedData.status, "completed");
-    assert.equal(completedData.steps[0].effect.kind, "changed");
-    assert.equal(completedData.requiresObservation, true);
-    const allowed = await h.call(b, "macos_menu", {
-      action: "invoke",
-      app: String(h.fixture.pid),
-      path: ["Workflow", "Increment via menu"],
-    });
-    assert.notEqual(allowed.isError, true, resultText(allowed));
-    assert.equal((await h.readState()).count, 2);
-    await receipt("confirmed-batch-other-session", {
-      completed: completedData,
-      menu: decode(allowed),
-    });
-
-    // A stopped batch after a dispatched step does require a new public look per session.
-    await h.reset();
-    await h.observe(b);
-    fresh = await h.observe(a);
-    increment = fresh.elements.find(
-      (item) => item.identifier === "batch.increment",
-    );
-    assert.ok(increment);
-    const stoppedBatch = await call("macos_batch", {
-      app: String(h.fixture.pid),
-      observationId: fresh.observationId,
-      steps: [
-        {
-          type: "click",
-          elementId: increment.id,
-          expect: { window: { title: "Never shown" }, timeoutMs: 0 },
-        },
-      ],
-    });
-    assert.equal(stoppedBatch.isError, true, resultText(stoppedBatch));
-    assert.equal(decode(stoppedBatch).status, "stopped");
-    const blocked = await h.call(b, "macos_menu", {
-      action: "invoke",
-      app: String(h.fixture.pid),
-      path: ["Workflow", "Increment via menu"],
-    });
-    assert.equal(blocked.isError, true);
-    assert.match(resultText(blocked), /observation_required/);
-    assert.equal((await h.readState()).count, 1);
-    await h.observe(b);
-    const recovered = await h.call(b, "macos_menu", {
-      action: "invoke",
-      app: String(h.fixture.pid),
-      path: ["Workflow", "Increment via menu"],
-    });
-    assert.notEqual(recovered.isError, true, resultText(recovered));
-    assert.equal((await h.readState()).count, 2);
-    await receipt("stopped-batch-other-session", {
-      stopped: decode(stoppedBatch),
-      blocked: resultText(blocked),
-      recovered: decode(recovered),
-    });
+    // Both prove a gate held by one engine, so they run on a shared host, not these two probes.
+    await crossSessionFreshnessScenarios(h, receipt);
 
     await receipt("final-fixture-and-compiled", {
       beforeReplay,

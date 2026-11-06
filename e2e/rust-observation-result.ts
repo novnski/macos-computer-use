@@ -5,13 +5,23 @@
  * those names at the suite boundary. `rust-observe` itself asserts the canonical wire names and
  * rejects the old aliases.
  */
-export function rustObservation<T>(result: { structuredContent?: unknown }): T {
+export function rustObservation<T>(result: {
+  structuredContent?: unknown;
+  isError?: boolean;
+  content?: unknown;
+}): T {
   const output = result.structuredContent as
     | { ok?: boolean; data?: Record<string, unknown> }
     | undefined;
   if (output?.ok !== true || !output.data) {
+    // An error reply carries the engine's refusal, so a caller can tell a passive busy read
+    // from anything else. Only error text is copied; a result could hold app content.
+    const blocks = Array.isArray(result.content) ? result.content : [];
+    const refusal = result.isError
+      ? String(blocks.find((block) => block?.type === "text")?.text ?? "")
+      : "";
     throw new Error(
-      "Rust observe returned no successful structuredContent.data",
+      `Rust observe returned no successful structuredContent.data ${refusal.slice(0, 200)}`.trim(),
     );
   }
   const data = output.data;

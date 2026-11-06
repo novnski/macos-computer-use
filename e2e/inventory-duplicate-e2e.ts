@@ -139,7 +139,7 @@ export async function duplicateInventoryEvidence(options: {
       { rows, initial, pathA, pathB },
     );
     const observed = await readJs(
-      `{ const a=await cua.getApp(${JSON.stringify(String(first.pid))}); const s=await a.getAXState({emit:false}); nodeRepl.write("DUP_OBS:"+JSON.stringify({sawWindow:s.includes("MCU Inventory Duplicate Fixture")})); }`,
+      `{ const a=await cua.getApp(${JSON.stringify(String(first.pid))}); const s=await a.getAXState({emit:false,disableDiffing:true}); nodeRepl.write("DUP_OBS:"+JSON.stringify({sawWindow:s.includes("MCU Inventory Duplicate Fixture")})); }`,
     );
     check(
       "getApp with the returned PID observes the owned running copy",
@@ -291,7 +291,12 @@ export async function duplicateInventoryEvidence(options: {
           actual?.directPID?.pid === launchedPid &&
           (await realpath(actual?.directPID?.path ?? "").catch(() => "")) ===
             pathB,
-        { launch, actual },
+        {
+          launch,
+          actual,
+          launchIsError: launched.isError === true,
+          launchText: launchedMatch ? null : text(launched).slice(0, 600),
+        },
       );
     }
   } catch (error) {
@@ -351,6 +356,10 @@ export async function duplicateInventoryEvidence(options: {
           return (error as NodeJS.ErrnoException).code !== "ESRCH";
         }
       };
+      // LaunchServices can drop a signalled process before launchd reaps it. Fixture exit only.
+      const reapedBy = Date.now() + 5_000;
+      while (knownPids.some(alive) && Date.now() < reapedBy)
+        await Bun.sleep(50);
       // An unacknowledged launch is uncertain even when a bundle lookup currently finds no app.
       cleanupProved =
         remaining.length === 0 &&

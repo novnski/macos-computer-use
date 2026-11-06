@@ -68,6 +68,78 @@ export async function waitForNativeTarget(
 }
 
 /**
+ * Wait until complete plain observations of a fixture agree over a quiet interval, for a suite
+ * whose subject is not window start-up. A paired read no longer refuses for macOS 27's own
+ * title-bar publication (docs/features/rust-perception.md, proved by perception-fingerprint), so
+ * this is not needed for that. Any other difference still refuses, and SKILL.md tells callers to
+ * observe again. This helper is passive: it reads no pixels and retries no action. The paired
+ * read that follows still validates its own before and after trees.
+ */
+export async function waitForSettledTree(
+  connection: Client,
+  target: { app: string; windowId?: number },
+  timeoutMs = 10_000,
+) {
+  const started = performance.now();
+  let previous: string | undefined;
+  let agreeing = 0;
+  let agreeingSince = 0;
+  let samples = 0;
+  let rows = 0;
+  while (performance.now() - started < timeoutMs) {
+    samples += 1;
+    let signature: string | undefined;
+    try {
+      const reply = await connection.callTool(
+        { name: "macos_observe", arguments: { ...target, format: "json" } },
+        { timeout: 5_000 },
+      );
+      const data = (
+        reply.structuredContent as
+          | {
+              data?: {
+                elements?: unknown[];
+                windows?: unknown[];
+                truncated?: boolean;
+                truncatedByTime?: boolean;
+                appUnresponsive?: unknown;
+              };
+            }
+          | undefined
+      )?.data;
+      if (
+        reply.isError !== true &&
+        data?.elements &&
+        data.windows &&
+        !data.truncated &&
+        !data.truncatedByTime &&
+        !data.appUnresponsive
+      ) {
+        rows = data.elements.length;
+        signature = JSON.stringify([data.windows, data.elements]);
+      }
+    } catch {
+      // A passive read that fails or times out only restarts the quiet interval.
+    }
+    const now = performance.now();
+    if (signature !== undefined && signature === previous) {
+      agreeing += 1;
+    } else {
+      agreeing = signature === undefined ? 0 : 1;
+      agreeingSince = now;
+    }
+    previous = signature;
+    if (agreeing >= 3 && now - agreeingSince >= 500) {
+      return { samples, rows, settledMs: Math.round(now - started) };
+    }
+    await Bun.sleep(100);
+  }
+  throw new Error(
+    `AX tree did not settle within ${timeoutMs} ms (samples=${samples}, agreeing=${agreeing}, rows=${rows})`,
+  );
+}
+
+/**
  * Wait until a newly launched fixture has published a complete AX tree. LaunchServices and
  * compositor presence alone do not make privacy-critical roles and geometry readable. This
  * helper is passive: it never calls a capture tool or retries an uncertain action.

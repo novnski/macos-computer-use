@@ -1,9 +1,51 @@
+// The same process: pid, bundle, executable and launch date. A display field (name, activation)
+// can change while the process starts, so it is recorded but is not identity.
+fn lifecycle_same_process(expected: &AppIdentity, current: &AppIdentity) -> bool {
+    expected.app.pid == current.app.pid
+        && expected.app.bundle_id == current.app.bundle_id
+        && expected.executable == current.executable
+        && expected.launched_at == current.launched_at
+}
+
+#[derive(Default)]
+struct LifecycleStartProbe {
+    polls_before_executable: u32,
+    display_changes: Vec<&'static str>,
+}
+
+impl LifecycleStartProbe {
+    fn note_display(&mut self, expected: &AppIdentity, current: &AppIdentity) {
+        for (field, changed) in [
+            ("name", expected.app.name != current.app.name),
+            ("active", expected.app.active != current.app.active),
+            (
+                "activationPolicy",
+                expected.app.activation_policy != current.app.activation_policy,
+            ),
+        ] {
+            if changed && !self.display_changes.contains(&field) {
+                self.display_changes.push(field);
+            }
+        }
+    }
+
+    // Codes and counts only, for the verified private VM.
+    fn diagnostic(&self) -> Option<serde_json::Value> {
+        crate::foreground::private_vm_diagnostics().then(|| {
+            serde_json::json!({
+                "pollsBeforeExecutable": self.polls_before_executable,
+                "displayChanges": self.display_changes,
+            })
+        })
+    }
+}
+
 pub(super) fn start_application(
     plan: &super::app_lifecycle::StartPlan,
     control: &RequestControl,
     checkpoint: impl Fn() -> Result<(), EngineError>,
     launched: impl Fn(&RunningApplication),
-) -> Result<RunningApplication, EngineError> {
+) -> Result<(RunningApplication, Option<serde_json::Value>), EngineError> {
     use std::process::{Command, Stdio};
     control.check_before_dispatch()?;
     if system_launch_identity(&plan.launch.path)? != plan.launch {
@@ -43,7 +85,8 @@ pub(super) fn start_application(
             .map_err(|_| EngineError::SystemOutcomeUnknown("launch_dispatch_failed".into()))?,
     );
     let deadline = Instant::now() + Duration::from_secs(15);
-    let mut enrolled = None;
+    let mut enrolled: Option<AppIdentity> = None;
+    let mut probe = LifecycleStartProbe::default();
     loop {
         control
             .check_after_dispatch()
@@ -77,28 +120,49 @@ pub(super) fn start_application(
         if let Some((app, native)) = candidates.into_iter().next() {
             let identity = system_identity_from_handle(&native)
                 .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
-            if identity.executable != plan.launch.executable
-                || plan
-                    .running
-                    .as_ref()
-                    .is_some_and(|expected| *expected != identity)
-                || (plan.running.is_none() && identity.launched_at < dispatched_at)
-                || enrolled
-                    .as_ref()
-                    .is_some_and(|expected| *expected != identity)
+            let executable_matches = identity.executable == plan.launch.executable;
+            // launchd can publish a new PID before its trampoline execs the bundle's executable.
+            // A process that has not finished launching is not enrolled or accepted until the
+            // executable matches; the deadline below bounds that wait.
+            let starting =
+                plan.running.is_none() && enrolled.is_none() && !native.isFinishedLaunching();
+            let changed = if !executable_matches && !starting {
+                Some("executable")
+            } else if plan
+                .running
+                .as_ref()
+                .is_some_and(|expected| !lifecycle_same_process(expected, &identity))
             {
-                return Err(EngineError::SystemOutcomeUnknown(
-                    "launched_identity_changed".into(),
-                ));
+                Some("running_process")
+            } else if plan.running.is_none() && identity.launched_at < dispatched_at {
+                Some("launched_before_dispatch")
+            } else if enrolled
+                .as_ref()
+                .is_some_and(|expected| !lifecycle_same_process(expected, &identity))
+            {
+                Some("enrolled_process")
+            } else {
+                None
+            };
+            if let Some(field) = changed {
+                return Err(EngineError::SystemOutcomeUnknown(format!(
+                    "launched_identity_changed:{field}"
+                )));
             }
-            if enrolled.is_none() {
-                launched(&app);
-                enrolled = Some(identity.clone());
-            }
-            if finished && native.isFinishedLaunching() {
-                system_revalidate_handle(&identity, &native)
-                    .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
-                return Ok(app);
+            if !executable_matches {
+                probe.polls_before_executable += 1;
+            } else {
+                if let Some(expected) = &enrolled {
+                    probe.note_display(expected, &identity);
+                } else {
+                    launched(&app);
+                    enrolled = Some(identity.clone());
+                }
+                if finished && native.isFinishedLaunching() {
+                    system_revalidate_handle(&identity, &native)
+                        .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+                    return Ok((app, probe.diagnostic()));
+                }
             }
         } else if enrolled.is_some() {
             return Err(EngineError::SystemOutcomeUnknown(
@@ -159,6 +223,7 @@ pub(super) fn place_start_windows(
                 windows: vec![window.clone()],
                 displays: displays.clone(),
                 truncated: false,
+                read_diagnostic: None,
                 intervention: Some(intervention.clone()),
                 unsupported: Vec::new(),
                 content_policy: String::new(),

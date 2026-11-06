@@ -94,7 +94,8 @@ export async function scenario35(context: Context) {
       )?.error;
       evidence.case35CaptureDiagnostic = shotError?.case35CaptureDiagnostic ?? {
         available: false,
-        reason: "capture succeeded or no gated diagnostic was recorded",
+        reason:
+          "capture succeeded, failed other than window_not_found, or the VM fixture gate was inactive",
       };
       evidence.content = raw.content.map((item) => ({ type: item.type }));
     } catch (error) {

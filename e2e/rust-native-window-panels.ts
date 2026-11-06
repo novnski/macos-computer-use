@@ -5,12 +5,14 @@ type NativeWindow = {
   id: string;
   windowId: number;
   title: string;
+  match: string;
   subrole: string | null;
   actionable: boolean;
   protected: boolean;
   movable: boolean;
   closable: boolean;
   bounds: { X: number; Y: number; Width: number; Height: number };
+  quartzBounds: { Width: number; Height: number } | null;
 };
 type Snapshot = { observationId: string; windows: NativeWindow[] };
 
@@ -90,7 +92,40 @@ export async function verifyNativeWindowPanels(
         target: { kind: "pid", pid },
       }),
     );
+  // On macOS 27 a window just ordered in can lack its CoreGraphics row or have it up to 2 pt off
+  // for a moment, and the engine then correctly reports it unmatched. Reading again is passive.
+  // The assertions below stay strict after 3 s, and the unsettled reads stay in the evidence.
+  const panelTitles = [
+    "Compatibility App Panel",
+    "Compatibility Unsupported Dialog",
+    "Compatibility Protected Dialog",
+  ];
+  const panelsSettled = (windows: NativeWindow[]) =>
+    panelTitles.every((title) =>
+      windows.some(
+        (row) =>
+          row.title === title &&
+          row.match === "window_id" &&
+          row.quartzBounds &&
+          Math.abs(row.quartzBounds.Width - row.bounds.Width) < 1 &&
+          Math.abs(row.quartzBounds.Height - row.bounds.Height) < 1,
+      ),
+    );
   let snapshot = await read();
+  const unsettledPanelReads: unknown[] = [];
+  const panelDeadline = Date.now() + 3_000;
+  while (!panelsSettled(snapshot.windows) && Date.now() < panelDeadline) {
+    unsettledPanelReads.push(
+      snapshot.windows.map(({ windowId, match, bounds, quartzBounds }) => ({
+        windowId,
+        match,
+        bounds,
+        quartzBounds,
+      })),
+    );
+    await Bun.sleep(100);
+    snapshot = await read();
+  }
   const panel = snapshot.windows.find(
     (row) => row.title === "Compatibility App Panel",
   );
@@ -100,17 +135,60 @@ export async function verifyNativeWindowPanels(
   const protectedDialog = snapshot.windows.find(
     (row) => row.title === "Compatibility Protected Dialog",
   );
-  assert(panel?.actionable && panel.movable && panel.closable);
+  // The fixture's own NSWindow facts, independent of the engine's AX and Quartz reads.
+  const ownWindows = (
+    (await lab.readFixture()) as unknown as {
+      windows: { title: string; windowId: number; visible: boolean }[];
+    }
+  ).windows;
+  const ownPanels = panelTitles.map((title) =>
+    ownWindows.find((row) => row.title === title),
+  );
+  // Numbers, codes and geometry only: the main window's title is deliberately private.
+  const facts = JSON.stringify({
+    fixture: ownPanels.map((row) => [row?.windowId, row?.visible]),
+    rows: snapshot.windows.map((row) => ({
+      windowId: row.windowId,
+      match: row.match,
+      subrole: row.subrole,
+      actionable: row.actionable,
+      protected: row.protected,
+      movable: row.movable,
+      closable: row.closable,
+    })),
+    unsettledReads: unsettledPanelReads.length,
+    firstUnsettled: unsettledPanelReads[0] ?? null,
+  });
+  assert(
+    ownPanels.every((row) => row?.visible),
+    `fixture panels are on screen: ${facts}`,
+  );
+  assert(panel, `engine lists the app panel: ${facts}`);
+  assert(unsupported, `engine lists the unsupported panel: ${facts}`);
+  assert(protectedDialog, `engine lists the protected panel: ${facts}`);
+  assert.deepEqual(
+    [panel.windowId, unsupported.windowId, protectedDialog.windowId],
+    ownPanels.map((row) => row?.windowId),
+    "each engine row is the fixture's exact NSWindow",
+  );
+  assert(
+    panel.actionable && panel.movable && panel.closable,
+    `app panel capabilities: ${facts}`,
+  );
   assert.notEqual(
     panel.subrole,
     "AXStandardWindow",
     "real NSPanel exercises the retained nonstandard-window path",
   );
-  assert(unsupported?.actionable && !unsupported.closable);
   assert(
-    protectedDialog?.protected &&
+    unsupported.actionable && !unsupported.closable,
+    `unsupported panel capabilities: ${facts}`,
+  );
+  assert(
+    protectedDialog.protected &&
       !protectedDialog.actionable &&
       protectedDialog.closable,
+    `protected panel capabilities: ${facts}`,
   );
   const before = await lab.readFixture();
   const denied = await lab.call({
@@ -121,6 +199,7 @@ export async function verifyNativeWindowPanels(
   });
   assert.equal(denied.ok, false);
   assert.equal(denied.error?.code, "security_dialog_protected");
+  assert.equal(denied.error?.outcome, "refused");
   const notSupported = await lab.call({
     method: "system_action",
     observationId: snapshot.observationId,
@@ -128,6 +207,8 @@ export async function verifyNativeWindowPanels(
     windowId: unsupported.id,
   });
   assert.equal(notSupported.ok, false);
+  assert.equal(notSupported.error?.code, "unsupported_action");
+  assert.equal(notSupported.error?.outcome, "refused");
   assert.deepEqual(
     (await lab.readFixture()).windows,
     before.windows,
@@ -170,7 +251,7 @@ export async function verifyNativeWindowPanels(
   assert.equal(fenced.error?.code, "stale_observation");
   pass(
     "exact owned app panel moves while unsupported and protected dialog closes refuse",
-    { moved, denied, notSupported },
+    { moved, denied, notSupported, unsettledPanelReads },
   );
   snapshot = await read();
   const closed = data<{

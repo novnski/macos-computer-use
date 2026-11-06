@@ -83,7 +83,25 @@ export async function phase5(suiteContext: {
     });
     assert.equal(data.status, "terminated");
     assert.equal(data.forced, true);
-    return data;
+    // The process table decides, not the reply. AppKit can mark a process terminated just before
+    // launchd reaps it, so the first alive sighting is expected to clear within a short bound.
+    const reported = Date.now();
+    const alive = () => {
+      try {
+        process.kill(instance.pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    while (alive()) {
+      assert.ok(
+        Date.now() - reported < 2000,
+        "reported terminated, process still alive",
+      );
+      await Bun.sleep(25);
+    }
+    return { ...data, exitConfirmedAfterMs: Date.now() - reported };
   });
   await check("quit refuses system UI and the worker itself", async () =>
     scenario42({ refused, workerPid }),

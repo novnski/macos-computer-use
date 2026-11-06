@@ -108,7 +108,9 @@ export async function rustSetInputFiles(
     if (state.disabled) throw new Refusal("element_disabled");
     if (files.length > 1 && !state.multiple)
       throw new Refusal("file_input_single");
-    if (files.every((value) => typeof value === "string")) {
+    // Chromium keeps the selection when DOM.setFileInputFiles gets an empty list, so a clear
+    // takes the DataTransfer path below, which replaces this.files and fires input and change.
+    if (files.length > 0 && files.every((value) => typeof value === "string")) {
       if (
         files.some(
           (value) =>

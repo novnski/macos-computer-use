@@ -68,7 +68,7 @@ impl LocalEngine {
                 .map(EngineResponse::CaptureProbe),
             EngineRequest::DesktopRead(options) => self
                 .desktop
-                .read(options, control)
+                .read_listing_own_item(options, self.own_status_item_frame(), control)
                 .map(EngineResponse::DesktopRead),
             EngineRequest::DesktopAction(options) => self
                 .desktop
@@ -103,8 +103,8 @@ impl LocalEngine {
             )),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
             EngineRequest::ApplicationInventory { probe } => native::application_inventory(control, probe).map(EngineResponse::ApplicationInventory),
-            EngineRequest::BrowserPolicy { browser_pid } => self
-                .browser_policy(browser_pid, control)
+            EngineRequest::BrowserPolicy { browser_pid, isolated } => self
+                .browser_policy(browser_pid, isolated, control)
                 .map(EngineResponse::BrowserPolicy),
             EngineRequest::SystemRead(options) => self
                 .system_read(options, control)
@@ -250,6 +250,7 @@ impl LocalEngine {
                 self.stop_start_placements(&session_id);
                 self.recordings.end_turn(&session_id);
                 self.desktop.release_session(&session_id)?;
+                self.settle_turn_input(&session_id, control)?;
                 self.focus_guard.release_session(&session_id);
                 self.distractions.forget(&session_id);
                 let mut status = self.operator.turn_ended(&session_id);

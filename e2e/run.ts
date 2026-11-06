@@ -394,6 +394,28 @@ export async function wrongWayScroll(measured: Record<string, unknown>) {
     await observe();
   }
 }
+// An action's successor is private to its own cell: a later cell cannot refresh from it, and
+// the refused paste delivers nothing (docs/features/rust-javascript.md).
+async function jsSuccessorStaysInItsCell() {
+  await call("js", {
+    code: "await bgApp.getAXState({emit:false,disableDiffing:true}); void 0;",
+  });
+  const first = await call("js", {
+    code: 'await bgApp.pressKey("super+a"); nodeRepl.write(JSON.stringify({successor:(await bgApp.getLastResult()).requiresObservation===false}));',
+  });
+  const before = await fixtureState();
+  const refused = await call("js", {
+    code: 'var crossCell; try { await bgApp.paste("must-not-paste"); crossCell="unexpected-success"; } catch (error) { crossCell=String(error.code)+" "+String(error.message); } nodeRepl.write(crossCell);',
+  });
+  const text = JSON.stringify(refused.result.content);
+  const detail = `${JSON.stringify(first.result.content).slice(-200)} ${text.slice(-200)}`;
+  assert.ok(!text.includes("unexpected-success"), detail);
+  assert.match(text, /stale_observation|observation_required/, detail);
+  await Bun.sleep(300);
+  const after = await fixtureState();
+  for (const key of ["text", "richText", "pasteCalls"])
+    assert.deepEqual(after[key], before[key], `refused paste kept ${key}`);
+}
 export let outcome = "failed";
 export let failure: string | undefined;
 try {
@@ -429,6 +451,8 @@ try {
     element,
     fixtureCommand,
   });
+  await jsSuccessorStaysInItsCell();
+  state = await observe();
   await phase2({
     typedLines,
     call,
@@ -528,7 +552,7 @@ try {
   console.error(failure);
   process.exitCode = 1;
 } finally {
-  if (foregroundTests && restoreApp)
+  if (foregroundTests && daemonRun && restoreApp)
     await call("macos_activate_app", { app: restoreApp }).catch(() => {});
   companion?.kill();
   fixture?.kill();

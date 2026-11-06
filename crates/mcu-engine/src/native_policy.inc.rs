@@ -80,6 +80,45 @@
         }
     }
 
+    /// An isolated browser runs headless, so AppKit never lists it. Only the browser host it
+    /// launched asks for this. The process must be alive, this user's, and the main executable of
+    /// an app bundle, and every target policy check still applies.
+    pub(super) fn resolve_headless_browser(pid: i32) -> Result<RunningApplication, EngineError> {
+        // SAFETY: kill(pid, 0) sends no signal. It succeeds only for a live process of this user.
+        if pid <= 0 || unsafe { libc::kill(pid, 0) } != 0 {
+            return Err(EngineError::ApplicationNotFound);
+        }
+        let executable = executable_path(pid).ok_or(EngineError::ApplicationNotFound)?;
+        let bundle = Path::new(&executable)
+            .ancestors()
+            .nth(3)
+            .filter(|bundle| bundle.extension().is_some_and(|extension| extension == "app"))
+            .ok_or(EngineError::ApplicationNotFound)?;
+        let url = CFURL::from_path(bundle, true).ok_or(EngineError::ApplicationNotFound)?;
+        // SAFETY: url is live for this call, and a non-null result is owned by the wrapper below.
+        let raw = unsafe { CFBundleCopyInfoDictionaryForURL(url.as_concrete_TypeRef()) };
+        if raw.is_null() {
+            return Err(EngineError::ApplicationNotFound);
+        }
+        // SAFETY: raw follows the Create rule and is non-null.
+        let info: CFDictionary<CFString, CFType> =
+            unsafe { CFDictionary::wrap_under_create_rule(raw) };
+        let bundle_id = dictionary_string(&info, &CFString::new("CFBundleIdentifier"))
+            .ok_or(EngineError::ApplicationNotFound)?;
+        let app = RunningApplication {
+            pid,
+            name: bundle
+                .file_stem()
+                .map(|name| name.to_string_lossy().into_owned())
+                .ok_or(EngineError::ApplicationNotFound)?,
+            bundle_id: Some(bundle_id),
+            active: false,
+            activation_policy: ActivationPolicy::Accessory,
+        };
+        ensure_target_allowed(&app)?;
+        Ok(app)
+    }
+
     fn ensure_target_allowed(app: &RunningApplication) -> Result<(), EngineError> {
         ensure_target_unprotected(app)?;
         policy_require_app(app,None)?;
@@ -121,7 +160,7 @@
                 })
     }
 
-    fn is_system_ui_surface(app: &RunningApplication) -> bool {
+    pub(super) fn is_system_ui_surface(app: &RunningApplication) -> bool {
         matches!(
             app.bundle_id.as_deref(),
             Some(

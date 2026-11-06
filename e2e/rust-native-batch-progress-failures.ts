@@ -84,11 +84,15 @@ export async function deadlineDuringProgress(input: {
   const started = performance.now();
   const reply = await input.client.callTool(
     { name: "macos_batch", arguments: input.arguments },
-    { timeout: 30000, onprogress: (note) => notes.push(note) },
+    { timeout: 50000, onprogress: (note) => notes.push(note) },
   );
   const elapsedMs = performance.now() - started;
   const body = input.parse(reply);
-  assert.equal(body.ok, false);
+  assert.equal(
+    body.ok,
+    false,
+    `deadline case completed after ${Math.round(elapsedMs)}ms: ${JSON.stringify(body).slice(0, 700)}`,
+  );
   assert.equal(body.error?.details?.outcome, "unknown");
   assert.equal(body.error?.details?.replay, false);
   assert(
@@ -101,7 +105,8 @@ export async function deadlineDuringProgress(input: {
     "a real engine terminal was held, not synthesized",
   );
   assert(
-    elapsedMs >= 7000 && elapsedMs < 12500,
+    // 15 s base + 9 s click + 3 s waits, then the 5 s allowance and 2 s of socket I/O: about 34 s.
+    elapsedMs >= 30000 && elapsedMs < 38000,
     `absolute deadline was not renewed: ${elapsedMs}ms`,
   );
   assert.equal(input.proxy.receipt.batchRequests, 1);
@@ -110,7 +115,7 @@ export async function deadlineDuringProgress(input: {
   assert.equal(
     state.count,
     1,
-    "deadline and held reply did not replay or deliver the later click",
+    "the deadline and the held reply did not replay the click",
   );
   assert(await input.observe(), "fresh observation follows the unknown result");
   return {
@@ -294,7 +299,10 @@ export async function wrongProgressId(input: {
   };
 }
 
-/** A real engine sends a large capture terminal while its peer consumes one byte per 100ms. */
+/**
+ * A real engine sends a large capture terminal while its peer accepts about 8 KiB per second, so
+ * every engine poll makes progress and only the total ten-second terminal budget can end the write.
+ */
 export async function trickleTerminal(input: {
   client: Client;
   proxy: Awaited<ReturnType<typeof batchFaultProxy>>;
@@ -309,6 +317,13 @@ export async function trickleTerminal(input: {
     { timeout: 55000, onprogress: () => {} },
   );
   const elapsedMs = performance.now() - started;
+  // A delivered terminal is a true success whose large text arrives as a resource link, so check
+  // this first: the case proved nothing about the budget if the peer absorbed the whole frame.
+  assert.equal(
+    input.proxy.receipt.completeTerminalAfterTrickle,
+    false,
+    `the engine must cut the terminal short; the peer took ${input.proxy.receipt.trickleBytes} bytes`,
+  );
   const body = input.parse(reply);
   assert.equal(
     body.ok,

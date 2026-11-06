@@ -102,7 +102,9 @@ function envelope(reply: Response): Envelope {
       if (typeof value.ok === "boolean") return value;
     } catch {}
   }
-  throw new Error("public MCP response contained no JSON envelope");
+  throw new Error(
+    `public MCP response contained no JSON envelope; blocks: ${reply.content.map((part) => part.type).join(",")}`,
+  );
 }
 
 async function checkpoint(value: Record<string, unknown>) {
@@ -495,14 +497,13 @@ try {
       client,
       proxy,
       arguments: {
+        // The public schema has no timeoutMs, so this budget comes from the steps themselves.
         ...args(observed, [
           { type: "click", elementId: observed.button.elementId },
           { type: "wait", ms: 1000 },
           { type: "wait", ms: 1000 },
           { type: "wait", ms: 1000 },
-          { type: "click", elementId: observed.button.elementId },
         ]),
-        timeoutMs: 3000,
       },
       readState: fixture.readState,
       parse: envelope,

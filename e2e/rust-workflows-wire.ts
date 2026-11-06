@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { Socket } from "node:net";
 import { createConnection, createServer } from "node:net";
 import type { Client } from "@modelcontextprotocol/client";
@@ -76,6 +77,12 @@ export async function lostReplyScenario(
 
 // Fill the real host connection gate with owned, idle sockets. These do not send
 // frames, so an engine_busy reply proves connection admission, not work admission.
+//
+// Peers open one at a time. macOS caps the listen queue at kern.ipc.somaxconn (128), the same
+// size as the host limit, and the acceptor polls every 10 ms. A same-tick burst overflows that
+// queue first: connect(2) fails with ECONNREFUSED, which Bun 1.3.8 reports as ENOENT even though
+// the socket exists, and too few peers may remain to reach the limit. Any such failure stays in
+// the receipt, and a socket that really vanished still fails this helper.
 export async function saturateEngineConnections(socketPath: string) {
   const sockets: Socket[] = [];
   const maxPeers = 144; // Current host limit is 128; bounded slack covers other active peers.
@@ -89,6 +96,7 @@ export async function saturateEngineConnections(socketPath: string) {
     unexpectedReplies: 0,
     connectErrors: 0,
     firstConnectError: "" as string,
+    socketPresentAtFirstConnectError: null as boolean | null,
     busyCode: "",
     busyMessage: "",
     confirmationCode: "",
@@ -111,13 +119,18 @@ export async function saturateEngineConnections(socketPath: string) {
       ),
     2500,
   );
-  try {
-    for (let index = 0; index < maxPeers; index++) {
+  const openPeers = async () => {
+    for (let index = 0; index < maxPeers && !firstBusy && !releasing; index++) {
       const peer = createConnection(socketPath);
       sockets.push(peer);
       let connected = false,
         refused = false,
         reply = "";
+      const settled = new Promise<void>((done) => {
+        peer.once("connect", done);
+        peer.once("error", () => done());
+        peer.once("close", () => done());
+      });
       peer.on("connect", () => {
         connected = true;
         receipt.connected++;
@@ -160,13 +173,22 @@ export async function saturateEngineConnections(socketPath: string) {
       });
       peer.on("error", (error) => {
         receipt.connectErrors++;
-        if (!receipt.firstConnectError)
+        if (!receipt.firstConnectError) {
           receipt.firstConnectError = String(error);
+          receipt.socketPresentAtFirstConnectError = existsSync(socketPath);
+        }
       });
       peer.on("close", () => {
         if (connected && !refused && !releasing) receipt.unexpectedClosures++;
       });
+      await settled;
+      await Bun.sleep(1);
     }
+  };
+  try {
+    void openPeers().catch((error: unknown) =>
+      rejectBusy?.(error instanceof Error ? error : new Error(String(error))),
+    );
     await busy;
     clearTimeout(timer);
     // A second fresh peer must also receive the real connection-limit refusal while
@@ -225,6 +247,11 @@ export async function saturateEngineConnections(socketPath: string) {
       receipt.unexpectedReplies,
       0,
       "only the actual connection-limit refusal is expected",
+    );
+    assert.notEqual(
+      receipt.socketPresentAtFirstConnectError,
+      false,
+      "the engine socket stayed bound during saturation",
     );
     return Object.assign(
       () => {

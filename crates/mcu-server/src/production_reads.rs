@@ -336,11 +336,9 @@ impl MigrationServer {
             }
             return Ok(success(state));
         }
-        let observation_id = state["observationId"].as_str().ok_or_else(|| {
-            PublicError::invalid(
-                "window/launch observation unavailable; wait for quiet and read again",
-            )
-        })?;
+        let observation_id = state["observationId"]
+            .as_str()
+            .ok_or_else(|| super::production_windows::read_withheld(&state))?;
         let operation = match name {
             "macos_start_app" => "start",
             "macos_activate_app" => "activate",

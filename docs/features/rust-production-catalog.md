@@ -90,6 +90,14 @@ native requests in ActionContract. A partial/uncertain result retains its action
 no adapter retries an input. A workflow report with `report.ok=false` is still a successfully
 returned report unless the service itself failed.
 
+`macos_activate_app` and `macos_window` read and act in one call. A read that issues no authority
+refuses with `delivery: "not_delivered"` and says why: `intervention_monitor_unavailable`,
+`user_interaction_active` (with `quietRemainingMs`), `user_intervention_requires_observation` or
+`observation_incomplete`. In the private VM an incomplete read also carries `readDiagnostic`: a
+reason code plus the number and AX error of the first failed structural read, counts only. With a
+complete read, the default foreground policy `never` still refuses activation with
+`foreground_blocked_by_policy`.
+
 The public recording schema has no `label` field in the audited source. Raw recording requests
 retain the backend label; public schemas do not claim an unapproved extension.
 
@@ -135,8 +143,16 @@ For MCP stdio backed by pipes or Unix sockets, progress uses reactor-backed, abo
 each active progress token is reserved within its own session. A duplicate active token or a
 token over 256 bytes is suppressed without changing the call. If either stdio descriptor is another type, ordinary
 stdio remains available and progress notifications are suppressed because safe output abort
-cannot be guaranteed. A congested progress write aborts the affected MCP session before any
-terminal result can overtake it; callers must observe before deciding what happened.
+cannot be guaranteed. When output is congested, a progress note that has not started is dropped
+and the session continues. A note that has started writing gets one second to finish; after that
+the MCP session aborts before any terminal result can overtake it, and callers must observe before
+deciding what happened. The E2E congests output through a FIFO it stops reading, because Bun's
+`child.stdout.pause()` does not stop delivery from a child process. On the engine socket, a terminal
+frame has at most ten seconds in total, so a slow peer cannot renew the write by accepting a little
+at a time. The socket is then closed and the caller reports unknown delivery. Each send carries a
+short `SO_SNDTIMEO`, because `MSG_DONTWAIT` does not stop a macOS AF_UNIX send from waiting for buffer
+space: measured, a large send sat blocked until its peer closed, so the budget never applied. The
+E2E's slow peer reads once a second.
 Batch progress identifies the last validated step entered. It does not assert that the step
 is still executing or that any input was dispatched; its fractional part is liveness since
 that entry, not a measured percentage of completion.

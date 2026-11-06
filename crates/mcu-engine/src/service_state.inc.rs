@@ -66,6 +66,10 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
+        // Authority changes first: new work must already be refused while the cleanup below runs.
+        if !matches!(&command, OperatorCommand::SetForegroundPolicy { .. }) {
+            self.operator.apply(command.clone());
+        }
         self.operator_cancel_capture_work(&command);
         #[cfg(target_os = "macos")]
         if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) {
@@ -99,13 +103,20 @@ impl LocalEngine {
             OperatorCommand::StopTarget { key, .. } => self.presentation.stop(None, Some(key)),
             _ => {}
         }
-        match command {
-            OperatorCommand::SetForegroundPolicy { mode, idle_seconds } => {
-                self.foreground_policy.set(mode, idle_seconds)
-            }
-            other => self.operator.apply(other),
+        if let OperatorCommand::SetForegroundPolicy { mode, idle_seconds } = command {
+            self.foreground_policy.set(mode, idle_seconds);
         }
         self.refresh_presentation();
+    }
+
+    /// Pause and Stop all answer first, whatever else holds input, so this reply cannot depend on
+    /// lock timing. Both replies are refusals: nothing was dispatched and no authority was used.
+    fn paused_outranks_busy(&self, error: EngineError) -> EngineError {
+        if error.code() == "action_busy" && self.operator.overview().paused {
+            EngineError::OperatorPaused
+        } else {
+            error
+        }
     }
 
     pub fn desktop_has_active_ownership(&self) -> bool {

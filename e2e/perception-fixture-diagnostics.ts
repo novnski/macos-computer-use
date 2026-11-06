@@ -11,6 +11,7 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
+import { waitForSettledTree } from "./rust-capture-readiness.js";
 import { signForTests } from "./sign.js";
 
 type State = {
@@ -53,6 +54,71 @@ async function waitFor(
     await Bun.sleep(30);
   }
   throw new Error(`fixture diagnostic timed out: ${label}`);
+}
+// The engine's scan refusal carries a fixed stage, AX code and counts. Nothing from the app.
+function scanRefusalReason(message: string) {
+  return (
+    message.match(
+      /secure-field scan could not complete \(([\w ;=.,:-]{1,300})\)/,
+    )?.[1] ?? null
+  );
+}
+function refusal(result: Awaited<ReturnType<Client["callTool"]>>) {
+  const error = (
+    result.structuredContent as
+      | { error?: { code?: string; message?: string } }
+      | undefined
+  )?.error;
+  return {
+    code: error?.code ?? null,
+    reason: scanRefusalReason(error?.message ?? ""),
+    images: result.content.filter((item) => item.type === "image").length,
+  };
+}
+// The main fixture reaches its probe after a stable pair. The fixture launched here must meet
+// the same precondition, so the armed read tests the group swap and not window start-up. The
+// first attempt is deliberately unsettled and recorded with its reason. A refusal must carry
+// no pixels. The armed assertions in runProbe are unchanged.
+async function requireStablePair(
+  client: Client,
+  pid: number,
+  record: Record<string, unknown>,
+) {
+  const attempts: ReturnType<typeof refusal>[] = [];
+  record.stablePairAttempts = attempts;
+  const initial = await client.callTool(
+    { name: "macos_observe", arguments: { app: String(pid), format: "json" } },
+    { timeout: 30_000 },
+  );
+  assert.notEqual(
+    initial.isError,
+    true,
+    "the just-launched fixture could not be observed",
+  );
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const result = await client.callTool(
+      {
+        name: "macos_observe",
+        arguments: {
+          app: String(pid),
+          includeScreenshot: true,
+          format: "json",
+        },
+      },
+      { timeout: 60_000 },
+    );
+    const outcome = refusal(result);
+    attempts.push(outcome);
+    if (result.isError !== true) {
+      assert.equal(outcome.images, 1, "a stable pair must return one image");
+      return;
+    }
+    assert.equal(outcome.images, 0, "a refused pair returned pixels");
+    await waitForSettledTree(client, { app: String(pid) });
+  }
+  throw new Error(
+    `the fixture never produced a stable pair: ${JSON.stringify(attempts)}`,
+  );
 }
 async function runProbe(
   client: Client,
@@ -100,6 +166,8 @@ async function runProbe(
   record.armed = summary(armed);
   record.after = summary(after);
   record.expectedErrorCode = error?.code === "observation_changed";
+  record.errorCode = error?.code ?? null;
+  record.scanRefusalReason = scanRefusalReason(message);
   record.images = result.content.filter((item) => item.type === "image").length;
   assert.equal(
     after.groupSwitches,
@@ -112,7 +180,11 @@ async function runProbe(
     "diagnostic reads must not dispatch input",
   );
   assert.equal(result.isError, true);
-  assert.equal(error?.code, "observation_changed");
+  assert.equal(
+    error?.code,
+    "observation_changed",
+    `armed pair refused with ${error?.code} (${record.scanRefusalReason})`,
+  );
   assert.equal(record.images, 0);
   assert.equal(
     /fixture-private-group-marker-7db2|q{64}/.test(message),
@@ -330,6 +402,7 @@ export async function verifyFixturePairDiagnostics(
       pid: alternatePid,
     };
     cases.push(denied);
+    await requireStablePair(context.client, alternatePid, denied);
     await runProbe(context.client, file, alternatePid, false, denied);
   } catch (error) {
     failure = error;

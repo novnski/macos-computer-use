@@ -8,8 +8,10 @@ function nativeServicesBindings(call,encode,write,helpers){
   const workflow=(action,args={})=>call("native.saved_workflow",{action,...args});
   const menuExtras=(config={})=>{const args={kind:"menu_extras",includeMenus:config.includeMenus??false,limit:config.limit??200};if(config.app!==undefined)args.target=appTarget(config.app);return call("native.desktop.read",args);};
   const find=match=>{
-    const query=options(match,["app","title","description","identifier"]),list=menuExtras(query),found=[];
-    for(let i=0;i<list.items.length;i++){const row=list.items[i];let hit=true;for(const key of ["title","description","identifier"])if(query[key]!==undefined&&row[key]!==query[key])hit=false;if(hit)found.push(row);}
+    const query=options(match,["app","bundleId","pid","title","description","identifier"]);
+    if((query.app!==undefined)+(query.bundleId!==undefined)+(query.pid!==undefined)>1)throw new TypeError("match takes one of app, bundleId or pid");
+    const owner=query.pid!==undefined?`${query.pid}`:query.bundleId??query.app,list=menuExtras(owner===undefined?{}:{app:owner}),found=[];
+    for(let i=0;i<list.items.length;i++){const row=list.items[i];let hit=true;for(const key of ["title","description","identifier"])if(query[key]!==undefined&&row[key]!==query[key])hit=false;if(query.bundleId!==undefined&&row.owner.bundleId!==query.bundleId)hit=false;if(query.pid!==undefined&&row.owner.pid!==query.pid)hit=false;if(hit)found.push(row);}
     if(found.length!==1)throw new Error(`ambiguous_menu_extra: expected one exact match; found ${found.length}`);
     return {listId:list.listId,itemId:found[0].itemId};
   };

@@ -108,7 +108,7 @@ static void sample(pid_t pid, NSString *source, NSRunningApplication *workspaceA
         @"killZero":@{@"result":@(killRet),@"errno":number_or_null(killRet != 0, (uint64_t)killErrno)} } mutableCopy];
     if (isWorkspace) append_limited(workspaceRows, row, 24, dropped);
     else if (isCandidate) append_limited(eligibleRows, row, 24, dropped);
-    else append_limited(otherRows, row, 16, dropped);
+    else append_limited(otherRows, row, 1024, dropped);
 }
 int main(void) {
     @autoreleasepool {

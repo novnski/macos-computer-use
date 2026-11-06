@@ -65,8 +65,11 @@ pub(super) fn foreground_pointer_lease_needed(
         .as_ref()
         .and_then(|id| state.elements.iter().find(|row| &row.id == id));
     if operation == Some("context_menu") {
-        return Ok(args["menuMethod"] == "right_click"
-            || !row.is_some_and(|row| row.actions.iter().any(|action| action == "AXShowMenu")));
+        let listed =
+            row.is_some_and(|row| row.actions.iter().any(|action| action == "AXShowMenu"));
+        // An explicit show_menu never uses the pointer, whether or not the row read its actions.
+        let method = &args["menuMethod"];
+        return Ok(method == "right_click" || (method != "show_menu" && !listed));
     }
     if operation != Some("click") {
         return Ok(true);

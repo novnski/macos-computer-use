@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import {
   axHarness,
   type Observation,
+  type Reply,
   type Row,
   refusal,
   success,
@@ -112,13 +113,14 @@ try {
     vertical: { visibleLength: number };
     horizontal: { visibleLength: number };
   };
+  const style = JSON.stringify(positioned.axScroll?.scrollerStyle);
   assert.ok(
     Math.abs(after.vertical.visibleLength - actual.visibleHeight) < 2,
-    "vertical geometry matches actual viewport",
+    `vertical geometry matches actual viewport: ${after.vertical.visibleLength} vs ${actual.visibleHeight}, ${style}`,
   );
   assert.ok(
     Math.abs(after.horizontal.visibleLength - actual.visibleWidth) < 2,
-    "horizontal geometry matches actual viewport",
+    `horizontal geometry matches actual viewport: ${after.horizontal.visibleLength} vs ${actual.visibleWidth}, ${style}`,
   );
   refusal(
     await h.wire({
@@ -168,24 +170,37 @@ try {
     elementId: pageArea.id,
     mode: "page",
     direction: "down",
-    pages: 1,
+    pages: 2,
     strategy: "page_action",
   }).reply;
-  if (pageArea.actions.includes("AXScrollDownByPage")) {
-    if (pageAction.ok)
-      assert.equal(
-        success<Result>(pageAction).axScroll?.directionMatched,
-        true,
-      );
-    else {
-      refusal(pageAction, "page_direction_inverted");
-      assert.ok(
-        ((await h.scroll.read()).scroll as Geometry).verticalKnob <
-          previous.verticalKnob,
-        "opposite page movement was read back and stopped",
-      );
-    }
-  } else refusal(pageAction, "page_action_unavailable");
+  // The row cannot predict this: observations do not read actions for AXScrollArea, and the engine
+  // reads the live list. AppKit moves a flipped document backwards (docs/features/ax-actions.md),
+  // so the fixture proves a real inversion. Asking for two pages proves it stops after the first.
+  if (pageAction.ok)
+    assert.equal(success<Result>(pageAction).axScroll?.directionMatched, true);
+  else if (pageAction.error?.code === "page_action_unavailable") {
+    assert.equal(pageAction.error.outcome, "refused");
+    await Bun.sleep(300);
+    assert.equal(
+      ((await h.scroll.read()).scroll as Geometry).y,
+      previous.y,
+      "a refused page action moved nothing",
+    );
+  } else {
+    refusal(pageAction, "page_direction_inverted");
+    assert.equal(pageAction.error?.outcome, "unknown");
+    await until(
+      async () => (await h.scroll.read()).scroll as Geometry,
+      (s) => s.verticalKnob < previous.verticalKnob,
+      "opposite page movement was read back",
+    );
+    await Bun.sleep(300);
+    const moved = (await h.scroll.read()).scroll as Geometry;
+    assert.ok(
+      Math.abs(previous.y - moved.y - (moved.visibleHeight - 10)) < 2,
+      `stopped after the first opposite page: ${previous.y} to ${moved.y}`,
+    );
+  }
   success(await scroll({ mode: "position", vertical: 0, horizontal: 0 }));
   const custom = await h.observe(h.scroll.pid);
   const offscreen = label(custom, "Row 77");
@@ -218,19 +233,30 @@ try {
     }).reply,
     "unsupported_action",
   );
-  success(
-    await h.wire({
-      method: "secondary_action",
-      observationId: arbitrary.observationId,
-      elementId: secondary.id,
-      action: "AXScrollToVisible",
-    }).reply,
-  );
+  const declared = await h.wire({
+    method: "secondary_action",
+    observationId: arbitrary.observationId,
+    elementId: secondary.id,
+    action: "AXScrollToVisible",
+  }).reply;
+  // On macOS 27 AppKit returns -25205 after this handler ran (docs/features/ax-actions.md). A
+  // secondary action has no readback to judge by, so that is outcome unknown, never replayed.
+  if (declared.ok) success(declared);
+  else {
+    refusal(declared, "accessibility_action_outcome_unknown");
+    assert.equal(declared.error?.outcome, "unknown");
+  }
+  const handlerRuns = async () =>
+    ((await h.scroll.read()).invocations as { name: string }[]).filter(
+      (e) => e.name === "scrollToVisible:Row 87",
+    ).length;
   await until(
-    async () => (await h.scroll.read()).invocations as { name: string }[],
-    (events) => events.some((e) => e.name === "scrollToVisible:Row 87"),
+    handlerRuns,
+    (runs) => runs > 0,
     "non-enumerated supported AX action ran",
   );
+  await Bun.sleep(300);
+  assert.equal(await handlerRuns(), 1, "the declared action ran exactly once");
   success(await scroll({ mode: "position", vertical: 0, horizontal: 0 }));
   const barReveal = await h.observe(h.scroll.pid);
   const stock = label(barReveal, "Row 90");
@@ -324,8 +350,37 @@ try {
   assert.equal(right.contextMenu?.closed, true);
   assert.equal(right.contextMenu?.pointerMoved, false);
 
+  type MenuEvent = { kind: string; item?: string };
+  const menuEvents = async () => (await h.menus.read()).events as MenuEvent[];
+  const count = (events: MenuEvent[], kind: string) =>
+    events.filter((e) => e.kind === kind).length;
+
+  // The rows of this view are AXGroup, whose actions observations do not read, so show_menu rests
+  // on the live list. The fixture proves the route: the command arrives with no right-click.
+  const beforeShown = await menuEvents();
+  const shown = success<Result>(await menu(["Beta"], "show_menu"));
+  assert.equal(shown.contextMenu?.method, "show_menu");
+  assert.deepEqual(shown.contextMenu?.chosen, ["Beta"]);
+  assert.equal(shown.contextMenu?.closed, true);
+  assert.equal(shown.contextMenu?.frontmostChanged, false);
+  assert.equal(shown.contextMenu?.pointerMoved, false);
+  const afterShown = await until(
+    menuEvents,
+    (events) =>
+      events.some((e) => e.kind === "menu_choose" && e.item === "Beta"),
+    "AXShowMenu menu command reached fixture",
+  );
+  assert.equal(
+    count(afterShown, "menu_right_down"),
+    count(beforeShown, "menu_right_down"),
+    "show_menu sent no right-click",
+  );
+
   const cancelledSeen = await h.observe(h.menus.pid);
   const contextTarget = label(cancelledSeen, "Context target");
+  // The fixture writes its state every 100 ms; count from after the last menu's events landed.
+  await Bun.sleep(150);
+  const beforeCancel = await menuEvents();
   await h.menus.command("menu-stall before 900");
   const cancel = h.wire({
     method: "context_menu",
@@ -333,21 +388,55 @@ try {
     elementId: contextTarget.id,
     menuMethod: "show_menu",
   });
+  let answered: Reply | undefined;
+  void cancel.reply.then(
+    (reply) => {
+      answered = reply;
+    },
+    () => {},
+  );
   await until(
-    async () => existsSync(h.menus.openedMarker),
+    async () => existsSync(h.menus.openedMarker) || answered !== undefined,
     Boolean,
     "fixture proved the menu opener dispatched",
+  );
+  assert.ok(
+    existsSync(h.menus.openedMarker),
+    `fixture proved the menu opener dispatched: ${JSON.stringify(answered)}`,
   );
   await h.cancel(cancel.id);
   const cancelled = await cancel.reply;
   refusal(cancelled, "cancelled");
   assert.equal(cancelled.error?.details?.outcome, "unknown");
+  const cancelledMenu = cancelled.error?.details?.contextMenu as
+    | { closed: boolean; method: string }
+    | undefined;
+  assert.equal(cancelledMenu?.method, "show_menu");
   assert.equal(
-    (cancelled.error?.details?.contextMenu as { closed: boolean } | undefined)
-      ?.closed,
+    cancelledMenu?.closed,
     true,
     "cancelled delayed opener cleaned its own menu",
   );
+  // Independent of the reply: the fixture saw one opener, its menu close and no choice.
+  await until(
+    menuEvents,
+    (events) => count(events, "menu_close") > count(beforeCancel, "menu_close"),
+    "fixture saw the cancelled menu close",
+  );
+  await Bun.sleep(300);
+  const afterCancel = await menuEvents();
+  for (const [kind, added] of [
+    ["menu_stall", 1],
+    ["menu_open", 1],
+    ["menu_close", 1],
+    ["menu_right_down", 0],
+    ["menu_choose", 0],
+  ] as const)
+    assert.equal(
+      count(afterCancel, kind) - count(beforeCancel, kind),
+      added,
+      `${kind} after the cancelled opener, never replayed`,
+    );
   assert.equal(
     success<Result>(await menu()).contextMenu?.closed,
     true,

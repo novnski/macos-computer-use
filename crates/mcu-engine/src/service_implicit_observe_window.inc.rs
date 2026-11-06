@@ -71,6 +71,21 @@ impl LocalEngine {
         } else {
             self.guarded_observe(options.observe.clone(), control)?
         };
+        // The Dock and other system UI never have a window to capture (round 3, 1dac89be).
+        #[cfg(target_os = "macos")]
+        if options.include_screenshot
+            && before.windows.is_empty()
+            && native::is_system_ui_surface(&before.app)
+        {
+            self.observation_store().retire(&before.observation_id);
+            return Err(perception::error(
+                "window_not_found",
+                &format!(
+                    "{} has no window of its own to capture (it is system UI). Nothing was captured. macos_observe lists its elements, and macos_screenshot {{displayId}} shows the display it draws on.",
+                    before.app.name
+                ),
+            ));
+        }
         if !options.include_screenshot && options.text.is_none() && options.marks.is_none() {
             let ax_quality = Some(ax_quality::report(&before, None));
             return Ok(PerceptionResult {

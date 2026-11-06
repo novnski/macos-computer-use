@@ -50,7 +50,7 @@ their existing text-only shape. Lifecycle remains an engine-wire API, not a new 
 
 The `rust-menus` suite now saturates the engine while the real fixture holds an AX revalidation
 read. It first proves that the native mutation lock is held, then aborts and requires that lock
-to become available within one second while all seven inert peers remain connected and the native
+to become available within one second while all inert peers remain connected and the native
 callback is still incomplete. It then waits for callback completion and checks no late invocation.
 The lock is the prompt engine-side oracle; an SDK abort alone is not one.
 

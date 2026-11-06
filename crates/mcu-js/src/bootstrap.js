@@ -294,7 +294,7 @@
   const modules = makeRuntimeModules(utility,runtimeInfo,runtimeBytes,guardCallback,format);
   Object.assign(globalThis,runtimeBytes,{require:modules.require,process:modules.process,URL:modules.URL,URLSearchParams:modules.URLSearchParams});
   globalThis.performance = Object.freeze({now});
-  const native = nativeBindings(call, encode, capture, emitImage, write, documentation, emitNativeImage, acceptNativeImage,stage,writeObserved);
+  const native = nativeBindings(call, encode, capture, emitImage, write, documentation, emitNativeImage, acceptNativeImage,stage,writeObserved,()=>epoch);
   const browsers = browserBindings(call, encode, capture, emitImage, write, guardCallback,stageUpload,trackBrowserWork);
   globalThis.cua = Object.freeze({
     ...native.services,

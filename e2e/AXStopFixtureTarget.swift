@@ -14,15 +14,27 @@ func children(_ element: AXUIElement) -> (AXError, [AXUIElement]) {
 }
 func title(_ element: AXUIElement) -> String { read(element, kAXTitleAttribute) as? String ?? "" }
 func role(_ element: AXUIElement) -> String { read(element, kAXRoleAttribute) as? String ?? "" }
+// Fixed stage names, raw AX codes and counts only: why the last menu read was inconclusive.
+var stateDetail: [String: Any] = [:]
+// nil only when the owner did not answer. A closed menu can stay in the tree with an empty frame
+// or none, and an open menu always has a real one, so anything else counts as not visible.
 func onScreen(_ element: AXUIElement) -> Bool? {
-    guard let position = read(element, kAXPositionAttribute), let size = read(element, kAXSizeAttribute),
-          CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+    var position: CFTypeRef?
+    var size: CFTypeRef?
+    let positionCode = AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &position)
+    let sizeCode = AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &size)
+    if positionCode == .cannotComplete || sizeCode == .cannotComplete {
+        stateDetail = ["stage": "menu_frame", "positionCode": positionCode.rawValue, "sizeCode": sizeCode.rawValue]
+        return nil
+    }
+    guard let position, let size,
+          CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return false }
     var point = CGPoint.zero
     var dimensions = CGSize.zero
     guard AXValueGetValue(unsafeBitCast(position, to: AXValue.self), .cgPoint, &point),
           AXValueGetValue(unsafeBitCast(size, to: AXValue.self), .cgSize, &dimensions),
           [point.x, point.y, dimensions.width, dimensions.height].allSatisfy(\.isFinite),
-          dimensions.width > 1, dimensions.height > 1 else { return nil }
+          dimensions.width > 1, dimensions.height > 1 else { return false }
     var display: CGDirectDisplayID = 0
     var count: UInt32 = 0
     guard CGGetDisplaysWithPoint(CGPoint(x: point.x + dimensions.width / 2, y: point.y + dimensions.height / 2), 1, &display, &count) == .success else { return nil }
@@ -64,21 +76,43 @@ AXUIElementSetMessagingTimeout(item, 0.3)
 func menuState() -> (AXUIElement?, Bool) {
     guard !worker.isTerminated else { return (nil, false) }
     let (itemCode, itemChildren) = children(item)
-    if itemCode != .success && itemCode != .noValue && itemCode != .attributeUnsupported { return (nil, false) }
+    // Matches e2e/MenuControl.swift, which reaches this status menu on macOS 27: only a timeout
+    // leaves the state unknown. Any other refusal means the item exposes no menu right now.
+    if itemCode == .cannotComplete {
+        stateDetail = ["stage": "item_children", "code": itemCode.rawValue]
+        return (nil, false)
+    }
     func visibleMenus(_ elements: [AXUIElement]) -> [AXUIElement]? {
         var menus: [AXUIElement] = []
         for element in elements {
-            guard let kind = read(element, kAXRoleAttribute) as? String else { return nil }
-            guard kind == kAXMenuRole as String else { continue }
+            var kind: CFTypeRef?
+            let code = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &kind)
+            if code == .cannotComplete {
+                stateDetail = ["stage": "child_role", "code": code.rawValue, "count": elements.count]
+                return nil
+            }
+            guard kind as? String == kAXMenuRole as String else { continue }
             guard let visible = onScreen(element) else { return nil }
             if visible { menus.append(element) }
         }
         return menus
     }
-    guard let itemMenus = visibleMenus(itemChildren), itemMenus.count <= 1 else { return (nil, false) }
+    guard let itemMenus = visibleMenus(itemChildren) else { return (nil, false) }
+    guard itemMenus.count <= 1 else {
+        stateDetail = ["stage": "item_menus", "count": itemMenus.count]
+        return (nil, false)
+    }
     if let menu = itemMenus.first { AXUIElementSetMessagingTimeout(menu, 0.3); return (menu, true) }
     let (rootCode, rootChildren) = children(app)
-    guard rootCode == .success, let rootMenus = visibleMenus(rootChildren), rootMenus.count <= 1 else { return (nil, false) }
+    guard rootCode == .success else {
+        stateDetail = ["stage": "root_children", "code": rootCode.rawValue]
+        return (nil, false)
+    }
+    guard let rootMenus = visibleMenus(rootChildren) else { return (nil, false) }
+    guard rootMenus.count <= 1 else {
+        stateDetail = ["stage": "root_menus", "count": rootMenus.count]
+        return (nil, false)
+    }
     if let menu = rootMenus.first { AXUIElementSetMessagingTimeout(menu, 0.3); return (menu, true) }
     return (nil, true)
 }
@@ -111,10 +145,17 @@ func fail(_ reason: String, grace: TimeInterval = 0) -> Never {
     result["closed"] = closed; result["cleanup"] = cleanup; result["error"] = reason
     emit(result)
 }
-let initial = menuState()
+// These reads are passive, so a briefly busy worker gets a bounded wait. Nothing is pressed yet.
+var initial = menuState()
+let initialDeadline = Date().addingTimeInterval(2)
+while !initial.1 && Date() < initialDeadline {
+    usleep(100_000)
+    initial = menuState()
+}
 guard initial.1, initial.0 == nil else {
     // AXCancel can commit an existing selection. Do not touch a pre-existing menu.
     result["error"] = initial.1 ? "menu_already_open" : "owner_unresponsive"
+    if !initial.1 { result["stateDetail"] = stateDetail }
     result["cleanup"] = "not_attempted_unknown_prior_menu"
     emit(result)
 }

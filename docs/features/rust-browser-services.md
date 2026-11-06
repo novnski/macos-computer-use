@@ -51,6 +51,19 @@ verifies the marker, ownership and exact Chrome profile command before killing o
 Dead-owner profiles are swept at the next launch. Launch cancellation/deadline checks run
 inside preparation, including immediately before Chrome is spawned.
 
+An isolated browser loads the extension that ships with its server: `Contents/Resources/mcp/extension`
+for a signed app's `Contents/MacOS` executables, or `extension/` beside the executables in a
+development directory. `MACOS_COMPUTER_USE_DIST_DIR` overrides the executable directory and resolves
+the same way. An extension without cleanup protocol 1 still registers, but every connection to it
+refuses with `extension_update_required`. `bun run build` does not refresh `dist/extension`, which
+only `scripts/build-legacy.ts` writes, so the VM suite sets this variable to the built app.
+
+An isolated browser runs headless, so AppKit never lists it and the usual PID lookup cannot find it.
+The browser host that it launched says so in its policy request, and the engine then accepts a live
+process of this user that is the main executable of an app bundle. Every target policy check still
+applies. Any other unlisted process still refuses with `browser_policy_unavailable`. With a finance or
+developer-tool category policy on, this also refuses, because a category needs an AppKit entry.
+
 Each artifact category admits at most 512 retained outputs and 2 GiB under a shared lock.
 Published outputs are retained; capacity exhaustion refuses a new publication. Verified
 partial directories from dead writers are recovered at the next admission. Streams retained
@@ -64,7 +77,8 @@ profile and connection cleanup. `resource_state()` and `wait_for_cleanup()` prov
 readback; failed or pending cleanup remains visible to the server's shutdown ownership gate.
 
 The production VM E2E entry point is `e2e/rust-browser-api.ts`, with focused service and
-owner-crash helpers. It writes `services-evidence.json`, native hashes, decoded GIF timing,
+owner-crash helpers. It writes `services-evidence.json` (on failure too, with `complete: false`
+and the steps that finished), native hashes, decoded GIF timing,
 redaction-pixel evidence and the exact cell receipts. These sources define repeatable tests;
 passing static checks alone does not establish VM acceptance.
 

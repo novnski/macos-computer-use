@@ -28,6 +28,11 @@ import {
   privateEngineEnvironment,
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import {
+  assertSettledRecovery,
+  stallRecorded,
+  waitForQuiet,
+} from "./rust-successor-settle.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -56,6 +61,13 @@ type FixtureState = {
   firstPassAtMs: number;
   rootFaultAtMs: number;
   generation: number;
+  uptimeMs: number;
+  lastStallAtMs: number;
+  lastStallMs: number;
+  maxStallMs: number;
+  stallCount: number;
+  stallTotalMs: number;
+  maxWriteMs: number;
 };
 type Element = {
   id: string;
@@ -229,6 +241,8 @@ try {
     assert.equal(response.isError, false, resultText(response));
     return rustObservation<Observation>(response);
   };
+  const waitForFixtureQuiet = (mode: Mode) =>
+    waitForQuiet(() => readState(mode));
   const press = (observationId: string, elementId: string) =>
     client.callTool(
       {
@@ -361,12 +375,16 @@ try {
         `${mode} clear acknowledgement`,
         15_000,
       );
+      // The first full read after a hang can precede the stall, so drain before the real look.
+      await observe(fixture.pid);
+      const recoveryQuiet = await waitForFixtureQuiet(mode);
       const fresh = await observe(fixture.pid);
       assert.equal(fresh.app.pid, fixture.pid);
       const recoveryTarget = fresh.elements.find(
         (element) => element.identifier === "rust.successor.press",
       );
       assert.ok(recoveryTarget?.id, `${mode}: recovered target observed`);
+      const beforeRecovery = await readState(mode);
       const recoveryStarted = performance.now();
       const recoveryResponse = await press(
         fresh.observationId,
@@ -379,6 +397,10 @@ try {
         resultText(recoveryResponse),
       );
       const recovery = JSON.parse(resultText(recoveryResponse)) as Action;
+      const afterRecovery =
+        recovery.effect?.settled === true
+          ? await readState(mode)
+          : await stallRecorded(() => readState(mode));
       assert.ok(
         recoveryWallMs < 6_000,
         `${mode}: recovery wall bound ${recoveryWallMs}ms`,
@@ -393,14 +415,9 @@ try {
         2,
         `${mode}: recovery mutation`,
       );
-      check(`${mode}: recovery observation`, () => {
-        assert.equal(recovery.requiresObservation, false);
-        assert.ok(recovery.observationId);
-        assert.ok(recovery.elements?.length);
-        assert.equal(recovery.postReadError, undefined);
-        assert.equal(recovery.effect?.kind, "changed");
-        assert.equal(recovery.effect?.settled, true);
-      });
+      check(`${mode}: recovery observation`, () =>
+        assertSettledRecovery(recovery),
+      );
       scenarios.push({
         mode,
         first: shape(action),
@@ -415,6 +432,17 @@ try {
         staleReplay: true,
         recovery: shape(recovery),
         recoveryWallMs,
+        recoveryHealth: {
+          ...recoveryQuiet,
+          stalledMs: Math.round(
+            afterRecovery.stallTotalMs - beforeRecovery.stallTotalMs,
+          ),
+          stallsDuringRecovery:
+            afterRecovery.stallCount - beforeRecovery.stallCount,
+          lastStallMs: Math.round(afterRecovery.lastStallMs),
+          maxStallMs: Math.round(afterRecovery.maxStallMs),
+          maxWriteMs: Math.round(afterRecovery.maxWriteMs),
+        },
         pressCount: (await readState(mode)).pressCount,
       });
       assertUserFocusKept(userFront, `${mode} paired-read fault`);
@@ -461,13 +489,19 @@ try {
       event.fields?.operation === "engine.press",
   );
   traceSpans = starts.length;
+  const presses = modes.flatMap((mode) => [
+    { mode, phase: "initial" },
+    { mode, phase: "stale replay" },
+    { mode, phase: "recovery" },
+  ]);
   check("one press trace per request", () =>
-    assert.equal(starts.length, modes.length * 3),
+    assert.equal(starts.length, presses.length),
   );
   for (const [index, start] of starts.entries()) {
-    const mode = modes[Math.floor(index / 3)];
-    const phase = ["initial", "stale replay", "recovery"][index % 3];
-    check(`${mode ?? "extra"}: ${phase} trace terminal`, () => {
+    const mode = presses[index]?.mode ?? "extra";
+    const phase = presses[index]?.phase ?? "extra";
+    const refused = phase === "stale replay";
+    check(`${mode}: ${phase} trace terminal`, () => {
       assert.ok(start.traceId && start.spanId);
       const endings = trace.filter(
         (event) =>
@@ -478,10 +512,10 @@ try {
       );
       assert.equal(endings.length, 1);
       const terminal = endings[0]?.fields;
-      assert.equal(terminal?.outcome, index % 3 === 1 ? "refused" : "success");
+      assert.equal(terminal?.outcome, refused ? "refused" : "success");
       assert.equal(
         terminal?.errorCode,
-        index % 3 === 1 ? "native_action_refused" : undefined,
+        refused ? "native_action_refused" : undefined,
       );
       assert.ok(
         typeof terminal?.durationMs === "number" && terminal.durationMs >= 0,

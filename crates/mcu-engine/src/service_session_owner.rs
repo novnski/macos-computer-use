@@ -122,6 +122,36 @@ impl LocalEngine {
         self.session_cleanup_changed(control.session_id());
         Ok(())
     }
+    /// An action of this turn that still holds input stays ahead of the turn's focus and operator
+    /// cleanup. Disconnect needs no such wait: it cancels first and its lease outlives the request.
+    /// Another session's holder is no reason to wait, and the wait never contends for the lock.
+    pub(crate) fn settle_turn_input(
+        &self,
+        session: &str,
+        control: &RequestControl,
+    ) -> Result<(), EngineError> {
+        let own = usize::from(control.session_id() == session);
+        let settled = crate::action_lock_health::wait_for_input_release(
+            std::time::Duration::from_secs(4),
+            || {
+                self.capture_admission.with_sessions(|state| {
+                    state
+                        .controls
+                        .values()
+                        .filter(|other| other.session_id() == session)
+                        .count()
+                        > own
+                })
+            },
+        );
+        if settled {
+            Ok(())
+        } else {
+            Err(EngineError::AccessibilityActionOutcomeUnknown(
+                "turn_action_still_holds_input".into(),
+            ))
+        }
+    }
     fn begin_engine_session_cleanup(&self, session: &str) {
         self.observation_store().forget_session(session);
         self.structured.forget_session(session);

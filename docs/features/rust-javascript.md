@@ -91,7 +91,7 @@ migration-probe mode, each action consumes the wrapper's observation; explicitly
 before the next action, even after a refusal.
 It never guesses a replacement target, auto-refreshes a ref or replays a failed cell. The
 engine revalidates the original authority at dispatch. `getLastResult` exposes a copy of
-the last successful result; a successor is not silently substituted for previously seen refs.
+the last successful result; a successor is not silently substituted for previously seen refs. In production compatibility mode, a settled no-image action's successor may serve privately as the source of the next hidden refresh in the same cell. It is one-use, never published, never remaps refs and does not survive the cell; a later cell needs an explicit read. Any uncertain action outcome also needs one.
 In production compatibility mode, a read with no previous formatted tree returns the full
 tree; later reads normally return a diff. Set `disableDiffing:true` to request the full tree.
 Migration-probe mode always formats the full tree.

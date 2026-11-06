@@ -1,12 +1,21 @@
 // VM-only: prove protected-bundle quit and force-quit never reach a fixture process.
-// This uses a separately signed stand-in, never the real Finder.
+// This uses a separately signed stand-in, never a real protected app. The stand-in must not borrow
+// the bundle ID of an app with a permanent Dock item: a full run that had used com.apple.finder
+// here later read the real, live Finder as not running in the Dock (docs/features/system-ui.md).
+// The refusal is one list, so this entry proves the same path; the real Finder's refusal is in
+// native-actions case 42.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
-import { eventually, refused, setup } from "./rust-system-lifecycle-helpers.js";
+import {
+  data,
+  eventually,
+  refused,
+  setup,
+} from "./rust-system-lifecycle-helpers.js";
 import { signForTests } from "./sign.js";
 
 type Identity = {
@@ -14,7 +23,7 @@ type Identity = {
   executable: string;
   processStart: string;
 };
-const protectedBundle = "com.apple.finder";
+const protectedBundle = "com.apple.TextInputMenuAgent";
 // setup verifies both the VM flag and hypervisor before launching any fixture.
 // Its ordinary artifact name is retained so its exact-path cleanup recognizes the fixture.
 const lab = await setup({ bundleId: protectedBundle, expected: 2 });
@@ -22,7 +31,23 @@ const evidence: Record<string, unknown> = { protectedBundle, checks: [] };
 const checks = evidence.checks as unknown[];
 let failure: unknown;
 let cleanupFailure: unknown;
+// Evidence only; system-ui's Finder check is the oracle. Setup's probe has already launched and
+// closed one stand-in, so the first reading shows whether a whole stand-in lifetime changed the row.
+const realFinderInDock = async () => {
+  const reply = await lab.call({ method: "desktop_read", kind: "dock" });
+  if (!reply.ok) return { rows: 0, running: null, error: reply.error?.code };
+  const { items } = data<{
+    items: { kind?: string; running?: boolean | null; url?: string }[];
+  }>(reply);
+  const row = items.find(
+    (item) =>
+      item.kind === "application" &&
+      (item.url ?? "").replace(/\/$/, "").endsWith("/Finder.app"),
+  );
+  return { rows: items.length, running: row?.running ?? null };
+};
 try {
+  const dockAfterProbe = await realFinderInDock();
   const plist = resolve(lab.bundlePath, "Contents/Info.plist");
   assert.equal(
     execFileSync(
@@ -116,6 +141,10 @@ try {
       identity: afterIdentity,
     });
   }
+  evidence.dockFinder = {
+    afterProbe: dockAfterProbe,
+    whileRunning: await realFinderInDock(),
+  };
 } catch (error) {
   failure = error;
 } finally {

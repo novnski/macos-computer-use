@@ -1,3 +1,4 @@
+include!("service_qt_route_hint.inc.rs");
 // Effect summaries use only already-read, stable-ID rows; they never initiate an AX read.
 const CONTRACT_VALUE_LIMIT: usize = 8;
 
@@ -88,6 +89,13 @@ fn contract_compact_effect(
         return serde_json::json!({"kind":"unknown","summary":"The action was dispatched; effect evidence is unavailable."});
     };
     let raw_kind = original["kind"].as_str().unwrap_or("unknown");
+    // AppKit revises the title bar by itself, so that alone is not this action's effect, unless
+    // the action aimed there. A point target stays opaque and reads unknown below.
+    let target_in_titlebar = stored.is_none_or(|stored| {
+        wire["target"]["elementId"].as_str().or_else(||wire["elementId"].as_str())
+            .is_some_and(|id|titlebar_subtree_ids(&stored.elements).contains(id))
+    });
+    let raw_kind = if original["titlebarChurn"] == true && !target_in_titlebar { "unchanged" } else { raw_kind };
     // A healthy adaptive cap retains the result of a complete final read internally,
     // but intentionally publishes no successor authority. Preserve that observation as
     // scoped no-change evidence while retaining settled=false and requiresObservation.
@@ -119,6 +127,9 @@ fn contract_compact_effect(
     let mut result = original.clone();
     result["kind"] = serde_json::json!(kind);
     result["summary"] = serde_json::json!(summary);
+    if let Some(object) = result.as_object_mut() {
+        object.remove("titlebarChurn");
+    }
     result
 }
 

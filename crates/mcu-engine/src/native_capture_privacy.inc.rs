@@ -89,6 +89,32 @@
         Ok(value)
     }
 
+    // AXFocusedWindow returns an attached sheet, which has its own Quartz window but is not one of
+    // the app's AX windows, so it can pass neither revalidation nor pairing. Capture the window
+    // that owns it; that window's secure-field scan already walks the sheet as its child.
+    fn capture_sheet_owner(window: AXUIElement, pid: i32, budget: &mut NativeAxReadBudget, control: &RequestControl) -> Result<AXUIElement, EngineError> {
+        let role = budget.read(&window, || window.role());
+        capture_checkpoint(control)?;
+        if budget.exhausted() || budget.timed_out() > 0 {
+            return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
+        }
+        if !role.as_ref().is_some_and(|role| *role == "AXSheet") {
+            return Ok(window);
+        }
+        let owner = budget.read(&window, || window.parent())
+            .filter(|owner| context_owner(owner, pid))
+            .ok_or(EngineError::WindowNotFound)?;
+        let owner_role = budget.read(&owner, || owner.role());
+        capture_checkpoint(control)?;
+        if budget.exhausted() || budget.timed_out() > 0 {
+            return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
+        }
+        if !owner_role.as_ref().is_some_and(|role| *role == "AXWindow") {
+            return Err(EngineError::WindowNotFound);
+        }
+        Ok(owner)
+    }
+
     fn capture_window(root: &AXUIElement, pid: i32, id: Option<u32>, control: &RequestControl) -> Result<AXUIElement, EngineError> {
         let mut budget = capture_ax_budget(control);
         let Some(id) = id else {
@@ -101,7 +127,7 @@
             if budget.exhausted() || budget.timed_out() > 0 {
                 return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
             }
-            return window.ok_or(EngineError::WindowNotFound);
+            return capture_sheet_owner(window.ok_or(EngineError::WindowNotFound)?, pid, &mut budget, control);
         };
         let bounds = capture_window_bounds(pid, id)?;
         let windows = budget.read(root, || root.windows()).ok_or(EngineError::WindowNotFound)?;
@@ -152,6 +178,23 @@
             | "AXHeading" | "AXProgressIndicator" | "AXBusyIndicator" | "AXLevelIndicator" | "AXRadioGroup")
     }
 
+    // Refusal detail is limited to fixed stage names, AX error codes and counts. Roles, titles
+    // and values are app content and must never appear here.
+    fn capture_scan_incomplete(stage: &str, error: Option<&accessibility::Error>, depth: u8, nodes: usize) -> EngineError {
+        let code = match error {
+            Some(accessibility::Error::Ax(code)) => code.to_string(),
+            Some(_) => "other".to_string(),
+            None => "no_reply".to_string(),
+        };
+        EngineError::CapturePrivacyIncomplete(format!("{stage}; ax={code}; depth={depth}; nodes={nodes}"))
+    }
+
+    // Numbers only, for a geometry refusal. Window bounds are already public in every observation.
+    fn capture_bounds_delta(x: f64, y: f64, width: f64, height: f64, expected: CGRect) -> String {
+        format!("dx={},dy={},dw={},dh={}", x - expected.origin.x, y - expected.origin.y,
+            width - expected.size.width, height - expected.size.height)
+    }
+
     // Privacy walks never read values or descendants of secure fields. Missing optional subrole
     // is normal; errors reading role/children, unreadable secure geometry or any bound fail closed.
     fn capture_secure_regions(window: &AXUIElement, control: &RequestControl) -> Result<Vec<ElementFrame>, EngineError> {
@@ -162,36 +205,44 @@
         while let Some((element, depth)) = queue.pop_front() {
             capture_checkpoint(control)?;
             if budget.exhausted() || seen.len() >= 6_000 || depth > 40 {
-                return Err(EngineError::CapturePrivacyIncomplete("scan bound reached".into()));
+                return Err(capture_scan_incomplete("scan bound reached", None, depth, seen.len()));
             }
             let identity = unsafe { CFHash(element.as_CFTypeRef()) };
             if !seen.insert(identity) { continue; }
-            let role = budget.read_structural(&element, false, || element.role())
-                .ok_or_else(|| EngineError::CapturePrivacyIncomplete("role unreadable".into()))?.to_string();
+            let role = match budget.read_result(&element, || element.role()) {
+                Some(Ok(role)) => role.to_string(),
+                Some(Err(error)) => return Err(capture_scan_incomplete("role unreadable", Some(&error), depth, seen.len())),
+                None => return Err(capture_scan_incomplete("role unreadable", None, depth, seen.len())),
+            };
             let subrole = budget.read_result(&element, || element.subrole())
-                .ok_or_else(|| EngineError::CapturePrivacyIncomplete("subrole deadline".into()))?;
+                .ok_or_else(|| capture_scan_incomplete("subrole deadline", None, depth, seen.len()))?;
             let secure = match subrole {
                 Ok(value) => value == kAXSecureTextFieldSubrole,
                 Err(error) if is_absent_ax_attribute(&error) => false,
                 Err(accessibility::Error::Ax(code)) if code == kAXErrorFailure && capture_role_cannot_be_secure(&role) => false,
-                Err(_) => return Err(EngineError::CapturePrivacyIncomplete("subrole unreadable".into())),
+                Err(error) => return Err(capture_scan_incomplete("subrole unreadable", Some(&error), depth, seen.len())),
             };
             if secure {
                 let field = frame_budgeted(&element, &mut budget).filter(|frame| frame.width > 0.0 && frame.height > 0.0)
-                    .ok_or_else(|| EngineError::CapturePrivacyIncomplete("secure geometry unreadable".into()))?;
+                    .ok_or_else(|| capture_scan_incomplete("secure geometry unreadable", None, depth, seen.len()))?;
                 regions.push(ElementFrame { x: field.x - 2.0, y: field.y - 2.0,
                     width: field.width + 4.0, height: field.height + 4.0 });
                 continue;
             }
-            let children = budget.read_structural(&element, permits_absent_children(&role), || element.children());
+            let children = match budget.read_result(&element, || element.children()) {
+                Some(Ok(children)) => Some(children),
+                Some(Err(error)) if permits_absent_children(&role) && is_absent_ax_attribute(&error) => None,
+                Some(Err(error)) => return Err(capture_scan_incomplete("children unreadable", Some(&error), depth, seen.len())),
+                None => return Err(capture_scan_incomplete("children unreadable", None, depth, seen.len())),
+            };
             if let Some(children) = children {
                 if queue.len().saturating_add(children.len() as usize) > 6_000 {
-                    return Err(EngineError::CapturePrivacyIncomplete("child count exceeds scan bound".into()));
+                    return Err(capture_scan_incomplete("child count exceeds scan bound", None, depth, seen.len()));
                 }
                 for child in children.iter() { queue.push_back((child.clone(), depth + 1)); }
             }
             if !budget.structurally_complete() {
-                return Err(EngineError::CapturePrivacyIncomplete("children unreadable".into()));
+                return Err(capture_scan_incomplete("children unreadable", None, depth, seen.len()));
             }
         }
         regions.sort_by(|a, b| a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y)));

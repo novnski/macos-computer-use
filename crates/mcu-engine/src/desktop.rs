@@ -90,6 +90,7 @@ pub enum AgentDeskAction {
 pub(crate) enum DesktopCommand {
     Read(
         DesktopReadOptions,
+        Option<Value>,
         RequestControl,
         mpsc::SyncSender<Result<Value, EngineError>>,
     ),
@@ -161,8 +162,18 @@ impl DesktopRegistry {
         options: DesktopReadOptions,
         control: &RequestControl,
     ) -> Result<Value, EngineError> {
+        self.read_listing_own_item(options, None, control)
+    }
+    /// `own_status_item` holds the frame of the worker's own visible status item, for a
+    /// system-wide status-item list; `None` while it is hidden.
+    pub(crate) fn read_listing_own_item(
+        &self,
+        options: DesktopReadOptions,
+        own_status_item: Option<Value>,
+        control: &RequestControl,
+    ) -> Result<Value, EngineError> {
         self.call(control, |reply| {
-            DesktopCommand::Read(options, control.clone(), reply)
+            DesktopCommand::Read(options, own_status_item, control.clone(), reply)
         })
     }
     pub(crate) fn action(

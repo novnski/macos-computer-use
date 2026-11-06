@@ -20,8 +20,12 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        if foreground_delivery {
+            self.foreground_policy
+                .refuse_never("foreground pointer lease")?;
+        }
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
             .transpose()?;
@@ -55,7 +59,8 @@ impl LocalEngine {
                     active_lease.as_ref(),
                 )
             },
-        )?;
+        )
+        .map_err(|error| native::pointer_refusal_diagnostic(error, &stored, &options.element_id))?;
         let mut result = {
             let active_lease = lease.borrow();
             self.settled_action_successor(&stored, result, control, active_lease.as_ref())?
@@ -85,8 +90,12 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        if foreground_delivery {
+            self.foreground_policy
+                .refuse_never("foreground pointer lease")?;
+        }
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
             .transpose()?;
@@ -120,7 +129,8 @@ impl LocalEngine {
                     active_lease.as_ref(),
                 )
             },
-        )?;
+        )
+        .map_err(|error| native::pointer_refusal_diagnostic(error, &stored, &options.element_id))?;
         let mut result = {
             let active_lease = lease.borrow();
             self.action_successor(&stored, result, control, active_lease.as_ref())?
@@ -150,8 +160,12 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        if foreground_delivery {
+            self.foreground_policy
+                .refuse_never("foreground scroll lease")?;
+        }
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
             .transpose()?;
@@ -215,8 +229,12 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
         self.require_operator(control, &stored.app)?;
-        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
+        if foreground_delivery {
+            self.foreground_policy
+                .refuse_never("foreground drag lease")?;
+        }
+        let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
         let previous_pointer = foreground_delivery
             .then(native::hardware_pointer_location)
             .transpose()?;

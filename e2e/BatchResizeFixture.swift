@@ -30,6 +30,8 @@ final class ResizeFixture: NSObject, NSApplicationDelegate {
     var target: ResizeControl!
     var duplicate: ResizeControl?
     var sentinel = 0
+    // A press changes this label, so Accessibility can confirm it (an unconfirmed click stops a batch).
+    let pressCount = NSTextField(labelWithString: "Presses: 0")
     var events: [[String: Any]] = []
     var processed = Set<String>()
     var holdRoleArmed = false
@@ -49,6 +51,8 @@ final class ResizeFixture: NSObject, NSApplicationDelegate {
         button.frame = NSRect(x: 50, y: 50, width: 110, height: 30)
         button.setAccessibilityIdentifier("batch-resize.sentinel")
         content.addSubview(button)
+        pressCount.frame = NSRect(x: 50, y: 100, width: 110, height: 20)
+        content.addSubview(pressCount)
         addTarget()
         window.orderFront(nil)
         originalWindow = window.frame
@@ -63,7 +67,11 @@ final class ResizeFixture: NSObject, NSApplicationDelegate {
         content.addSubview(view)
         target = view
     }
-    @objc func sentinelPressed() { sentinel += 1; record("sentinel_pressed") }
+    @objc func sentinelPressed() {
+        sentinel += 1
+        pressCount.stringValue = "Presses: \(sentinel)"
+        record("sentinel_pressed")
+    }
     func geometry(_ view: ResizeControl) -> [String: Any] {
         let frame = view.convert(view.bounds, to: nil)
         return ["instance": view.instance, "x": Double(frame.minX), "y": Double(frame.minY),

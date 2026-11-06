@@ -43,7 +43,13 @@ export async function replacementAuthority(context: {
   }
   const owner = await call("macos_type_text", args);
   assert.equal(owner.ok, false);
-  assert.equal(owner.error?.code, "would_replace_content");
+  assert.equal(
+    owner.error?.code,
+    "would_replace_content",
+    `owner refused with ${owner.error?.code}; input holder: ${JSON.stringify(
+      owner.error?.code === "action_busy" ? owner.error.details : null,
+    )}`,
+  );
   assert.equal(owner.error?.details?.previousText, prior);
   const expired = await call("macos_type_text", {
     ...args,

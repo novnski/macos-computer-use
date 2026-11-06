@@ -286,7 +286,11 @@ try {
   assert.equal(normalResult.foregroundLease?.previousPid, userFixture.pid);
   assert.equal(normalResult.foregroundLease?.restored, true);
   assert.equal(normalResult.foregroundLease?.previousWindowCaptured, true);
-  assert.equal(normalResult.foregroundLease?.keyWindowRestored, true);
+  assert.equal(
+    normalResult.foregroundLease?.keyWindowRestored,
+    true,
+    JSON.stringify(normalResult.foregroundLease),
+  );
   const normalRestored = await eventually(
     readUser,
     (state) =>

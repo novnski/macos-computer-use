@@ -14,6 +14,7 @@ impl LocalEngine {
     pub(crate) fn browser_policy(
         &self,
         browser_pid: i32,
+        isolated: bool,
         control: &RequestControl,
     ) -> Result<BrowserPolicy, EngineError> {
         control.check_before_dispatch()?;
@@ -21,7 +22,12 @@ impl LocalEngine {
         if browser_pid <= 0 {
             return Err(EngineError::InvalidInput("invalid browser pid".into()));
         }
-        let app = crate::native::resolve_target(&AppTarget::Pid { pid: browser_pid })?;
+        let app = match crate::native::resolve_target(&AppTarget::Pid { pid: browser_pid }) {
+            Err(EngineError::ApplicationNotFound) if isolated => {
+                crate::native::resolve_headless_browser(browser_pid)?
+            }
+            resolved => resolved?,
+        };
         self.require_operator(control, &app)?;
         let blocked_sites = crate::native::browser_blocked_sites()?;
         control.check_before_dispatch()?;

@@ -22,6 +22,14 @@ import {
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import {
+  assertOnePress,
+  cancelledActionSettled,
+  compileForegroundFixtures,
+  fixtureInfoPlist,
+  holdReached,
+  quietObservation,
+} from "./rust-pointer-foreground-holds.js";
+import {
   childExit,
   distance,
   eventually,
@@ -32,6 +40,7 @@ import {
   resultText,
   saveInitialClickEvidence,
   sendOperatorCommand,
+  settledObservation,
 } from "./rust-pointer-foreground-support.js";
 import type {
   Observation,
@@ -66,36 +75,14 @@ await mkdir(resolve(userDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(resolve(targetDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
-for (const [source, output] of [
-  ["e2e/RustUserWindowFixture.swift", userBinary],
-  ["e2e/RustPointerFixture.swift", targetBinary],
-] as const) {
-  execFileSync(
-    "xcrun",
-    [
-      "swiftc",
-      "-swift-version",
-      "5",
-      "-framework",
-      "AppKit",
-      source,
-      "-o",
-      output,
-    ],
-    { cwd: root, stdio: "inherit" },
-  );
-}
-execFileSync("xcrun", ["swiftc", "e2e/ExternalInput.swift", "-o", injector], {
-  cwd: root,
-  stdio: "inherit",
-});
+compileForegroundFixtures(root, userBinary, targetBinary, injector);
 await writeFile(
   resolve(userDirectory, "Contents/Info.plist"),
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${userBundle}</string><key>CFBundleName</key><string>User Fixture</string><key>CFBundleExecutable</key><string>user-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  fixtureInfoPlist(userBundle, "User Fixture", "user-fixture"),
 );
 await writeFile(
   resolve(targetDirectory, "Contents/Info.plist"),
-  `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${targetBundle}</string><key>CFBundleName</key><string>Pointer Fixture</string><key>CFBundleExecutable</key><string>pointer-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
+  fixtureInfoPlist(targetBundle, "Pointer Fixture", "pointer-fixture"),
 );
 signForTests(userDirectory);
 signForTests(targetDirectory);
@@ -258,8 +245,25 @@ try {
       },
       { timeout: 30_000, signal },
     );
+  const held = (hold: ReturnType<typeof click>, type: string, label: string) =>
+    holdReached(
+      hold,
+      readTarget,
+      (state) => ownEvents(state).some((event) => event.type === type),
+      label,
+    );
+  const targetInFlight = async () =>
+    (await operatorStatus()).focusGuard?.targets.find(
+      (row) => row.pid === targetFixture?.pid,
+    )?.inFlight ?? 0;
 
-  const deniedObservation = await observe();
+  // The fixture's full-screen flag need not mean the Space transition has ended.
+  await eventually(
+    () => readForegroundBaseline(socketPath, readUser),
+    foregroundBaselineReady,
+    "fixture and engine agree before the first observation",
+  );
+  const deniedObservation = await settledObservation(artifact, observe);
   const deniedTarget = target(deniedObservation);
   const denied = await client.callTool(
     {
@@ -367,7 +371,11 @@ try {
     baseline.fixture.secondaryWindowId,
     "the lease captured the observed full-screen secondary window",
   );
-  assert.equal(clickedResult.foregroundLease?.keyWindowRestored, true);
+  assert.equal(
+    clickedResult.foregroundLease?.keyWindowRestored,
+    true,
+    JSON.stringify(clickedResult.foregroundLease),
+  );
   const clickRestored = await restored("normal click restored user state");
   records.push({ deniedText, clickedResult, clickEvents, clickRestored });
 
@@ -420,35 +428,39 @@ try {
     invalidObservation,
     invalidTarget.id,
     controller.signal,
-  ).then(
+  );
+  await held(
+    cancelled,
+    "left_down",
+    "cancelled foreground hold reached target",
+  );
+  // The settle wait below proves nothing unless this read can see the running hold.
+  assert.ok((await targetInFlight()) > 0, "engine reports the running hold");
+  controller.abort();
+  const cancellationError = await cancelled.then(
     () => "unexpected success",
     (error: unknown) => String(error),
   );
-  await eventually(
-    readTarget,
-    (state) => ownEvents(state).some((event) => event.type === "left_down"),
-    "cancelled foreground hold reached target",
-  );
-  controller.abort();
-  const cancellationError = await cancelled;
   assert.match(cancellationError, /abort|cancel/i);
   await eventually(
     readTarget,
     (state) => ownEvents(state).some((event) => event.type === "left_up"),
     "cancelled foreground hold released",
   );
+  const cancelSettle = await cancelledActionSettled(
+    targetInFlight,
+    "cancelled hold finished restoring",
+  );
   await restored("cancelled hold restored user state");
-  records.push({ invalidText, cancellationError });
+  assertOnePress(ownEvents(await readTarget()));
+  records.push({ invalidText, cancellationError, cancelSettle });
 
   await clear();
-  const pauseObservation = await observe();
+  const pauseLook = await quietObservation(observe);
+  const pauseObservation = pauseLook.observation;
   const pauseTarget = target(pauseObservation);
   const pausedHold = click(pauseObservation, pauseTarget.id);
-  await eventually(
-    readTarget,
-    (state) => ownEvents(state).some((event) => event.type === "left_down"),
-    "paused foreground hold reached target",
-  );
+  await held(pausedHold, "left_down", "paused foreground hold reached target");
   await command({ action: "pause" });
   const paused = await pausedHold;
   const pauseText = resultText(paused);
@@ -460,13 +472,14 @@ try {
     "paused foreground hold released",
   );
   await restored("paused hold restored user state");
+  assertOnePress(ownEvents(await readTarget()));
   await command({ action: "resume" });
   await eventually(
     operatorStatus,
     (status) => !status.paused,
     "operator resumed",
   );
-  records.push({ pauseText });
+  records.push({ pauseText, pauseUnsettledLooks: pauseLook.unsettled });
 
   await clear();
   await Bun.sleep(900);
@@ -475,9 +488,9 @@ try {
   const frame = interventionTarget.frame;
   assert.ok(frame);
   const interruptedHold = click(interventionObservation, interventionTarget.id);
-  await eventually(
-    readTarget,
-    (state) => ownEvents(state).some((event) => event.type === "left_down"),
+  await held(
+    interruptedHold,
+    "left_down",
     "interrupted foreground hold reached target",
   );
   execFileSync(injector, [
@@ -496,6 +509,7 @@ try {
     "interrupted foreground hold released",
   );
   await restored("interrupted hold restored user state");
+  assertOnePress(ownEvents(await readTarget()));
   records.push({ interventionText });
 
   await clear();
@@ -503,9 +517,9 @@ try {
   const exitObservation = await observe();
   const exitTarget = target(exitObservation);
   const exitingHold = click(exitObservation, exitTarget.id, undefined, "right");
-  await eventually(
-    readTarget,
-    (state) => ownEvents(state).some((event) => event.type === "right_down"),
+  await held(
+    exitingHold,
+    "right_down",
     "target-exit foreground hold reached target",
   );
   targetFixture.kill();
@@ -537,6 +551,11 @@ try {
   assert.equal(hostExit, 0);
   assert.equal(existsSync(socketPath), false);
 } finally {
+  // A failed run keeps the receipts gathered so far; result.json exists only after a pass.
+  await writeFile(
+    resolve(artifact, "records.json"),
+    `${JSON.stringify(records)}\n`,
+  ).catch(() => {});
   await finishSessionInputProbe?.();
   await client.close().catch(() => {});
   if (app && app.exitCode === null) app.kill("SIGTERM");

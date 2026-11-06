@@ -1,6 +1,39 @@
 import { writeFile } from "node:fs/promises";
-import { engineWire } from "./rust-recording-wire.js";
+import { engineWire, type Reply } from "./rust-recording-wire.js";
 import type { FixtureState } from "./system-ui.js";
+
+type DesktopList = {
+  items?: { hasAttachedMenu?: boolean | null }[];
+  errors?: { code?: string }[];
+  truncated?: boolean;
+  actionable?: boolean;
+};
+
+// Codes and counts only. Menu text and error messages stay out of the failure message.
+function readEvidence(
+  result:
+    | { kind: "reply"; reply: Reply }
+    | { kind: "error"; error: string }
+    | undefined,
+) {
+  if (!result) return { kind: "pending" };
+  if (result.kind === "error")
+    return { kind: "error", error: result.error.slice(0, 200) };
+  const list = result.reply.data?.data as unknown as DesktopList | undefined;
+  return {
+    kind: "reply",
+    ok: result.reply.ok,
+    code: result.reply.error?.code ?? null,
+    outcome: result.reply.error?.outcome ?? null,
+    items: list?.items?.length ?? null,
+    attachedMenus:
+      list?.items?.filter((item) => item.hasAttachedMenu === true).length ??
+      null,
+    errorCodes: list?.errors?.map((entry) => entry.code ?? "") ?? [],
+    truncated: list?.truncated ?? null,
+    actionable: list?.actionable ?? null,
+  };
+}
 
 export async function verifyInflightDesktopReadCancellation({
   fixtureState,
@@ -41,6 +74,7 @@ export async function verifyInflightDesktopReadCancellation({
     process.env.MACOS_COMPUTER_USE_ENGINE_SOCKET ??
     `${process.env.MACOS_COMPUTER_USE_SOCKET_PATH}.engine`;
   const wire = engineWire(engineSocket);
+  const requestedAt = performance.now();
   const request = wire.call(
     "system-ui-readcancel",
     {
@@ -53,13 +87,18 @@ export async function verifyInflightDesktopReadCancellation({
     10_000,
   );
   let settled = false;
+  let settledMs: number | undefined;
+  const settle = () => {
+    settled = true;
+    settledMs = performance.now() - requestedAt;
+  };
   const pending = request.reply.then(
     (reply) => {
-      settled = true;
+      settle();
       return { kind: "reply" as const, reply };
     },
     (error) => {
-      settled = true;
+      settle();
       return { kind: "error" as const, error: String(error) };
     },
   );
@@ -70,9 +109,12 @@ export async function verifyInflightDesktopReadCancellation({
   );
   if (entered.slowPending !== false || settled) {
     if (!settled) await wire.cancel(request.id);
-    await Promise.race([pending, Bun.sleep(1500)]);
+    const late = await Promise.race([
+      pending,
+      Bun.sleep(1500).then(() => undefined),
+    ]);
     throw new Error(
-      `menu AX wait was not independently observed: ${JSON.stringify({ armed, entered, settled })}`,
+      `menu AX wait was not independently observed: ${JSON.stringify({ armed, entered, settled, settledMs, reply: readEvidence(late) })}`,
     );
   }
   const cancelledAt = performance.now();

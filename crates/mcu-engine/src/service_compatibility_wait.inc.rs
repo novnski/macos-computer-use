@@ -198,6 +198,7 @@ impl LocalEngine {
         let started = Instant::now();
         let deadline = started + Duration::from_millis(options.timeout_ms);
         let CompatibilityWaitSeed {
+            _activity,
             app,
             intervention,
             mut states,

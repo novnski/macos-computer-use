@@ -143,7 +143,10 @@ the agent at the first divergence.
     point and the element under it. Events from this worker's own process are ignored.
 37. Value changes are coalesced per element: typing a word is one `set_value` step with
     the final value, read through AX after the user leaves the field or stops. Secure
-    fields produce a `secret` parameter with no value.
+    fields produce a `secret` parameter with no value. Their value is never read, so a
+    notification is the only evidence of an edit and one entry can raise several. Adjacent
+    secret edits of the same target compile to one step, and the result reports how many
+    were merged in `mergedSecretEdits`. Another step between them keeps both.
 38. A value change on an element the user just clicked (a checkbox, a popup) belongs to
     that click; changes elsewhere within 1.5 s become the click's expectation.
 39. The demonstration shows a non-activating panel ("Recording your steps in …") with

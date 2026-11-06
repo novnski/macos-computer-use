@@ -7,6 +7,7 @@ import { createConnection } from "node:net";
 import { resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
 import type {
+  Observation,
   Point,
   PointerEvent,
   PointerResult,
@@ -124,6 +125,54 @@ export function foregroundBaselineReady({
     engine.frontmostPid === fixture.pid &&
     engine.focusedWindowId === fixture.secondaryWindowId
   );
+}
+
+/**
+ * Returns the newest observation once the target and window geometry hold still for `settleMs`.
+ * Passive reads only: nothing is sent. Its receipt holds counts, IDs and geometry, never titles.
+ */
+export async function settledObservation(
+  artifact: string,
+  observe: () => Promise<Observation>,
+  settleMs = 500,
+  timeoutMs = 10_000,
+): Promise<Observation> {
+  const geometry = (observation: Observation) =>
+    JSON.stringify({
+      target: observation.elements.find(
+        (element) => element.identifier === "rust.pointer.target",
+      )?.frame,
+      windows: observation.windows?.map(({ windowId, bounds, onScreen }) => ({
+        windowId,
+        bounds,
+        onScreen,
+      })),
+    });
+  const started = Date.now();
+  let observation = await observe();
+  let current = geometry(observation);
+  let since = Date.now();
+  let samples = 1;
+  const changedAtMs: number[] = [];
+  while (Date.now() - since < settleMs) {
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(`geometry did not settle: ${samples} ${changedAtMs}`);
+    }
+    await Bun.sleep(50);
+    observation = await observe();
+    samples += 1;
+    const next = geometry(observation);
+    if (next !== current) {
+      current = next;
+      since = Date.now();
+      changedAtMs.push(since - started);
+    }
+  }
+  await writeFile(
+    resolve(artifact, "observation-settle.json"),
+    `${JSON.stringify({ samples, changedAtMs, settledAfterMs: Date.now() - started, geometry: JSON.parse(current) })}\n`,
+  );
+  return observation;
 }
 
 export async function saveInitialClickEvidence(

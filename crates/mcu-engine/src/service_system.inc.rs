@@ -60,6 +60,8 @@ impl LocalEngine {
                     intervention,
                 },
             );
+        } else if snapshot.truncated {
+            snapshot.read_diagnostic = native::take_window_read_gap(app.pid);
         }
         Ok(snapshot)
     }

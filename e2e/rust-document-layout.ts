@@ -3,7 +3,11 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import { buildCaptureFixture } from "./rust-capture-fixture.js";
-import { type CaptureFixture, eventually } from "./rust-capture-readiness.js";
+import {
+  type CaptureFixture,
+  eventually,
+  waitForSettledTree,
+} from "./rust-capture-readiness.js";
 
 type Box = { x: number; y: number; width: number; height: number };
 type Cell = {
@@ -83,6 +87,12 @@ export async function documentLayoutEvidence(
     );
   }
 
+  // The one-node probes above stop at the window row, so without this the paired read below
+  // would be the fixture's first full walk. It still validates its own trees and asserts below.
+  const settled = await waitForSettledTree(client, {
+    app: fixture.bundle,
+    windowId: native.windowNumber,
+  });
   const reply = await client.callTool(
     {
       name: "macos_read_text",
@@ -99,7 +109,7 @@ export async function documentLayoutEvidence(
   );
   await writeFile(
     resolve(artifact, "document-layout-reply.json"),
-    JSON.stringify({ native, reply }, null, 2),
+    JSON.stringify({ native, settled, reply }, null, 2),
   );
   assert.notEqual(reply.isError, true, JSON.stringify(reply));
   const data = (

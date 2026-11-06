@@ -55,6 +55,13 @@ export async function jsMenuImage(context: Context) {
   requireVM();
   const reset = await call(context, "reset", "js_reset");
   assert.equal(reset.ok, true);
+  // This check is about the action image. An earlier failed cell leaves the look gate closed,
+  // because its read was never published; the gate has its own checks.
+  const look = await call(context, "look before menu image", "macos_observe", {
+    app: context.app(),
+    format: "json",
+  });
+  assert.equal(look.ok, true, JSON.stringify(look.error));
   const successPath = resolve(context.dir, "js-menu-image.json");
   const samplePath = resolve(context.dir, "js-menu-pixel.json");
   const failurePath = resolve(context.dir, "js-menu-output-failure.json");

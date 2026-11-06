@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { processEnv } from "./rust-action-settle-helpers.js";
-import { TrackedStdio } from "./rust-browser-resource-support.js";
+import { ValvedStdio } from "./rust-mcp-output-valve.js";
 import { eventually } from "./rust-startup-install-wire.js";
 
 type Rpc = {
@@ -35,7 +35,7 @@ export async function congestedOutput(input: {
     version: "1",
   });
   const trace = resolve(input.artifact, "congested-mcp-trace.jsonl");
-  const transport = new TrackedStdio(resolve(input.root, "dist/mcu-server"), {
+  const transport = new ValvedStdio(resolve(input.root, "dist/mcu-server"), {
     ...processEnv(),
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
@@ -54,8 +54,8 @@ export async function congestedOutput(input: {
     const args = await input.prepare(client);
     const child = transport.child;
     assert(
-      child?.pid && child.stdout,
-      "the MCP process is test-owned and exposes its stdout pipe",
+      child?.pid && child.stdin,
+      "the MCP process is test-owned and writes to the test's output valve",
     );
     const command = execFileSync(
       "/bin/ps",
@@ -93,7 +93,13 @@ export async function congestedOutput(input: {
     child.once("exit", () => {
       exited = true;
     });
-    child.stdout.pause();
+    const framesStarted = async () =>
+      (await readFile(trace, "utf8"))
+        .split("\n")
+        .filter((line) => line.includes('"event":"mcp_progress_frame_started"'))
+        .length;
+    const framesBeforeBlock = await framesStarted();
+    transport.pauseOutput();
     const started = performance.now();
     for (let index = 0; index < 16; index++) {
       fillers.push(
@@ -135,7 +141,13 @@ export async function congestedOutput(input: {
       "zero-byte progress congestion does not abort the session",
     );
     const beforeResume = performance.now() - started;
-    child.stdout.resume();
+    assert.equal(
+      await framesStarted(),
+      framesBeforeBlock,
+      "no optional frame began while the blocked output stayed closed",
+    );
+    const heldBytes = transport.heldBytes;
+    transport.resumeOutput();
     const result = await batch;
     const fillerResults = await Promise.all(fillers);
     assert.notEqual(
@@ -187,6 +199,7 @@ export async function congestedOutput(input: {
     return {
       name: "unstarted-progress-congestion-preserves-terminal",
       beforeResume,
+      heldBytes,
       exit,
       terminalReplies,
       malformedErrors,
@@ -195,7 +208,7 @@ export async function congestedOutput(input: {
       fixture: await input.readState(),
     };
   } finally {
-    transport.child?.stdout.resume();
+    transport.resumeOutput();
     await client.close().catch(() => {});
   }
 }
@@ -472,7 +485,16 @@ export async function duplicateTokens(input: {
         .filter((line) =>
           line.includes('"event":"mcp_progress_cancel_observed"'),
         ).length;
+    const waitSpansEnded = async () =>
+      (await readFile(trace, "utf8").catch(() => ""))
+        .split("\n")
+        .filter(
+          (line) =>
+            line.includes('"event":"span_end"') &&
+            line.includes('"operation":"mcp.macos_wait"'),
+        ).length;
     const priorCancels = await cancelCount();
+    const priorWaitSpans = await waitSpansEnded();
     controller.abort();
     const canceled = await cancelling;
     assert("error" in canceled, "SDK observed cancellation");
@@ -481,7 +503,12 @@ export async function duplicateTokens(input: {
       (count) => count > priorCancels,
       "server observed token-holder cancellation",
     );
-    await Bun.sleep(250); // Let the canceled handler drain its already-started note.
+    // Reuse only after the cancelled handler finishes; the token stays reserved until then.
+    await eventually(
+      waitSpansEnded,
+      (count) => count > priorWaitSpans,
+      "cancelled macos_wait handler finished",
+    );
     const afterCancelMarker = resolve(artifact, "reused-after-cancel-ready");
     const beforeReuseNotes = reusedNotes.length;
     mode = "reuse";

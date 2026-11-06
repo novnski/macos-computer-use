@@ -23,6 +23,15 @@ final class CompatibilityProtectedPanel: NSPanel {
     override func accessibilitySubrole() -> NSAccessibility.Subrole? { NSAccessibility.Subrole(rawValue: "AXSystemDialog") }
 }
 
+// A count only: separates a Paste that reached the editor from a Command-V that never did.
+final class CompatibilityRichTextView: NSTextView {
+    var pasteCalls = 0
+    override func paste(_ sender: Any?) {
+        pasteCalls += 1
+        super.paste(sender)
+    }
+}
+
 // Native, VM-only evidence owner. It exposes no automation bridge to the product.
 final class Delegate: NSObject, NSApplicationDelegate {
     let statePath: String
@@ -43,7 +52,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var compatibilityLastModifiers = 0
     var compatibilityKeyDowns = 0
     var compatibilityKeyUps = 0
-    let compatibilityRich = NSTextView(frame: NSRect(x: 15, y: 0, width: 255, height: 40))
+    var compatibilityLastKeyDown: [String: Any] = [:]
+    let compatibilityRich = CompatibilityRichTextView(frame: NSRect(x: 15, y: 0, width: 255, height: 40))
     init(_ statePath: String) { self.statePath = statePath }
     func make(_ title: String, _ origin: NSPoint, resizable: Bool = true) -> NSWindow {
         var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
@@ -57,7 +67,13 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] event in
-            if event.type == .keyDown { self?.compatibilityKeyDowns += 1 }
+            if event.type == .keyDown {
+                self?.compatibilityKeyDowns += 1
+                // Routing facts only, never the key's characters.
+                self?.compatibilityLastKeyDown = ["command": event.modifierFlags.contains(.command), "active": NSApp.isActive,
+                                                  "keyWindow": NSApp.keyWindow?.windowNumber ?? 0,
+                                                  "richIsFirstResponder": NSApp.keyWindow?.firstResponder === self?.compatibilityRich]
+            }
             if event.type == .keyUp { self?.compatibilityKeyUps += 1 }
             self?.tick(processCommands: false)
             return event
@@ -75,6 +91,12 @@ final class Delegate: NSObject, NSApplicationDelegate {
         lifecycleMenu.addItem(rename)
         lifecycle.submenu = lifecycleMenu
         bar.addItem(lifecycle)
+        // Like real apps, Command-V reaches the rich editor through a standard Paste menu item.
+        let edit = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.submenu = editMenu
+        bar.addItem(edit)
         NSApp.mainMenu = bar
         let screen = NSScreen.screens.first!.visibleFrame
         let main = make("lifecycle-private-title-935721", NSPoint(x: screen.minX + 70, y: screen.maxY - 240))
@@ -167,7 +189,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
                 unsupported.title = "Compatibility Unsupported Dialog"; unsupported.level = .normal
                 let protected = CompatibilityProtectedPanel(contentRect: NSRect(x: 100, y: 330, width: 280, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
                 protected.title = "Compatibility Protected Dialog"; protected.level = .normal
-                for panel in [normal, unsupported, protected] { panel.isReleasedWhenClosed = false; panel.orderFront(nil); windows.append(panel) }
+                // NSPanel defaults to hiding while its app is inactive, and the engine never activates
+                // this fixture for these scenarios. A hidden panel has no AXWindows row to act on.
+                for panel in [normal, unsupported, protected] { panel.isReleasedWhenClosed = false; panel.hidesOnDeactivate = false; panel.orderFront(nil); windows.append(panel) }
             }
             if command == "deny-quit" { denyQuit = true }
             if command == "allow-quit" { denyQuit = false }
@@ -181,7 +205,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
             let rect = window.frame
             return ["title": window.title, "windowId": window.windowNumber,
                     "x": rect.minX, "y": height - rect.maxY, "width": rect.width, "height": rect.height,
-                    "key": window.isKeyWindow]
+                    "key": window.isKeyWindow, "visible": window.isVisible]
         }
         let state: [String: Any] = ["pid": Int(getpid()), "instance": instance, "active": NSApp.isActive,
                                    "quitRequests": quitRequests, "reopenRequests": reopenRequests,
@@ -191,6 +215,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
                                    "compatibilityClicks": compatibilityClicks, "compatibilityText": compatibilityText.stringValue,
                                    "compatibilityLastModifiers": compatibilityLastModifiers,
                                    "compatibilityKeyDowns": compatibilityKeyDowns, "compatibilityKeyUps": compatibilityKeyUps,
+                                   "compatibilityLastKeyDown": compatibilityLastKeyDown, "compatibilityPasteCalls": compatibilityRich.pasteCalls,
                                    "compatibilityGlobalModifiers": Int(CGEventSource.flagsState(.combinedSessionState).rawValue & 0x1e0000),
                                    "compatibilityRich": compatibilityRich.string,
                                    "compatibilityRichBold": compatibilityRich.string.isEmpty ? false : ((compatibilityRich.textStorage?.attribute(.font, at: 0, effectiveRange: nil) as? NSFont)?.fontDescriptor.symbolicTraits.contains(.bold) ?? false),

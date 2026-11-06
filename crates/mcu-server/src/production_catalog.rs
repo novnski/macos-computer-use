@@ -27,6 +27,7 @@ pub const CORE: &[&str] = &[
 pub struct Catalog {
     tools: Vec<Tool>,
     all_tools: Vec<Tool>,
+    full_profile: bool,
 }
 
 impl Catalog {
@@ -66,11 +67,21 @@ impl Catalog {
             "js-only" => ["js", "js_reset", "turn_ended"].contains(&tool.name.as_ref()),
             _ => true,
         });
-        Ok(Self { tools, all_tools })
+        Ok(Self {
+            tools,
+            all_tools,
+            full_profile: profile == "full",
+        })
     }
 
     pub fn tool(&self, name: &str) -> Option<Tool> {
         self.tools.iter().find(|tool| tool.name == name).cloned()
+    }
+
+    /// A migration probe reaches a retained public tool only when its launch explicitly chose the
+    /// full profile. Its `mcu_rust_*` routes and default surface are otherwise unchanged.
+    pub fn probe_public_tool(&self, name: &str) -> bool {
+        self.full_profile && self.tools.iter().any(|tool| tool.name == name)
     }
 
     pub fn list(&self, single_form: bool) -> Vec<Tool> {

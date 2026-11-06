@@ -162,6 +162,9 @@ export async function batchResizeSafety(context: {
       );
       verifiedProcess = { pid, start };
       assert.equal(state.active, false);
+      // A new window's WindowServer row is absent or 2 pt wider for ~300 ms (runs of 2026-11-01
+      // and 11-06); a refresh rightly refuses that change. Let launch finish before any case.
+      await Bun.sleep(1000);
     })();
     await initialized;
   }

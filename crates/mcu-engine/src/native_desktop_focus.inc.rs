@@ -1,3 +1,26 @@
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
+}
+/// Every HID event except null events, which macOS 27 counts with no input at all: traces show
+/// all and null rising together while all 16 input types stay 0. Everything else still counts,
+/// including gesture types no list names. An unstable null read is retried, so a null event
+/// between the two reads cannot cancel out a real one.
+fn desktop_hardware_generation() -> u32 {
+    let read = |event_type| unsafe { CGEventSourceCounterForEventType(1, event_type) };
+    let mut null = read(0);
+    let mut all = read(u32::MAX);
+    for _ in 0..3 {
+        let confirmed = read(0);
+        if confirmed == null {
+            break;
+        }
+        null = confirmed;
+        all = read(u32::MAX);
+    }
+    all.wrapping_sub(null)
+}
+
 /// The retained remote window proxy moves from capture to the focus-poll/lease-cleanup thread.
 /// Only this private owner gains Send; it is never shared without the baseline's mutex.
 struct DesktopFocusWindow(AXUIElement);
@@ -85,6 +108,9 @@ pub(crate) fn desktop_focus_baseline_pid(baseline: &DesktopSpaceBaseline) -> i32
 
 pub(crate) fn desktop_focus_baseline_window_id(baseline: &DesktopSpaceBaseline) -> u32 {
     baseline.window_id
+}
+pub(crate) fn desktop_focus_input_unchanged(baseline: &DesktopSpaceBaseline) -> bool {
+    desktop_hardware_generation() == baseline.hardware_generation
 }
 /// A foreground lease may account for its own delivered input only after its original
 /// intervention/ownership checkpoint succeeds. Recording before verify closes the race where

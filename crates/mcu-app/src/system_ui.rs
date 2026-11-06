@@ -128,8 +128,23 @@ impl SystemUi {
         }
         self.sounds.update(entries, tasks, settings, operator);
     }
+    // Global top-left coordinates, like Accessibility frames.
+    fn status_item_frame(&self) -> Value {
+        let Some(mtm) = MainThreadMarker::new() else {
+            return Value::Null;
+        };
+        let Some(window) = self.item.button(mtm).and_then(|button| button.window()) else {
+            return Value::Null;
+        };
+        let frame = window.frame();
+        let primary_height = objc2_app_kit::NSScreen::screens(mtm)
+            .firstObject()
+            .map(|screen| screen.frame().size.height)
+            .unwrap_or(0.);
+        serde_json::json!({"x":frame.origin.x,"y":primary_height-frame.origin.y-frame.size.height,"width":frame.size.width,"height":frame.size.height})
+    }
     pub fn snapshot(&self) -> Value {
-        serde_json::json!({"statusItemVisible":self.item.isVisible(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":MainThreadMarker::new().and_then(|mtm|self.item.menu(mtm)).map(|m|menu_json(&m)).unwrap_or_default()})
+        serde_json::json!({"statusItemVisible":self.item.isVisible(),"statusItemFrame":self.status_item_frame(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":MainThreadMarker::new().and_then(|mtm|self.item.menu(mtm)).map(|m|menu_json(&m)).unwrap_or_default()})
     }
     pub fn menu_open(&self) -> bool {
         self.menu_delegate.is_open()

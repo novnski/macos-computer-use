@@ -5,6 +5,8 @@ struct PreciseAxis {
     settable: bool,
     content: Option<f64>,
     visible: f64,
+    /// Thickness of the crossing bar: the length a legacy scroller takes from this axis.
+    gutter: f64,
 }
 impl PreciseAxis {
     fn range(&self) -> Option<f64> {
@@ -57,9 +59,23 @@ struct PreciseMeasured {
     vertical: Option<f64>,
     horizontal: Option<f64>,
     visible: (f64, f64),
+    /// Scroller style proven by how far this area's content actually moved.
+    legacy: Option<bool>,
     at: Instant,
 }
 static PRECISE_MEASURED: OnceLock<Mutex<HashMap<(i32, u64), PreciseMeasured>>> = OnceLock::new();
+/// A style proven for this exact area outranks the process-wide preference, which a scroll view
+/// can override and which depends on the engine process settling AppKit's first lookup.
+fn precise_area_legacy(area: &AXUIElement, pid: i32, preferred: bool) -> bool {
+    PRECISE_MEASURED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(&(pid, unsafe { CFHash(area.as_CFTypeRef()) } as u64))
+        .filter(|measured| measured.at.elapsed() < Duration::from_secs(60))
+        .and_then(|measured| measured.legacy)
+        .unwrap_or(preferred)
+}
 fn precise_enclosing(
     element: &AXUIElement,
     reveal: bool,
@@ -180,22 +196,22 @@ fn precise_geometry(area: &AXUIElement, pid: i32, legacy: bool) -> Option<Precis
     }
     let vertical = precise_element_attr(area, kAXVerticalScrollBarAttribute, &mut budget);
     let horizontal = precise_element_attr(area, kAXHorizontalScrollBarAttribute, &mut budget);
+    let vertical_bar = vertical
+        .as_ref()
+        .and_then(|bar| frame_budgeted(bar, &mut budget))
+        .filter(|bar| bar.width > 0.0 && bar.width < 40.0);
+    let horizontal_bar = horizontal
+        .as_ref()
+        .and_then(|bar| frame_budgeted(bar, &mut budget))
+        .filter(|bar| bar.height > 0.0 && bar.height < 40.0);
     if legacy {
-        if let Some(bar) = vertical
-            .as_ref()
-            .and_then(|bar| frame_budgeted(bar, &mut budget))
-            .filter(|bar| bar.width > 0.0 && bar.width < 40.0)
-        {
+        if let Some(bar) = vertical_bar {
             visible.width = (visible.width - bar.width).max(0.0);
             if bar.x + bar.width / 2.0 < frame.x + frame.width / 2.0 {
                 visible.x += bar.width;
             }
         }
-        if let Some(bar) = horizontal
-            .as_ref()
-            .and_then(|bar| frame_budgeted(bar, &mut budget))
-            .filter(|bar| bar.height > 0.0 && bar.height < 40.0)
-        {
+        if let Some(bar) = horizontal_bar {
             visible.height = (visible.height - bar.height).max(0.0);
         }
     }
@@ -239,6 +255,11 @@ fn precise_geometry(area: &AXUIElement, pid: i32, legacy: bool) -> Option<Precis
                 visible.height
             } else {
                 visible.width
+            },
+            gutter: if vertical {
+                horizontal_bar.map_or(0.0, |bar| bar.height)
+            } else {
+                vertical_bar.map_or(0.0, |bar| bar.width)
             },
         }
     };
@@ -307,6 +328,35 @@ fn precise_measure(
         let range = agreed(vertical)? / delta;
         (range > 0.0).then_some(range + axis0.visible)
     };
+    // The distance the content actually moved proves the viewport length, and so the style. One
+    // point of frame rounding grows by 1/|delta|, so a move too small to tell a gutter from
+    // rounding proves nothing and the prior answer stands.
+    let style = |axis0: &PreciseAxis, axis1: &PreciseAxis, vertical: bool| -> Option<bool> {
+        let delta = axis1.value? - axis0.value?;
+        if axis0.gutter < 2.0 || delta.abs() < 0.02 || delta.abs().recip() >= axis0.gutter / 2.0 {
+            return None;
+        }
+        let viewport = axis0.content? - agreed(vertical)? / delta;
+        let full = if vertical {
+            before.frame.height
+        } else {
+            before.frame.width
+        };
+        if (viewport - (full - axis0.gutter)).abs() < axis0.gutter / 2.0 {
+            Some(true)
+        } else if (viewport - full).abs() < axis0.gutter / 2.0 {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let legacy = match (
+        style(&before.vertical, &after.vertical, true),
+        style(&before.horizontal, &after.horizontal, false),
+    ) {
+        (Some(first), Some(second)) if first != second => None,
+        (first, second) => first.or(second),
+    };
     let vertical = length(&before.vertical, &after.vertical, true);
     let horizontal = length(&before.horizontal, &after.horizontal, false);
     let mut cache = PRECISE_MEASURED
@@ -317,12 +367,15 @@ fn precise_measure(
     if cache.len() >= 128 {
         cache.clear();
     }
+    let key = (pid, unsafe { CFHash(area.as_CFTypeRef()) } as u64);
+    let legacy = legacy.or_else(|| cache.get(&key).and_then(|m| m.legacy));
     cache.insert(
-        (pid, unsafe { CFHash(area.as_CFTypeRef()) } as u64),
+        key,
         PreciseMeasured {
             vertical,
             horizontal,
             visible: (before.visible.width, before.visible.height),
+            legacy,
             at: Instant::now(),
         },
     );

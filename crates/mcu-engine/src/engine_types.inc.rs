@@ -326,6 +326,8 @@ pub struct LateAction {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionResult {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub observation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub focus_guard_events: Vec<serde_json::Value>,
     pub app: RunningApplication,
@@ -339,8 +341,6 @@ pub struct ActionResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<bool>,
     pub requires_observation: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub observation_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expires_in_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -408,6 +408,9 @@ pub struct ActionEffect {
     pub changed_elements: usize,
     pub settle_ms: u64,
     pub settled: bool,
+    /// Every changed row is in the title bar. The compact contract effect consumes this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub titlebar_churn: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

@@ -228,6 +228,7 @@ export async function phase3(suiteContext: {
   const dockItems = dock.items as {
     title: string;
     kind: string;
+    subrole?: string;
     running: boolean | null;
     section: number;
   }[];
@@ -239,6 +240,16 @@ export async function phase3(suiteContext: {
       running: dockItems.filter((item) => item.running === true).length,
     },
   });
+  // The live process beside the Dock's own flag: a row can exist and still say "not running".
+  const { data: liveApps } = await call("macos_list_apps");
+  const finderProcess = (
+    (liveApps.apps ?? []) as {
+      pid: number;
+      bundleId?: string;
+      isRunning?: boolean;
+    }[]
+  ).find((app) => app.bundleId === "com.apple.finder");
+  const finderRow = dockItems.find((item) => item.title === "Finder");
   expect(
     "Dock lists Finder as a running application",
     dockItems.some(
@@ -247,11 +258,36 @@ export async function phase3(suiteContext: {
         item.kind === "application" &&
         item.running === true,
     ),
+    {
+      rows: dockItems.length,
+      runningRows: dockItems.filter((item) => item.running === true).length,
+      finderRow: finderRow
+        ? {
+            kind: finderRow.kind,
+            subrole: finderRow.subrole,
+            running: finderRow.running,
+            section: finderRow.section,
+          }
+        : null,
+      finderProcess: finderProcess
+        ? { pid: finderProcess.pid, isRunning: finderProcess.isRunning }
+        : null,
+    },
   );
   expect(
     "Dock application items carry a running indicator",
     dockItems
       .filter((item) => item.kind === "application")
       .every((item) => typeof item.running === "boolean"),
+  );
+  // Separators, folders and the Trash have no running attribute; that alone is not a partial read.
+  expect("Dock read of every item is not marked truncated", !dock.truncated, {
+    rows: dockItems.length,
+    truncated: dock.truncated,
+  });
+  expect(
+    "Dock orientation names the screen edge of its item list",
+    ["bottom", "left", "right"].includes(String(dock.orientation)),
+    { orientation: dock.orientation },
   );
 }

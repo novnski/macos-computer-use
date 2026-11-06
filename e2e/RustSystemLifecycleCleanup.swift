@@ -29,7 +29,7 @@ struct Report: Codable {
     var actions: [Action] = []
     var errors: [String] = []
 }
-enum Failure: Error { case refused(String) }
+enum Failure: Error { case refused(String); case pathUnavailable(Int32) }
 var report = Report()
 
 func process(_ pid: Int32) -> (String?, proc_bsdinfo)? {
@@ -57,7 +57,7 @@ func stillOwned(_ expected: Identity) throws -> Bool {
         throw Failure.refused("cannot revalidate live pid \(expected.pid)")
     }
     if info.pbi_status == SZOMB || info.pbi_start_tvsec != expected.startSeconds || info.pbi_start_tvusec != expected.startMicros { return false }
-    guard let path = observedPath else { throw Failure.refused("kernel path unavailable for live pid \(expected.pid)") }
+    guard let path = observedPath else { throw Failure.pathUnavailable(expected.pid) }
     guard try identity(expected.pid, path: path, info: info) == expected else {
         throw Failure.refused("identity changed before signal for pid \(expected.pid)")
     }
@@ -66,7 +66,9 @@ func stillOwned(_ expected: Identity) throws -> Bool {
 func waitForExit(_ expected: Identity, seconds: Double) throws -> Bool {
     let deadline = ProcessInfo.processInfo.systemUptime + seconds
     while ProcessInfo.processInfo.systemUptime < deadline {
-        if try !stillOwned(expected) { return true }
+        // A signalled process loses its kernel path while it exits, before it is a zombie. Its start
+        // time has already matched, so keep waiting. Signalling it still requires a readable path.
+        do { if try !stillOwned(expected) { return true } } catch Failure.pathUnavailable {}
         usleep(10_000)
     }
     return try !stillOwned(expected)

@@ -2,6 +2,14 @@ use super::compatibility_wait::NativeWaitEvent;
 use std::sync::{Arc, atomic::AtomicBool};
 
 const MAX_WAIT_EVENTS: usize = 256;
+static ACTIVE_WAIT_REGISTRATIONS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+pub(super) fn wait_observer_counts() -> (usize, usize) {
+    (
+        ACTIVE_WAIT_OBSERVERS.load(Ordering::Acquire),
+        ACTIVE_WAIT_REGISTRATIONS.load(Ordering::Acquire),
+    )
+}
 static ACTIVE_WAIT_OBSERVERS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
@@ -289,6 +297,7 @@ pub(super) fn wait_observer(
                             } == 0
                             {
                                 registrations.push((target.clone(), name));
+                                ACTIVE_WAIT_REGISTRATIONS.fetch_add(1, Ordering::AcqRel);
                             }
                         }
                     }
@@ -326,6 +335,7 @@ pub(super) fn wait_observer(
                         );
                     }
                     for (target, name) in registrations {
+                        ACTIVE_WAIT_REGISTRATIONS.fetch_sub(1, Ordering::AcqRel);
                         unsafe {
                             accessibility_sys::AXObserverRemoveNotification(
                                 raw,

@@ -1,8 +1,21 @@
+/// What a read of a dying process can return. Everything else, a user block or an unreadable
+/// policy, ends the wait at once because it is not caused by the exit.
+fn exit_can_disturb_identity_read(error: &EngineError) -> bool {
+    matches!(
+        error,
+        EngineError::ApplicationNotFound
+            | EngineError::ElementChanged
+            | EngineError::ElementIdentityUnavailable
+            | EngineError::ProtectedTarget(_)
+    ) || error.code() == "policy_category_unavailable"
+}
+
 pub(super) fn quit_application(
     options: &super::QuitAppOptions,
     app: &RunningApplication,
     control: &RequestControl,
     checkpoint: impl Fn() -> Result<(), EngineError>,
+    exit_checkpoint: impl Fn() -> Result<(), EngineError>,
 ) -> Result<serde_json::Value, EngineError> {
     let (current, native) = system_validated_handle(&system_identity(app)?)?;
     if super::focus::frontmost_pid() == Some(app.pid) {
@@ -65,13 +78,21 @@ pub(super) fn quit_application(
         "terminate_request"
     };
     let deadline = started + Duration::from_millis(options.timeout_ms);
+    // A process on its way out loses its LaunchServices metadata in no fixed order, so a read here
+    // can fail or differ while the target exits. Such a read decides nothing: only the retained
+    // handle or ESRCH proves exit, and a process still alive at the deadline stays unknown.
+    let mut exit_identity_read = None;
     while !native.isTerminated() && !process_missing(app.pid) && Instant::now() < deadline {
         control
             .check_after_dispatch()
-            .and_then(|()| checkpoint())
+            .and_then(|()| exit_checkpoint())
             .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
-        system_revalidate_handle(&identity, &native)
-            .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+        if let Err(error) = system_revalidate_handle(&identity, &native) {
+            if !exit_can_disturb_identity_read(&error) {
+                return Err(EngineError::SystemOutcomeUnknown(error.code().into()));
+            }
+            exit_identity_read.get_or_insert_with(|| error.code().to_string());
+        }
         std::thread::sleep(
             deadline
                 .saturating_duration_since(Instant::now())
@@ -79,6 +100,9 @@ pub(super) fn quit_application(
         );
     }
     let terminated = native.isTerminated() || process_missing(app.pid);
+    if !terminated && let Some(code) = exit_identity_read.take() {
+        return Err(EngineError::SystemOutcomeUnknown(code));
+    }
     let mut report = serde_json::json!({"status":if terminated {"terminated"} else {"quit_timeout"},"app":{"pid":app.pid,"name":current.name,"bundleId":current.bundle_id,"isRunning":!terminated,"isFrontmost":false},"forced":options.force,"method":method,"elapsedMs":started.elapsed().as_millis() as u64,"requiresObservation":true});
     if !terminated {
         // The quit request has already been attempted. A failed AX press is uncertain,
@@ -89,6 +113,9 @@ pub(super) fn quit_application(
     }
     if let Some(problem) = dispatch_problem {
         report["dispatchProblem"] = serde_json::json!(problem);
+    }
+    if let Some(code) = exit_identity_read {
+        report["exitIdentityRead"] = serde_json::json!(code);
     }
     if !terminated
         && let Ok(blockers) = blocker_snapshot(

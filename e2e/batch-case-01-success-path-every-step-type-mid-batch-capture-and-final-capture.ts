@@ -171,9 +171,17 @@ export async function scenario1(suiteContext: {
     elementId: increment.elementId,
   });
   assert.equal(reused.error?.code, "stale_observation", JSON.stringify(reused));
-  assert.match(
-    reused.error?.message ?? "",
-    new RegExp(`earlier macos_batch.*${data.observationId}`),
+  // The Rust store tracks the owner-bound published ID, not which tool returned it, so the
+  // refusal names the ID without the retired "earlier macos_batch" wording (docs/features/batch.md 18).
+  const refusal = reused.error?.message ?? "";
+  assert.ok(refusal.includes(data.observationId), refusal);
+  assert.match(refusal, /no longer usable/);
+  assert.match(refusal, /do not replay/);
+  assert.equal(reused.error?.details?.replay, false);
+  assert.equal(
+    (await readState()).count,
+    after.count,
+    "the refusal sent nothing",
   );
   const next = await call("macos_click", {
     observationId: data.observationId,

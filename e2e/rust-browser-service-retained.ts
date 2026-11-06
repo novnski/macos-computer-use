@@ -8,7 +8,7 @@ import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
 import type { Page } from "playwright-core";
 import { eventually } from "./rust-action-settle-helpers";
-import { resultText } from "./rust-js-connection";
+import { cellJson } from "./rust-js-connection";
 
 type Result = Awaited<ReturnType<Client["callTool"]>>;
 export type ServiceHarness = {
@@ -19,7 +19,7 @@ export type ServiceHarness = {
   artifact: string;
   artifactRoot: string;
 };
-const parse = (r: Result) => JSON.parse(resultText(r));
+const parse = cellJson;
 export async function verifyTraceCaps(h: ServiceHarness) {
   await h.cell(
     "await tab.dev.trace.start({maxDurationMs:10000,maxBytes:1048576,categories:['blink.user_timing','devtools.timeline']});",
@@ -30,7 +30,7 @@ export async function verifyTraceCaps(h: ServiceHarness) {
   });
   await new Promise((resolve) => setTimeout(resolve, 750));
   const capped = parse(
-    await h.cell("nodeRepl.write(await tab.dev.trace.stop());"),
+    await h.cell("nodeRepl.write(JSON.stringify(await tab.dev.trace.stop()));"),
   );
   const bytes = await readFile(capped.path);
   assert(bytes.length > 0 && bytes.length <= 1048576);
@@ -179,7 +179,9 @@ export async function verifyCopiedRecording(h: ServiceHarness) {
     );
     await new Promise((resolve) => setTimeout(resolve, 1700));
     const result = parse(
-      await h.cell("nodeRepl.write(await tab.recording.stop());"),
+      await h.cell(
+        "nodeRepl.write(JSON.stringify(await tab.recording.stop()));",
+      ),
     );
     assert.equal(result.reason, "duration_limit");
     assert(result.actions.some((a: { kind: string }) => a.kind === "fill"));
@@ -211,7 +213,9 @@ async function published(root: string) {
   return result.sort();
 }
 export async function verifyHelperRestart(h: ServiceHarness) {
-  const id = parse(await h.cell("nodeRepl.write({id:browser.id});")).id;
+  const id = parse(
+    await h.cell("nodeRepl.write(JSON.stringify({id:browser.id}));"),
+  ).id;
   let nativePid: number | undefined;
   for (const name of await readdir(h.registry)) {
     const entry = JSON.parse(await readFile(resolve(h.registry, name), "utf8"));
@@ -251,7 +255,7 @@ export async function verifyHelperRestart(h: ServiceHarness) {
     `var browser=await cua.getBrowser({id:${JSON.stringify(id)}}); var tab=await browser.tabs.get((await browser.tabs.list()).find(t=>t.url===${JSON.stringify(h.url)}).id); await tab.dev.trace.start({maxDurationMs:2000,maxBytes:1048576});`,
   );
   const fresh = parse(
-    await h.cell("nodeRepl.write(await tab.dev.trace.stop());"),
+    await h.cell("nodeRepl.write(JSON.stringify(await tab.dev.trace.stop()));"),
   );
   assert(fresh.bytes > 0);
   assert.equal(

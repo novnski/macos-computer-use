@@ -152,6 +152,13 @@ An app hidden by macOS waits even if its window is minimized. If the app remains
 or a completed window read still finds none, the result contains a fresh observation and
 `screenshotSkipped: {code: "window_not_found", ...}` without a new image or capture ID.
 Cancellation, permissions, consent, privacy and Accessibility failures keep their errors.
+Public `macos_observe` is the only tool that sets `allowMissingScreenshot`, because it can
+present the tree alone. The app's own `AXHidden` decides whether it is hidden.
+`NSRunningApplication.isHidden` answers only when that read fails, because AppKit keeps the
+property until the next turn of the main run loop and an engine host runs none. macOS 27
+publishes a new window's CoreGraphics row after its AX frame, so a frame with no matching row
+keeps waiting within the three seconds. A mismatch that outlasts them refuses with
+`capture_privacy_incomplete`.
 
 An explicitly selected window and standalone/direct capture retain their existing behavior.
 A minimized window in an unhidden app and a window on another Space remain eligible; an
@@ -215,6 +222,13 @@ The settle predicate ignores parent `childCount` churn so a late title-bar child
 existing title-bar-control exclusion. Full effect classification still includes child counts and
 every other stable-ID field. The focused fixture preserves a secure-redacted stable-ID row diff in
 its artifact for future diagnosis.
+
+The compact effect does not count differences that lie entirely inside the title-bar subtree,
+unless the action targeted a row there. macOS 27 publishes the full-screen button's child groups
+on its own schedule, so two reads of the same tree can differ there with no action between them.
+Without this rule a no-op press read `changed`. Such a press now reads `no_visible_change`, or
+`unknown` for an opaque target. Any difference outside the title bar, including focus or depth,
+still reads `changed`, and full effect classification is unchanged.
 
 VM proof delivered one delayed key down/up and returned `Settled: 1` after 748 ms; a delayed pointer
 click returned after 690 ms with exactly one engine-sourced down/up. Cancellation during the quiet

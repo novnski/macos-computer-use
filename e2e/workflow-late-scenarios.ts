@@ -405,6 +405,9 @@ nodeRepl.write(JSON.stringify({result}));`,
         const completion = await settled;
         if (!completion.ok) throw completion.error;
         const { value } = completion.value;
+        // Written before any later assertion, so a replay failure still shows these counts.
+        evidence.seenEvents = value.events;
+        evidence.mergedSecretEdits = value.mergedSecretEdits;
         assert.equal(value.state, "done", JSON.stringify(value).slice(0, 2000));
         assert.equal(value.saved, true, JSON.stringify(value).slice(0, 2000));
         sources.demonstration = value.source;
@@ -469,6 +472,9 @@ nodeRepl.write(JSON.stringify({result}));`,
           secret,
           done,
           steps: kinds,
+          // Keeps a repeated secure notification visible; counts only, never a value.
+          seenEvents: value.events,
+          mergedSecretEdits: value.mergedSecretEdits,
           replay: { status: report.status, handoff: report.handoff },
         };
       } catch (error) {

@@ -29,6 +29,9 @@
 11. A screenshot drag has safe vertices but crosses masked pixels between them. Validate each
     complete segment against the retained secure rectangles before consumption or dispatch.
     Screenshot-only pixel authority is also refused by batch, whose coordinates name AX points.
+12. macOS 27's own title-bar publication refuses a first screenshot for no reason, or the rule
+    that allows it lets a real change through. Tolerate only the exact shape below, compare every
+    other field of every shared row, and prove both directions with one trigger.
 
 Native E2Es must write the actual PNG/zoom, OCR and marks JSON, native fixture identity/geometry,
 build identity, refusal receipts and final result. Static checks are not hardware acceptance.
@@ -41,6 +44,44 @@ limits and annotated marks never reduce recognition resolution. Vision supplies 
 rectangles, contours and a dominant-background difference map. AX controls take precedence when
 geometrically deduplicating marks. Native recognition concurrency, traversal, output and retained
 image memory are bounded. Late recognition/capture callbacks cannot publish a cancelled result.
+
+### The one tree difference a pair tolerates
+
+macOS 27 publishes blank AXGroups under a window's title-bar buttons on its own schedule. The
+button gains a group, and later that group gains a group, with no input and no visible change.
+So the two reads of a pair can differ while the app stands still, and refusing that would refuse
+a first screenshot for no reason. A pair therefore accepts `after` when it is exactly `before`
+plus this publication (`perception_titlebar_publication`):
+
+- Every `before` row is in `after`, in the same order.
+- Each gained row is an AXGroup with no subrole, title, text, value, description, identifier or
+  action. It is not secure, modal, settable or focused, has no text selection and has at most
+  one child.
+- Each gained row is in the title-bar subtree of `titlebar_subtree_ids`, under a window. The
+  nearest row both trees hold is already in that subtree, and the gained frame lies inside it.
+- Every shared row is equal in every field, including the fingerprint and identity hash that are
+  never serialized, apart from its child count.
+- A child count may only grow. On a title-bar row, by no more than the groups gained directly
+  under it. On the owning AXWindow row of a complete tree, by no more than the groups gained.
+
+Everything else still refuses with `observation_changed` and no image: a removed, changed or
+reordered row, a row gained elsewhere, a gained row that carries anything, a change to the button
+itself, and a child count nothing explains, such as a title-bar group whose count grows while no
+row is gained. The other pair checks are separate and unchanged: app identity, truncation, time,
+unresponsive reads, duplicate IDs, value fingerprints, window geometry, intervention state, secure
+regions and input admitted during the pair.
+
+The pair presents `after`. It is the only tree that survives the transaction, since `before` is
+always retired, and it holds every `before` ID, so every published ID resolves, including those
+in marks, which are built from `before`. The image matches it because a gained row is blank and
+lies inside a button that did not change, in a window whose geometry and secure regions did not
+change. A gained row is an ordinary observed element, as it is in any later read. Authority,
+one-use rules and freshness are the same as for any other pair.
+
+Under the private VM gate the refusal also names the rule, as a fixed code
+(`titlebar_publication=gained_not_blank`). A client never sees it. `perception-fingerprint` proves
+each edge with one fixture trigger, between a pair's two reads. It writes the results to
+`evidence.titlebarChurn` in its `result.json`.
 
 `PerceiveDisplay` applies image limits to the existing privacy-filtered native composition.
 `Zoom` reads one session's retained masked source, including a display composition. It captures

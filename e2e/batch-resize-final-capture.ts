@@ -1,6 +1,6 @@
 // Explicit finalCapture is a fresh user-requested read; prove real image delivery and engine ACK.
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { chmod, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -52,18 +52,26 @@ export async function batchResizeFinalCapture(context: {
   readState: () => Promise<State>;
 }) {
   const { root, dir, env, engineSocket, pid, command, readState } = context;
-  const proxySocket = socketPath("batch-resize-ack.sock");
+  // A private engine endpoint must be 0600 and derive from its worker socket, as every other
+  // proxied suite does; otherwise the server exits before its first request ("Connection closed").
+  const proxySocket = socketPath("resize-ack.sock.engine");
   const proxy = await publicationProxy(proxySocket, engineSocket);
+  await chmod(proxySocket, 0o600);
   const client = new Client({
     name: "batch-resize-final-capture",
     version: "1",
   });
   const launch = productLaunch(root, "mcp", {
     ...env,
+    MACOS_COMPUTER_USE_SOCKET_PATH: proxySocket.slice(0, -".engine".length),
     MACOS_COMPUTER_USE_ENGINE_SOCKET: proxySocket,
   });
   const transport = new StdioClientTransport({ ...launch, stderr: "pipe" });
   const evidence: Record<string, unknown> = { ack: proxy.receipt };
+  let stderrBytes = 0;
+  transport.stderr?.on("data", (chunk: Buffer) => {
+    stderrBytes += chunk.length;
+  });
   let pending: Promise<Awaited<ReturnType<Client["callTool"]>>> | undefined;
   const decode = (result: Awaited<ReturnType<Client["callTool"]>>) =>
     (result.structuredContent ??
@@ -219,6 +227,7 @@ export async function batchResizeFinalCapture(context: {
   } catch (error) {
     evidence.outcome = "failed";
     evidence.failure = String(error);
+    evidence.serverStderrBytes = stderrBytes;
     throw error;
   } finally {
     proxy.release();

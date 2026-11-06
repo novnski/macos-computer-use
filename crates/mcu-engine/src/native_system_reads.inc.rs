@@ -298,12 +298,14 @@ fn system_windows_inner(
     let root = AXUIElement::application(pid);
     let (elements, mut truncated) = system_window_list(&root, &mut budget)
         .ok_or_else(|| EngineError::AccessibilityRead("window_list_incomplete".to_string()))?;
+    let mut window_read_gap = truncated.then_some("window_list_partial");
     let mut windows = Vec::new();
     let mut retained = Vec::new();
     for element in elements {
         control.check_before_dispatch()?;
         if budget.exhausted() {
             truncated = true;
+            window_read_gap.get_or_insert("budget_exhausted");
             break;
         }
         let role = budget
@@ -321,6 +323,7 @@ fn system_windows_inner(
         let size = ax_size_budgeted(&element, kAXSizeAttribute, &mut budget);
         let (Some(point), Some(size)) = (point, size) else {
             truncated = true;
+            window_read_gap.get_or_insert("geometry_missing");
             continue;
         };
         let bounds = WindowBounds {
@@ -331,6 +334,7 @@ fn system_windows_inner(
         };
         if !system_finite(bounds) {
             truncated = true;
+            window_read_gap.get_or_insert("bounds_not_finite");
             continue;
         }
         let modal = system_optional_bool(&element, "AXModal", &mut budget);
@@ -408,6 +412,12 @@ fn system_windows_inner(
     system_match_cg_windows(pid, &mut windows)?;
     truncated |= !budget.structurally_complete();
     if truncated {
+        note_window_read_gap(
+            pid,
+            window_read_gap.unwrap_or("structural_read"),
+            &budget,
+            windows.len(),
+        );
         for row in &mut windows {
             row.actionable = false;
         }
@@ -477,6 +487,7 @@ pub(super) fn system_read(
             windows,
             displays,
             truncated,
+            read_diagnostic: None,
             intervention: None,
             unsupported: SYSTEM_UNSUPPORTED
                 .iter()

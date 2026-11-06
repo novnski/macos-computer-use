@@ -6,6 +6,7 @@ fn classify_effect(
     settle_ms: u64,
     settled: bool,
 ) -> ActionEffect {
+    let titlebar_churn = effect_is_titlebar_churn(before, after);
     let before = before
         .iter()
         .map(|element| (element.id.as_str(), element))
@@ -28,7 +29,38 @@ fn classify_effect(
         changed_elements: changed,
         settle_ms,
         settled,
+        titlebar_churn: changed > 0 && titlebar_churn,
     }
+}
+
+fn rows_outside_titlebar(elements: &[ObservedElement]) -> HashMap<&str, &ObservedElement> {
+    let excluded = titlebar_subtree_ids(elements);
+    elements
+        .iter()
+        .filter(|element| !excluded.contains(element.id.as_str()))
+        .map(|element| (element.id.as_str(), element))
+        .collect()
+}
+
+/// Every difference is inside the title-bar subtree. macOS 27 publishes the full-screen button's
+/// child groups on its own schedule, so the same tree read twice can differ there.
+fn effect_is_titlebar_churn(before: &[ObservedElement], after: &[ObservedElement]) -> bool {
+    let before = rows_outside_titlebar(before);
+    let after = rows_outside_titlebar(after);
+    before.len() == after.len()
+        && before.iter().all(|(id, row)| {
+            after.get(id).is_some_and(|other| {
+                settle_element_equal(row, other)
+                    && row.depth == other.depth
+                    && row.focused == other.focused
+                    && row.identity_hash == other.identity_hash
+                    && row.value_fingerprint == other.value_fingerprint
+                    // A window's count moves with its title-bar controls; any other new child
+                    // is a new row here.
+                    && (row.child_count == other.child_count
+                        || row.role.as_deref() == Some("AXWindow"))
+            })
+        })
 }
 
 fn successor_settle_changed(before: &[ObservedElement], after: &[ObservedElement]) -> bool {

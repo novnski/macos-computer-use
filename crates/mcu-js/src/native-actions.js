@@ -1,3 +1,25 @@
+// A settled action's engine-issued successor may name the source of this cell's next hidden
+// refresh. It stays private: never published, never a substitute for refs, gone with the cell.
+// The engine still validates its exact owner, freshness and intervention state on refresh.
+function nativeCellSuccessor(context){
+  const {own,integer}=context;let held,cell;
+  const forget=()=>{held=undefined;cell=undefined;};
+  return {
+    // A later read or action on this binding replaces the last result, so this ID no longer applies.
+    take(trusted){const id=held,owner=cell;forget();return id!==undefined&&trusted&&owner===context.cellEpoch()&&own(context.last(),"observationId")===id?id:undefined;},
+    adopt(result){
+      forget();
+      const id=own(result,"observationId"),pid=own(own(result,"app"),"pid"),read=own(result,"intervention"),lease=own(result,"foregroundLease");
+      if(typeof id!=="string"||!id||!integer(pid)||own(result,"dispatched")!==true||own(result,"requiresObservation")!==false||own(result,"truncated")!==false)return;
+      if(own(read,"pid")!==pid||own(read,"available")!==true||own(read,"requiresRequery")!==false||own(read,"quietRemainingMs")!==0)return;
+      if(own(result,"postReadError")!=null||own(result,"lateAction")!=null||own(result,"screenshot")!=null)return;
+      if(own(own(result,"typing"),"verified")===false||own(own(result,"paste"),"verified")===false)return;
+      if(lease!=null&&(own(lease,"restored")!==true||own(lease,"keyWindowRestored")===false||own(lease,"spaceRestored")===false))return;
+      held=id;cell=context.cellEpoch();
+    },
+  };
+}
+
 // App mutations share the engine's observation, policy and no-replay boundary.
 function nativeActionBindings(call,encode,capture,emitImage,write,context){
   const {options,clone}=context,finite=Number.isFinite,round=Math.round,max=Math.max;
@@ -45,10 +67,10 @@ function nativeActionBindings(call,encode,capture,emitImage,write,context){
     getLastLease(){const result=context.last();return result?.lease;},
     async record(action,input){const config=options(input,["windowId","recordingId","directory","maxDurationMs","maxBytes","fps","engine","summary","label"]);return call("native.record",{action,app:context.identity,...config});},
   };
-  const apply=context.apply;
+  const apply=context.apply,successor=nativeCellSuccessor(context);
   for(const key of context.keys(app)){
     if(["getLastLease","waitFor","record"].includes(key))continue;
-    const original=app[key];app[key]=async(...args)=>{let result;const trusted=context.pristine();try{const visualHint=key==="click"||key==="hover"||key==="scroll"||key==="contextMenu"?args[0]:undefined;context.refresh(visualHint);result=await apply(original,app,args);const emitted=context.deliverImages(result);if(emitted.count>0)context.finish(result,true);else if(context.screenshotFailure(result)){context.invalidateImage();context.requireRead({});}if(trusted&&context.pristine())emitted.commit();return result;}catch(error){if(result!==undefined){context.outputFailed(result);error=context.outputFailure(error,result);}context.requireRead(error);throw error;}};
+    const original=app[key];app[key]=async(...args)=>{let result;const trusted=context.pristine();try{const visualHint=key==="click"||key==="hover"||key==="scroll"||key==="contextMenu"?args[0]:undefined;context.refresh(visualHint,successor.take(trusted));result=await apply(original,app,args);const emitted=context.deliverImages(result);if(emitted.count>0)context.finish(result,true);else if(context.screenshotFailure(result)){context.invalidateImage();context.requireRead({});}else if(trusted&&context.pristine())successor.adopt(result);if(trusted&&context.pristine())emitted.commit();return result;}catch(error){if(result!==undefined){context.outputFailed(result);error=context.outputFailure(error,result);}context.requireRead(error);throw error;}};
   }
   return app;
 }

@@ -311,17 +311,35 @@ try {
     activate.activationSkipped,
     "script activation is suppressed without losing the remaining script",
   );
-  const event = await script(
-    `tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to get name`,
+  type Events = { delivered: number; addressTypes: string[] };
+  // AppleScript answers an application's name itself, so no event reaches the send hook and the
+  // run must not claim one: macOS 27 reported this name with no address type at all.
+  const named = data(
+    await script(
+      `tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to get name`,
+    ),
   );
-  if (event.ok) {
-    assert.ok(
-      Number((data(event).events as { delivered: number }).delivered) > 0,
-    );
-  } else {
-    const details = refused(event, "automation_permission_required");
-    assert.equal((details.events as { delivered: number }).delivered, 0);
-  }
+  assert.equal(
+    (named.result as { value: string }).value,
+    "Rust Structured Fixture",
+  );
+  assert.deepEqual(named.events, {
+    ...(named.events as Events),
+    delivered: 0,
+    addressTypes: [],
+  });
+  // `properties` has no local answer: this Apple Event must address the app through the hook.
+  const event = await script(
+    `tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to get properties`,
+  );
+  const events = (
+    event.ok
+      ? data(event).events
+      : refused(event, "automation_permission_required").events
+  ) as Events;
+  assert.ok(events.addressTypes.length > 0, JSON.stringify(events));
+  if (event.ok) assert.ok(events.delivered > 0, JSON.stringify(events));
+  else assert.equal(events.delivered, 0, JSON.stringify(events));
   refused(
     await script("delay 5\nreturn 1", { timeoutMs: 300 }),
     "script_timeout",

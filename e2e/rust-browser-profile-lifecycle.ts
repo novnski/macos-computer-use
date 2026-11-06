@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { eventually, processEnv } from "./rust-action-settle-helpers";
-import { resultText } from "./rust-js-connection";
+import { cellJson, resultText } from "./rust-js-connection";
 export async function verifyBrowserOwnerCrash(
   root: string,
   env: Record<string, string>,
@@ -33,16 +33,19 @@ export async function verifyBrowserOwnerCrash(
       {
         name: "js",
         arguments: {
-          code: "var isolated=await cua.getBrowser({isolated:true}); nodeRepl.write({id:isolated.id});",
+          code: "var isolated=await cua.getBrowser({isolated:true}); nodeRepl.write(JSON.stringify({id:isolated.id}));",
           timeout_ms: 30000,
         },
       },
       { timeout: 40000 },
     );
     assert.notEqual(result.isError, true, resultText(result));
-    const { id } = JSON.parse(resultText(result));
+    const { id } = cellJson(result);
     for (const name of await readdir(registry)) {
-      const entry = JSON.parse(await readFile(resolve(registry, name), "utf8"));
+      // The crashed browser's host removes its own record at any moment during this scan.
+      const entry = JSON.parse(
+        await readFile(resolve(registry, name), "utf8").catch(() => "{}"),
+      );
       if (entry.id !== id) continue;
       const profile = entry.isolated?.profile;
       assert(

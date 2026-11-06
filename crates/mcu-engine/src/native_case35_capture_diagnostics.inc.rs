@@ -85,11 +85,92 @@ fn case35_selected_window_diagnostic(
 }
 
 fn case35_cg_candidates_diagnostic(rows: &[(u32, CGRect)]) -> serde_json::Value {
-    let items = rows.iter().take(8).map(|(id, bounds)| serde_json::json!({
+    // macOS 27 lists several hidden 1920x30 rows per app, so eight rows can miss a real window.
+    let items = rows.iter().take(24).map(|(id, bounds)| serde_json::json!({
         "windowId":id,
         "frame":{"x":bounds.origin.x,"y":bounds.origin.y,"width":bounds.size.width,"height":bounds.size.height},
     })).collect::<Vec<_>>();
     serde_json::json!({"count":rows.len(),"truncated":rows.len()>items.len(),"items":items})
+}
+
+fn case35_ax_window_row(
+    window: &AXUIElement,
+    pid: i32,
+    budget: &mut NativeAxReadBudget,
+) -> serde_json::Value {
+    if !context_owner(window, pid) {
+        return serde_json::json!({"ownerVerified":false});
+    }
+    let role = budget.read(window, || window.role()).map(|role| {
+        match role.to_string().as_str() {
+            "AXWindow" => "AXWindow",
+            "AXSheet" => "AXSheet",
+            "AXDialog" => "AXDialog",
+            _ => "other",
+        }
+    });
+    let window_id = budget
+        .read(window, || Ok::<_, accessibility::Error>(topology_window_id(window)))
+        .flatten();
+    let frame = frame_budgeted(window, budget);
+    serde_json::json!({"ownerVerified":true,"role":role,"windowId":window_id,"frame":frame})
+}
+
+// One passive read after a window_not_found, so a stage with no recorder (the post-capture
+// revalidation) still leaves evidence. IDs, frames, fixed role buckets and counts only.
+fn case35_post_failure_snapshot(pid: i32, control: &RequestControl) -> serde_json::Value {
+    if control.check_after_dispatch().is_err()
+        || control.remaining().is_some_and(|remaining| remaining < Duration::from_millis(100))
+    {
+        return serde_json::json!({"unavailable":"cancelled_or_deadline"});
+    }
+    let deadline = control.deadline.map_or(Instant::now() + Duration::from_millis(400), |value| {
+        value.min(Instant::now() + Duration::from_millis(400))
+    });
+    let mut budget = NativeAxReadBudget::successor(deadline);
+    budget.per_read = Duration::from_millis(60);
+    let root = AXUIElement::application(pid);
+    let focused = budget.read(&root, || root.focused_window());
+    let main = budget.read(&root, || root.main_window());
+    let windows = budget.read(&root, || root.windows());
+    let focused_row = focused.as_ref().map(|window| case35_ax_window_row(window, pid, &mut budget));
+    let main_row = main.as_ref().map(|window| case35_ax_window_row(window, pid, &mut budget));
+    let listed = windows.as_ref().zip(focused.as_ref())
+        .map(|(windows, focused)| windows.iter().any(|window| *window == *focused));
+    let ax_count = windows.as_ref().map(|windows| windows.len());
+    let ax_rows = windows.as_ref().map(|windows| {
+        windows.iter().take(8)
+            .map(|window| case35_ax_window_row(&window, pid, &mut budget))
+            .collect::<Vec<_>>()
+    });
+    let cg = capture_candidates(pid).ok().map(|rows| case35_cg_candidates_diagnostic(&rows));
+    let on_screen = hover_windows(pid).map(|rows| rows.into_iter().take(24).map(|row| serde_json::json!({
+        "windowId":row.id, "layer":row.layer, "frame":row.bounds,
+    })).collect::<Vec<_>>());
+    serde_json::json!({
+        "source":"post_failure_read_not_the_failed_capture",
+        "focusedWindow":focused_row, "mainWindow":main_row,
+        "focusedListedInAXWindows":listed,
+        "axWindowCount":ax_count, "axWindows":ax_rows,
+        "cgLayer0Rows":cg, "onScreenRows":on_screen,
+        "budgetExhausted":budget.exhausted(),
+    })
+}
+
+// Attached only to window_not_found under the VM fixture gate. A missing object now means the
+// gate was inactive, because a failure at any stage produces at least the post-failure read.
+pub(crate) fn case35_capture_diagnostic_finish(
+    stage: Option<serde_json::Value>,
+    pid: i32,
+    bundle_id: Option<&str>,
+    control: &RequestControl,
+) -> Option<serde_json::Value> {
+    if !case35_capture_diagnostic_enabled(bundle_id, control) {
+        return stage;
+    }
+    let mut detail = stage.unwrap_or_else(|| serde_json::json!({"stage":"no_stage_recorded"}));
+    detail["postFailure"] = case35_post_failure_snapshot(pid, control);
+    Some(detail)
 }
 
 struct Case35CaptureSelection<'a> {

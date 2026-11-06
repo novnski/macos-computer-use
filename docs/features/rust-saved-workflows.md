@@ -61,7 +61,9 @@ in `docs/research-map/workflows-teach-failures.md`.
 2. Run `rust-saved-workflows` in the existing VM. It drives the Rust MCP process and actual AX
    fixture and retains `report.json`, compiled workflow source and `replay.json`. It covers
    private storage, recording, parameters, cache, invalid/link files, secret handoff,
-   divergence without replay, missing targets and full native batch.
+   divergence without replay, missing targets and full native batch. Each embedded probe owns a
+   private engine, so its look registry never reaches another probe. The freshness gates between
+   sessions therefore run on one app-owned engine host with two connected sessions.
 3. Run `rust-workflows`, `batch`, `waits`, `workflows`, `teach`, `interface`, `cancellation`
    and the operator UI's real-panel gate through the Rust production entrypoints. Keep
    geometry/focus screenshots, request reports and independently recorded fixture state.

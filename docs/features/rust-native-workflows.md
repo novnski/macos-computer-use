@@ -84,6 +84,7 @@ Sequences return `runId`, optional name, `status`, attempted `steps`, `stoppedAt
 `elapsedMs` and final authority only on completion. Each attempted step reports
 its index, status, delivery (`dispatched`), action effect or wait check count,
 and an error code when available. `dispatched: null` means delivery is unknown.
+A late AXPress reports null here, while the direct action result keeps `dispatched: true` with `lateAction`.
 No later step is attempted after the first stop; later steps are absent from
 the report rather than presented as attempted.
 
@@ -150,10 +151,15 @@ Selector regressions prove that a limit-hidden duplicate and two fully observed
 matches send no input, and a final action that changes the native counter while
 growing beyond the row budget grants no successor authority. A reply-dropping
 socket proxy proves delivered input remains unknown to a client that lost its
-handoff. Seven unfinished peers saturate engine admission while the MCP server stays alive;
-explicit cancellation must close the active request socket and release the process-shared action
+handoff. Idle peers, opened one at a time until the engine replies `engine_busy`, saturate
+engine admission while the MCP server stays alive. Pacing matters because the host limit of 128
+equals the macOS listen queue: a burst overflows the queue first, and Bun reports that failed
+connect as `ENOENT` while the engine and its socket are both still present. Explicit cancellation must close the active request socket and release the process-shared action
 lock. A separate saturated server-disconnect case proves peer-EOF cleanup without presenting it
-as cancellation evidence. An app-owned-engine case waits for native panel transitions
+as cancellation evidence. SIGTERM can end that call two truthful ways, because rmcp drains handler
+replies for up to 2 s after its loop is cancelled: the connection closes, or the client receives
+the run's own `isError` reply saying delivery is unknown. The case accepts only those, then checks
+that no later input ran and the lock is free. An app-owned-engine case waits for native panel transitions
 at 18 and 36 seconds, then presses once, exercising a run beyond the old remote cap.
 That lane also checks expired queued frames and cancellation before a later step.
 Static checks do not certify these runtime cases; the central VM lane supplies

@@ -183,7 +183,20 @@ export async function verifyBrowserFileScenarios(
     "detached chooser did not affect other tab",
   );
   await cell(
-    `await cpw.getByLabel('Files',{exact:true}).setInputFiles([]);if(await cpw.getByLabel('Files',{exact:true}).evaluate(e=>e.files.length)!==0)throw new Error('clear files');await cpw.getByLabel('Files',{exact:true}).setInputFiles({name:'memory.txt',mimeType:'text/plain',buffer:new TextEncoder().encode('memory payload')});if(await cpw.getByLabel('Files',{exact:true}).evaluate(e=>e.files[0].name)!=='memory.txt')throw new Error('memory payload');`,
+    `await cpw.getByLabel('Files',{exact:true}).setInputFiles([]);var clearedCount=await cpw.getByLabel('Files',{exact:true}).evaluate(e=>e.files.length);if(clearedCount!==0)throw new Error('clear files: count='+clearedCount);`,
+  );
+  assert.deepEqual(
+    await actualFiles(rootInput),
+    [],
+    "clear emptied the root input",
+  );
+  assert.deepEqual(
+    await actualFiles(foreignInput),
+    [],
+    "clear left other tab unchanged",
+  );
+  await cell(
+    `await cpw.getByLabel('Files',{exact:true}).setInputFiles({name:'memory.txt',mimeType:'text/plain',buffer:new TextEncoder().encode('memory payload')});if(await cpw.getByLabel('Files',{exact:true}).evaluate(e=>e.files[0].name)!=='memory.txt')throw new Error('memory payload');`,
   );
   await cell(
     `await cpw.goto(${JSON.stringify(url)});await chooser.setFiles(${JSON.stringify(first)})`,

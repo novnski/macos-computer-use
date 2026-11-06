@@ -30,6 +30,7 @@ export const ok = (result: Result, label: string) => {
         type: step.type,
         status: step.status,
         dispatched: step.dispatched,
+        elapsedMs: step.elapsedMs,
         error: step.error,
       }))
     : undefined;

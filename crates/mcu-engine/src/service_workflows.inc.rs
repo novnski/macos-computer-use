@@ -149,7 +149,9 @@ impl LocalEngine {
                     let late = action.late_action.is_some();
                     let unknown = late || action.outcome.as_deref() == Some("unknown");
                     row.action = Some(action.action);
-                    row.dispatched = Some(action.dispatched);
+                    // ActionResult.dispatched only says the native request was attempted. This
+                    // row reports delivery, so an explicitly unknown outcome stays None.
+                    row.dispatched = (!unknown).then_some(action.dispatched);
                     if unknown {
                         // C5 raises the typed-late gate before its successor; a different
                         // explicitly unknown native result needs its own gate here.

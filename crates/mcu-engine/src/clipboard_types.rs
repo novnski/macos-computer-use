@@ -64,7 +64,7 @@ impl crate::LocalEngine {
                         "browser engine pairing changed; reconnect and observe".into(),
                     ));
                 }
-                self.browser_policy(pid, control)?;
+                self.browser_policy(pid, false, control)?;
             }
             (None, None) => {}
             _ => {

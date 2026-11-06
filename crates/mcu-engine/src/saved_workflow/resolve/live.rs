@@ -11,21 +11,25 @@ impl LocalEngine {
         intervention: &InterventionStatus,
         control: &RequestControl,
     ) -> Result<crate::system::AppIdentity, EngineError> {
-        let incomplete = || {
+        // Reason labels and counts only: never a title, value or other app content.
+        let incomplete = |reason: &str| {
             fail(
                 "observation_incomplete",
-                "The OCR window inventory is incomplete",
+                &format!(
+                    "The OCR window inventory is incomplete ({reason}; windows={})",
+                    windows.len()
+                ),
             )
         };
         if !complete || windows.is_empty() {
-            return Err(incomplete());
+            return Err(incomplete("observation"));
         }
         let roots = elements
             .iter()
             .filter(|row| row.parent_id.is_none() && row.role.as_deref() == Some("AXWindow"))
             .collect::<Vec<_>>();
         if roots.len() != windows.len() || roots.iter().any(|row| row.frame.is_none()) {
-            return Err(incomplete());
+            return Err(incomplete("roots"));
         }
         control.check_before_dispatch()?;
         self.require_operator(control, app)?;
@@ -46,33 +50,38 @@ impl LocalEngine {
             || identity.app.name != app.name
             || snapshot.windows.len() != windows.len()
         {
-            return Err(incomplete());
+            return Err(incomplete("native_read"));
         }
         for (index, window) in windows.iter().enumerate() {
             if windows[..index]
                 .iter()
                 .any(|other| other.window_id == window.window_id)
             {
-                return Err(incomplete());
+                return Err(incomplete("duplicate_id"));
             }
             let mut matching = snapshot
                 .windows
                 .iter()
                 .filter(|other| other.window_id == Some(window.window_id));
             let Some(other) = matching.next() else {
-                return Err(incomplete());
+                return Err(incomplete("id_missing"));
             };
-            if matching.next().is_some()
-                || !matches!(other.match_strategy.as_str(), "window_id" | "frame")
-                || other.title != window.title
-                || other.quartz_bounds.is_none_or(|bounds| {
-                    (bounds.x - window.bounds.x).abs() >= 2.0
-                        || (bounds.y - window.bounds.y).abs() >= 2.0
-                        || (bounds.width - window.bounds.width).abs() >= 2.0
-                        || (bounds.height - window.bounds.height).abs() >= 2.0
-                })
-            {
-                return Err(incomplete());
+            if matching.next().is_some() {
+                return Err(incomplete("id_repeated"));
+            }
+            if !matches!(other.match_strategy.as_str(), "window_id" | "frame") {
+                return Err(incomplete("match_strategy"));
+            }
+            if other.title != window.title {
+                return Err(incomplete("title"));
+            }
+            if other.quartz_bounds.is_none_or(|bounds| {
+                (bounds.x - window.bounds.x).abs() >= 2.0
+                    || (bounds.y - window.bounds.y).abs() >= 2.0
+                    || (bounds.width - window.bounds.width).abs() >= 2.0
+                    || (bounds.height - window.bounds.height).abs() >= 2.0
+            }) {
+                return Err(incomplete("bounds"));
             }
         }
         control.check_before_dispatch()?;

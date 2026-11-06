@@ -10,6 +10,16 @@ impl LocalEngine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = value;
     }
+    /// The frame of the worker's own status item as the app last reported it (possibly null), or
+    /// `None` unless AppKit reported it visible.
+    pub(crate) fn own_status_item_frame(&self) -> Option<Value> {
+        let feedback = self
+            .presentation
+            .feedback
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (feedback["statusItemVisible"] == true).then(|| feedback["statusItemFrame"].clone())
+    }
     pub fn feedback_status(&self, session: &str) -> Value {
         self.refresh_presentation();
         let mut value = self
@@ -43,6 +53,15 @@ impl LocalEngine {
         value["realPointerWarping"] = json!(false);
         value["keepAwake"] = json!(self.keep_awake_status());
         value["foregroundPolicy"] = json!(operator.foreground_policy);
+        let (ax_observers, ax_registrations) = crate::native::wait_observer_counts();
+        value["waits"] = json!({
+            "active": crate::active_compatibility_waits(),
+            "axObservers": ax_observers,
+            "axRegistrations": ax_registrations,
+            "workspaceObservers": ax_observers,
+            "screenStreams": 0,
+            "fileSources": crate::active_wait_file_sources(),
+        });
         let own = value["cursors"]
             .as_array()
             .and_then(|rows| rows.iter().find(|r| r["session"] == session))
