@@ -134,13 +134,6 @@ export async function verifyBrowserParity(
     `var parDom=await parityTab.dom_cua.get_visible_dom();var parNodes=parDom.frames.flatMap(f=>f.nodes);var nameNode=parNodes.find(n=>n.name==='Parity name');if(nameNode.tag!=='input')throw new Error('dom tag '+nameNode.tag);var countNode=parNodes.find(n=>n.name==='Parity count');if(countNode.tag!=='button')throw new Error('button tag');await parityTab.dom_cua.click({node_id:countNode.node_id});await parityTab.dom_cua.click({node_id:countNode.node_id});if(await par.evaluate(()=>window.pcount)!==2)throw new Error('id must survive its own click');`,
   );
   await cell(
-    `await parityTab.dom_cua.click({node_id:parNodes.find(n=>n.name==='Parity dialog').node_id})`,
-    /dialog_pending/,
-  );
-  await cell(
-    `var parDialog=await parityTab.getJsDialog();if(parDialog?.type!=='confirm')throw new Error('dialog');await parDialog.accept();if(await par.evaluate(()=>window.answer)!==true)throw new Error('dialog answer');`,
-  );
-  await cell(
     `await parityTab.dom_cua.get_visible_dom();await parityTab.dom_cua.click({node_id:countNode.node_id})`,
     /stale/,
   );

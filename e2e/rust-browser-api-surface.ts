@@ -87,6 +87,14 @@ export async function verifyDocumentedSurface(
     `var coordinateMedia=await plainTab.cua.downloadMedia({selector:'#plain-image'});if(!/parity-image|\\.png/.test(JSON.stringify(coordinateMedia)))throw new Error('media '+JSON.stringify(coordinateMedia).slice(0,300));`,
   );
 
+  // Navigation helper, provider refusal on an unrelated page, and cleanup.
+  await cell(
+    `await plain.expectNavigation(()=>plain.locator('#plain-nav').click(),{url:${JSON.stringify(next)}});if(plain.url()!==${JSON.stringify(next)})throw new Error('expectNavigation');await plain.goBack();await plain.waitForURL(${JSON.stringify(url)});`,
+  );
+  await cell(
+    `await plainTab.content.exportYouTubeTranscript()`,
+    /expected_youtube_watch_page/,
+  );
   // Dialogs: both answers, with the observed value, and no replay of the input.
   await cell(`await plain.locator('#plain-prompt').click()`, /dialog_pending/);
   await cell(
@@ -97,13 +105,12 @@ export async function verifyDocumentedSurface(
     `var staleToken=plainDialog;await (await plainTab.getJsDialog()).accept('typed answer');if(await plain.evaluate(()=>window.promptResult)!=='typed answer')throw new Error('accept result');`,
   );
 
-  // Navigation helper, provider refusal on an unrelated page, and cleanup.
+  // Dialogs run last: on main a native click reports success before its dialog is noticed,
+  // and that open gap must not hide the cells above. A dom_cua click must report it too.
   await cell(
-    `await plain.expectNavigation(()=>plain.locator('#plain-nav').click(),{url:${JSON.stringify(next)}});if(plain.url()!==${JSON.stringify(next)})throw new Error('expectNavigation');await plain.goBack();await plain.waitForURL(${JSON.stringify(url)});`,
+    `var promptNode=(await plainTab.dom_cua.get_visible_dom()).frames.flatMap(frame=>frame.nodes).find(node=>node.name==='Plain prompt');await plainTab.dom_cua.click({node_id:promptNode.node_id})`,
+    /dialog_pending/,
   );
-  await cell(
-    `await plainTab.content.exportYouTubeTranscript()`,
-    /expected_youtube_watch_page/,
-  );
+  await cell(`await (await plainTab.getJsDialog()).dismiss();`);
   await cell(`await plainTab.close();`);
 }
