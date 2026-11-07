@@ -68,6 +68,8 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
             }
             let mut command = Command::new(runtime::sibling(binary)?);
             command.env("MACOS_COMPUTER_USE_ENGINE_SOCKET", runtime::socket_path());
+            // The server refuses to start without this; clients only ever run `mcu mcp`.
+            command.env("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER", "1");
             command.env("MACOS_COMPUTER_USE_GATEWAY_RUNTIME", "rust");
             command.env(
                 "MACOS_COMPUTER_USE_RUST_SERVER",

@@ -339,7 +339,27 @@ try {
     "native AX value set",
   );
   const png = resolve(artifact, "fixture.png");
-  await mcu(["screenshot", fixturePid, "--out", png]);
+  await mcu(["screenshot", fixturePid, "--out", png]).catch(async (error) => {
+    // Evidence for a refused capture: the engine's consent state and the system's own view.
+    await mcu(["doctor", "--passive"], -1).catch(() => undefined);
+    await writeFile(
+      resolve(artifact, "capture-refusal.log"),
+      execFileSync(
+        "/usr/bin/log",
+        [
+          "show",
+          "--last",
+          "1m",
+          "--style",
+          "compact",
+          "--predicate",
+          'subsystem CONTAINS "ScreenCaptureKit" OR process == "replayd" OR process == "tccd"',
+        ],
+        { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+      ).slice(-200000),
+    );
+    throw error;
+  });
   assert.equal(
     (await readFile(png)).subarray(0, 8).toString("hex"),
     "89504e470d0a1a0a",

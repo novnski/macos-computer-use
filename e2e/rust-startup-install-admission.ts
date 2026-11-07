@@ -31,6 +31,7 @@ import {
   eventually,
   fixtureCall,
   fixtureController,
+  kernelSignatureLog,
   type Row,
   ready,
   runCli,
@@ -207,7 +208,9 @@ async function receipt(test: Case, layout: Row) {
       resolve(test.directory, `app-${apps.length - 1}.stderr`),
       "utf8",
     ).catch(() => "");
-    throw new Error(`${error.message}; stderr: ${stderr.slice(-2000)}`);
+    throw new Error(
+      `${error.message}; stderr: ${stderr.slice(-2000)}; kernel: ${kernelSignatureLog()}`,
+    );
   });
   const metadata = await lstat(test.receipt);
   assert(metadata.isFile());
@@ -300,6 +303,8 @@ try {
     resolve(candidate, "Contents/MacOS/macos-computer-use-worker"),
     rawBinary,
   );
+  // Its bundle signature names resources this location lacks, so it signs for where it now is.
+  signForTests(rawBinary);
   const rawRun = await start(raw, rawBinary, "native", ["--engine-host"]);
   rawRun.resume();
   const rawReceipt = await receipt(raw, layout);

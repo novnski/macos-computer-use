@@ -140,7 +140,15 @@ export function packageHarness(
       cwd: work,
       stderr: "pipe",
     });
-    await client.connect(transport);
+    let stderr = "";
+    transport.stderr?.on("data", (data) => {
+      stderr += data;
+    });
+    await client.connect(transport).catch((error) => {
+      throw new Error(
+        `${mode} did not start: ${error}; stderr: ${stderr.slice(-2000)}`,
+      );
+    });
     try {
       const { tools } = await client.listTools();
       assert.ok(

@@ -1,6 +1,6 @@
 // Process-boundary helpers for the VM-only startup/install admission suite.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -267,4 +267,23 @@ export function fixtureController(
       return { rows, stderr, exitCode: child.exitCode };
     },
   };
+}
+
+/** A process killed for its signature leaves no stderr; only the kernel says why. */
+export function kernelSignatureLog() {
+  return (
+    spawnSync(
+      "/usr/bin/log",
+      [
+        "show",
+        "--last",
+        "2m",
+        "--style",
+        "compact",
+        "--predicate",
+        'process == "kernel" AND eventMessage CONTAINS[c] "code signature"',
+      ],
+      { encoding: "utf8" },
+    ).stdout?.slice(-1500) ?? ""
+  );
 }
