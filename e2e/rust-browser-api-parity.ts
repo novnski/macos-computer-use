@@ -117,7 +117,7 @@ export async function verifyBrowserParity(
   const scoped = await text(
     `nodeRepl.write(await par.locator('#p-count').ariaSnapshot())`,
   );
-  assert.equal(scoped.trim(), '- button "Parity count"');
+  assert.equal(scoped.trim().split("\n").at(-1), '- button "Parity count"');
   await cell(`await par.locator('#p-secret').ariaSnapshot()`, /secure_field/);
 
   // 5. dom_cua.

@@ -86,14 +86,22 @@ export async function phase1(suiteContext: {
   const instance = await extension.evaluate(async () =>
     String((await chrome.storage.local.get("instanceId")).instanceId),
   );
-  const { BrowserAPI } = await import("../src/browser.js");
-  const discovery = new BrowserAPI(() => {});
+  const a = await client("transfer-a");
   await until(
-    () => discovery.listBrowsers({ emit: false }),
+    async () =>
+      JSON.parse(
+        jsonOutput(
+          (
+            await js(
+              a,
+              "nodeRepl.write(JSON.stringify({evidence:{browsers:JSON.stringify(await cua.browsers.list())}}))",
+            )
+          ).text,
+        ).evidence.browsers as string,
+      ) as { id: string }[],
     (items) => items.some((item) => item.id === instance),
     15000,
   );
-  const a = await client("transfer-a");
   const b = await client("transfer-b");
   const bind = (tab: string) =>
     `var t=await cua.getTab({url:${JSON.stringify(`${origin}/target/${tab}`)}},{browser:${JSON.stringify(instance)}});`;
@@ -104,12 +112,7 @@ export async function phase1(suiteContext: {
     "runtime bundle hashes",
     Object.fromEntries(
       await Promise.all(
-        [
-          "server.js",
-          "service-worker.js",
-          "browser-host.js",
-          "extension/background.js",
-        ].map(async (name) => [
+        ["mcu-server", "mcu-browser-host"].map(async (name) => [
           name,
           digest(await readFile(resolve(root, "dist", name))),
         ]),

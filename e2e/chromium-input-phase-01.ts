@@ -1,7 +1,7 @@
 // Ordered chromium-input scenario phase 1; the entry owns cleanup and artifacts.
 
 import assert from "node:assert/strict";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -53,9 +53,18 @@ export async function phase1(suiteContext: {
   } = suiteContext;
 
   // ---- MCP server with the staged build worker, before anything is launched ----
+  // The harness activates fixtures itself, so this private engine runs under "always". The
+  // default "never" refuses every activation and no foreground case could start.
+  const foregroundPolicy = resolve(dir, "foreground-policy.json");
+  await writeFile(
+    foregroundPolicy,
+    `${JSON.stringify({ mode: "always", idleSeconds: 30 })}\n`,
+    { mode: 0o600 },
+  );
   const env = Object.fromEntries(
     Object.entries({
       ...process.env,
+      MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: foregroundPolicy,
       MACOS_COMPUTER_USE_APP_PATH: workerApp,
       MACOS_COMPUTER_USE_SOCKET_PATH: socket,
       MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
