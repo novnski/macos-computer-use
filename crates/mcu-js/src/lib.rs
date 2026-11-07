@@ -31,11 +31,15 @@ pub use output::{IMAGE_BYTES_LIMIT, JsImage, JsOutput, png_dimensions};
 pub const TEXT_LIMIT: usize = 24 * 1024;
 pub const CODE_LIMIT: usize = 256 * 1024;
 
+static NEXT_CELL_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Every binding must honor this control while blocked and must never replay a call.
 #[derive(Clone)]
 pub struct JsCallContext {
     pub trace: TraceContext,
     pub generation: u64,
+    /// Unique per cell, unlike the generation, which many cells share.
+    pub cell_id: u64,
     pub deadline: Instant,
     pub cancellation: CancellationToken,
     pub lifetime: CancellationToken,
@@ -185,6 +189,7 @@ pub struct JsResult {
     pub explicit_observations: Vec<ExplicitObservation>,
     /// Cancels when this cell's JavaScript generation is reset or invalidated.
     pub publication_reset: Option<CancellationToken>,
+    pub cell_id: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,6 +284,7 @@ impl JsSession {
                             protected_output_indices: vec![],
                             explicit_observations: vec![],
                             publication_reset: None,
+                            cell_id: job.control.cell_id,
                         });
                         continue;
                     }
@@ -306,6 +312,7 @@ impl JsSession {
                                     protected_output_indices: vec![],
                                     explicit_observations: vec![],
                                     publication_reset: None,
+                                    cell_id: job.control.cell_id,
                                 });
                                 continue;
                             }
@@ -450,7 +457,9 @@ impl JsSession {
             let token = self.inner.reset_token.lock().expect("generation token");
             (self.inner.generation.load(Ordering::SeqCst), token.clone())
         };
+        let cell_id = NEXT_CELL_ID.fetch_add(1, Ordering::Relaxed);
         let fail = |error| JsResult {
+            cell_id,
             output: vec![],
             error: Some(error),
             generation,
@@ -471,6 +480,7 @@ impl JsSession {
         let control = JsCallContext {
             trace,
             generation,
+            cell_id,
             deadline: Instant::now()
                 + timeout.clamp(Duration::from_millis(1), Duration::from_secs(300)),
             cancellation,

@@ -72,6 +72,12 @@ struct PublishedReplacement {
     freshness_generation: u64,
 }
 
+struct AbandonedFamily {
+    pid: i32,
+    ids: Vec<String>,
+    family: Option<String>,
+}
+
 enum StaleGuidance {
     Unknown,
     Known,
@@ -198,6 +204,35 @@ impl ObservationStore {
         } else {
             false
         }
+    }
+
+    /// Retire one exact owner-bound family and clear its public marks, so a stale hint can never
+    /// name it. A row that is already retired still reports its PID and ID for look rollback.
+    fn abandon_family(&mut self, id: &str, owner_session: &str) -> Option<AbandonedFamily> {
+        self.prune();
+        let abandoned = if let Some(row) = self.active.get(id) {
+            if row.owner_session != owner_session {
+                return None;
+            }
+            let family = row.authority_family.clone();
+            let pid = row.app.pid;
+            let ids = self.active.iter()
+                .filter(|(_, value)| value.authority_family == family)
+                .map(|(member, _)| member.clone())
+                .collect();
+            self.retire(id);
+            AbandonedFamily { pid, ids, family: Some(family) }
+        } else {
+            let row = self.retired.get(id).filter(|row| row.owner_session == owner_session)?;
+            AbandonedFamily { pid: row.app_pid, ids: vec![id.to_owned()], family: None }
+        };
+        for member in &abandoned.ids {
+            if let Some(row) = self.retired.get_mut(member) {
+                row.publicly_exposed = false;
+                row.published_replacement = None;
+            }
+        }
+        Some(abandoned)
     }
 
     /// Attach a pixel-only alias to a paired AX look without duplicating the visual capture.

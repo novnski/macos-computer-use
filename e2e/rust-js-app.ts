@@ -102,8 +102,13 @@ try {
   );
   assert.equal((await h.readState()).count, 2);
   await cell("await app.press(ref)", /observation_required/);
+  // Coordinate clicks are supported API (marks.md, ocr.md); they still need a fresh look.
+  await cell("await app.click([0,0])", /observation_required/);
+  const beforeCoordinate = (await h.readState()).count;
   await observe();
-  await cell("await app.click([0,0])", /coordinate\/focused clicks/);
+  await cell("await app.click([0,0])");
+  assert.equal((await h.readState()).count, beforeCoordinate);
+  await observe();
   const field = await cell(
     "var text=await app.getAXState({emit:false}); var index=Number(text.split('\\n').find(line=>line.includes('AXTextField')).match(/\\[(\\d+)\\]/)[1]); await app.setValue(index,'Rust native value'); var changed=await app.getAXState({emit:false}); nodeRepl.write(changed.includes('Rust native value'));",
   );
@@ -129,7 +134,9 @@ try {
   const images = image.content.filter((item) => item.type === "image");
   assert.equal(images.length, 1);
   assert.equal(images[0].mimeType, "image/png");
-  assert.match(resultText(image), /Binary view: \d+ bytes/);
+  // A cell with explicit output (the image) does not also print its completion value.
+  assert.equal(resultText(image), "");
+  assert.match(resultText(await cell("png")), /Binary view: \d+ bytes/);
   const bytes = Buffer.from(images[0].data, "base64");
   await writeFile(resolve(h.artifact, "native-capture.png"), bytes);
   const reemitted = await cell("await nodeRepl.emitImage(png)");
@@ -153,8 +160,12 @@ try {
   );
   assert(compatible.menus.length > 0, "real AppKit menu paths are returned");
   assert(Array.isArray(compatible.blockers));
-  await cell("await app.setWindowFrame({width:-1})", /positive size/);
-  await cell("await app.quit({force:true})", /force quit is not supported/);
+  await cell(
+    "await app.setWindowFrame({width:-1})",
+    /frame_offscreen_or_invalid; nothing was sent/,
+  );
+  // Force quit is supported API now (rust-migration task tracker); bad options still refuse.
+  await cell("await app.quit({unsupported:true})", /unsupported option/);
   await cell("await app.getMenu({unsupported:true})", /unsupported option/);
   await cell(
     "await app.invokeMenu(['No Such Fixture Menu'])",
@@ -173,7 +184,7 @@ try {
   const activity = JSON.parse(
     resultText(
       await cell(
-        "nodeRepl.write(JSON.stringify(await cua.getActivity({limit:200})));",
+        "nodeRepl.write(JSON.stringify(await cua.getActivity({limit:200,emit:false})));",
       ),
     ),
   );

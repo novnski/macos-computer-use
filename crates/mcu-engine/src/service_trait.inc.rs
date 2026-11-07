@@ -3,7 +3,7 @@ impl EngineRequest {
     pub fn diagnostic_observation_id(&self) -> Option<&str> {
         match self {
             Self::ActionContract(options) => options.request.diagnostic_observation_id(),
-            Self::ObservationPublished { observation_id }
+            Self::ObservationPublished { observation_id, .. }
             | Self::ObservationMenu { observation_id, .. } => Some(observation_id),
             Self::ObserveRefresh { observation_id, .. } => observation_id.as_deref(),
             Self::CompatibilityAction(options) => Some(&options.observation_id),

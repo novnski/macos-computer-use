@@ -17,6 +17,19 @@ pub enum EngineRequest {
     ObservationPublished {
         #[serde(rename = "observationId")]
         observation_id: String,
+        /// The paired capture shown beside this AX look. Both publish in one transaction.
+        #[serde(default, rename = "captureId", skip_serializing_if = "Option::is_none")]
+        capture_id: Option<String>,
+    },
+    /// Idempotently retire exact owner-bound families whose output was not delivered.
+    ObservationAbandon {
+        #[serde(rename = "observationIds")]
+        observation_ids: Vec<String>,
+    },
+    /// Idempotently revoke one system authority owned by the calling session.
+    SystemAuthorityRevoke {
+        #[serde(rename = "observationId")]
+        observation_id: String,
     },
     SessionResource(SessionResourceRequest),
     FocusGuard(FocusGuardOptions),
@@ -145,6 +158,8 @@ pub enum EngineResponse {
     Lifecycle(LifecycleStatus),
     SessionConnected,
     ObservationPublished,
+    ObservationAbandoned,
+    SystemAuthorityRevoked,
     SessionResource(SessionResourceStatus),
     FocusGuard(serde_json::Value),
     SecondaryAction(ActionResult),

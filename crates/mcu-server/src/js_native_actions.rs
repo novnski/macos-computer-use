@@ -323,6 +323,10 @@ impl NativeJsBridge {
                 )
             })
         })?;
+        // The engine takes an action contract's wait from its options, not from the control.
+        if wait > 0 {
+            shared["waitForInputMs"] = serde_json::json!(wait);
+        }
         let action: NativeAction = serde_json::from_value(Value::Object(args)).map_err(|_| {
             JsError::new(
                 "invalid_input",

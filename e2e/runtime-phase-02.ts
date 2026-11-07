@@ -1,6 +1,7 @@
 // Ordered runtime scenario phase 2; the entry owns cleanup and artifacts.
 
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -163,10 +164,13 @@ export async function phase2(suiteContext: {
       `malformed image rejected: ${name}`,
     );
   }
+  // A real file read. The suite writes its own, because a fresh checkout has no legacy extension.
+  const pngFile = resolve(directory, "accepted-file.png");
+  await writeFile(pngFile, Buffer.from(png, "base64"));
   const accepted = [
     `Buffer.from('${png}','base64')`,
     `Buffer.from('${gif1}','base64')`,
-    `require("fs").readFileSync(${JSON.stringify(resolve(root, "dist/extension/icon128.png"))})`,
+    `require("fs").readFileSync(${JSON.stringify(pngFile)})`,
     // A 2x2 lossy WebP and a JPEG written by macOS's own encoder.
     "Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADQAQCdASoCAAIAAUAmJaACdLoB+AADsAD+8Por/zNExzH7V//lKvBY3N8AAA==','base64')",
     `require("fs").readFileSync(${JSON.stringify(jpeg)})`,

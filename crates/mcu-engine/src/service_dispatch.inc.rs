@@ -21,9 +21,17 @@ impl LocalEngine {
                 self.connect_owned_session(control)?;
                 Ok(EngineResponse::SessionConnected)
             }
-            EngineRequest::ObservationPublished { observation_id } => {
-                self.acknowledge_public_observation(&observation_id, control)?;
+            EngineRequest::ObservationPublished { observation_id, capture_id } => {
+                self.acknowledge_public_observation(&observation_id, capture_id.as_deref(), control)?;
                 Ok(EngineResponse::ObservationPublished)
+            }
+            EngineRequest::ObservationAbandon { observation_ids } => {
+                self.abandon_public_observations(&observation_ids, control)?;
+                Ok(EngineResponse::ObservationAbandoned)
+            }
+            EngineRequest::SystemAuthorityRevoke { observation_id } => {
+                self.revoke_system_authority(&observation_id, control);
+                Ok(EngineResponse::SystemAuthorityRevoked)
             }
             EngineRequest::SessionResource(request) => self
                 .handle_session_resource(request, control)

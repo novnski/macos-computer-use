@@ -1,4 +1,24 @@
 impl LocalEngine {
+    /// Exact ID and owner only, and safe to repeat after consumption, replacement or expiry.
+    /// Foreign and missing IDs look the same, so this never discloses that an ID exists.
+    fn revoke_system_authority(&self, id: &str, control: &RequestControl) {
+        let mut store = self
+            .system_authorities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if store.get(id).is_some_and(|authority| authority.session_id == control.session_id()) {
+            store.remove(id);
+        }
+    }
+
+    /// Called only after the lease entered Closing, so no later read of this lease can insert.
+    pub(crate) fn forget_system_authorities(&self, session: &str) {
+        self.system_authorities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|_, authority| authority.session_id != session);
+    }
+
     fn system_read(
         &self,
         options: SystemReadOptions,
@@ -35,31 +55,42 @@ impl LocalEngine {
         if !snapshot.truncated && !intervention.requires_requery {
             let id = Uuid::new_v4().to_string();
             snapshot.observation_id = Some(id.clone());
-            let mut store = self
-                .system_authorities
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            store.retain(|_, value| {
-                value.created.elapsed() < DEFAULT_OBSERVATION_TTL
-                    && (value.session_id != control.session_id()
-                        || value.snapshot.app.as_ref().is_none_or(|existing| {
-                            existing.pid != app.pid || existing.bundle_id != app.bundle_id
-                        }))
-            });
-            if store.len() >= MAX_ACTIVE_OBSERVATIONS {
-                store.clear();
-            }
-            store.insert(
-                id,
-                system::SystemAuthority {
-                    created: Instant::now(),
-                    session_id: control.session_id().to_string(),
-                    snapshot: snapshot.clone(),
-                    identity,
-                    launch,
-                    intervention,
-                },
-            );
+            // Lock order: admission, then system authority. Closing can start cleanup before
+            // every request sees cancellation, so check the lease phase with the insert itself.
+            self.capture_admission.with_sessions(|sessions| {
+                if sessions.sessions.get(control.session_id()).is_some_and(|lease| {
+                    lease.phase != session_leases::LeasePhase::Live
+                }) {
+                    return Err(EngineError::CancelledBeforeDispatch);
+                }
+                let mut store = self
+                    .system_authorities
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                control.check_live_before_dispatch()?;
+                store.retain(|_, value| {
+                    value.created.elapsed() < DEFAULT_OBSERVATION_TTL
+                        && (value.session_id != control.session_id()
+                            || value.snapshot.app.as_ref().is_none_or(|existing| {
+                                existing.pid != app.pid || existing.bundle_id != app.bundle_id
+                            }))
+                });
+                if store.len() >= MAX_ACTIVE_OBSERVATIONS {
+                    store.clear();
+                }
+                store.insert(
+                    id,
+                    system::SystemAuthority {
+                        created: Instant::now(),
+                        session_id: control.session_id().to_string(),
+                        snapshot: snapshot.clone(),
+                        identity,
+                        launch,
+                        intervention,
+                    },
+                );
+                Ok(())
+            })?;
         } else if snapshot.truncated {
             snapshot.read_diagnostic = native::take_window_read_gap(app.pid);
         }

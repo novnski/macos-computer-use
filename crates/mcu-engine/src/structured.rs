@@ -234,6 +234,22 @@ impl Registry {
         }
         Ok(())
     }
+    /// A family was abandoned after a commit may have applied. Remove the session's look only if
+    /// it is exactly this family, never a newer look of the same app.
+    pub(crate) fn forget_abandoned_look(&self, session: &str, pid: i32, ids: &[String]) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (session.to_owned(), pid);
+        if state
+            .observed
+            .get(&key)
+            .is_some_and(|(_, id)| ids.contains(id))
+        {
+            state.observed.remove(&key);
+        }
+    }
     /// Hidden automatic refresh requires a genuine accepted look; session birth only permits
     /// an initial exact app-menu command and never authorizes an unseen focused target.
     pub(crate) fn published_look_id(&self, session: &str, pid: i32) -> Result<String, EngineError> {

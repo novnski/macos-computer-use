@@ -198,7 +198,8 @@ impl RequestControl {
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))
     }
 
-    fn check_before_dispatch(&self) -> Result<(), EngineError> {
+    /// Cancellation and deadline only: safe under a store lock, with no native focus I/O.
+    fn check_live_before_dispatch(&self) -> Result<(), EngineError> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(EngineError::CancelledBeforeDispatch);
         }
@@ -208,6 +209,11 @@ impl RequestControl {
         {
             return Err(EngineError::TimeoutBeforeDispatch);
         }
+        Ok(())
+    }
+
+    fn check_before_dispatch(&self) -> Result<(), EngineError> {
+        self.check_live_before_dispatch()?;
         action_contract::frontmost_checkpoint(false)?;
         Ok(())
     }

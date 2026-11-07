@@ -273,6 +273,7 @@ impl Isolate {
             protected_output_indices,
             explicit_observations,
             publication_reset: Some(control.reset_cancellation.clone()),
+            cell_id: control.cell_id,
             error: result.err(),
             generation: control.generation,
             effects: control.effects.snapshot(),
