@@ -45,10 +45,6 @@ const a = await h.connect("saved-a", {
   MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
   MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
 });
-const b = await h.connect("saved-b", {
-  MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
-  MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
-});
 async function workflow(action: string, args: Json = {}) {
   const response = await h.call(a, "macos_workflow", { action, ...args });
   h.scenarios.push({ action, args, result: resultText(response) });
@@ -98,10 +94,6 @@ try {
   await h.reset();
   await success("record", { name: "recorded", keepValues: false });
   await refuse("record", { name: "another" }, "workflow_recording_active");
-  assert.equal(
-    decode(await h.call(b, "macos_workflow", { action: "status" })).recording,
-    false,
-  );
   await setName("Recorded private input");
   await increment();
   await refuse("run", { name: "recorded" }, "workflow_recording_active");

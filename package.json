@@ -80,6 +80,7 @@
     "e2e:rust-read-budget": "bun e2e/rust-read-budget.ts",
     "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts",
     "e2e:rust-blocklist": "bun e2e/rust-blocklist.ts",
+    "e2e:rust-blocked-sites": "bun e2e/rust-blocked-sites.ts",
     "check:source": "bun run check:set-value-contract && tsc --noEmit && bun scripts/check-chrome-launches.ts && bun scripts/check-test-fixtures.ts && bun scripts/check-setup-preview.ts && biome check src scripts e2e extension package.json tsconfig.json biome.json",
     "check:catalog": "bun scripts/check-tool-budget.ts"
   },

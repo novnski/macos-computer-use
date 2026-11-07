@@ -136,6 +136,39 @@ export async function disposeBrowserActions(filter: {
       ).catch(() => {});
     }
 }
+/**
+ * Runs a top-level navigation with every request checked against the policy, so a server redirect
+ * to a blocked site fails before its request leaves. A tab that already has a route is checked by
+ * that route. Any refused URL becomes site_blocked_by_user rather than a bare navigation failure.
+ */
+export async function withNavigationPolicy<T>(
+  tabId: number,
+  context: BrowserContext,
+  send: Send,
+  checkUrl: (url: string) => void,
+  navigate: () => Promise<T>,
+): Promise<T> {
+  if ([...routes.values()].some((route) => route.tabId === tabId))
+    return navigate();
+  let refused: unknown;
+  const guarded = (url: string) => {
+    try {
+      checkUrl(url);
+    } catch (error) {
+      refused ??= error;
+      throw error;
+    }
+  };
+  const result = await withBrowserFetchPolicy(
+    tabId,
+    context,
+    send,
+    guarded,
+    navigate,
+  );
+  if (refused) throw refused;
+  return result;
+}
 export async function withBrowserFetchPolicy<T>(
   tabId: number,
   context: BrowserContext,
