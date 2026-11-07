@@ -60,7 +60,7 @@ impl NativeAgentDesk {
     }
     fn status(&self) -> DesktopValue {
         let targets=self.targets.values().map(|target|json!({"pid":target.identity.app.pid,"bundleId":target.identity.app.bundle_id,"sessions":target.sessions,"observer":target.observer.is_some(),"windows":target.windows.iter().map(|window|json!({"windowId":window.id,"original":desktop_rect(window.original),"frame":desktop_rect(window.placed),"sessions":window.owners})).collect::<Vec<_>>()})).collect::<Vec<_>>();
-        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"virtualDisplaysOnline":online_agent_desks(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some(),"dirty":self.journal_dirty},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
+        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"virtualDisplaysOnline":online_agent_desks(),"journalPath":desk_journal_path(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some(),"dirty":self.journal_dirty},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
     }
 }
 impl DesktopOwner {
