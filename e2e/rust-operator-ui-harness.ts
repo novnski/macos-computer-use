@@ -1,7 +1,7 @@
 // Shared setup for e2e/rust-operator-ui.ts: fixtures, drivers, agents and readback helpers.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -101,6 +101,17 @@ export const roles = {
 } as const;
 export type Role = keyof typeof roles;
 const statePath = (role: Role) => resolve(directory, `fixture-${role}.json`);
+/** Moves a fixture's window by its own control file, the way a user would, and raises it. */
+export const place = async (role: Role, x: number, y: number) => {
+  const state = () =>
+    readFile(statePath(role), "utf8").then(
+      (text) => JSON.parse(text) as { handled: number },
+    );
+  const control = resolve(directory, `control-${role}.txt`);
+  const number = (await state()).handled + 1;
+  await appendFile(control, `${number} move ${x} ${y}\n${number + 1} raise\n`);
+  await until(state, (value) => value.handled >= number + 1, 3000);
+};
 export const presses = async (role: Role) =>
   (
     JSON.parse(await readFile(statePath(role), "utf8")) as {
@@ -198,7 +209,6 @@ export type MenuRow = {
   sectionHeader?: boolean;
   customView?: boolean;
   detail?: string;
-  subtitle?: string;
   submenu?: MenuRow[];
 };
 export type Feedback = {

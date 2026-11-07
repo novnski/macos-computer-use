@@ -142,7 +142,9 @@ async function run(selected: string[]) {
   const names = selected.length ? selected : ordinarySuites();
   const rustForegroundSuites =
     productRuntime() === "rust" &&
-    names.some((name) => name === "native-actions" || name === "system-ui");
+    names.some((name) =>
+      ["native-actions", "system-ui", "agent-desk-guard"].includes(name),
+    );
   for (const name of names)
     if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");

@@ -22,6 +22,7 @@ import {
   fixtureDir,
   imageText,
   native,
+  place,
   press,
   presses,
   records,
@@ -80,6 +81,9 @@ try {
   });
 
   await step("the menu lists real agents and apps", async () => {
+    // Clear of each other and of the guest's Terminal, so both cursors are on screen.
+    await place("a", 1200, 120);
+    await place("b", 1200, 460);
     check("agent A acts", (await press(agentA, "a")).ok);
     check("agent B acts", (await press(agentB, "b")).ok);
     const { value: state, ok } = await settled(
@@ -127,7 +131,7 @@ try {
       cursors.ok,
       cursors.value.cursors,
     );
-    await screenshot("cursors", /Operator Agent|Interface operator/i);
+    await screenshot("cursors", /Operator Agent/);
     const live = driver("dump", resolve(directory, "menu-open.png"));
     await writeFile(
       resolve(directory, "menu-ax.json"),
@@ -202,6 +206,10 @@ try {
   });
 
   await step("Stop using one app keeps the other session working", async () => {
+    // Pause ended the tasks: new work brings the rows back.
+    check("agent A acts again", (await press(agentA, "a")).ok);
+    check("agent B acts again", (await press(agentB, "b")).ok);
+    await settled((s) => titles(s.menu).includes(roles.a.name));
     const beforeA = await presses("a");
     const beforeB = await presses("b");
     const name = roles.a.name;
@@ -263,6 +271,25 @@ try {
     );
     const { ok } = await settled((s) => s.settings.soundsEnabled === true);
     check("the setting took effect", ok);
+    // Keeps the item available for the rest of the suite, after the agents' tasks end.
+    await native.request("activity", {
+      operation: "open_settings",
+      page: "general",
+    });
+    const always = ax("press", "menuBarAlways");
+    check(
+      "the menu-bar checkbox is a real control",
+      always.status === 0,
+      always.stderr,
+    );
+    check(
+      "the icon setting took effect",
+      (
+        await settled(
+          (s) => s.settings.menuBarAlways === true && s.statusItemVisible,
+        )
+      ).ok,
+    );
   });
 
   await step("Stop all, the sound, and the global chord", async () => {

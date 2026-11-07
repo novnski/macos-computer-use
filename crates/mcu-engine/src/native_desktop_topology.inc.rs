@@ -76,7 +76,7 @@ fn desktop_display_json(id: u32) -> DesktopValue {
     let scale = mode
         .as_ref()
         .map(|mode| mode.pixel_width() as f64 / bounds.size.width.max(1.0));
-    json!({"displayId":id,"uuid":desktop_uuid(id),"bounds":desktop_rect(desktop_cg_rect(bounds)),"visibleFrame":desktop_visible_frame(id).map(desktop_rect),"pixelSize":pixels,"scale":scale,"isMain":display.is_main(),"isBuiltin":display.is_builtin(),"rotation":display.rotation(),"mirror":{"inMirrorSet":display.is_in_mirror_set(),"isAlwaysInMirrorSet":display.is_always_in_mirror_set(),"mirrorsDisplayId":if display.mirrors_display()==0{None}else{Some(display.mirrors_display())}},"arrangement":{"relativeToMain":relation,"offsetX":bounds.origin.x-main.origin.x,"offsetY":bounds.origin.y-main.origin.y}})
+    json!({"displayId":id,"inScreenList":desktop_visible_frame(id).is_some(),"pixelWidth":mode.as_ref().map(|mode|mode.pixel_width()),"uuid":desktop_uuid(id),"bounds":desktop_rect(desktop_cg_rect(bounds)),"visibleFrame":desktop_visible_frame(id).map(desktop_rect),"pixelSize":pixels,"scale":scale,"isMain":display.is_main(),"isBuiltin":display.is_builtin(),"rotation":display.rotation(),"mirror":{"inMirrorSet":display.is_in_mirror_set(),"isAlwaysInMirrorSet":display.is_always_in_mirror_set(),"mirrorsDisplayId":if display.mirrors_display()==0{None}else{Some(display.mirrors_display())}},"arrangement":{"relativeToMain":relation,"offsetX":bounds.origin.x-main.origin.x,"offsetY":bounds.origin.y-main.origin.y}})
 }
 // Read-only SkyLight SPI, same provenance and ABI as native/TopologyPrivate.swift.
 type DesktopMainConnection = unsafe extern "C" fn() -> i32;

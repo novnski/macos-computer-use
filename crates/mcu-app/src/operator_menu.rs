@@ -179,7 +179,7 @@ impl MenuDelegate {
             item.setView(Some(&view));
             self.ivars().details.borrow_mut().push(detail);
         } else if let Some(detail) = &row.detail {
-            set_subtitle(&item, detail);
+            item.setToolTip(Some(&NSString::from_str(detail)));
         }
         if !row.submenu.is_empty() {
             let submenu = NSMenu::new(mtm);
@@ -211,7 +211,10 @@ impl MenuDelegate {
                         ));
                     }
                 } else if let Some(detail) = &row.detail {
-                    set_subtitle(&item, detail);
+                    item.setToolTip(Some(&NSString::from_str(detail)));
+                    if let Some(note) = item.submenu().and_then(|menu| menu.itemAtIndex(0)) {
+                        note.setTitle(&NSString::from_str(detail));
+                    }
                 }
             }
             return;
@@ -224,12 +227,6 @@ impl MenuDelegate {
             self.add(menu, row);
         }
         *state.structure.borrow_mut() = structure;
-    }
-}
-/// `subtitle` needs macOS 14.4; the product runs on 14.2. Older systems show the title alone.
-fn set_subtitle(item: &NSMenuItem, text: &str) {
-    if item.respondsToSelector(sel!(setSubtitle:)) {
-        item.setSubtitle(Some(&NSString::from_str(text)));
     }
 }
 /// Real text fields, so VoiceOver and Accessibility read the state the row draws.
@@ -403,9 +400,9 @@ pub fn rows_json(rows: &[Row]) -> Vec<Value> {
             }
             if row.custom_view() {
                 value["customView"] = json!(true);
-                value["detail"] = json!(row.detail);
-            } else if let Some(detail) = &row.detail {
-                value["subtitle"] = json!(detail);
+            }
+            if let Some(detail) = &row.detail {
+                value["detail"] = json!(detail);
             }
             if !row.submenu.is_empty() {
                 value["submenu"] = json!(rows_json(&row.submenu));
