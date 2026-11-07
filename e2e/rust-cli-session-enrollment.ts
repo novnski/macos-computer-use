@@ -32,7 +32,7 @@ type CliResult = {
 };
 
 const lab = await setup({ suite: "cli-enrollment" });
-const socket = resolve(lab.privateDirectory, "engine.sock");
+const socket = lab.socket;
 let app = "";
 let cli = "";
 const home = resolve(lab.privateDirectory, "cli-home");

@@ -1,13 +1,13 @@
-/// Active doctor only. Empty selected-window content produces no captured user-window pixels;
-/// only native image dimensions are inspected. This is not an approval or screenshot tool.
+/// Active doctor only. The filter excludes every shareable window, so no user-window pixels are
+/// captured; macOS 27 refuses an empty included list with -3811 (internal error), which is why this
+/// does not select "no windows" instead. Only native image dimensions are inspected. This is not an approval or screenshot tool.
 pub(super) fn capture_probe(
     control: &RequestControl,
 ) -> Result<super::CaptureProbeResult, EngineError> {
     use block2::RcBlock;
     use objc2::AnyThread;
-    use objc2_foundation::NSArray;
     use objc2_screen_capture_kit::{
-        SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow,
+        SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
     };
     let grants = permissions_with_confirmation();
     let refused = |outcome: &str| super::CaptureProbeResult {
@@ -50,9 +50,9 @@ pub(super) fn capture_probe(
                 let display = unsafe { content.displays() }
                     .firstObject()
                     .ok_or(EngineError::WindowNotFound)?;
-                let windows = NSArray::<SCWindow>::from_slice(&[]);
+                let windows = unsafe { content.windows() };
                 let filter = unsafe {
-                    SCContentFilter::initWithDisplay_includingWindows(
+                    SCContentFilter::initWithDisplay_excludingWindows(
                         SCContentFilter::alloc(),
                         &display,
                         &windows,
