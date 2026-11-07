@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
+import { appBinary } from "./rust-environment.js";
 import {
   data,
   eventually,
@@ -101,7 +102,7 @@ export async function desktopLab() {
   async function startHost() {
     await rm(ready, { force: true });
     await rm(stop, { force: true });
-    host = spawn(resolve(root, "dist/mcu-app"), ["--engine-host"], {
+    host = spawn(appBinary(root), ["--engine-host"], {
       cwd: root,
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],

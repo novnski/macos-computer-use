@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { appBinary } from "./rust-environment.js";
 import {
   data,
   eventually,
@@ -68,7 +69,7 @@ try {
   assert.equal(first.pendingCaptureConfirmation, false);
   assert.equal(first.busy, false);
   const digest = createHash("sha256");
-  for await (const chunk of createReadStream(resolve(lab.root, "dist/mcu-app")))
+  for await (const chunk of createReadStream(appBinary(lab.root)))
     digest.update(chunk);
   const executableSha256 = digest.digest("hex");
   assert.equal(

@@ -287,7 +287,12 @@ try {
   const raw = await testCase("raw-dist");
   raw.env.MACOS_COMPUTER_USE_PRIVATE_ENGINE_MODE = "engine-host";
   raw.env.MACOS_COMPUTER_USE_RUST_APP_PREVIEW = "1";
-  const rawBinary = resolve(root, "dist/mcu-app");
+  // A signed copy outside any bundle. The build no longer leaves one in dist/.
+  const rawBinary = resolve(artifact, "mcu-app");
+  await cp(
+    resolve(candidate, "Contents/MacOS/macos-computer-use-worker"),
+    rawBinary,
+  );
   const rawRun = await start(raw, rawBinary, "native", ["--engine-host"]);
   rawRun.resume();
   const rawReceipt = await receipt(raw, layout);
