@@ -13,6 +13,8 @@ pub struct Sounds {
     paused: bool,
     last: Instant,
     since: u64,
+    /// VM-only readback of the last sound this run asked AppKit to play.
+    played: Option<Value>,
 }
 impl Default for Sounds {
     fn default() -> Self {
@@ -22,6 +24,7 @@ impl Default for Sounds {
             paused: false,
             last: Instant::now() - Duration::from_secs(1),
             since: mcu_engine::now_ms(),
+            played: None,
         }
     }
 }
@@ -35,9 +38,7 @@ impl Sounds {
     ) {
         let stopped = operator.paused && !self.paused;
         self.paused = operator.paused;
-        if settings["soundsEnabled"] != true
-            || std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
-        {
+        if settings["soundsEnabled"] != true {
             self.announced.clear();
             self.failed.clear();
             self.since = mcu_engine::now_ms();
@@ -100,11 +101,22 @@ impl Sounds {
         {
             return;
         }
-        if let Some(sound) = NSSound::soundNamed(&NSString::from_str(
-            settings["soundName"].as_str().unwrap_or("Tink"),
-        )) {
-            let _ = sound.play();
+        let name = settings["soundName"].as_str().unwrap_or("Tink");
+        if let Some(sound) = NSSound::soundNamed(&NSString::from_str(name)) {
+            let started = sound.play();
             self.last = Instant::now();
+            if std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") {
+                let count = self
+                    .played
+                    .as_ref()
+                    .map_or(0, |p| p["count"].as_u64().unwrap_or(0));
+                self.played = Some(
+                    serde_json::json!({"event":event,"name":name,"started":started,"count":count+1}),
+                );
+            }
         }
+    }
+    pub fn probe(&self) -> Value {
+        self.played.clone().unwrap_or(Value::Null)
     }
 }

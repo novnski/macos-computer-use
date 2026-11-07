@@ -5,8 +5,8 @@ use objc2::{
     runtime::{AnyObject, ProtocolObject},
 };
 use objc2_app_kit::{
-    NSEvent, NSEventMask, NSEventModifierFlags, NSImage, NSMenu, NSStatusBar, NSStatusItem,
-    NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSEvent, NSEventMask, NSEventModifierFlags, NSImage, NSStatusBar, NSStatusItem, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
     NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_foundation::{NSNotification, NSObjectProtocol, NSString};
@@ -19,6 +19,7 @@ pub struct SystemUi {
     images: [Retained<NSImage>; 3],
     shown: u8,
     sounds: crate::sounds::Sounds,
+    menu_rows: Vec<crate::operator_menu::Row>,
 }
 impl SystemUi {
     pub fn new(
@@ -85,6 +86,7 @@ impl SystemUi {
             ],
             shown: 255,
             sounds: Default::default(),
+            menu_rows: Vec::new(),
         })
     }
     pub fn update(
@@ -99,6 +101,7 @@ impl SystemUi {
             return;
         };
         self.menu_delegate.refresh_open();
+        self.menu_rows = crate::operator_menu::rows(operator, tasks, mcu_engine::now_ms());
         let visible = operator.paused
             || settings["menuBarAlways"] == true
             || !tasks.is_empty()
@@ -144,14 +147,11 @@ impl SystemUi {
         serde_json::json!({"x":frame.origin.x,"y":primary_height-frame.origin.y-frame.size.height,"width":frame.size.width,"height":frame.size.height})
     }
     pub fn snapshot(&self) -> Value {
-        serde_json::json!({"statusItemVisible":self.item.isVisible(),"statusItemFrame":self.status_item_frame(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":MainThreadMarker::new().and_then(|mtm|self.item.menu(mtm)).map(|m|menu_json(&m)).unwrap_or_default()})
+        serde_json::json!({"statusItemVisible":self.item.isVisible(),"statusItemFrame":self.status_item_frame(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":crate::operator_menu::rows_json(&self.menu_rows),"soundProbe":self.sounds.probe()})
     }
     pub fn menu_open(&self) -> bool {
         self.menu_delegate.is_open()
     }
-}
-fn menu_json(menu: &NSMenu) -> Vec<Value> {
-    menu.itemArray().iter().map(|item|{let mut row=serde_json::json!({"title":item.title().to_string(),"enabled":item.isEnabled(),"state":item.state(),"separator":item.isSeparatorItem()});if let Some(submenu)=item.submenu(){row["submenu"]=serde_json::json!(menu_json(&submenu));}row}).collect()
 }
 impl Drop for SystemUi {
     fn drop(&mut self) {
