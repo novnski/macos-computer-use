@@ -154,6 +154,7 @@ impl LocalEngine {
     }
     fn begin_engine_session_cleanup(&self, session: &str) {
         self.observation_store().forget_session(session);
+        self.forget_system_authorities(session);
         self.structured.forget_session(session);
         self.presentation.stop(Some(session), None);
         self.stop_start_placements(session);
@@ -183,6 +184,7 @@ impl LocalEngine {
         // Forget owner-bound observation metadata even if the cleanup worker cannot start.
         if first {
             self.observation_store().forget_session(session);
+            self.forget_system_authorities(session);
         }
         let engine = self.clone();
         let id = session.to_owned();

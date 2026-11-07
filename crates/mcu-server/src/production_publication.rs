@@ -12,115 +12,9 @@ use super::production_shape::{ResultShape, ShapeDelivery};
 
 pub(super) const PUBLICATION_NOTICE: &str = "The observation could not be confirmed for subsequent input. Obtain a fresh observation; preserve the reported action outcome and do not replay any dispatched action.";
 
-impl super::MigrationServer {
-    pub(super) async fn published_probe_observation(
-        &self,
-        observation: mcu_engine::Observation,
-        format: super::RustObserveFormat,
-        filter: super::RustObserveFilter,
-        include_blockers: bool,
-        trace: mcu_protocol::TraceContext,
-        cancellation: tokio_util::sync::CancellationToken,
-    ) -> CallToolResult {
-        let id = observation.observation_id.clone();
-        let mut result = super::present_observation(observation, format, filter, include_blockers);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        if self
-            .commit_observation_publication(id, trace, cancellation, deadline)
-            .await
-            .is_err()
-        {
-            publication_unconfirmed(&mut result, true);
-        }
-        result
-    }
+pub(super) const REVOKE_UNCONFIRMED: &str = "An observation from this failed cell could not be retired yet, so input in this session is refused until it is. Nothing further was sent; do not replay.";
 
-    /// Commits one already-published owner-bound look at the handler handoff boundary.
-    pub(super) async fn commit_observation_publication(
-        &self,
-        observation_id: String,
-        trace: mcu_protocol::TraceContext,
-        cancellation: tokio_util::sync::CancellationToken,
-        deadline: std::time::Instant,
-    ) -> Result<(), mcu_engine::EngineError> {
-        let response = self
-            .engine_caller()
-            .call(
-                mcu_engine::EngineRequest::ObservationPublished { observation_id },
-                trace,
-                cancellation,
-                Some(deadline),
-                std::time::Duration::ZERO,
-            )
-            .await?;
-        match response {
-            EngineResponse::ObservationPublished => Ok(()),
-            _ => Err(mcu_engine::EngineError::Transport(
-                "engine returned a mismatched observation publication response".into(),
-            )),
-        }
-    }
-
-    /// Commit only already-witnessed JS results. The publication guard is held across
-    /// engine calls so a concurrent reset cannot report completion first.
-    pub(super) async fn commit_js_publications(
-        &self,
-        publications: Vec<super::js_output_shape::JsPublication>,
-        trace: mcu_protocol::TraceContext,
-        cancellation: tokio_util::sync::CancellationToken,
-        deadline: std::time::Instant,
-    ) -> bool {
-        let Some(first) = publications.first() else {
-            return true;
-        };
-        let generation = first.generation;
-        if publications
-            .iter()
-            .any(|item| item.generation != generation)
-        {
-            return false;
-        }
-        let reset = first.reset_cancellation.clone();
-        let Ok(permit) = self
-            .javascript
-            .lock_publication(generation, &reset, &cancellation, deadline)
-            .await
-        else {
-            return false;
-        };
-        let mut seen = std::collections::HashSet::new();
-        let mut confirmed = true;
-        for publication in publications.into_iter().rev() {
-            if !seen.insert(publication.app_pid) {
-                continue;
-            }
-            if cancellation.is_cancelled()
-                || publication.reset_cancellation.is_cancelled()
-                || std::time::Instant::now() >= deadline
-            {
-                confirmed = false;
-                break;
-            }
-            let guarded = cancellation.child_token();
-            let commit = self.commit_observation_publication(
-                publication.observation_id,
-                trace.child(),
-                guarded.clone(),
-                deadline,
-            );
-            tokio::pin!(commit);
-            let result = tokio::select! {
-                result = &mut commit => result,
-                _ = publication.reset_cancellation.cancelled() => { guarded.cancel(); commit.await }
-            };
-            if result.is_err() || publication.reset_cancellation.is_cancelled() {
-                confirmed = false;
-            }
-        }
-        drop(permit);
-        confirmed
-    }
-}
+include!("production_publication_commit.inc.rs");
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -406,16 +300,50 @@ fn text_exposes(origin: &Origin, text: &str, id: &str, capture: bool) -> bool {
         ))
 }
 
+pub(super) enum Selection {
+    None,
+    Pending(Pending),
+    /// The newest staged look never reached a usable result. Its IDs must not stay live.
+    Undelivered(Vec<String>),
+}
+
+fn family(origin: &Origin) -> Vec<String> {
+    origin
+        .observation
+        .iter()
+        .chain(origin.capture.iter())
+        .cloned()
+        .collect()
+}
+
+impl Pending {
+    pub(super) fn family(&self) -> Vec<String> {
+        family(&self.origin)
+    }
+}
+
 pub(super) fn pending(
     tool: &str,
     result: &CallToolResult,
     stage: &Arc<Mutex<PublicationStage>>,
-) -> Option<Pending> {
+) -> Selection {
     let stage = stage.lock().expect("MCP publication stage");
+    let undelivered = || {
+        stage
+            .origins
+            .iter()
+            .rev()
+            .find(|origin| tool_accepts(origin.kind, tool))
+            .map_or(Selection::None, |origin| {
+                Selection::Undelivered(family(origin))
+            })
+    };
     if stage.output_failed {
-        return None;
+        return undelivered();
     }
-    let (data, ok) = output_data(result)?;
+    let Some((data, ok)) = output_data(result) else {
+        return undelivered();
+    };
     let original_images = result
         .content
         .iter()
@@ -438,10 +366,16 @@ pub(super) fn pending(
             let ordinal = image
                 .and_then(|value| value["imageIndex"].as_u64())
                 .and_then(|v| usize::try_from(v).ok())
-                .or_else(|| (original_images == 1).then_some(0))?;
-            if ordinal >= original_images {
-                return None;
-            }
+                .or_else(|| {
+                    // A batch or action may hold other captures, so only a single-image read
+                    // can infer its image. Otherwise an earlier capture could witness this one.
+                    (matches!(origin.kind, Kind::Read | Kind::Screenshot) && original_images == 1)
+                        .then_some(0)
+                })
+                .filter(|ordinal| *ordinal < original_images);
+            let Some(ordinal) = ordinal else {
+                return Selection::Undelivered(family(origin));
+            };
             Some(ordinal)
         } else {
             None
@@ -460,7 +394,7 @@ pub(super) fn pending(
                 })
                 .collect::<Vec<_>>()
         };
-        return Some(Pending {
+        return Selection::Pending(Pending {
             observation_text: origin
                 .observation
                 .as_deref()
@@ -475,7 +409,7 @@ pub(super) fn pending(
             image_ordinal,
         });
     }
-    None
+    undelivered()
 }
 
 fn exposed_in_structure(result: &CallToolResult, origin: &Origin, id: &str, capture: bool) -> bool {
@@ -489,12 +423,14 @@ fn exposed_in_structure(result: &CallToolResult, origin: &Origin, id: &str, capt
     data_exposes(origin, data, id, capture)
 }
 
+/// What the final result really shows: the ID to commit, and the capture when both are visible.
+/// A capture witness alone commits only the capture, never a hidden AX look.
 pub(super) fn exposed(
     pending: &Pending,
     result: &CallToolResult,
     delivery: &ShapeDelivery,
     shape: &ResultShape,
-) -> Option<String> {
+) -> Option<(String, Option<String>)> {
     if let Some(ordinal) = pending.image_ordinal
         && !shape.image_available(result, delivery, ordinal)
     {
@@ -506,17 +442,23 @@ pub(super) fn exposed(
                 .iter()
                 .any(|index| shape.text_available(result, delivery, *index))
     };
-    if let Some(id) = pending.origin.capture.as_deref()
-        && shown(id, &pending.capture_text, true)
-    {
-        return Some(id.into());
-    }
-    pending
+    let capture = pending
+        .origin
+        .capture
+        .as_deref()
+        .filter(|id| shown(id, &pending.capture_text, true))
+        .map(str::to_owned);
+    let observation = pending
         .origin
         .observation
         .as_deref()
         .filter(|id| shown(id, &pending.observation_text, false))
-        .map(str::to_owned)
+        .map(str::to_owned);
+    match (observation, capture) {
+        (Some(observation), capture) => Some((observation, capture)),
+        (None, Some(capture)) => Some((capture, None)),
+        (None, None) => None,
+    }
 }
 
 pub(super) fn publication_unconfirmed(result: &mut CallToolResult, notice_reserved: bool) {

@@ -19,6 +19,8 @@ fn finish_engine_span(
             EngineResponse::Lifecycle(_)
             | EngineResponse::SessionConnected
             | EngineResponse::ObservationPublished
+            | EngineResponse::ObservationAbandoned
+            | EngineResponse::SystemAuthorityRevoked
             | EngineResponse::SessionResource(_),
         ) => span.finish(Outcome::Success, None),
         Ok(EngineResponse::FocusGuard(_)) => span.finish(Outcome::Success, None),

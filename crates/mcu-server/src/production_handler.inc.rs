@@ -206,20 +206,31 @@ impl ServerHandler for MigrationServer {
             else if result.is_error == Some(true) {
                 report.and_then(|value| serde_json::from_value::<Outcome>(value["error"]["details"]["outcome"].clone()).ok()).unwrap_or(Outcome::Error)
             } else { Outcome::Success };
-        let pending = production_publication::pending(&tool_name, &result, &publication);
+        let selection = production_publication::pending(&tool_name, &result, &publication);
         let (mut shaped, delivery) = self.result_shape.apply(&name, &tool_name, result);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        if let Some(id) = pending.as_ref().and_then(|pending| {
-            production_publication::exposed(pending, &shaped, &delivery, &self.result_shape)
-        }) && self
-            .commit_observation_publication(id, trace.child(), cancellation.clone(), deadline)
-            .await
-            .is_err()
-        {
+        let undelivered = match selection {
+            production_publication::Selection::None => Vec::new(),
+            production_publication::Selection::Undelivered(ids) => ids,
+            production_publication::Selection::Pending(pending) => {
+                let committed = match production_publication::exposed(&pending, &shaped, &delivery, &self.result_shape) {
+                    Some((id, capture)) => self
+                        .commit_observation_publication(id, capture, trace.child(), cancellation.clone(), deadline)
+                        .await
+                        .is_ok(),
+                    None => false,
+                };
+                if committed { Vec::new() } else { pending.family() }
+            }
+        };
+        // requiresObservation alone would not stop a client that still holds the IDs.
+        if !undelivered.is_empty() {
+            self.engine_caller().revoke_authority(undelivered, Vec::new(), trace.child()).await;
             production_publication::publication_unconfirmed(&mut shaped, true);
         }
         if !publications.is_empty() {
             let mut missing_witness = false;
+            let mut unwitnessed = Vec::new();
             let publications = publications
                 .into_iter()
                 .filter(|publication| {
@@ -237,11 +248,14 @@ impl ServerHandler for MigrationServer {
                         }
                     };
                     missing_witness |= !available;
+                    if !available {
+                        unwitnessed.push(publication.observation_id.clone());
+                    }
                     available
                 })
                 .collect();
             if !self
-                .commit_js_publications(publications, trace.child(), cancellation, deadline)
+                .commit_js_publications(publications, unwitnessed, trace.child(), cancellation, deadline)
                 .await
                 || missing_witness
             {

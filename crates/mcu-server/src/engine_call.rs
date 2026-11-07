@@ -17,10 +17,25 @@ pub(super) struct EngineCaller {
     pub session_id: String,
     pub telemetry: Telemetry,
     pub client_label: Arc<std::sync::Mutex<Option<String>>>,
+    pub fence: Arc<super::publication_fence::PublicationFence>,
 }
 
 impl EngineCaller {
     pub(super) async fn call(
+        &self,
+        request: EngineRequest,
+        trace: TraceContext,
+        cancellation: CancellationToken,
+        deadline: Option<std::time::Instant>,
+        input_wait: Duration,
+    ) -> Result<EngineResponse, EngineError> {
+        self.admit_through_fence(&request, &trace, &cancellation, deadline)
+            .await?;
+        self.dispatch(request, trace, cancellation, deadline, input_wait)
+            .await
+    }
+
+    pub(super) async fn dispatch(
         &self,
         request: EngineRequest,
         trace: TraceContext,

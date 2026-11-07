@@ -169,16 +169,20 @@ export async function phase1(suiteContext: {
   );
   // Image bytes must form a complete image, not just a recognised signature.
   const jpeg = resolve(directory, "sips.jpg");
+  // A fresh checkout has no legacy extension icon, and sips exits 0 for a missing input.
+  const sipsSource = resolve(directory, "sips-source.png");
+  await Bun.write(sipsSource, Buffer.from(png, "base64"));
   const sips = Bun.spawnSync([
     "sips",
     "-s",
     "format",
     "jpeg",
-    resolve(root, "dist/extension/icon128.png"),
+    sipsSource,
     "--out",
     jpeg,
   ]);
   assert.equal(sips.exitCode, 0, "sips writes a JPEG sample");
+  assert.ok(await Bun.file(jpeg).exists(), "sips really wrote the JPEG");
   const validPng = Buffer.from(png, "base64");
   const corrupt = Buffer.from(validPng);
   corrupt[corrupt.length - 20] ^= 0xff;

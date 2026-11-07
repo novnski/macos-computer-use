@@ -76,9 +76,11 @@ impl SessionFactory {
                 session_id: session_id.clone(),
                 telemetry: self.telemetry.clone(),
                 client_label: client_label.clone(),
+                fence: Default::default(),
             },
             runtime: tokio::runtime::Handle::current(),
             observations: Mutex::new(Default::default()),
+            cells: Default::default(),
             images: Mutex::new(Default::default()),
             production_compatibility: !self.migration_probe,
             browser: mcu_browser::BrowserSession::new(session_id.clone(), self.socket.as_deref()),
@@ -105,16 +107,12 @@ impl SessionFactory {
 pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
     server.lifetime.cancel();
     server.javascript.reset();
-    server
-        .javascript
-        .wait_publication_drain(std::time::Instant::now() + Duration::from_secs(2))
-        .await
-        .map_err(|error| {
-            format!(
-                "JavaScript publication drain did not settle: {}",
-                error.message
-            )
-        })?;
+    server.javascript_settled().await.map_err(|error| {
+        format!(
+            "JavaScript publication drain did not settle: {}",
+            error.message
+        )
+    })?;
     server
         .javascript
         .wait_for_idle(Duration::from_secs(10))

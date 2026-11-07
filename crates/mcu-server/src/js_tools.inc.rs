@@ -37,7 +37,7 @@ impl MigrationServer {
         // Probe results bypass ResultShape, so the JS output-shaping boundary is final here.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         if !self
-            .commit_js_publications(publications, request_trace(), cancellation, deadline)
+            .commit_js_publications(publications, Vec::new(), request_trace(), cancellation, deadline)
             .await
         {
             production_publication::publication_unconfirmed(&mut result, notice_reserved);
@@ -58,6 +58,8 @@ impl MigrationServer {
         let span = self
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_js"), trace.clone());
+        // Reset completion waits for this cell's cleanup, not just for its evaluation.
+        let _cell = self.native_bridge.cells.clone().read_owned().await;
         let result = self
             .javascript
             .execute_traced(
@@ -116,7 +118,26 @@ impl MigrationServer {
             span.finish(Outcome::Success, None);
             false
         };
-        let notice_reserved = !failed && !result.explicit_observations.is_empty();
+        // Runs before anything can report this cell finished. The token is fresh because the
+        // cell's own is usually already cancelled here.
+        if failed {
+            let (observations, system) = self.native_bridge.finish_failed_cell(result.cell_id);
+            if !self
+                .native_bridge
+                .caller
+                .revoke_authority(observations, system, request_trace())
+                .await
+            {
+                suffix.push(production_publication::REVOKE_UNCONFIRMED.to_owned());
+            }
+        }
+        let candidates = result
+            .explicit_observations
+            .iter()
+            .map(|candidate| (candidate.observation_id.clone(), candidate.app_pid))
+            .collect::<Vec<_>>();
+        let cell_id = result.cell_id;
+        let mut notice_reserved = !failed && !result.explicit_observations.is_empty();
         let (mut content, publications) = js_output_shape::content(
             result.output,
             result.protected_output_indices,
@@ -132,12 +153,40 @@ impl MigrationServer {
         if content.is_empty() {
             content.push(ContentBlock::text("(no output)"));
         }
+        let mut output = if failed {
+            CallToolResult::error(content)
+        } else {
+            CallToolResult::success(content)
+        };
+        if !failed {
+            let ids = candidates.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+            self.native_bridge.finish_accepted_cell(cell_id, &ids);
+            // Output shaping dropped these before any witness. Only warn if nothing else showed
+            // this app, because a read replaces an older look of the same app.
+            let dropped = candidates
+                .iter()
+                .filter(|(id, _)| !publications.iter().any(|item| item.observation_id == *id))
+                .collect::<Vec<_>>();
+            let unseen = dropped
+                .iter()
+                .any(|(_, pid)| !publications.iter().any(|item| item.app_pid == *pid));
+            let dropped = dropped.into_iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+            for id in &dropped {
+                self.native_bridge.drop_candidate(id);
+            }
+            let revoked = self
+                .native_bridge
+                .caller
+                .revoke_authority(dropped, Vec::new(), request_trace())
+                .await;
+            if unseen || !revoked {
+                production_publication::publication_unconfirmed(&mut output, notice_reserved);
+                // The text budget reserved one notice; a later commit failure must not add another.
+                notice_reserved = false;
+            }
+        }
         (
-            if failed {
-                CallToolResult::error(content)
-            } else {
-                CallToolResult::success(content)
-            },
+            output,
             if failed { vec![] } else { publications },
             notice_reserved,
         )
@@ -156,11 +205,7 @@ impl MigrationServer {
             .telemetry
             .span(SafeLabel::from_static("mcp.rust_js_reset"), trace);
         let generation = self.javascript.reset();
-        match self
-            .javascript
-            .wait_publication_drain(std::time::Instant::now() + Duration::from_secs(2))
-            .await
-        {
+        match self.javascript_settled().await {
             Ok(()) => {
                 span.finish(Outcome::Success, None);
                 CallToolResult::success(vec![ContentBlock::text(format!(

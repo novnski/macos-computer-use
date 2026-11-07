@@ -268,8 +268,11 @@ try {
   }
 
   await disconnect.connect(disconnectTransport);
+  // The server may answer a cancelled cell before it exits, or close first. Either way the read
+  // must not report success.
   const disconnected = callObserve(disconnect, 2_000).then(
-    () => "unexpected success",
+    (result) =>
+      result.isError === true ? resultText(result) : "unexpected success",
     (error: unknown) => String(error),
   );
   await Bun.sleep(25);

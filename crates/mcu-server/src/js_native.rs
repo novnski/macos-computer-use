@@ -17,6 +17,8 @@ pub(super) struct NativeJsBridge {
     pub caller: EngineCaller,
     pub runtime: tokio::runtime::Handle,
     pub observations: Mutex<ObservationLedger>,
+    // A cell holds this for reading until its cleanup is done; reset waits for writing.
+    pub cells: std::sync::Arc<tokio::sync::RwLock<()>>,
     pub browser: mcu_browser::BrowserSession,
     pub images: Mutex<super::js_native_extra::ImageCache>,
     pub production_compatibility: bool,
@@ -119,6 +121,9 @@ impl NativeJsBridge {
                 }
             }
         });
+        if let Ok(response) = &result {
+            self.enroll_response(response, control);
+        }
         let delivery = match &result {
             // A late AX request was attempted but its effect is unconfirmed; never classify it
             // as not-delivered merely because its successor/readback is unavailable.

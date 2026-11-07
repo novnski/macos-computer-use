@@ -10,6 +10,8 @@ fn engine_operation(request: &EngineRequest) -> &'static str {
         EngineRequest::Lifecycle(_) => "engine.lifecycle",
         EngineRequest::SessionConnected => "engine.session_connected",
         EngineRequest::ObservationPublished { .. } => "engine.observation_published",
+        EngineRequest::ObservationAbandon { .. } => "engine.observation_abandon",
+        EngineRequest::SystemAuthorityRevoke { .. } => "engine.system_authority_revoke",
         EngineRequest::SessionResource(_) => "engine.session_resource",
         EngineRequest::FocusGuard(_) => "engine.focus_guard",
         EngineRequest::SecondaryAction(_) => "engine.secondary_action",

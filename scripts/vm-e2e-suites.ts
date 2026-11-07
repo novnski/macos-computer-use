@@ -87,6 +87,8 @@ export const allSuites: Record<string, string> = {
   "rust-capture-perf-contract": "bun e2e/rust-capture-perf-contract.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-system-lifecycle": "bun e2e/rust-system-lifecycle.ts",
+  "rust-system-authority-revoke": "bun e2e/rust-system-authority-revoke.ts",
+  "rust-publication-authority": "bun e2e/rust-publication-authority.ts",
   "rust-late-ax-negatives": "bun e2e/rust-late-ax-negatives.ts",
   "rust-native-batch-transport": "bun e2e/rust-native-batch-transport.ts",
   "rust-retained-contracts": "bun e2e/rust-retained-contracts.ts",

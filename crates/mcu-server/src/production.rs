@@ -258,13 +258,7 @@ impl MigrationServer {
         let result = match name {
             "js_reset" => {
                 self.javascript.reset();
-                match self
-                    .javascript
-                    .wait_publication_drain(
-                        std::time::Instant::now() + std::time::Duration::from_secs(2),
-                    )
-                    .await
-                {
+                match self.javascript_settled().await {
                     Ok(()) => CallToolResult::success(vec![ContentBlock::text(
                         "JavaScript runtime reset. Existing apps and browser tabs remain open.",
                     )]),

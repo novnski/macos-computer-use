@@ -46,6 +46,7 @@ mod production_resources;
 mod production_shape;
 mod production_validation;
 mod production_windows;
+mod publication_fence;
 mod runtime_session;
 mod worker_control;
 mod worker_daemon;
@@ -99,6 +100,7 @@ impl MigrationServer {
             session_id: self.session_id.clone(),
             telemetry: self.telemetry.clone(),
             client_label: self.client_label.clone(),
+            fence: self.native_bridge.caller.fence.clone(),
         }
     }
 
