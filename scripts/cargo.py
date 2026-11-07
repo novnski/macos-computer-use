@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Project-scoped Cargo admission/cache policy. Python stdlib supplies POSIX flock.
 
-No global Cargo shim; no managed targets; no automatic target deletion.
+Prefer huacnlee/cargo's shared store; retain the queue and disk guard.
 See docs/features/rust-build-cache.md for the failure contract and verification.
 """
 import fcntl
@@ -9,12 +9,12 @@ import hashlib
 import json
 import math
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 GIB = 1024 ** 3
 ROOT = Path(__file__).resolve().parent.parent
@@ -67,7 +67,16 @@ def main():
     common = Path(os.fsdecode(git("rev-parse", "--git-common-dir")).strip())
     common = (ROOT / common).resolve()
     identity = hashlib.sha256(os.fsencode(common)).hexdigest()[:16]
-    cache = Path.home() / "Library/Caches/macos-computer-use/rust" / identity
+    # The user may relocate the entire cache root to the development SSD.
+    # Allow that root link, but keep rejecting links within a project store.
+    cache_base = Path.home() / "Library/Caches/macos-computer-use"
+    if cache_base.is_symlink():
+        if not cache_base.exists():
+            raise ValueError(f"Cache volume is unavailable: {cache_base}")
+        cache_base = cache_base.resolve()
+        if cache_base == ROOT or ROOT in cache_base.parents:
+            raise ValueError("The shared cache root must be outside the checkout")
+    cache = cache_base / "rust" / identity
     for path in (cache, *cache.parents):
         if path.is_symlink():
             raise ValueError(f"Refusing symlink cache ancestor: {path}")
@@ -104,11 +113,17 @@ def main():
                ("--target-dir", "--build-dir", "--config", "--manifest-path", "--out-dir", "--artifact-dir")):
             raise ValueError(f"Path/config override is outside the build budget: {arg}")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+    installed_fork = "huacnlee/cargo" in plain([cargo, "--version"]).stdout
+    use_fork = installed_fork and mode == "auto"
+    if installed_fork and not use_fork:
+        cargo = plain(["rustup", "which", "cargo"], cwd=ROOT).stdout.strip()
     binary = shutil.which("mbx") or str(Path.home() / ".local/bin/mbx")
     available = Path(binary).is_file()
     if mode == "1" and not available:
         raise ValueError("mbx 1.26.0 is required but unavailable; see the Rust cache guide")
     env = dict(os.environ)
+    if installed_fork and not use_fork:
+        env["PATH"] = str(Path(cargo).parent) + os.pathsep + env.get("PATH", "")
     # Ignore inherited mbx policy and wrappers; this integration has one explicit owner.
     for name in list(env):
         if name.startswith("MBX_") or name in ("RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER"):
@@ -126,8 +141,22 @@ def main():
         "MBX_GC_INCREMENTAL_MAX_AGE": "none", "MBX_GC_INCREMENTAL_MAX_SIZE": "none",
         "MBX_GC_MAX_TOTAL_SIZE": "none", "MBX_GC_MIN_FREE_SIZE": "none",
     })
+    shared_link = Path(env.get("CARGO_HOME", Path.home() / ".cargo")) / "targets"
+    if shared_link.is_symlink() and not shared_link.exists():
+        raise ValueError(f"Shared Cargo store unavailable; mount its volume: {shared_link}")
+    shared = shared_link.resolve()
+    project_shared = None
+    if use_fork:
+        env.pop("CARGO_TARGET_DIR", None)
+        env.pop("CARGO_BUILD_BUILD_DIR", None)
+        metadata = json.loads(plain(
+            [cargo, "metadata", "--no-deps", "--format-version", "1", "--locked"],
+            cwd=ROOT, env=env).stdout)
+        project_shared = Path(metadata["build_directory"]).resolve()
+        if not project_shared.is_relative_to(shared):
+            raise ValueError(f"Unexpected shared Cargo build directory: {project_shared}")
 
-    def snapshot():
+    def snapshot(full=True):
         rows = []
         for field in git("worktree", "list", "--porcelain", "-z").split(b"\0"):
             if not field.startswith(b"worktree "):
@@ -137,11 +166,25 @@ def main():
                 path = checkout / relative
                 rows.append({"path": str(path), "bytes": storage(path)})
         rows.append({"path": str(cache), "bytes": storage(cache)})
+        project_bytes = sum(row["bytes"] for row in rows)
+        if project_shared is not None:
+            project_bytes += storage(project_shared)
+        rows.insert(-1, {"path": str(shared), "bytes": storage(shared) if full else None, "shared": True})
+        shared_anchor = shared
+        while not shared_anchor.exists():
+            shared_anchor = shared_anchor.parent
+        cache_anchor = cache
+        while not cache_anchor.exists():
+            cache_anchor = cache_anchor.parent
         floor = min(FREE, shutil.disk_usage(ROOT).total // 10,
-                    shutil.disk_usage(Path.home()).total // 10)
-        return {"paths": rows, "totalBytes": sum(x["bytes"] for x in rows),
+                    shutil.disk_usage(cache_anchor).total // 10)
+        return {"paths": rows, "totalBytes": sum(x["bytes"] for x in rows) if full else None,
+                "projectBytes": project_bytes,
+                "projectSharedPath": str(project_shared) if project_shared else None,
+                "backend": "huacnlee/cargo" if use_fork else "legacy",
                 "freeBytes": min(shutil.disk_usage(ROOT).free,
-                                 shutil.disk_usage(cache if cache.exists() else Path.home()).free),
+                                 shutil.disk_usage(shared_anchor).free,
+                                 shutil.disk_usage(cache_anchor).free),
                 "limitBytes": LIMIT, "reservationBytes": reservation,
                 "freeFloorBytes": floor, "cacheLimitBytes": CACHE_LIMIT}
 
@@ -193,18 +236,22 @@ def main():
                     raise ValueError("Cache remains oversized after collection; build not admitted")
 
         # Fallback must remain usable when diagnosing a broken cache executable.
-        if mode != "0" or gc:
+        if not use_fork and (mode != "0" or gc):
             collect()
         before = snapshot()
         if gc:
+            if use_fork:
+                print("Shared Cargo collects automatically after builds; no legacy mbx collection requested.")
             print(json.dumps(before, indent=2))
             return 0
-        if before["totalBytes"] + reservation > LIMIT or before["freeBytes"] < before["freeFloorBytes"] + reservation:
+        if before["projectBytes"] + reservation > LIMIT or before["freeBytes"] < before["freeFloorBytes"] + reservation:
             print("Build storage admission refused; inspect scripts/cargo.py --status; "
                   "no targets deleted", file=sys.stderr)
             return 75
-        use_cache = available and mode != "0" and command in ("build", "check", "clippy")
-        if not use_cache and command in ("build", "check", "clippy"):
+        use_cache = not use_fork and available and mode != "0" and command in ("build", "check", "clippy")
+        if use_fork:
+            print(f"Using huacnlee/cargo; shared store: {shared}", flush=True)
+        elif not use_cache and command in ("build", "check", "clippy"):
             print("Using plain Cargo; shared compiler cache disabled or unavailable", flush=True)
         executable = binary if use_cache else cargo
         # Hold the repository lock through every compiler descendant even if this parent dies.
@@ -227,8 +274,8 @@ def main():
         try:
             while child.poll() is None:
                 if time.monotonic() >= next_sample:
-                    current = snapshot()
-                    if current["totalBytes"] > LIMIT or current["freeBytes"] < current["freeFloorBytes"]:
+                    current = snapshot(full=False)
+                    if current["projectBytes"] > LIMIT or current["freeBytes"] < current["freeFloorBytes"]:
                         violation = "Build stopped at storage ceiling/free-space floor"
                         stop(signal.SIGTERM)
                     next_sample = time.monotonic() + 2
@@ -252,7 +299,7 @@ def main():
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
         exit_code = child.wait()
-        if mode != "0":
+        if mode != "0" and not use_fork:
             try:
                 collect()
             except (ValueError, OSError, subprocess.SubprocessError) as error:
@@ -260,9 +307,10 @@ def main():
                     raise
                 print(f"Post-build cache collection failed: {error}", file=sys.stderr)
         after = snapshot()
-        if after["totalBytes"] > LIMIT or after["freeBytes"] < after["freeFloorBytes"]:
+        if after["projectBytes"] > LIMIT or after["freeBytes"] < after["freeFloorBytes"]:
             violation = "Build ended above storage ceiling/free-space floor"
-        report = {"root": str(ROOT), "args": args, "cache": use_cache,
+        report = {"root": str(ROOT), "args": args, "cache": use_cache or use_fork,
+                  "backend": "huacnlee/cargo" if use_fork else "mbx" if use_cache else "cargo",
                   "wallMs": round((time.monotonic() - started) * 1000),
                   "exit": exit_code, "violation": violation, "before": before, "after": after}
         (common / "mcu-build-last.json").write_text(json.dumps(report, indent=2) + "\n")

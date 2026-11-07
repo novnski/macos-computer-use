@@ -22,7 +22,7 @@ One reusable VM per OS serves every worktree; only one runs at a time.
 See [workflow maintenance](docs/features/workflow-maintenance.md) and
 [VM recovery](docs/features/reusable-vm.md).
 Rust edit loop: `python3 scripts/cargo.py check --locked -p <changed-crate>`.
-Linked worktrees share a bounded compiler cache and build queue, with private outputs.
+Linked worktrees share the huacnlee/cargo compiler store and the existing build queue, with checkout-local binary paths.
 See [Rust cache and storage](docs/features/rust-build-cache.md).
 
 A standalone macOS computer-use MCP server with a signed Rust app, an embedded

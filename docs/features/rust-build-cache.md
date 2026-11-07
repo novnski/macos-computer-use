@@ -1,5 +1,51 @@
 # Rust builds across worktrees
 
+## Current default: shared Cargo fork (6 November 2026)
+
+`python3 scripts/cargo.py` now prefers installed
+[huacnlee/cargo](https://github.com/huacnlee/cargo), validated at **0.102.0-9**,
+without mbx underneath it. Rust is pinned to **1.99.1** (also the workspace minimum), which passes the shared release graph.
+Atomic update calls use the compiler’s `try_update` name; ordering and closure logic are unchanged. Existing Bun build,
+check, packaging and VM commands keep using the guarded entrypoint.
+
+The fork owns project intermediates under `~/.cargo/targets/<project>-<identity>`
+and dependencies under `~/.cargo/targets/shared-deps`. On this Mac that store is
+linked to `/Volumes/iulianT7/workspace/.cache/cargo-targets`, shared with PINK and
+pink-ui. Checkout binaries still appear under `target/`. Keep the SSD mounted.
+The fork handles build-unit locks, cross-worktree reuse and automatic collection.
+No Blaze integration is used.
+
+Rust 1.97.1 failed reexported procedural macros in the fork's release layout
+(E0463 in tokio, foreign-types and futures-util). Rust 1.99.1 passes the same
+shared release compilation. No compiler wrapper, release-sharing exception or
+profile change is installed. The original toolchain remains available for explicit
+historical verification; the fork's stock-Cargo fallback follows the current pin.
+
+The repository queue, compiler cancellation, 4 GiB reservation and free-space
+floor remain. The 32 GiB project cap includes this project's intermediates,
+checkout outputs, Swift cache and retained legacy cache; other projects' shared
+artifacts are reported but do not consume this project's cap. Shared-store disk
+headroom is checked live. Runtime samples scan project-owned output and read
+filesystem free space; full shared byte counts are collected before/after.
+
+`build:status` reports the backend, shared store, project bytes and total bytes.
+`build:gc` explains that the fork collects automatically; it does not invoke mbx
+or delete another project's artifacts. Custom target/config overrides still fail
+before compilation, because the fork ignores target overrides.
+
+`MCU_BUILD_CACHE=0` uses stock Cargo from the project's rustup toolchain.
+`MCU_BUILD_CACHE=1` explicitly selects the existing mbx integration with stock
+Cargo, for its retained guest-only E2E. Without the fork installed, the legacy
+fallback below remains available. `.git/mcu-build-last.json` records the selected
+backend and the real command result. Existing staged application work is unrelated
+to this build-tooling change and must be preserved.
+
+## Legacy mbx reference
+
+The following historical policy and E2E apply to the explicit legacy backend.
+The current fork owns shared intermediates instead of private compiler targets;
+its shared store is the deliberate exception to the legacy no-symlink rule.
+
 Research date: 22 October 2026. This project pins Rust 1.97.1.
 
 ## Failure contract (written before implementation)

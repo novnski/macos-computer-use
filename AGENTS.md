@@ -26,10 +26,11 @@ Never clone/pull/create a VM during routine testing or recovery.
    and the existing Rust workspace/build tools. No unit tests; use the native fixture E2Es.
    Read [Rust cache policy](docs/features/rust-build-cache.md). Use `python3 scripts/cargo.py
    check --locked -p <changed-crate>` in the edit loop, `bun run build:rust` for workspace
-   builds and `bun run check:rust` for lint. They queue across linked worktrees, preserve
-   private targets and share a bounded compiler cache. Never bypass the guard, share a mutable
+   builds and `bun run check:rust` for lint. They queue across linked worktrees and prefer installed `huacnlee/cargo`, sharing
+   its SSD-backed compiler store while preserving checkout binary paths. Never bypass the guard, share a mutable
    target, run `mbx setup/adopt/clean`, or delete another worker's outputs. Inspect
-   `bun run build:status`; `bun run build:gc` collects only this project's action store.
+   `bun run build:status`; the fork collects automatically. `bun run build:gc`
+   only collects the project action store when explicitly using legacy mbx.
 2. Run `bun run vm run 27 vm-workflow native <touched-suites...>`. This runs host checks,
    Rust lint, eval typecheck and the build BEFORE boot, then refreshes the existing guest,
    verifies permissions, runs the selected E2Es and stops it, retaining a session report.
