@@ -1,24 +1,21 @@
-use mcu_engine::{ActivityEntry, ActivityTask, LocalEngine, OperatorCommand, OperatorStatus};
-use objc2::{
-    MainThreadMarker,
-    rc::Retained,
-    runtime::{AnyObject, ProtocolObject},
-};
+use mcu_engine::{ActivityEntry, ActivityTask, LocalEngine, OperatorStatus};
+use objc2::{MainThreadMarker, rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
-    NSEvent, NSEventMask, NSEventModifierFlags, NSImage, NSMenu, NSStatusBar, NSStatusItem,
-    NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSImage, NSStatusBar, NSStatusItem, NSWorkspace,
+    NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
     NSWorkspaceActiveSpaceDidChangeNotification,
 };
 use objc2_foundation::{NSNotification, NSObjectProtocol, NSString};
 use serde_json::Value;
 pub struct SystemUi {
     item: Retained<NSStatusItem>,
-    monitor: Option<Retained<AnyObject>>,
+    abort_hotkey: i32,
     observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
     menu_delegate: Retained<crate::operator_menu::MenuDelegate>,
     images: [Retained<NSImage>; 3],
     shown: u8,
     sounds: crate::sounds::Sounds,
+    menu_rows: Vec<crate::operator_menu::Row>,
 }
 impl SystemUi {
     pub fn new(
@@ -35,18 +32,7 @@ impl SystemUi {
             button.setTitle(&NSString::from_str(""));
             button.setToolTip(Some(&NSString::from_str("Computer Use")));
         }
-        let stop_engine = engine.clone();
-        let handler = block2::RcBlock::new(move |event: std::ptr::NonNull<NSEvent>| {
-            let event = unsafe { event.as_ref() };
-            let required = NSEventModifierFlags::Command
-                | NSEventModifierFlags::Control
-                | NSEventModifierFlags::Option;
-            if event.keyCode() == 47 && event.modifierFlags().contains(required) {
-                stop_engine.apply_operator_command(OperatorCommand::StopAll);
-            }
-        });
-        let monitor =
-            NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &handler);
+        let abort_hotkey = crate::abort_hotkey::register(engine.clone());
         let mut observers = Vec::new();
         for (name, space) in [
             (
@@ -75,7 +61,7 @@ impl SystemUi {
         }
         Some(Self {
             item,
-            monitor,
+            abort_hotkey,
             observers,
             menu_delegate,
             images: [
@@ -85,6 +71,7 @@ impl SystemUi {
             ],
             shown: 255,
             sounds: Default::default(),
+            menu_rows: Vec::new(),
         })
     }
     pub fn update(
@@ -99,6 +86,7 @@ impl SystemUi {
             return;
         };
         self.menu_delegate.refresh_open();
+        self.menu_rows = crate::operator_menu::rows(operator, tasks, mcu_engine::now_ms());
         let visible = operator.paused
             || settings["menuBarAlways"] == true
             || !tasks.is_empty()
@@ -144,23 +132,15 @@ impl SystemUi {
         serde_json::json!({"x":frame.origin.x,"y":primary_height-frame.origin.y-frame.size.height,"width":frame.size.width,"height":frame.size.height})
     }
     pub fn snapshot(&self) -> Value {
-        serde_json::json!({"statusItemVisible":self.item.isVisible(),"statusItemFrame":self.status_item_frame(),"abortHotkey":{"registered":self.monitor.is_some(),"shortcut":"Control-Option-Command-."},"menu":MainThreadMarker::new().and_then(|mtm|self.item.menu(mtm)).map(|m|menu_json(&m)).unwrap_or_default()})
+        serde_json::json!({"statusItemVisible":self.item.isVisible(),"statusItemFrame":self.status_item_frame(),"abortHotkey":{"registered":self.abort_hotkey==0,"status":self.abort_hotkey,"shortcut":"Control-Option-Command-."},"menu":crate::operator_menu::rows_json(&self.menu_rows),"soundProbe":self.sounds.probe()})
     }
     pub fn menu_open(&self) -> bool {
         self.menu_delegate.is_open()
     }
 }
-fn menu_json(menu: &NSMenu) -> Vec<Value> {
-    menu.itemArray().iter().map(|item|{let mut row=serde_json::json!({"title":item.title().to_string(),"enabled":item.isEnabled(),"state":item.state(),"separator":item.isSeparatorItem()});if let Some(submenu)=item.submenu(){row["submenu"]=serde_json::json!(menu_json(&submenu));}row}).collect()
-}
 impl Drop for SystemUi {
     fn drop(&mut self) {
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
-        if let Some(monitor) = self.monitor.take() {
-            unsafe {
-                NSEvent::removeMonitor(&monitor);
-            }
-        }
         for observer in self.observers.drain(..) {
             unsafe {
                 NSWorkspace::sharedWorkspace()

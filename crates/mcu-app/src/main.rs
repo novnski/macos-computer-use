@@ -8,6 +8,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+mod abort_hotkey;
 mod activity_settings;
 mod cursor_color;
 mod cursors;

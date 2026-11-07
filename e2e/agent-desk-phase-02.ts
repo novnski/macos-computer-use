@@ -180,6 +180,8 @@ export async function phase2(suiteContext: AgentDeskContext) {
 
     if (mode === "normal") {
       if (screenRecording) {
+        await command(fixtures.windows.id, "freeze-label");
+        await sleep(300);
         const shot = await client.callTool({
           name: "macos_screenshot",
           arguments: {
@@ -188,6 +190,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
             maxPixels: 40000000,
           },
         });
+        await command(fixtures.windows.id, "thaw-label");
         const image = (
           shot.content as { type: string; data?: string; mimeType?: string }[]
         ).find((part) => part.type === "image");
@@ -482,10 +485,10 @@ export async function phase2(suiteContext: AgentDeskContext) {
         entries.length === 1 &&
           same(
             {
-              x: entries[0].original.x,
-              y: entries[0].original.y,
-              width: entries[0].original.width,
-              height: entries[0].original.height,
+              x: entries[0].original.X,
+              y: entries[0].original.Y,
+              width: entries[0].original.Width,
+              height: entries[0].original.Height,
             },
             originalFrame,
           ),
@@ -503,8 +506,12 @@ export async function phase2(suiteContext: AgentDeskContext) {
       steps.push({
         relocatedBySystem: windowById(gone.value, wNumber)?.bounds,
       });
-      let next = await call("macos_permissions");
-      if (!next.ok) next = await call("macos_permissions");
+      const killed = suiteContext.workerPid;
+      const { value: next } = await eventually(
+        () => call("macos_permissions"),
+        (result) => result.ok && Number(result.data.pid) !== killed,
+        8000,
+      );
       check(
         "a new worker started",
         next.ok && Number(next.data.pid) !== suiteContext.workerPid,

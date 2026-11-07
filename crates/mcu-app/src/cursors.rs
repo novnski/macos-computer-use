@@ -261,14 +261,6 @@ impl Cursors {
                     && x < w.bounds[0] + w.bounds[2]
                     && y < w.bounds[1] + w.bounds[3]
             });
-            if covered {
-                if let Some(cursor) = self.panels.get_mut(&row.session) {
-                    cursor.covered = true;
-                    cursor.style.clear();
-                    cursor.hide();
-                }
-                continue;
-            }
             if x < window.bounds[0]
                 || y < window.bounds[1]
                 || x >= window.bounds[0] + window.bounds[2]
@@ -279,9 +271,11 @@ impl Cursors {
                 }
                 continue;
             }
+            // A covered target keeps its shadow; only the cursor over the cover is hidden.
             let style = format!(
-                "{}:{}:{}:{}:{}:{}:{}:{}",
+                "{}:{}:{}:{}:{}:{}:{}:{}:{}",
                 row.state,
+                covered,
                 scale,
                 settings["cursorLabel"],
                 settings["windowShadow"],
@@ -430,6 +424,10 @@ impl Cursors {
             panel.orderWindow_relativeTo(NSWindowOrderingMode::Above, window.id as isize);
             let (last_move, last_move_ms) =
                 movement::finish(&panel, previous, destination, reduced, now);
+            if covered {
+                panel.setAlphaValue(0.);
+                panel.orderOut(None);
+            }
             let shadow = if settings["windowShadow"] == true {
                 Some(crate::window_shadow::build(
                     window.bounds,
@@ -456,7 +454,7 @@ impl Cursors {
                     color_source,
                     scale,
                     pid: row.app_pid.unwrap_or(0),
-                    covered: false,
+                    covered,
                     idle_hidden: false,
                     hidden_target: false,
                     thinking: matches!(row.state.as_str(), "waiting" | "finished")

@@ -179,6 +179,19 @@ frontmost app, plus PNG colour statistics. It writes
 `artifacts/agent-desk-<timestamp>/result.json` (crash mode:
 `artifacts/agent-desk-crash-<timestamp>/`) and the captured desk window image.
 
+## Rust state on the macOS 27 VM (November 2026)
+
+The Rust engine now reports `focusGuard`, `virtualDisplaysOnline`, `journalPath`, `destroyed`,
+`placement.contact`, `display.inScreenList` and `window_guarded`, and `start_app` with `onAgentDesk`
+no longer fails with `action_busy`. Still open, all seen on the VM:
+
+- macOS moves ordinary guest windows when the desk attaches, so both "no user window moved" checks
+  fail there. This needs a run on real hardware to tell a VM effect from a product one.
+- The guard does not report or revert self-activation, and `pointer_on_agent_desk` is not emitted.
+- After the worker is killed, the MCP server keeps answering `engine_transport_failed` and no new
+  worker starts, so crash recovery is unproven through that path.
+- "new window is guarded onto the desk" passed in one run and failed in the next.
+
 ## Verified on this Mac only
 
 macOS 27.0.1 (26A434), Apple M3 Max, built-in Retina display plus one external

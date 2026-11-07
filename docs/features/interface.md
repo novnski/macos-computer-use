@@ -78,7 +78,8 @@ and stopped when idle, no work while the menu is closed, and no new on-screen no
     in its submenu, "Stopped by you", "Activity Timeline…", "Capture Privacy…". Accessibility, VoiceOver and
     the keyboard press a view-based menu item without running its action (the first central pass
     found Pause pressed but not applied), so every command is a standard item: the 6C header row
-    only shows the state, and the app rows are views only to open their standard submenus.
+    only shows the state. In the Rust app the agent rows are views too, and the app rows are standard
+    items with a submenu and a tooltip: a subtitle would change the title Accessibility reads.
 23. **Work while closed.** Nothing: rows are rebuilt on open from feedback state; while open one
     1 Hz timer in the common modes updates durations and activity. The icon's visibility changes at
     once (the action path reads it); its glyph and tooltip change once after the reply.
@@ -217,6 +218,13 @@ minimize and restore themselves from a control file. It checks:
 - the screen watcher: the shadow listed with the other windows (sharing state none), no worker window
   except the Settings and Timeline windows the suite opened, and no permission prompt;
 - the user's frontmost app kept.
+
+`bun e2e/rust-operator-ui.ts` (VM only) covers the production GPUI app through its real controls: the
+status menu read over Accessibility and in pixels, Pause and Resume, Stop using one app with an
+unrelated session still working, Stop all and the global ⌃⌥⌘. chord (Carbon `RegisterEventHotKey`, so
+no grant is needed), the Sounds and menu-bar checkboxes, the Timeline, Capture Privacy, setup and Quit.
+It retains its screenshots. Cursor panels have sharing state none, so they never appear in a capture;
+their readback is `feedback.cursors`. A covered target keeps its shadow and only the cursor hides.
 
 `bun e2e/browser-features.ts` checks that a blocked site is refused at once with `site_blocked_by_user`
 while another tab works. `bun e2e/setup-ui.ts preview` compiles the 2C setup window and the 6C menu

@@ -60,7 +60,7 @@ impl NativeAgentDesk {
     }
     fn status(&self) -> DesktopValue {
         let targets=self.targets.values().map(|target|json!({"pid":target.identity.app.pid,"bundleId":target.identity.app.bundle_id,"sessions":target.sessions,"observer":target.observer.is_some(),"windows":target.windows.iter().map(|window|json!({"windowId":window.id,"original":desktop_rect(window.original),"frame":desktop_rect(window.placed),"sessions":window.owners})).collect::<Vec<_>>()})).collect::<Vec<_>>();
-        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some(),"dirty":self.journal_dirty},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
+        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"virtualDisplaysOnline":online_agent_desks(),"journalPath":desk_journal_path(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some(),"dirty":self.journal_dirty},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
     }
 }
 impl DesktopOwner {
@@ -90,10 +90,12 @@ impl DesktopOwner {
                 let _lock = super::action_lock::ActionLock::acquire_controlled(control)?;
                 self.enable_desk(&options, control)
             }
-            AgentDeskAction::Move | AgentDeskAction::AdoptLaunched => {
+            AgentDeskAction::Move => {
                 let _lock = super::action_lock::ActionLock::acquire_controlled(control)?;
                 self.move_to_desk(&options, control)
             }
+            // Only start_app sends this, and it already holds the input lock for the whole launch.
+            AgentDeskAction::AdoptLaunched => self.move_to_desk(&options, control),
             AgentDeskAction::Release | AgentDeskAction::Disable => {
                 let pid = options
                     .target
@@ -110,6 +112,7 @@ impl DesktopOwner {
                     }
                 }
                 let released = self.release_desk(session, pid, options.window_id);
+                let mut destroyed = false;
                 if matches!(options.action, AgentDeskAction::Disable) {
                     if options.force {
                         self.desk.owners.clear();
@@ -124,10 +127,13 @@ impl DesktopOwner {
                             .all(|target| target.sessions.is_empty())
                     {
                         self.desk.display = None;
+                        destroyed = true;
+                        wait_for_desk_offline();
                     }
                 }
                 let mut status = self.desk.status();
                 status["released"] = json!(released);
+                status["destroyed"] = json!(destroyed);
                 Ok(status)
             }
         }
@@ -240,7 +246,8 @@ impl DesktopOwner {
             modes.push(json!({"displayId":id,"restored":restored}));
         }
         let moved=before.iter().filter_map(|(id,bounds,_)|{let after=CGDisplay::new(*id).bounds();(!system_bounds_equal(desktop_cg_rect(*bounds),desktop_cg_rect(after))).then(||json!({"displayId":id,"before":desktop_rect(desktop_cg_rect(*bounds)),"after":desktop_rect(desktop_cg_rect(after))}))}).collect::<Vec<_>>();
-        self.desk.placement = json!({"userDisplaysMoved":moved,"userModesRestored":modes,"sckListsDisplay":desk_sck_lists_display(display.id,control),"requested":{"width":width,"height":height,"hiDPI":options.hi_dpi.unwrap_or(false)},"actual":desktop_display_json(display.id)});
+        let contact = desk_contact(CGDisplay::new(display.id).bounds(), before.iter().map(|(id, _, _)| CGDisplay::new(*id).bounds()));
+        self.desk.placement = json!({"contact":contact,"userDisplaysMoved":moved,"userModesRestored":modes,"sckListsDisplay":desk_sck_lists_display(display.id,control),"requested":{"width":width,"height":height,"hiDPI":options.hi_dpi.unwrap_or(false)},"actual":desktop_display_json(display.id)});
         self.desk.display = Some(display);
         self.desk.owners.insert(control.session_id().into());
         self.desk.last_creation_error = None;
@@ -314,5 +321,61 @@ impl DesktopOwner {
             self.desk.display = None;
         }
         results
+    }
+}
+/// Agent Desk displays the system still lists, including one left behind by a crashed owner.
+fn online_agent_desks() -> Vec<u32> {
+    unsafe extern "C" {
+        fn CGGetOnlineDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
+    }
+    let mut ids = [0u32; 32];
+    let mut count = 0u32;
+    let status = unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    if status != 0 {
+        return Vec::new();
+    }
+    ids.iter()
+        .take(count as usize)
+        .copied()
+        .filter(|id| {
+            let display = core_graphics::display::CGDisplay::new(*id);
+            display.vendor_number() == 0x1D5E && display.model_number() == 0xA6D5
+        })
+        .collect()
+}
+/// How the desk touches the user's displays, which decides how the pointer can reach it.
+fn desk_contact(
+    desk: core_graphics::geometry::CGRect,
+    users: impl Iterator<Item = core_graphics::geometry::CGRect>,
+) -> DesktopValue {
+    let box_of = |r: core_graphics::geometry::CGRect| {
+        (r.origin.x, r.origin.y, r.origin.x + r.size.width, r.origin.y + r.size.height)
+    };
+    let corners = |(x0, y0, x1, y1): (f64, f64, f64, f64)| [(x0, y0), (x1, y0), (x0, y1), (x1, y1)];
+    let desk = box_of(desk);
+    let (mut edge, mut touching) = (0f64, 0usize);
+    for user in users.map(box_of) {
+        if desk.0 == user.2 || desk.2 == user.0 {
+            edge += (desk.3.min(user.3) - desk.1.max(user.1)).max(0.);
+        }
+        if desk.1 == user.3 || desk.3 == user.1 {
+            edge += (desk.2.min(user.2) - desk.0.max(user.0)).max(0.);
+        }
+        touching += corners(user).iter().filter(|c| corners(desk).contains(c)).count();
+    }
+    let kind = if edge > 0. {
+        "edge"
+    } else if touching > 0 {
+        "corner"
+    } else {
+        "detached"
+    };
+    json!({"kind":kind,"sharedEdgePoints":edge,"touchingCorners":touching})
+}
+/// The system drops a released virtual display shortly after; report the real state, not the request.
+fn wait_for_desk_offline() {
+    let started = std::time::Instant::now();
+    while !online_agent_desks().is_empty() && started.elapsed() < std::time::Duration::from_secs(3) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
     }
 }
