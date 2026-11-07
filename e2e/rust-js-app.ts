@@ -184,7 +184,7 @@ try {
   const activity = JSON.parse(
     resultText(
       await cell(
-        "nodeRepl.write(JSON.stringify(await cua.getActivity({limit:200})));",
+        "nodeRepl.write(JSON.stringify(await cua.getActivity({limit:200,emit:false})));",
       ),
     ),
   );
