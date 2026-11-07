@@ -294,7 +294,12 @@ try {
   const running = runtimeProcesses();
   assert.ok(
     running.some((line) =>
-      line.includes(`${first}/Contents/MacOS/macos-computer-use-worker`),
+      // LaunchServices reports the decomposed spelling of the same path.
+      line
+        .normalize("NFC")
+        .includes(
+          `${first.normalize("NFC")}/Contents/MacOS/macos-computer-use-worker`,
+        ),
     ),
     `Worker runs from the package: ${running.join("\n")}`,
   );
