@@ -49,8 +49,10 @@ Each item lists the failure and the required behaviour. Codes follow
 9. **Cursor wanders onto the desk.** Place the desk at the far bottom-right corner
    of the user's display union. macOS snaps it to touch a user display only at a
    corner point, so the pointer can cross only through that exact corner. `status`
-   reports the contact type, and the guard reports a `pointer_on_agent_desk` event if
-   the hardware pointer is ever inside the desk. The desk never warps the pointer.
+   reports the contact type, and the guard reports a `pointer_on_agent_desk` event (once per
+   entry, with the point) if the hardware pointer is ever inside the desk. The desk never warps
+   the pointer. The E2E's "never reported" check would pass vacuously if the event were never
+   emitted, so it also places the pointer inside the desk once and requires the event.
 10. **Mission Control and Spaces side effects.** With "Displays have separate Spaces",
     the desk has its own Space and menu bar and Mission Control shows it. This is
     documented, not hidden. A fixed vendor/product/serial identity keeps
@@ -62,7 +64,9 @@ Each item lists the failure and the required behaviour. Codes follow
 
 12. **Window refuses to move** (position not settable, AX error, or the window is still
     off the desk afterwards). Report `window_not_movable` / `window_move_refused` for
-    that window and put it back at its original frame. Never retry blindly.
+    that window and put it back at its original frame. Never retry blindly. When no window
+    moved, the refusal's `details.windows` lists each window's own code and whether it was
+    put back.
 13. **Full-screen window** (own Space; AX moves are ignored or break the Space).
     Refuse with `window_fullscreen`; never exit full screen implicitly.
 14. **Minimized window.** Skip with `window_minimized`; never unminimize it, which would
@@ -100,9 +104,19 @@ Each item lists the failure and the required behaviour. Codes follow
 
 24. **Worker crash** leaves the display or stranded windows. The display dies with
     the process. Before moving a window, its original frame is written to a crash
-    journal next to the worker socket. The next worker that obtains the journal lock
-    restores the windows and clears the journal. A live worker holds the lock, so
-    another worker never restores windows it does not own.
+    journal in the engine's desktop state directory. The next worker that obtains the
+    journal lock (at startup, or at its next `enable`) restores the windows and clears
+    the journal. A worker with a desk, a placed window, a pending recovery or an unsaved
+    journal holds the lock, so another worker never restores windows it does not own.
+    The MCP session of the crashed worker is not moved to a new one: it answers
+    `engine_transport_failed`, and the next session (`mcu mcp`) starts the new worker.
+24a. **An idle worker keeps the lock** (it stays running after its client left, as an E2E
+    daemon or an app nobody quit). Every other worker's `enable` would fail with
+    `agent_desk_owned_by_another_engine` for as long as it runs. The lock therefore marks
+    desk ownership, not engine lifetime: a worker gives it up as soon as it has no desk,
+    no placed window, no pending recovery and nothing unsaved, including right after a
+    startup recovery that found nothing. When `enable` is still refused, the E2E records
+    which processes hold the lock file, so the leaking suite can be named.
 25. **Worker exit / SIGTERM / SIGINT / SIGHUP.** Restore every window and destroy the
     display before exiting. While the desk exists, signal handlers do this and then
     re-raise with a 2-second fallback, so a stuck main thread cannot make the worker
@@ -170,6 +184,22 @@ The self-activation step steals the user's focus by design, so it runs only with
 `MACOS_COMPUTER_USE_E2E_FOREGROUND=1` and is recorded as skipped otherwise. Fixtures launch
 in the background (`open -g -n`, or `macos_start_app` without activation), and the
 suite fails if the frontmost app differs before and after it.
+
+Failure modes of the E2E's own cases (written before they were implemented):
+
+- **Pointer probe.** The fixture's warp is ignored or lands outside the desk: read the point
+  back and record the step as blocked, not as a product result. The event can lag by one
+  sweep (150 ms): wait up to 3 s. The pointer must go back to its baseline point, read back;
+  otherwise the step fails. The existing "hardware pointer unchanged" check runs first.
+- **Self-activation report.** The guard delivers `target_self_activated` in the session's
+  next result, which is usually the agent's own click: collect that result as well as
+  `status`. The Rust event names the target `targetPid` and the restored app `previousPid`.
+- **Crash.** After the kill, the old session must answer `engine_transport_failed` and
+  must not reach a new worker by itself (a silent migration fails). A new session must
+  report a new pid. Its `lastRecovery` must show the window restored and the journal file
+  must be gone; a missing record fails, even if macOS put the window back by itself.
+- **Ownership refusal.** If `enable` is refused as owned by another engine, record the
+  pids and commands holding `owner.lock` with the refusal.
 
 The E2E launches the signed build from the stable `stageTestWorker` path (one Screen
 Recording approval), on an isolated worker socket, with two fixture apps built from

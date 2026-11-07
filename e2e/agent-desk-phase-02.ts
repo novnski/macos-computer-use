@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Rect } from "./agent-desk.js";
 import type { AgentDeskContext } from "./agent-desk-context.js";
+import { crashRecovery } from "./agent-desk-crash-recovery.js";
+import { pointerReport } from "./agent-desk-pointer.js";
 export async function phase2(suiteContext: AgentDeskContext) {
   const {
     mode,
@@ -36,6 +37,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
     systemAlert,
     foreground,
     pressButton,
+    lockHolders,
   } = suiteContext;
 
   if (mode === "guard") await guardMode();
@@ -77,7 +79,16 @@ export async function phase2(suiteContext: AgentDeskContext) {
     const enabled = await desk("enable");
     collect(enabled);
     if (!enabled.ok) {
-      note("Agent Desk creation", "capability-unavailable", enabled.error);
+      note(
+        "Agent Desk creation",
+        "capability-unavailable",
+        enabled.error?.code === "agent_desk_owned_by_another_engine"
+          ? {
+              error: enabled.error,
+              holders: lockHolders(String(before.data.journalPath)),
+            }
+          : enabled.error,
+      );
       suiteContext.outcome = "capability_unavailable";
       throw new Error(`enable failed: ${enabled.error?.code}`);
     }
@@ -324,7 +335,8 @@ export async function phase2(suiteContext: AgentDeskContext) {
       else {
         const userFront = probe().frontmost;
         const fixtureFront = fixturePids.has(userFront.pid);
-        await pressButton(fixtures.activator.id, "Activate Later");
+        // The guard reports in the session's next result, usually this very click.
+        collect(await pressButton(fixtures.activator.id, "Activate Later"));
         const activated = await eventually(
           () => fixtureState(fixtures.activator.id),
           (s) => (s?.activations.length ?? 0) >= 1,
@@ -371,18 +383,19 @@ export async function phase2(suiteContext: AgentDeskContext) {
             },
             (list) =>
               list.some(
-                (e) => e.type === "target_self_activated" && e.pid === aPid,
+                (e) =>
+                  e.type === "target_self_activated" && e.targetPid === aPid,
               ),
             3000,
           );
           const event = reported.value.find(
-            (e) => e.type === "target_self_activated",
+            (e) => e.type === "target_self_activated" && e.targetPid === aPid,
           );
           check(
             "target_self_activated reported with the restored app",
             reported.ok &&
               event?.restored === true &&
-              event?.restoredPid === userFront.pid,
+              event?.previousPid === userFront.pid,
             event,
           );
         }
@@ -412,6 +425,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
         "pointer never reported on the desk",
         !events.some((e) => e.type === "pointer_on_agent_desk"),
       );
+      await pointerReport(suiteContext, baseline.pointer, deskBounds);
 
       const released = await desk("release", { app: fixtures.windows.id });
       collect(released);
@@ -476,65 +490,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
         },
       );
     } else {
-      // Crash: the worker dies with a window on the desk; the next worker restores it.
-      const status = await desk("status");
-      const journal = String(status.data.journalPath);
-      const entries = JSON.parse(await readFile(journal, "utf8")).entries;
-      check(
-        "crash journal records the original frame before the move",
-        entries.length === 1 &&
-          same(
-            {
-              x: entries[0].original.X,
-              y: entries[0].original.Y,
-              width: entries[0].original.Width,
-              height: entries[0].original.Height,
-            },
-            originalFrame,
-          ),
-        entries,
-      );
-      process.kill(suiteContext.workerPid, "SIGKILL");
-      const gone = await eventually(
-        probe,
-        (p) => deskDisplays(p).length === 0,
-        6000,
-      );
-      check("virtual display disappears with the crashed worker", gone.ok, {
-        ms: gone.ms,
-      });
-      steps.push({
-        relocatedBySystem: windowById(gone.value, wNumber)?.bounds,
-      });
-      const killed = suiteContext.workerPid;
-      const { value: next } = await eventually(
-        () => call("macos_permissions"),
-        (result) => result.ok && Number(result.data.pid) !== killed,
-        8000,
-      );
-      check(
-        "a new worker started",
-        next.ok && Number(next.data.pid) !== suiteContext.workerPid,
-        { old: suiteContext.workerPid, new: next.data.pid },
-      );
-      suiteContext.workerPid = Number(next.data.pid);
-      const restored = await eventually(
-        probe,
-        (p) => same(windowById(p, wNumber)?.bounds, originalFrame),
-        8000,
-      );
-      check("window restored from the crash journal", restored.ok, {
-        now: windowById(restored.value, wNumber)?.bounds,
-        originalFrame,
-      });
-      const after = await desk("status");
-      collect(after);
-      check(
-        "recovery recorded and journal cleared",
-        ((after.data.lastRecovery as { restored?: unknown[] })?.restored
-          ?.length ?? 0) === 1 && !existsSync(journal),
-        after.data.lastRecovery,
-      );
+      await crashRecovery(suiteContext, originalFrame, wNumber);
     }
 
     const final = await eventually(

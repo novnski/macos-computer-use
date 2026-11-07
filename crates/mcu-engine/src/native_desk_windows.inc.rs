@@ -117,7 +117,13 @@ impl DesktopOwner {
             self.desk
                 .targets
                 .retain(|_, target| !target.sessions.is_empty() || !target.windows.is_empty());
-            return Err(desktop_error("window_move_refused"));
+            // Each window's own reason (window_not_movable, window_minimized, ...) and whether it
+            // was put back, so the caller can decide without probing the window again.
+            return Err(EngineError::Structured {
+                code: "window_move_refused".into(),
+                message: "Desktop operation refused: window move refused".into(),
+                details: json!({"outcome":"refused","replay":false,"windows":result}),
+            });
         }
         Ok(
             json!({"moved":result,"guarded":true,"pending":pending,"display":desktop_display_json(id),"requiresObservation":true}),
@@ -229,9 +235,23 @@ impl DesktopOwner {
         )
     }
     fn sweep_desk(&mut self) {
-        if self.desk.display.is_none() {
+        let Some(desk_id) = self.desk.display_id() else {
+            self.desk.pointer_on_desk = false;
             return;
+        };
+        // The desk only touches the user's displays at a corner, so the pointer should never be
+        // there. Report it once per entry; the desk never moves the pointer back by itself.
+        let pointer = hardware_pointer_location()
+            .ok()
+            .filter(|point| CGDisplay::new(desk_id).bounds().contains(point));
+        if let Some(point) = pointer
+            && !self.desk.pointer_on_desk
+        {
+            self.desk.event(
+                json!({"type":"pointer_on_agent_desk","displayId":desk_id,"x":point.x,"y":point.y}),
+            );
         }
+        self.desk.pointer_on_desk = pointer.is_some();
         unsafe {
             core_foundation_sys::runloop::CFRunLoopRunInMode(
                 core_foundation_sys::runloop::kCFRunLoopDefaultMode,
