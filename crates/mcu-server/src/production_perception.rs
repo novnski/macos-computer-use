@@ -52,6 +52,96 @@ fn observation_image_text(image: &PerceptionImage) -> String {
     )
 }
 
+/// One line: the AX quality level, the route and the metrics behind them.
+fn ax_quality_line(quality: &Value) -> String {
+    let route = quality["route"].as_str().unwrap_or("ax");
+    let advice = match route {
+        "ax" => "use element ids",
+        "marks" => "use macos_observe marks (or text 'ocr')",
+        _ => "use screenshot, zoom and coordinates",
+    };
+    let percent = |key: &str| (quality[key].as_f64().unwrap_or(0.0) * 100.0).round() as i64;
+    format!(
+        "axQuality {} → {route} ({advice}): {}/{} labeled controls, {} text, coverage {}%, opaque {}%{}{}",
+        quality["level"].as_str().unwrap_or("?"),
+        quality["labeled"],
+        quality["interactive"],
+        quality["text"],
+        percent("coverage"),
+        percent("opaque"),
+        quality["marksWhereAXIsBlind"]
+            .as_u64()
+            .map(|found| format!(", {found} marks where AX is blind"))
+            .unwrap_or_default(),
+        if quality["truncated"] == true {
+            ", truncated"
+        } else {
+            ""
+        },
+    )
+}
+
+/// The mark list: one line per mark; ids are usable as macos_click markId.
+fn observation_marks_text(marks: &mcu_engine::MarksResult) -> String {
+    let flags = format!(
+        "{}{}",
+        if marks.truncated {
+            format!(", {} found, truncated", marks.total)
+        } else {
+            String::new()
+        },
+        if marks.blank_capture {
+            ", blank capture"
+        } else {
+            ""
+        },
+    );
+    let mut lines = vec![format!(
+        "marks ({}{flags}; text {}; image badge n = markId m<n>; macos_click markId):",
+        marks.count, marks.text_level,
+    )];
+    for mark in &marks.items {
+        let mut line = format!("[{}] {}", mark.id, mark.kind);
+        if !mark.label.is_empty() {
+            line += &format!(" {}", Value::from(mark.label.as_str()));
+        }
+        if let Some(near) = &mark.near {
+            line += &format!(" near={}", Value::from(near.as_str()));
+        }
+        line += &format!(
+            " @{},{} {}x{} {}",
+            super::rounded(mark.bounds.x),
+            super::rounded(mark.bounds.y),
+            super::rounded(mark.bounds.width),
+            super::rounded(mark.bounds.height),
+            mark.sources.join("+"),
+        );
+        if let Some(element) = &mark.element_id {
+            line += &format!(" element={element}");
+        }
+        lines.push(line);
+    }
+    if let Some(reason) = &marks.text_level_reason {
+        lines.push(format!("[{reason}]"));
+    }
+    if let Some(distraction) = &marks.possible_distraction {
+        let ids = distraction["markIds"]
+            .as_array()
+            .map(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default();
+        lines.push(format!(
+            "[{} Marks: {ids}]",
+            distraction["note"].as_str().unwrap_or("")
+        ));
+    }
+    lines.join("\n")
+}
+
 fn observation_ocr_text(ocr: &mcu_engine::OcrResult) -> String {
     let flags = format!(
         "{}{}",
@@ -260,6 +350,8 @@ impl MigrationServer {
             let summaries = [
                 perception.screenshot.as_ref().map(observation_image_text),
                 perception.ocr.as_ref().map(observation_ocr_text),
+                perception.marks.as_ref().map(observation_marks_text),
+                perception.ax_quality.as_ref().map(ax_quality_line),
                 perception.screenshot_skipped.as_ref().map(|skipped| {
                     format!(
                         "[No screenshot: {}. This observation is the tree alone; take macos_screenshot for pixels.]",
@@ -281,6 +373,9 @@ impl MigrationServer {
             }
         }
         let mut extras = json!({});
+        if let Some(quality) = perception.ax_quality {
+            extras["axQuality"] = quality;
+        }
         if let Some(skipped) = perception.screenshot_skipped {
             extras["screenshotSkipped"] = serde_json::to_value(skipped).unwrap();
         }
@@ -307,6 +402,8 @@ impl MigrationServer {
         let mut content_extras = extras;
         if summarized_extras {
             content_extras.as_object_mut().unwrap().remove("ocr");
+            content_extras.as_object_mut().unwrap().remove("marks");
+            content_extras.as_object_mut().unwrap().remove("axQuality");
             content_extras.as_object_mut().unwrap().remove("screenshot");
             content_extras
                 .as_object_mut()

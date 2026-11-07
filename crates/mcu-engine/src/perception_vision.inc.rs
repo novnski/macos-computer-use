@@ -145,7 +145,7 @@ fn recognize_image(
         let mut languages = Vec::new();
         for wanted in &options.languages {
             let matched=supported.iter().find(|value|value.eq_ignore_ascii_case(wanted)).or_else(||supported.iter().find(|value|value.to_lowercase().starts_with(&(wanted.to_lowercase()+"-"))))
-                .ok_or_else(||error("unsupported_language","A requested language is unsupported by this Mac's selected recognition model"))?;
+                .ok_or_else(||error("unsupported_language",&format!("Native {level} recognition does not support {wanted} on this Mac. Supported: {}.",supported.join(", "))))?;
             languages.push(NSString::from_str(matched));
         }
         if !languages.is_empty() {

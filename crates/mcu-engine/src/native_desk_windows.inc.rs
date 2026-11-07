@@ -8,12 +8,20 @@ impl DesktopOwner {
             .desk
             .display_id()
             .ok_or_else(|| desktop_error("agent_desk_not_enabled"))?;
-        let app = system_resolve_target(
+        let app = resolve_target(
             options
                 .target
                 .as_ref()
                 .ok_or_else(|| desktop_error("agent_desk_target_required"))?,
         )?;
+        // Accessory (agent) apps with windows can be placed like regular apps; protected and
+        // blocked apps (ensure_target_allowed) and system UI surfaces stay refused.
+        ensure_target_allowed(&app)?;
+        if is_system_ui_surface(&app) {
+            return Err(EngineError::ProtectedTarget(
+                "unsupported_system_surface".to_string(),
+            ));
+        }
         if app.pid == std::process::id() as i32 {
             return Err(desktop_error("invalid_target"));
         }

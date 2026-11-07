@@ -262,7 +262,9 @@ pub(crate) fn report(observation: &Observation, marks: Option<&MarksResult>) -> 
         result["truncated"] = serde_json::json!(true);
     }
     if let Some(marks) = marks {
-        let blind = opaque_bounds.unwrap_or(window);
+        // Only an opaque region large enough to report (opaqueBounds) narrows the blind area;
+        // a tiny unreadable group (for example inside a title-bar button) must not.
+        let blind = opaque_bounds.filter(|_| opaque >= 0.2).unwrap_or(window);
         let found = marks
             .marks
             .iter()

@@ -312,6 +312,8 @@ pub struct VisualMark {
     pub label: String,
     pub source: String,
     pub bounds: ElementFrame,
+    // Pixel-only marks omit elementId (the documented marks contract), never send null.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub element_id: Option<String>,
     pub confidence: f64,
 }

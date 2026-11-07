@@ -82,7 +82,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
           if(isArray(rows))for(let i=0;i<rows.length;i++)if(own(rows[i],"id")===targetHint){element=true;break;}
           if(!element){
             if(observed&&visualTargets&&own(visualTargets,targetHint)===true)return;
-            error("visual_target_not_observed: this visual ID is not in the current paired read; observe again; no action sent");
+            error("visual_target_not_observed: "+(targetHint[0]==="t"?"Unknown text id":"this visual ID")+" is not in the current paired read; observe again; no action sent");
           }
         }
         visualTargets=undefined;
