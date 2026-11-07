@@ -380,24 +380,25 @@ try {
   assert.deepEqual(hits, beforeClick, "a refused link click sent nothing");
   assert.equal(await tabUrl(mainId), at("home.test"));
 
-  // Page.navigate has no request interception, so Chrome follows a redirect itself. What the policy
-  // owes here is that the landed page gives the agent nothing. The request is recorded, not hidden.
+  // A server redirect from an allowed page is refused before the blocked request leaves: the
+  // allowed hop reaches the fixture, the blocked one never does.
   const redirectId = await open("redirected", at("home.test", "/redirect-0"));
   const beforeRedirect = hitsFor("blocked.test").length;
-  await run(
-    `await redirected.goto(${JSON.stringify(at("away.test", "/redirect"))});`,
-  );
-  await eventually(
-    async () => (await tabUrl(redirectId)) === at("blocked.test", "/landed"),
-    Boolean,
-    "redirect landed",
-  );
   await cell(
-    "await redirected.snapshotData({emit:false});",
+    `await redirected.goto(${JSON.stringify(at("away.test", "/redirect"))});`,
     /site_blocked_by_user/,
   );
-  findings.redirectReachedBlockedHost =
-    hitsFor("blocked.test").length > beforeRedirect;
+  await settle();
+  assert.ok(
+    hits.includes(`away.test:${port}/redirect`),
+    "allowed hop was sent",
+  );
+  assert.equal(
+    hitsFor("blocked.test").length,
+    beforeRedirect,
+    "the redirect to a blocked site sent nothing",
+  );
+  findings.redirect = { tab: await tabUrl(redirectId) };
   assertRustOnly("after refusals");
 
   // An isolated browser takes its rules from the same engine.

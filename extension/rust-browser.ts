@@ -19,6 +19,7 @@ import {
   browserActionEvent,
   disposeBrowserActions,
   rustBrowserEvents,
+  withNavigationPolicy,
 } from "./rust-browser-events";
 import { recordRustBrowserAction } from "./rust-browser-feedback";
 import { disposeRustFileChoosers } from "./rust-browser-files";
@@ -317,10 +318,14 @@ export async function rustBrowserOperation(
               [...policy, ...currentRules],
             )
           : undefined;
-      const result = await (scoped?.send ?? send)("Page.navigate", {
-        url: params.url,
-        ...(scoped ? { frameId: scoped.frame.id } : {}),
-      });
+      const navigate = () =>
+        (scoped?.send ?? send)("Page.navigate", {
+          url: params.url,
+          ...(scoped ? { frameId: scoped.frame.id } : {}),
+        });
+      const result = scoped
+        ? await navigate()
+        : await withNavigationPolicy(tabId, context, send, checkUrl, navigate);
       if (result.errorText) throw new Error("navigation failed");
       return {
         ok: true,
@@ -333,7 +338,9 @@ export async function rustBrowserOperation(
     }
     if (operation === "reload") {
       dispatched = true;
-      await send("Page.reload");
+      await withNavigationPolicy(tabId, context, send, checkUrl, () =>
+        send("Page.reload"),
+      );
       return {
         ok: true,
         data: { delivery: "delivered_unverified", requiresObservation: true },
@@ -350,9 +357,11 @@ export async function rustBrowserOperation(
       checkUrl(entry.url);
       await check();
       dispatched = true;
-      await context.send(tabId, "Page.navigateToHistoryEntry", {
-        entryId: entry.id,
-      });
+      await withNavigationPolicy(tabId, context, send, checkUrl, () =>
+        context.send(tabId, "Page.navigateToHistoryEntry", {
+          entryId: entry.id,
+        }),
+      );
       return {
         ok: true,
         data: { delivery: "delivered_unverified", requiresObservation: true },
