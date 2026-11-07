@@ -16,7 +16,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { productExecutable } from "../scripts/product-entrypoints.js";
-import { loadMacArena, loadMacOSWorld } from "./lib/tasks.js";
+import { excludedTasks, loadMacArena, loadMacOSWorld } from "./lib/tasks.js";
 
 const root = resolve(import.meta.dir, "..");
 const vendor = resolve(root, "eval/vendor");
@@ -179,7 +179,8 @@ function plan(fixedTokens: number, counts: Record<string, number>) {
     tokensPerStep: 6000,
     outputPerStep: 400,
   };
-  const runnableLocal = counts.macarena + counts.macosworldInMacArena;
+  const runnableLocal =
+    counts.macarena + counts.macosworldInMacArena - counts.excluded;
   return {
     assumptions: {
       ...common,
@@ -293,6 +294,7 @@ const tasks = [
   ...(await loadMacArena(macarenaRoot)),
   ...(await loadMacOSWorld(macosworldRoot)),
 ];
+const excluded = await excludedTasks(root);
 const counts = {
   macarena: tasks.filter(
     (t) => t.suite === "MacArena" && t.family === "macarena",
@@ -304,6 +306,7 @@ const counts = {
     (t) => t.suite === "MacArena" && t.family === "osworld",
   ).length,
   macosworld: tasks.filter((t) => t.suite === "macOSWorld").length,
+  excluded: Object.keys(excluded).length,
 };
 const tools = await listTools(checkout);
 const toolMap = new Map(tools.map((tool) => [String(tool.name), tool]));
@@ -386,6 +389,7 @@ const result = {
   counts,
   byCategory,
   flagCounts,
+  excluded,
   invalidTasks: invalidTasks.map((task) => ({
     suite: task.suite,
     id: task.id,
@@ -426,6 +430,10 @@ const lines = [
   `| MacArena | osworld (port, upstream Python evaluators) | ${counts.osworldInMacArena} |`,
   `| macOSWorld | original (5 languages, incl. safety) | ${counts.macosworld} |`,
   "",
+  ...Object.entries(excluded).map(
+    ([id, entry]) =>
+      `Excluded from runs: ${id} (${entry.family}). ${entry.reason}`,
+  ),
   `Tasks with problems: ${invalidTasks.length}${
     invalidTasks.length
       ? ` (${invalidTasks

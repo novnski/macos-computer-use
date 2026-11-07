@@ -33,6 +33,100 @@ export type Task = {
   problems: string[];
 };
 
+export type Exclusion = {
+  family: Task["family"];
+  reason: string;
+  decision?: string;
+  restore: string;
+};
+export type SkippedTask = {
+  id: string;
+  family: Task["family"];
+  source: "image-exclusion" | "unsupported-grader";
+  reason: string;
+  decision?: string;
+  restore?: string;
+};
+
+/** Tasks this image cannot pass (eval/excluded-tasks.json); a missing file is an error. */
+export async function excludedTasks(
+  root: string,
+  path = resolve(root, "eval/excluded-tasks.json"),
+): Promise<Record<string, Exclusion>> {
+  const listed = JSON.parse(await readFile(path, "utf8")) as {
+    tasks: Record<string, Exclusion>;
+  };
+  for (const [id, entry] of Object.entries(listed.tasks))
+    if (!entry.family || !entry.reason || !entry.restore)
+      throw new Error(`Invalid exclusion ${id}: family, reason, restore`);
+  return listed.tasks;
+}
+
+/** The one place a benchmark's task list is decided. Everything dropped is returned with its reason. */
+export function selectTasks(
+  catalog: Task[],
+  options: {
+    family: Task["family"];
+    excluded: Record<string, Exclusion>;
+    unsupported: Record<string, string>;
+    only?: string[];
+    limit?: number;
+  },
+) {
+  const { family, excluded, unsupported, only } = options;
+  const evaluator = family === "osworld" ? "upstream_python" : "shell_commands";
+  const eligible = catalog.filter(
+    (task) =>
+      task.family === family &&
+      task.evaluator === evaluator &&
+      task.problems.length === 0,
+  );
+  const known = new Set(eligible.map((task) => task.id));
+  for (const [id, entry] of Object.entries(excluded))
+    if (entry.family === family && !known.has(id))
+      throw new Error(
+        `Exclusion ${id} matches no ${family} task; the catalog changed, so fix eval/excluded-tasks.json before spending`,
+      );
+  const skipped: SkippedTask[] = eligible.flatMap((task): SkippedTask[] => {
+    const entry = excluded[task.id];
+    if (entry)
+      return [
+        {
+          id: task.id,
+          family,
+          source: "image-exclusion",
+          reason: entry.reason,
+          decision: entry.decision,
+          restore: entry.restore,
+        },
+      ];
+    return task.id in unsupported
+      ? [
+          {
+            id: task.id,
+            family,
+            source: "unsupported-grader",
+            reason: unsupported[task.id],
+          },
+        ]
+      : [];
+  });
+  const dropped = new Map(skipped.map((task) => [task.id, task]));
+  for (const id of only ?? []) {
+    const skip = dropped.get(id);
+    if (skip) throw new Error(`Task ${id} is excluded: ${skip.reason}`);
+  }
+  const runnable = eligible.filter((task) => !dropped.has(task.id));
+  return {
+    catalogued: eligible.length,
+    runnable: runnable.length,
+    selected: runnable
+      .filter((task) => !only || only.includes(task.id))
+      .slice(0, options.limit),
+    skipped,
+  };
+}
+
 export async function jsonFiles(directory: string): Promise<string[]> {
   if (!existsSync(directory)) return [];
   const out: string[] = [];
