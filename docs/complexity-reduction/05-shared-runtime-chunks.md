@@ -2,6 +2,8 @@
 
 Prepared 1 November 2026 against `main` at `c7bb87d2`. This is a proposed implementation plan. Verify the current production runtime and file ownership before starting.
 
+**Status, 7 November 2026.** Shared chunks do not apply: the shipped graph is native Rust and has no Node bundles. The manifest-driven packaging this proposal asked for is implemented against that graph. See [Package manifest](../features/distribution.md#package-manifest-rust-graph). The text below is the original proposal.
+
 Read the [overview and shared verification workflow](../COMPLEXITY-REDUCTION-IMPLEMENTATION-BRIEF.md) alongside this proposal. Preserve all capabilities and unrelated work; write failure cases and native-fixture E2E scenarios before implementation. Run E2Es only in the existing VM workflow, add no unit tests, and do not replay uncertain actions. Benchmarks require the authorization and cost cap described in the overview.
 
 
