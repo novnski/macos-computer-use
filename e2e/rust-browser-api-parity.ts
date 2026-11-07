@@ -53,10 +53,14 @@ export function browserParityResponse(request: Request): Response | undefined {
     return new Response("final-body", {
       headers: { "X-Parity-Value": "end", "content-type": "text/plain" },
     });
+  // Evaluation is refused on a page with a password field, so secure reads use their own page.
+  if (url.pathname === "/parity-secret")
+    return html(
+      `<!doctype html><title>Parity secret</title><h1>Secret</h1><input id="p-secret" type="password" aria-label="Parity secret" value="parity-secret-value">`,
+    );
   if (url.pathname !== "/parity") return;
   return html(`<!doctype html><title>Parity</title><h1>Parity heading</h1>
 <input id="p-name" aria-label="Parity name" value="visible-value">
-<input id="p-secret" type="password" aria-label="Parity secret" value="parity-secret-value">
 <input id="p-check" type="checkbox" aria-label="Parity check">
 <button id="p-count" onclick="window.pcount=(window.pcount??0)+1">Parity count</button>
 <button id="p-dialog" onclick="window.answer=confirm('parity dialog')">Parity dialog</button>
@@ -108,8 +112,6 @@ export async function verifyBrowserParity(
   assert.match(first, /textbox "Parity name": "visible-value"/);
   assert.match(first, /Frame .*\/parity-frame:\n/);
   assert.match(first, /button "Inner parity"/);
-  assert.ok(!first.includes("parity-secret-value"), "secure value leaked");
-  assert.match(first, /textbox "Parity secret"/);
   assert.match(
     await text(`nodeRepl.write(await par.frames()[1].domSnapshot())`),
     /Inner parity/,
@@ -118,7 +120,14 @@ export async function verifyBrowserParity(
     `nodeRepl.write(await par.locator('#p-count').ariaSnapshot())`,
   );
   assert.equal(scoped.trim().split("\n").at(-1), '- button "Parity count"');
-  await cell(`await par.locator('#p-secret').ariaSnapshot()`, /secure_field/);
+  const secretUrl = new URL("/parity-secret", rootUrl).href;
+  const secret = await text(
+    `var secretTab=await browser.tabs.new({url:${JSON.stringify(secretUrl)}});var sec=secretTab.playwright;await sec.waitForURL(${JSON.stringify(secretUrl)});await sec.waitForLoadState();nodeRepl.write(await sec.domSnapshot());`,
+  );
+  assert.ok(!secret.includes("parity-secret-value"), "secure value leaked");
+  assert.match(secret, /textbox "Parity secret"/);
+  await cell(`await sec.locator('#p-secret').ariaSnapshot()`, /secure_field/);
+  await cell(`await secretTab.close();`);
 
   // 5. dom_cua.
   await cell(

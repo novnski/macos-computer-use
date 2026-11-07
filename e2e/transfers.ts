@@ -58,6 +58,8 @@ const engineSocket = socketPath("transfers-engine.sock");
 const engineReady = resolve(privateDir, "ready");
 const engineStop = resolve(privateDir, "stop");
 export const operatorFile = resolve(privateDir, "operator.json");
+// The collector publishes only into an owner-private directory.
+await chmod(downloads, 0o700);
 const blockedSites = resolve(privateDir, "sites.txt");
 await writeFile(blockedSites, "");
 const engine = spawn(appBinary(root), ["--engine-host"], {
