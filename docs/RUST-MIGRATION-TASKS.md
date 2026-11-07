@@ -97,8 +97,9 @@ workflow's host check passes.
 - Untested blocked-site redirects (W6):
   - inside a frame-scoped `goto`;
   - in a new tab opened directly on a redirecting URL.
-- `rust-system-lifecycle-cleanup` is explicit-only and was not run. Several repair paths have no
-  coverage (W7).
+- Several install and repair paths have no coverage: the failed-rename restore paths, the worker
+  restart after a foreign CLI link, `repair --restart` on the installed bundle, and repair through a
+  symlinked parent (W7). `rust-distribution-installers` passes.
 - Opt-in tooltip OCR is an unfinished proposal.
 - Wave 2: C2 capture artifacts and C3 native search projection have not started. C5 packaging is
   implemented apart from the capture follow-up.
