@@ -1,0 +1,11 @@
+{
+  "about": "Tasks the current benchmark image cannot pass. run leaves them out and names them in plan.json, summary.md and run-result.json. Delete an entry to run the task again; see docs/features/evaluation-spend-ledger.md.",
+  "tasks": {
+    "3c1ab04a-79ef-4cc0-8dd3-5dd09d70f233": {
+      "family": "macarena",
+      "reason": "Needs Xcode, and Xcode 16.4 was left out of mcu-macos-27 to save 12 GB, so this task cannot pass on this image.",
+      "decision": "Awaiting the user's confirmation: restore Xcode or keep this exclusion.",
+      "restore": "Import the Xcode bundle from /Volumes/iulianT7/mcu-vm/macos15-benchmark-environment/ into the guest, then delete this entry."
+    }
+  }
+}

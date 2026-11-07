@@ -46,7 +46,8 @@ Agent loop
 9. **Runaway cost.** A run-level cap (`--max-usd`, required) and a per-episode cap are checked
    before every model call against the spend so far plus the worst case of that call (its
    estimated input at the uncached price plus `max_tokens` of output). Reaching a cap stops
-   the episode (`cost_cap`) and, for the run cap, the run; spend is restored on resume.
+   the episode (`cost_cap`) and, for the run cap, the run; spend is restored on resume. Paid
+   runs also draw on the one [$25 ledger](evaluation-spend-ledger.md) across all commands.
 10. **Runaway episodes.** A step limit (model turns, default 15 as upstream), a tool-call
     limit and a wall-clock limit end the episode as `step_limit` / `timeout`; it is still
     graded, because the task may already be done.

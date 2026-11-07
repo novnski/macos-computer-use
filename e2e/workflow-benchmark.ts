@@ -51,7 +51,7 @@ try {
     process.execPath,
     resolve(project, "scripts/vm.ts"),
     "bench",
-    "15",
+    "27",
     ...selection,
     "--plan",
   ]);
@@ -72,13 +72,75 @@ try {
       process.execPath,
       resolve(project, "scripts/vm.ts"),
       "bench",
-      "15",
+      "27",
       ...args,
       "--plan",
     ]);
     assert.notEqual(rejected.exit, 0, rejected.output);
     evidence.push({ scenario: "invalid-plan", args, ...rejected });
   }
+  // Task exclusion through the public CLI, on a local catalog; nothing runs and no model is called.
+  const xcode = "3c1ab04a-79ef-4cc0-8dd3-5dd09d70f233";
+  const catalog = resolve(root, "catalog");
+  const taskFolder = resolve(
+    catalog,
+    "evaluation_examples/macarena/advanced_apps",
+  );
+  await mkdir(taskFolder, { recursive: true });
+  for (const id of [xcode, "fixture-runnable-task"])
+    await writeFile(
+      resolve(taskFolder, `${id}.json`),
+      JSON.stringify({
+        id,
+        instruction: `Fixture task ${id}`,
+        evaluator: [["echo True", 100]],
+      }),
+    );
+  const tasks = async (...args: string[]) =>
+    command([
+      process.execPath,
+      resolve(project, "eval/runner.ts"),
+      "tasks",
+      "--suite",
+      "macarena",
+      "--base",
+      catalog,
+      ...args,
+    ]);
+  const excluded = await tasks();
+  assert.equal(excluded.exit, 0, excluded.output);
+  const report = JSON.parse(excluded.output);
+  assert.equal(report.catalogued, 2);
+  assert.deepEqual(report.selected, ["fixture-runnable-task"]);
+  assert.equal(report.excluded.length, 1);
+  assert.equal(report.excluded[0].id, xcode);
+  assert.equal(report.excluded[0].source, "image-exclusion");
+  assert.match(report.excluded[0].reason, /Xcode/);
+  assert.match(report.excluded[0].decision, /confirmation/);
+  const named = await tasks("--tasks", xcode);
+  assert.notEqual(named.exit, 0, named.output);
+  assert.match(named.output, /is excluded/);
+  // Reversal: the same catalog without the entry selects the task again.
+  const emptyList = resolve(root, "no-exclusions.json");
+  await writeFile(emptyList, JSON.stringify({ tasks: {} }));
+  const reversed = await tasks("--exclusions", emptyList);
+  assert.equal(reversed.exit, 0, reversed.output);
+  assert.deepEqual(JSON.parse(reversed.output).excluded, []);
+  assert.equal(JSON.parse(reversed.output).selected.length, 2);
+  // Drift: an entry that matches no task must stop the run before spending.
+  const stale = resolve(root, "stale-exclusions.json");
+  await writeFile(
+    stale,
+    JSON.stringify({
+      tasks: {
+        "renamed-upstream": { family: "macarena", reason: "x", restore: "x" },
+      },
+    }),
+  );
+  const drifted = await tasks("--exclusions", stale);
+  assert.notEqual(drifted.exit, 0, drifted.output);
+  assert.match(drifted.output, /matches no macarena task/);
+  evidence.push({ scenario: "task-exclusion", excluded: report.excluded });
   await mkdir(resolve(root, "eval"));
   await writeFile(
     resolve(root, "eval/runner.ts"),

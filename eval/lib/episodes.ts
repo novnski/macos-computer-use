@@ -8,7 +8,14 @@ import {
   runEpisode,
 } from "./agent.js";
 import { type ModelClient, pricingProvenance } from "./models.js";
-import { accountedModel, priorSpend, type SpendBudget } from "./spend.js";
+import {
+  accountedModel,
+  authorizedBenchmarkUsd,
+  openAllowance,
+  priorSpend,
+  type SpendBudget,
+} from "./spend.js";
+import type { SkippedTask } from "./tasks.js";
 import type { Guest, Provider } from "./vm.js";
 
 // ---------------------------------------------------------------- progress
@@ -70,6 +77,10 @@ function summaryMarkdown(
     `- Model: ${plan.model}; limits: ${JSON.stringify(plan.limits)}; run cap $${plan.maxUsd}.`,
     `- Episodes: ${results.length} of ${(plan.tasks as string[]).length}; scored ${scored.length}; passed ${passed} (${scored.length ? Math.round((passed / scored.length) * 100) : 0} %); spend $${cost.toFixed(4)}${results.some((item) => item.usageEstimated) ? " (estimated: mock usage)" : ""}.`,
     ...(stopped ? [`- Stopped: ${stopped}`] : []),
+    ...((plan.excluded ?? []) as SkippedTask[]).map(
+      (item) =>
+        `- Not run (${item.source}): ${item.id}. ${item.reason}${item.decision ? ` ${item.decision}` : ""}`,
+    ),
     ...results
       .filter((item) => item.systemDialogs?.length)
       .map(
@@ -104,8 +115,13 @@ export async function execute(options: {
   maxUsd: number;
   stopAfter?: number;
   allowTool?: (name: string) => boolean;
+  /** Tasks left out of this run and why; recorded in the plan, summary and receipt. */
+  excluded?: SkippedTask[];
+  /** The shared benchmark ledger. Paid runs must pass it; no-model runs do not use it. */
+  aggregateLedger?: string;
 }) {
   const { directory, provider, model, limits } = options;
+  const excluded = options.excluded ?? [];
   await mkdir(directory, { recursive: true });
   const planPath = resolve(directory, "plan.json");
   const plan = existsSync(planPath)
@@ -141,16 +157,34 @@ export async function execute(options: {
     .map((task) => task.id)
     .filter((id) => !(plan.tasks as string[]).includes(id));
   if (added.length) plan.tasks = [...plan.tasks, ...added];
-  if (!existsSync(planPath) || added.length)
+  const excludedChanged =
+    JSON.stringify(plan.excluded ?? []) !== JSON.stringify(excluded);
+  plan.excluded = excluded;
+  if (!existsSync(planPath) || added.length || excludedChanged)
     await writeFile(planPath, JSON.stringify(plan, null, 2));
   const progress = await readProgress(directory);
+  const allowance = options.aggregateLedger
+    ? await openAllowance(options.aggregateLedger, directory, progress.spentUsd)
+    : undefined;
+  if (allowance) progress.spentUsd = allowance.ownSpentUsd;
+  const capUsd = Math.min(
+    options.maxUsd,
+    allowance?.allowanceUsd ?? options.maxUsd,
+  );
+  const capLabel =
+    capUsd < options.maxUsd
+      ? `aggregate $${authorizedBenchmarkUsd} benchmark authorization (this run may reach $${capUsd})`
+      : `run cost cap $${capUsd}`;
   const budget: SpendBudget = {
     spendComplete: true,
     ledgerPath: resolve(directory, "spend-state.json"),
     knownSpentUsd: progress.spentUsd,
     reservedUsd: 0,
     spentUsd: progress.spentUsd,
-    capUsd: options.maxUsd,
+    capUsd,
+    aggregate: options.aggregateLedger
+      ? { path: options.aggregateLedger, run: directory }
+      : undefined,
   };
   const results: EpisodeResult[] = [...progress.done.values()];
   let stopped: string | undefined;
@@ -162,7 +196,7 @@ export async function execute(options: {
       break;
     }
     if (budget.spentUsd >= budget.capUsd) {
-      stopped = `run cost cap $${budget.capUsd} reached`;
+      stopped = `${capLabel} reached`;
       break;
     }
     let result: EpisodeResult | undefined;
@@ -232,7 +266,7 @@ export async function execute(options: {
       break;
     }
     if (result.status === "run_cost_cap") {
-      stopped = `run cost cap $${budget.capUsd} reached during ${result.task}`;
+      stopped = `${capLabel} reached during ${result.task}`;
       break;
     }
   }
@@ -251,6 +285,15 @@ export async function execute(options: {
         knownSpentUsd: Math.max(budget.spentUsd, budget.knownSpentUsd),
         reservedUsd: budget.reservedUsd,
         maxUsd: options.maxUsd,
+        effectiveCapUsd: capUsd,
+        aggregate: allowance
+          ? {
+              ledger: options.aggregateLedger,
+              capUsd: authorizedBenchmarkUsd,
+              otherSpentUsd: allowance.otherSpentUsd,
+            }
+          : undefined,
+        excluded,
         // Includes spending in failed/retried attempts, not just the final episode rows.
         spentUsd: budget.spendComplete ? budget.spentUsd : null,
         episodes: results.length,

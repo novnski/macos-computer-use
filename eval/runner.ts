@@ -41,7 +41,18 @@ import {
   unsupportedTasks,
 } from "./lib/osworld.js";
 import { benchmarkBuild } from "./lib/product.js";
-import { loadMacArena, type Task } from "./lib/tasks.js";
+import {
+  benchmarkFamily,
+  spendCommand,
+  tasksCommand,
+} from "./lib/runner-commands.js";
+import { benchmarkLedgerPath, readLedger } from "./lib/spend.js";
+import {
+  excludedTasks,
+  loadMacArena,
+  selectTasks,
+  type Task,
+} from "./lib/tasks.js";
 import { execLocal, LocalProvider, labDefaults } from "./lib/vm.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -175,6 +186,8 @@ if (command === "keygen") {
     if (existsSync(resolve(output)))
       throw new Error("--out already exists; use --resume deliberately");
   }
+  // Before any build or VM work: an unknown total stops paid work.
+  if (!argv.includes("--no-agent")) await readLedger(benchmarkLedgerPath());
   const modelId = flag("model") ?? "claude-sonnet-5-5";
   if (!prices[modelId]) throw new Error(`unknown model ${modelId}`);
   const build = await hostBuild();
@@ -209,28 +222,17 @@ if (command === "keygen") {
       console.error(`NO-GO ${check.name}: ${check.detail}`);
     process.exit(1);
   }
-  const family =
-    suite === "osworld-port"
-      ? "osworld"
-      : suite === "macosworld-port"
-        ? "macosworld"
-        : "macarena";
-  const only = flag("tasks")?.split(",");
-  // OSWorld-port tasks the harness runs but that cannot pass on this image (eval/osworld/unsupported.json).
-  const unsupported = await unsupportedTasks(root);
-  const all = (
-    await loadMacArena(resolve(root, "eval/vendor/MacArena"))
-  ).filter(
-    (task) =>
-      task.family === family &&
-      task.evaluator ===
-        (family === "osworld" ? "upstream_python" : "shell_commands") &&
-      task.problems.length === 0 &&
-      !(task.id in unsupported),
+  const { selected, skipped } = selectTasks(
+    await loadMacArena(resolve(root, "eval/vendor/MacArena")),
+    {
+      family: benchmarkFamily(suite),
+      excluded: await excludedTasks(root),
+      // OSWorld-port tasks the harness runs but that cannot pass on this image (eval/osworld/unsupported.json).
+      unsupported: await unsupportedTasks(root),
+      only: flag("tasks")?.split(","),
+      limit: flag("limit") ? Number(flag("limit")) : undefined,
+    },
   );
-  const selected = all
-    .filter((task) => !only || only.includes(task.id))
-    .slice(0, flag("limit") ? Number(flag("limit")) : undefined);
   if (!selected.length)
     throw new Error(
       `No runnable tasks selected for ${suite}; no benchmark was executed`,
@@ -325,10 +327,16 @@ if (command === "keygen") {
     tasks,
     limits: defaultLimits(),
     maxUsd,
+    excluded: skipped,
+    aggregateLedger: noAgent ? undefined : benchmarkLedgerPath(),
     stopAfter: flag("stop-after") ? Number(flag("stop-after")) : undefined,
     allowTool: (name) =>
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
+} else if (command === "tasks") {
+  await tasksCommand(root, flag);
+} else if (command === "spend") {
+  await spendCommand(argv, flag);
 } else if (command === "lab") {
   // Family names alias the same disk; deduplicate them for up/down/sync/reset/status.
   const [action = "status", ...names] = argv
@@ -511,7 +519,7 @@ if (command === "keygen") {
     : 1;
 } else {
   console.error(
-    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|setup-osworld|osworld-support|mock (see the header)",
+    "usage: bun eval/runner.ts keygen|preflight|prepare-base|run|tasks|spend|setup-osworld|osworld-support|mock (see the header)",
   );
   process.exitCode = 2;
 }
