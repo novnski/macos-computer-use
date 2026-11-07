@@ -60,7 +60,7 @@
                 capture_checkpoint(control)?;
                 let start = (y * width as usize + x0) * 4;
                 let end = (y * width as usize + x1) * 4;
-                for pixel in rgba[start..end].chunks_exact_mut(4) { pixel.copy_from_slice(&[120, 120, 120, 255]); }
+                for pixel in rgba[start..end].as_chunks_mut::<4>().0.iter_mut() { pixel.copy_from_slice(&[120, 120, 120, 255]); }
             }
         }
         capture_checkpoint(control)

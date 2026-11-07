@@ -169,7 +169,7 @@ fn decode(encoded: &str) -> Option<CFType> {
     }
     let bytes = encoded
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|chunk| u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok())
         .collect::<Option<Vec<_>>>()?;
     let (raw, _) = create_with_data(CFData::from_buffer(&bytes), 0).ok()?;

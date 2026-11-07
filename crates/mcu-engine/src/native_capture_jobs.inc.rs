@@ -22,7 +22,7 @@ impl CaptureJob {
     ) -> Result<std::sync::Arc<Self>, EngineError> {
         control.check_before_dispatch()?;
         CAPTURE_JOBS
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::AcqRel,
                 std::sync::atomic::Ordering::Acquire,
                 |value| (value < 16).then_some(value + 1),

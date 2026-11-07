@@ -195,7 +195,7 @@ pub(super) fn wait_observer(
 ) -> Result<NativeWaitObserver, EngineError> {
     control.check_before_dispatch()?;
     ACTIVE_WAIT_OBSERVERS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < 4).then_some(active + 1)
         })
         .map_err(|_| EngineError::AccessibilityRead("wait_observer_capacity".into()))?;

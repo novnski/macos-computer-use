@@ -294,7 +294,9 @@ pub(crate) fn encode(
         overlay(&mut p, starts[i], duration, &actions, scale);
         let indices = p
             .rgb
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| (c[0] & 0xe0) | ((c[1] >> 3) & 0x1c) | (c[2] >> 6))
             .collect::<Vec<_>>();
         let delay = (((starts.get(i + 1).copied().unwrap_or(end) - starts[i]) / 10.0).round()

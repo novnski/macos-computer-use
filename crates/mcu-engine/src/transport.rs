@@ -29,7 +29,7 @@ struct WorkPermit;
 impl WorkPermit {
     fn acquire() -> Option<Self> {
         ACTIVE_WORK
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < 8).then_some(count + 1)
             })
             .ok()

@@ -21,7 +21,7 @@ fn read_hover_help(target: PassiveTypeElement, pid: i32) -> Option<String> {
 
 fn bounded_hover_help(prepared: &PreparedPointerTarget, coordinate: bool) -> Option<String> {
     // The permit bounds advisory AX timeouts; this read-only worker cannot dispatch input.
-    if SYSTEM_AX_READS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+    if SYSTEM_AX_READS.try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
         (active < SYSTEM_AX_READ_LIMIT).then_some(active + 1)
     }).is_err() {
         return None;

@@ -412,7 +412,7 @@ fn perception_uniform(image: &CGImage) -> bool {
     (0..3).all(|channel| {
         let mut low = 255u8;
         let mut high = 0u8;
-        for pixel in pixels.chunks_exact(4) {
+        for pixel in pixels.as_chunks::<4>().0.iter() {
             low = low.min(pixel[channel]);
             high = high.max(pixel[channel]);
         }

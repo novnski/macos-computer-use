@@ -286,7 +286,7 @@
         // CoreGraphics bitmap contexts require premultiplied alpha, while PNG stores straight
         // colour channels. Without this conversion translucent native content darkens twice
         // when a client decodes/composites it. Erase hidden RGB for fully transparent pixels.
-        for pixel in rgba.chunks_exact_mut(4) {
+        for pixel in rgba.as_chunks_mut::<4>().0.iter_mut() {
             let alpha = u16::from(pixel[3]);
             if alpha == 0 {
                 pixel[..3].fill(0);

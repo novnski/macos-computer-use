@@ -93,7 +93,7 @@ fn hover_window_texts(pid: i32, windows: Vec<HoverWindow>) -> Option<Vec<Option<
     if windows.is_empty() {
         return Some(Vec::new());
     }
-    if SYSTEM_AX_READS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+    if SYSTEM_AX_READS.try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
         (active < SYSTEM_AX_READ_LIMIT).then_some(active + 1)
     }).is_err() {
         return None;

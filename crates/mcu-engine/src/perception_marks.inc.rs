@@ -409,7 +409,7 @@ fn difference_image(
     context.draw_image(area, image);
     let mut rgba = context.data().to_vec();
     let mut bins = vec![0u32; 4096];
-    for (index, pixel) in rgba.chunks_exact(4).step_by(3).enumerate() {
+    for (index, pixel) in rgba.as_chunks::<4>().0.iter().step_by(3).enumerate() {
         if index % 4096 == 0 {
             control.check_before_dispatch()?;
         }
@@ -424,7 +424,7 @@ fn difference_image(
         .map_or(0, |(index, _)| index);
     let mut sum = [0u64; 3];
     let mut samples = 0u64;
-    for (index, pixel) in rgba.chunks_exact(4).enumerate() {
+    for (index, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
         if index % 4096 == 0 {
             control.check_before_dispatch()?;
         }
@@ -439,7 +439,7 @@ fn difference_image(
         }
     }
     let background = sum.map(|value| (value / samples.max(1)) as i32);
-    for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         if index % 4096 == 0 {
             control.check_before_dispatch()?;
         }

@@ -36,7 +36,7 @@ fn system_passive_read<T: Send + 'static>(
         .deadline
         .map_or(ceiling, |deadline| deadline.min(ceiling));
     SYSTEM_AX_READS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
             (active < SYSTEM_AX_READ_LIMIT).then_some(active + 1)
         })
         .map_err(|_| EngineError::AccessibilityRead("system_ax_capacity_exhausted".into()))?;

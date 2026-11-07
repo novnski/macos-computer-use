@@ -203,7 +203,9 @@ fn encode(text: &str, encoding: &str) -> Result<Vec<u8>, JsError> {
             }
             "hex" => text
                 .as_bytes()
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map_while(|pair| {
                     Some(
                         (pair[0] as char).to_digit(16)? as u8 * 16
@@ -222,7 +224,9 @@ fn decode(data: &[u8], encoding: &str) -> Result<String, JsError> {
             "utf8" => String::from_utf8_lossy(data).into_owned(),
             "utf16le" | "ucs2" => String::from_utf16_lossy(
                 &data
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
                     .collect::<Vec<_>>(),
             ),

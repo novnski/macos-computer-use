@@ -12,7 +12,7 @@ fn inventory_passive_read<T: Send + 'static>(
     control.check_before_dispatch()?;
     let ceiling = Instant::now() + Duration::from_secs(10);
     let deadline = control.deadline.map_or(ceiling, |deadline| deadline.min(ceiling));
-    INVENTORY_READS.fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
+    INVENTORY_READS.try_update(Ordering::AcqRel, Ordering::Acquire, |active| {
         (active < INVENTORY_READ_LIMIT).then_some(active + 1)
     }).map_err(|_| inventory_app_error("application inventory capacity exhausted"))?;
     let permit = InventoryReadPermit;

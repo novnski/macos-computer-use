@@ -90,7 +90,7 @@ fn start_vision_job<T: Send + 'static>(
 > {
     control.check_before_dispatch()?;
     if VISION_JOBS
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| {
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |value| {
             (value < 2).then_some(value + 1)
         })
         .is_err()

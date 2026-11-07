@@ -442,12 +442,10 @@ impl LocalEngine {
                 o.remove(key);
             }
         });
-        for key in ["delivery"] {
-            if operation.get(key).is_none()
-                && let Some(value) = args.get(key) {
-                    operation[key] = value.clone();
-                }
-        }
+        if operation.get("delivery").is_none()
+            && let Some(value) = args.get("delivery") {
+                operation["delivery"] = value.clone();
+            }
         if operation["delivery"] == "foreground" {
             operation["delivery"] = json!(if ["click", "move", "scroll"].contains(&kind) {
                 "background"

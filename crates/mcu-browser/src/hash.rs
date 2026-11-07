@@ -40,8 +40,8 @@ pub(crate) fn sha256(bytes: &[u8]) -> String {
             chunk[56..].copy_from_slice(&((length as u64) * 8).to_be_bytes());
         }
         let mut w = [0u32; 64];
-        for (i, part) in chunk.chunks_exact(4).enumerate() {
-            w[i] = u32::from_be_bytes(part.try_into().expect("four bytes"));
+        for (i, part) in chunk.as_chunks::<4>().0.iter().enumerate() {
+            w[i] = u32::from_be_bytes(*part);
         }
         for i in 16..64 {
             let a = w[i - 15];

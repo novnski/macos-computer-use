@@ -418,7 +418,7 @@ impl Telemetry {
         if self
             .inner
             .producers
-            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |state| {
+            .try_update(Ordering::AcqRel, Ordering::Relaxed, |state| {
                 (state & PRODUCERS_CLOSED == 0).then_some(state + 1)
             })
             .is_err()

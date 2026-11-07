@@ -13,7 +13,7 @@ impl WaitingInput {
     fn acquire() -> Result<Self, EngineError> {
         use std::sync::atomic::Ordering;
         WAITING_INPUT
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
                 (count < 4).then_some(count + 1)
             })
             .map(|_| Self)
