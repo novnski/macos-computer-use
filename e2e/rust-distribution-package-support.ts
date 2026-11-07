@@ -160,14 +160,12 @@ export function packageHarness(
           { name: "js", arguments: { code, timeout_ms: 20000 } },
           { timeout: 60000 },
         );
-      await call("globalThis.packageMarker = 41");
-      assert.ok(
-        JSON.stringify(
-          await call(
-            'nodeRepl.write("value-" + (globalThis.packageMarker + 1))',
-          ),
-        ).includes("value-42"),
+      const stored = await call("globalThis.packageMarker = 41");
+      assert.notEqual(stored.isError, true, JSON.stringify(stored));
+      const read = JSON.stringify(
+        await call('nodeRepl.write("value-" + (globalThis.packageMarker + 1))'),
       );
+      assert.ok(read.includes("value-42"), read);
       await client.callTool({ name: "js_reset", arguments: {} });
       assert.ok(
         JSON.stringify(

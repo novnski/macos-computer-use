@@ -61,6 +61,7 @@ export const allSuites: Record<string, string> = {
   "gateway-rust": "bun e2e/gateway.ts --native --rust",
   "rust-app": "bun e2e/rust-app.ts",
   "rust-distribution": "bun e2e/rust-distribution.ts",
+  "rust-distribution-upgrade": "bun e2e/rust-distribution.ts --no-capture",
   "rust-operator-ui": "bun e2e/rust-operator-ui.ts",
   "rust-distribution-installers": "bun e2e/rust-distribution-installers.ts",
   "rust-distribution-package": "bun e2e/rust-distribution-package.ts",
