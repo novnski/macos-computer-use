@@ -7,6 +7,75 @@ struct CompatibilityWaitState {
     latched: bool,
     signature: Option<u64>,
     changed: Option<Instant>,
+    /// What the last evaluation saw, as the result's per-condition `detail`.
+    detail: serde_json::Value,
+    holds: bool,
+    matched_at: Option<Instant>,
+    trigger: Option<String>,
+    baseline_value: Option<String>,
+    baseline_hash: Option<u64>,
+    baseline_pids: Option<HashSet<i32>>,
+    launched_pid: Option<i32>,
+    surface: Option<serde_json::Value>,
+    frames: u64,
+    change_frames: u64,
+}
+
+impl CompatibilityWaitState {
+    /// Level conditions start and stop holding with each evaluation; latching ones keep holding.
+    fn update(&mut self, holds: bool, trigger: &str, now: Instant) {
+        if holds && !self.holds {
+            self.matched_at = Some(now);
+            self.trigger = Some(trigger.to_owned());
+        }
+        if !holds {
+            self.matched_at = None;
+            self.trigger = None;
+        }
+        self.holds = holds;
+    }
+
+    fn json(&self, index: usize, condition: &CompatibilityWaitCondition, started: Instant) -> serde_json::Value {
+        use CompatibilityWaitCondition as C;
+        let (kind, field, value, selector) = match condition {
+            C::Element { state, selector, .. } => ("element", "state", Some(state.as_str()), Some(selector)),
+            C::Window { event, .. } => ("window", "event", Some(event.as_str()), None),
+            C::FocusChanged { selector } => ("focusChanged", "event", None, selector.as_ref()),
+            C::App { event, .. } => ("app", "event", Some(event.as_str()), None),
+            C::VisualSettle { .. } => ("visualSettle", "event", None, None),
+            C::File { state, .. } => ("file", "state", Some(state.as_str()), None),
+        };
+        let mut row = serde_json::json!({
+            "index": index,
+            "kind": kind,
+            "holds": self.holds,
+            "detail": if self.detail.is_null() { serde_json::json!({}) } else { self.detail.clone() },
+            "latched": self.latched,
+            "baselineAvailable": self.baseline,
+        });
+        if let Some(value) = value {
+            row[field] = serde_json::json!(value);
+        }
+        if let Some(selector) = selector {
+            let mut fields = serde_json::to_value(selector).unwrap_or_default();
+            if let Some(object) = fields.as_object_mut() {
+                object.retain(|_, value| !value.is_null());
+            }
+            row["match"] = fields;
+        }
+        if let Some(at) = self.matched_at {
+            row["matchedAtMs"] = serde_json::json!(wait_millis(at.saturating_duration_since(started)));
+        }
+        if let Some(trigger) = &self.trigger {
+            row["trigger"] = serde_json::json!(trigger);
+        }
+        row
+    }
+}
+
+fn wait_epoch_ms(at: std::time::SystemTime) -> u64 {
+    at.duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, wait_millis)
 }
 
 fn wait_hash(value: impl std::hash::Hash) -> u64 {
@@ -59,121 +128,7 @@ fn compatibility_match(selector: &WaitMatch, row: &ObservedElement) -> bool {
                 })
 }
 
-fn validate_compatibility_wait(options: &CompatibilityWaitOptions) -> Result<(), EngineError> {
-    use CompatibilityWaitCondition as C;
-    let bad = |message: &str| EngineError::InvalidInput(format!("invalid_condition: {message}"));
-    if options.conditions.is_empty()
-        || options.conditions.len() > 16
-        || options.timeout_ms > 120_000
-        || !(10..=5000).contains(&options.recheck_ms)
-        || !(1..=2000).contains(&options.limit)
-        || !(1..=30).contains(&options.depth)
-    {
-        return Err(bad("wait bounds exceeded"));
-    }
-    for condition in &options.conditions {
-        let selector = match condition {
-            C::Element {
-                state,
-                selector,
-                from_value,
-            } => {
-                if !matches!(
-                    state.as_str(),
-                    "appears" | "disappears" | "enabled" | "focused" | "valueChanged"
-                ) || from_value
-                    .as_ref()
-                    .is_some_and(|value| value.len() > 100_000)
-                {
-                    return Err(bad("invalid element condition"));
-                }
-                Some(selector)
-            }
-            C::FocusChanged { selector } => selector.as_ref(),
-            _ => None,
-        };
-        if selector.is_some_and(|selector| {
-            [
-                &selector.role,
-                &selector.subrole,
-                &selector.title,
-                &selector.identifier,
-                &selector.description,
-            ]
-            .iter()
-            .any(|value| value.as_ref().is_some_and(|value| value.len() > 4000))
-                || selector
-                    .value
-                    .as_ref()
-                    .is_some_and(|value| value.len() > 100_000)
-        }) {
-            return Err(bad("selector exceeds bounds"));
-        }
-        match condition {
-            C::Element { .. } | C::FocusChanged { .. } | C::VisualSettle { .. }
-                if options.target.is_none() =>
-            {
-                return Err(bad("this condition requires target"));
-            }
-            C::Window {
-                event,
-                window_type,
-                title,
-                ..
-            } => {
-                if options.target.is_none()
-                    || !matches!(event.as_str(), "created" | "closed")
-                    || window_type.as_ref().is_some_and(|value| {
-                        !matches!(value.as_str(), "any" | "window" | "sheet" | "dialog")
-                    })
-                    || title.as_ref().is_some_and(|value| value.len() > 4000)
-                {
-                    return Err(bad("invalid window condition"));
-                }
-            }
-            C::App {
-                event,
-                bundle_id,
-                threshold_ms,
-            } => {
-                if !matches!(event.as_str(), "launched" | "terminated" | "notResponding")
-                    || bundle_id
-                        .as_ref()
-                        .is_some_and(|value| value.is_empty() || value.len() > 1024)
-                    || event == "launched" && bundle_id.is_none()
-                    || event == "terminated" && bundle_id.is_none() && options.target.is_none()
-                    || event == "notResponding" && (bundle_id.is_some() || options.target.is_none())
-                    || threshold_ms.is_some_and(|value| !(250..=10_000).contains(&value))
-                {
-                    return Err(bad("invalid app condition"));
-                }
-            }
-            C::VisualSettle {
-                quiet_ms,
-                window_id,
-            } if quiet_ms.is_some_and(|value| !(100..=10_000).contains(&value))
-                || *window_id == Some(0) =>
-            {
-                return Err(bad("invalid visual settle condition"));
-            }
-            C::File {
-                path,
-                state,
-                stable_ms,
-            } if !path.starts_with('/')
-                || path.contains('\0')
-                || path.len() > 1024
-                || !matches!(state.as_str(), "exists" | "stable")
-                || stable_ms.is_some_and(|value| !(100..=60_000).contains(&value)) =>
-            {
-                return Err(bad("invalid file condition"));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
+include!("service_compatibility_wait_validate.inc.rs");
 include!("service_compatibility_wait_evaluate.inc.rs");
 include!("service_compatibility_wait_events.inc.rs");
 include!("service_compatibility_wait_prepare.inc.rs");
@@ -194,24 +149,56 @@ impl LocalEngine {
         seed: CompatibilityWaitSeed,
         control: &RequestControl,
     ) -> Result<CompatibilityWaitResult, EngineError> {
-        validate_compatibility_wait(&options)?;
-        let started = Instant::now();
-        let deadline = started + Duration::from_millis(options.timeout_ms);
         let CompatibilityWaitSeed {
-            _activity,
+            mut activity,
             app,
             intervention,
-            mut states,
+            states,
             observer,
         } = seed;
+        let cancel = activity.cancel.clone();
+        let result = self.run_compatibility_wait(
+            options,
+            app,
+            intervention,
+            states,
+            observer,
+            &cancel,
+            control,
+        );
+        activity.outcome = Some(WaitOutcome::of(&result));
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_compatibility_wait(
+        &self,
+        options: CompatibilityWaitOptions,
+        app: Option<RunningApplication>,
+        intervention: Option<InterventionStatus>,
+        mut states: Vec<CompatibilityWaitState>,
+        observer: Option<native::NativeWaitObserver>,
+        cancel: &WaitCancel,
+        control: &RequestControl,
+    ) -> Result<CompatibilityWaitResult, EngineError> {
+        validate_compatibility_wait(&options)?;
+        let started = Instant::now();
+        let started_at = std::time::SystemTime::now();
+        let deadline = started + Duration::from_millis(options.timeout_ms);
         let mut checks = 0u64;
         let mut matched = Vec::new();
+        let mut matched_at = None;
         let mut final_observation = None;
         let mut observation_error = None;
+        let mut observation_skipped = None;
         let mut events =
             serde_json::json!({"axReads":0,"captures":0,"fileChecks":0,"applicationReads":0});
-        loop {
-            control.check_before_dispatch()?;
+        let checkpoint = |control: &RequestControl| -> Result<(), EngineError> {
+            cancel.check()?;
+            control.check_before_dispatch()
+        };
+        let result = loop {
+            checkpoint(control)?;
             self.operator.require_allowed(control.session_id(), None)?;
             if let Some(app) = &app {
                 self.require_operator(control, app)?;
@@ -227,11 +214,16 @@ impl LocalEngine {
                 control,
                 &mut events,
             )?;
+            let mut trigger = if checks == 0 { "initial".to_owned() } else { "poll".to_owned() };
             if let Some(observer) = &observer {
+                let mut workspace = false;
+                let mut ax = None;
                 for event in observer.drain()? {
                     let field = if event.app.is_some() {
+                        workspace = true;
                         "workspaceNotifications"
                     } else {
+                        ax = Some(event.notification.clone());
                         "axNotifications"
                     };
                     events[field] = serde_json::json!(events[field].as_u64().unwrap_or(0) + 1);
@@ -239,11 +231,20 @@ impl LocalEngine {
                         latch_compatibility_wait_event(condition, state, &event, app.as_ref());
                     }
                 }
+                if checks > 0 {
+                    if let Some(name) = ax {
+                        trigger = format!("ax:{name}");
+                    } else if workspace {
+                        trigger = "workspace".into();
+                    }
+                }
             }
             checks += 1;
             matched.clear();
+            let now = Instant::now();
             for (index, condition) in options.conditions.iter().enumerate() {
-                if self.evaluate_compatibility_wait(
+                let holds = self.evaluate_compatibility_wait(
+                    index,
                     condition,
                     &mut states[index],
                     observation.as_ref(),
@@ -251,7 +252,9 @@ impl LocalEngine {
                     ax_timed_out,
                     control,
                     &mut events,
-                )? {
+                )?;
+                states[index].update(holds, &trigger, now);
+                if holds {
                     matched.push(index);
                 }
             }
@@ -260,42 +263,58 @@ impl LocalEngine {
                 WaitMode::All => matched.len() == options.conditions.len(),
             };
             if met {
-                if options.observe
-                    && let Some(app) = &app
-                {
-                    let read = if let Some(value) = observation {
-                        Ok(value)
+                matched_at = Some(std::time::SystemTime::now());
+                let unresponsive = options.conditions.iter().zip(&states).any(|(condition, state)| {
+                    state.holds
+                        && matches!(condition, CompatibilityWaitCondition::App { event, .. } if event == "notResponding")
+                });
+                if !options.observe {
+                    observation_skipped = Some("observe_false".to_owned());
+                } else if let Some(app) = &app {
+                    let alive = native::applications()
+                        .map(|applications| {
+                            applications.running.iter().any(|candidate| candidate.pid == app.pid)
+                        })
+                        .unwrap_or(true);
+                    if !alive {
+                        observation_skipped = Some("app_not_running".to_owned());
+                    } else if unresponsive {
+                        observation_skipped = Some("app_not_responding".to_owned());
                     } else {
-                        self.guarded_observe(
-                            ObserveOptions::bounded(
-                                AppTarget::Pid { pid: app.pid },
-                                options.limit,
-                                options.depth,
+                        let read = if let Some(value) = observation {
+                            Ok(value)
+                        } else {
+                            self.guarded_observe(
+                                ObserveOptions::bounded(
+                                    AppTarget::Pid { pid: app.pid },
+                                    options.limit,
+                                    options.depth,
+                                )
+                                .passive_only(),
+                                control,
                             )
-                            .passive_only(),
-                            control,
-                        )
-                    };
-                    match read {
-                        Ok(mut value) => {
-                            if let Some(intervention) = &intervention {
-                                value.intervention = intervention.clone();
+                        };
+                        match read {
+                            Ok(mut value) => {
+                                if let Some(intervention) = &intervention {
+                                    value.intervention = intervention.clone();
+                                }
+                                self.observation_store().retire(&value.observation_id);
+                                let original_count = value.elements.len();
+                                value.elements.retain(|row| row.depth <= options.depth);
+                                value.elements.truncate(options.limit);
+                                value.truncated |= value.elements.len() != original_count;
+                                final_observation = Some(value);
                             }
-                            self.observation_store().retire(&value.observation_id);
-                            let original_count = value.elements.len();
-                            value.elements.retain(|row| row.depth <= options.depth);
-                            value.elements.truncate(options.limit);
-                            value.truncated |= value.elements.len() != original_count;
-                            final_observation = Some(value);
-                        }
-                        Err(error) => {
-                            observation_error = Some(
-                                serde_json::json!({"code":error.code(),"message":"Final observation unavailable; observe before acting"}),
-                            );
+                            Err(error) => {
+                                observation_error = Some(
+                                    serde_json::json!({"code":error.code(),"message":"Final observation unavailable; observe before acting"}),
+                                );
+                            }
                         }
                     }
                 }
-                control.check_before_dispatch()?;
+                checkpoint(control)?;
                 if let Some(app) = &app {
                     self.require_operator(control, app)?;
                 }
@@ -316,30 +335,66 @@ impl LocalEngine {
                         freshness_generation,
                     );
                 }
-                break;
+                break true;
             }
             if Instant::now() >= deadline {
-                break;
+                break false;
             }
             let quiet = deadline
                 .saturating_duration_since(Instant::now())
                 .min(Duration::from_millis(50));
             let quiet_deadline = Instant::now() + quiet;
             while Instant::now() < quiet_deadline {
-                control.check_before_dispatch()?;
+                checkpoint(control)?;
                 std::thread::sleep(
                     Duration::from_millis(10)
                         .min(quiet_deadline.saturating_duration_since(Instant::now())),
                 );
             }
-        }
-        let met = match options.mode {
-            WaitMode::Any => !matched.is_empty(),
-            WaitMode::All => matched.len() == options.conditions.len(),
         };
+        let met = result;
         let observer_stopped = observer
             .as_ref()
             .is_none_or(native::NativeWaitObserver::stop);
-        Ok(CompatibilityWaitResult {focus_guard_events:Vec::new(),wait_id:Uuid::new_v4().to_string(),matched:met,mode:options.mode,elapsed_ms:started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,matched_conditions:matched,trigger:if met{"condition"}else{"timeout"}.into(),conditions:states.iter().enumerate().map(|(index,state)|serde_json::json!({"index":index,"latched":state.latched,"baselineAvailable":state.baseline})).collect(),events,resources:serde_json::json!({"checks":checks,"strategy":"native_notifications_and_bounded_reads","observerStopped":observer_stopped}),observation:final_observation,observation_error,observation_skipped:(!options.observe).then(||"observe_false".into())})
+        let elapsed = started.elapsed();
+        // The condition that started to hold last decided the match.
+        let trigger = if met {
+            states
+                .iter()
+                .filter(|state| state.holds)
+                .max_by_key(|state| state.matched_at)
+                .and_then(|state| state.trigger.clone())
+                .unwrap_or_else(|| "initial".into())
+        } else {
+            "timeout".into()
+        };
+        Ok(CompatibilityWaitResult {
+            focus_guard_events: Vec::new(),
+            wait_id: Uuid::new_v4().to_string(),
+            matched: met,
+            mode: options.mode,
+            elapsed_ms: wait_millis(elapsed),
+            started_at_epoch_ms: wait_epoch_ms(started_at),
+            matched_at_epoch_ms: matched_at.map(wait_epoch_ms),
+            matched_conditions: if met { matched } else { Vec::new() },
+            trigger,
+            conditions: options
+                .conditions
+                .iter()
+                .zip(&states)
+                .enumerate()
+                .map(|(index, (condition, state))| state.json(index, condition, started))
+                .collect(),
+            events,
+            resources: serde_json::json!({
+                "checks": checks,
+                "strategy": "native_notifications_and_bounded_reads",
+                "observerStopped": observer_stopped,
+                "operatorPaused": self.operator.overview().paused,
+            }),
+            observation: final_observation,
+            observation_error,
+            observation_skipped,
+        })
     }
 }

@@ -135,6 +135,9 @@ mod native {
     pub(super) fn wait_observer_counts() -> (usize, usize) {
         (0, 0)
     }
+    pub(super) fn wait_workspace_observer_count() -> usize {
+        0
+    }
     pub(super) fn is_qt_app(_app: &super::RunningApplication) -> bool {
         false
     }

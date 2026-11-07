@@ -2,21 +2,180 @@ static ACTIVE_COMPATIBILITY_WAITS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 static ACTIVE_WAIT_FILE_SOURCES: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+/// Per-session live counts and lifetime outcomes, as `macos_feedback.waits` publishes them.
+struct WaitLedger {
+    sessions: std::collections::BTreeMap<String, usize>,
+    /// Live waits by id: session, target key and the flag that cancels them.
+    live: std::collections::BTreeMap<u64, (String, Option<String>, WaitCancel)>,
+    next_id: u64,
+    started: u64,
+    matched: u64,
+    timed_out: u64,
+    cancelled: u64,
+    failed: u64,
+}
+static WAIT_LEDGER: std::sync::Mutex<WaitLedger> = std::sync::Mutex::new(WaitLedger {
+    sessions: std::collections::BTreeMap::new(),
+    live: std::collections::BTreeMap::new(),
+    next_id: 0,
+    started: 0,
+    matched: 0,
+    timed_out: 0,
+    cancelled: 0,
+    failed: 0,
+});
+fn wait_ledger() -> std::sync::MutexGuard<'static, WaitLedger> {
+    WAIT_LEDGER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+#[derive(Clone, Copy)]
+enum WaitOutcome {
+    Matched,
+    TimedOut,
+    Cancelled,
+    Failed,
+}
+impl WaitOutcome {
+    fn of(result: &Result<CompatibilityWaitResult, EngineError>) -> Self {
+        match result {
+            Ok(result) if result.matched => Self::Matched,
+            Ok(_) | Err(EngineError::TimeoutBeforeDispatch | EngineError::TimeoutAfterDispatch) => {
+                Self::TimedOut
+            }
+            Err(EngineError::Structured { code, .. }) if code == "wait_cancelled" => {
+                Self::Cancelled
+            }
+            Err(
+                EngineError::CancelledBeforeDispatch
+                | EngineError::CancelledAfterDispatch
+                | EngineError::OperatorPaused
+                | EngineError::AppStoppedByUser,
+            ) => Self::Cancelled,
+            Err(_) => Self::Failed,
+        }
+    }
+}
+/// Why a live wait was ended from outside its request: the turn ended, or the operator paused or
+/// stopped computer use. The wait's loop checks it between reads.
+#[derive(Clone, Default)]
+struct WaitCancel(std::sync::Arc<std::sync::atomic::AtomicU8>);
+const WAIT_TURN_ENDED: u8 = 1;
+const WAIT_OPERATOR_PAUSED: u8 = 2;
+const WAIT_APP_STOPPED: u8 = 3;
+impl WaitCancel {
+    fn set(&self, reason: u8) {
+        let _ = self.0.compare_exchange(
+            0,
+            reason,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        );
+    }
+    fn check(&self) -> Result<(), EngineError> {
+        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+            WAIT_TURN_ENDED => Err(EngineError::Structured {
+                code: "wait_cancelled".into(),
+                message: "wait_cancelled: the turn ended; the wait's observers were removed and nothing was changed".into(),
+                details: serde_json::json!({"outcome":"refused","replay":false}),
+            }),
+            WAIT_OPERATOR_PAUSED => Err(EngineError::OperatorPaused),
+            WAIT_APP_STOPPED => Err(EngineError::AppStoppedByUser),
+            _ => Ok(()),
+        }
+    }
+}
+/// Ends live waits: those of one session (turn ended), on one target (per-app Stop), or all.
+pub(crate) fn cancel_compatibility_waits(session: Option<&str>, target_key: Option<&str>, reason: u8) {
+    for (owner, key, cancel) in wait_ledger().live.values() {
+        if session.is_none_or(|session| session == owner)
+            && target_key.is_none_or(|target| key.as_deref() == Some(target))
+        {
+            cancel.set(reason);
+        }
+    }
+}
+pub(crate) fn end_turn_compatibility_waits(session: &str) {
+    cancel_compatibility_waits(Some(session), None, WAIT_TURN_ENDED);
+}
+pub(crate) fn operator_compatibility_waits(command: &OperatorCommand) {
+    match command {
+        OperatorCommand::Pause => cancel_compatibility_waits(None, None, WAIT_OPERATOR_PAUSED),
+        OperatorCommand::StopAll => cancel_compatibility_waits(None, None, WAIT_APP_STOPPED),
+        OperatorCommand::StopTarget { key, .. } => {
+            cancel_compatibility_waits(None, Some(key), WAIT_APP_STOPPED);
+        }
+        _ => {}
+    }
+}
 struct WaitActivity {
+    id: u64,
+    cancel: WaitCancel,
+    session: String,
     file_sources: usize,
+    outcome: Option<WaitOutcome>,
 }
 impl WaitActivity {
-    fn enter(file_sources: usize) -> Self {
+    fn enter(session: &str, target_key: Option<String>, file_sources: usize) -> Self {
+        let cancel = WaitCancel::default();
+        let id = {
+            let mut ledger = wait_ledger();
+            ledger.started += 1;
+            *ledger.sessions.entry(session.to_owned()).or_default() += 1;
+            ledger.next_id += 1;
+            let id = ledger.next_id;
+            ledger
+                .live
+                .insert(id, (session.to_owned(), target_key, cancel.clone()));
+            id
+        };
         ACTIVE_COMPATIBILITY_WAITS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         ACTIVE_WAIT_FILE_SOURCES.fetch_add(file_sources, std::sync::atomic::Ordering::AcqRel);
-        Self { file_sources }
+        Self {
+            id,
+            cancel,
+            session: session.to_owned(),
+            file_sources,
+            outcome: None,
+        }
     }
 }
 impl Drop for WaitActivity {
+    /// Outcome first, so a reader that sees the wait gone also sees it counted. A prepared wait
+    /// dropped without finishing counts as failed.
     fn drop(&mut self) {
+        {
+            let mut ledger = wait_ledger();
+            ledger.live.remove(&self.id);
+            match self.outcome.unwrap_or(WaitOutcome::Failed) {
+                WaitOutcome::Matched => ledger.matched += 1,
+                WaitOutcome::TimedOut => ledger.timed_out += 1,
+                WaitOutcome::Cancelled => ledger.cancelled += 1,
+                WaitOutcome::Failed => ledger.failed += 1,
+            }
+            if let Some(count) = ledger.sessions.get_mut(&self.session) {
+                *count -= 1;
+                if *count == 0 {
+                    ledger.sessions.remove(&self.session);
+                }
+            }
+        }
         ACTIVE_COMPATIBILITY_WAITS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         ACTIVE_WAIT_FILE_SOURCES.fetch_sub(self.file_sources, std::sync::atomic::Ordering::AcqRel);
     }
+}
+fn session_active_compatibility_waits(session: &str) -> usize {
+    wait_ledger().sessions.get(session).copied().unwrap_or(0)
+}
+fn compatibility_wait_totals() -> serde_json::Value {
+    let ledger = wait_ledger();
+    serde_json::json!({
+        "started": ledger.started,
+        "matched": ledger.matched,
+        "timedOut": ledger.timed_out,
+        "cancelled": ledger.cancelled,
+        "failed": ledger.failed,
+    })
 }
 fn active_compatibility_waits() -> usize {
     ACTIVE_COMPATIBILITY_WAITS.load(std::sync::atomic::Ordering::Acquire)
@@ -26,7 +185,7 @@ fn active_wait_file_sources() -> usize {
 }
 
 pub(crate) struct CompatibilityWaitSeed {
-    _activity: WaitActivity,
+    activity: WaitActivity,
     app: Option<RunningApplication>,
     intervention: Option<InterventionStatus>,
     states: Vec<CompatibilityWaitState>,
@@ -68,8 +227,9 @@ impl LocalEngine {
             control,
             &mut events,
         )?;
-        for (condition, state) in options.conditions.iter().zip(&mut states) {
+        for (index, (condition, state)) in options.conditions.iter().zip(&mut states).enumerate() {
             self.evaluate_compatibility_wait(
+                index,
                 condition,
                 state,
                 observation.as_ref(),
@@ -110,7 +270,9 @@ impl LocalEngine {
             None
         };
         Ok(CompatibilityWaitSeed {
-            _activity: WaitActivity::enter(
+            activity: WaitActivity::enter(
+                control.session_id(),
+                app.as_ref().and_then(native::target_key),
                 options
                     .conditions
                     .iter()

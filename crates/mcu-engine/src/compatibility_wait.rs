@@ -117,6 +117,9 @@ pub struct CompatibilityWaitResult {
     pub matched: bool,
     pub mode: WaitMode,
     pub elapsed_ms: u64,
+    pub started_at_epoch_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matched_at_epoch_ms: Option<u64>,
     pub matched_conditions: Vec<usize>,
     pub trigger: String,
     pub conditions: Vec<serde_json::Value>,

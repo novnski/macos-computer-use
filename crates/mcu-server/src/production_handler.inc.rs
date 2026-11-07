@@ -88,6 +88,8 @@ impl ServerHandler for MigrationServer {
                 .arguments
                 .as_ref()
                 .is_some_and(|args| args.get("text") == Some(&serde_json::json!("ocr")));
+        // macos_wait reports elapsed seconds against its timeout (docs/features/protocol.md).
+        let wait_total = (request.name == "macos_wait").then(|| request.arguments.as_ref().and_then(|args| args.get("timeoutMs")).and_then(serde_json::Value::as_f64).unwrap_or(10_000.0) / 1000.0);
         let tool_name = request.name.to_string();
         let publication = production_publication::new_stage();
         let call = REQUEST_TRACE.scope(
@@ -128,8 +130,10 @@ impl ServerHandler for MigrationServer {
                         note.message=Some(format!("macos_batch: step {} of {} ({}) last entered",entry.index+1,entry.total,entry.kind.as_str()));
                         note
                     }else{
+                        if wait_total.is_some_and(|total|progress+1.0>total){continue;}
                         progress+=1.0;
                         let mut note=rmcp::model::ProgressNotificationParam::new(token.clone(),progress);
+                        note.total=wait_total;
                         note.message=Some(format!("{tool_name}: {}",if recognizing{"recognizing text; awaiting native result"}else{"waiting for native reply"}));
                         note
                     };

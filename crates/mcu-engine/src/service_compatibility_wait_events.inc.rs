@@ -91,11 +91,19 @@ fn latch_compatibility_wait_event(
                     })
                 };
                 if target_matches
-                    && (condition == "launched"
-                        && event.notification == "NSWorkspaceDidLaunchApplicationNotification"
-                        || condition == "terminated"
-                            && event.notification
-                                == "NSWorkspaceDidTerminateApplicationNotification")
+                    && condition == "launched"
+                    && event.notification == "NSWorkspaceDidLaunchApplicationNotification"
+                    && state
+                        .baseline_pids
+                        .as_ref()
+                        .is_some_and(|baseline| !baseline.contains(&event_app.pid))
+                {
+                    state.launched_pid.get_or_insert(event_app.pid);
+                    state.latched = true;
+                }
+                if target_matches
+                    && condition == "terminated"
+                    && event.notification == "NSWorkspaceDidTerminateApplicationNotification"
                 {
                     state.latched = true;
                 }

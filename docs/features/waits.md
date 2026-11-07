@@ -36,12 +36,22 @@ MCP tool `macos_wait` (read-only):
 
 `mode: "all"` needs every condition at one evaluation; edge (latched) conditions
 stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
-`matchedAtEpochMs`, `trigger`, per-condition `detail`, event counters, the
-resources it used, and (with `app` and `observe`) a fresh `observation`.
-`macos_feedback` reports live counts under `waits` (`active`,
-`axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
-`fileSources`) plus lifetime `totals`. The Rust engine polls file conditions, so `fileSources`
-counts the file conditions live waits are polling.
+`startedAtEpochMs`, `matchedAtEpochMs`, `trigger` (`initial` when already true at the start,
+`ax:<notification>`, `workspace`, or `poll` for the Rust engine's bounded re-reads), per-condition
+rows (`kind`, `holds`, `detail`, `matchedAtMs`, `trigger`), event counters, the
+resources it used, and (with `app` and `observe`) a fresh `observation` (skipped with
+`observationSkipped` `app_not_running` or `app_not_responding`). A timeout is `wait_timeout` with
+the same rows in `details`. Refusals are `invalid_condition` and name the field. `app launched`
+counts only a process that was not running at the start. `turn_ended` ends the session's live
+waits with `wait_cancelled`; Pause and Stop end them with `operator_paused` or
+`app_stopped_by_user`. Progress notifications carry `total` = `timeoutMs` in seconds.
+`macos_feedback` reports live counts under `waits` (`active`, `sessionActive` for the calling
+session, `axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
+`fileSources`) plus lifetime `totals` (`started`, `matched`, `timedOut`, `cancelled`, `failed`)
+for this worker process. The Rust engine polls file conditions, so `fileSources`
+counts the file conditions live waits are polling. A wait counts as `cancelled` when the request is
+cancelled or the operator pauses or stops it. `totals` is updated before `active` drops. Internal
+waits for action expectations and saved workflows count too.
 
 JavaScript: `await app.waitFor(conditionOrList, {mode, timeoutMs, recheckMs, observe,
 emit})` adopts the returned observation for the next action;
