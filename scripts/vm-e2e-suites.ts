@@ -63,6 +63,7 @@ export const allSuites: Record<string, string> = {
   "rust-distribution": "bun e2e/rust-distribution.ts",
   "rust-operator-ui": "bun e2e/rust-operator-ui.ts",
   "rust-distribution-installers": "bun e2e/rust-distribution-installers.ts",
+  "rust-distribution-package": "bun e2e/rust-distribution-package.ts",
   "rust-browser-extension": "bun e2e/rust-browser-extension.ts",
   "rust-browser-transport": "bun e2e/rust-browser-transport.ts",
   "rust-browser-api": "bun e2e/rust-browser-api.ts",

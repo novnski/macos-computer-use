@@ -5,6 +5,7 @@ mod config_json;
 mod direct;
 mod installation;
 mod output;
+mod package_inventory;
 mod readiness;
 mod runtime;
 mod waits;

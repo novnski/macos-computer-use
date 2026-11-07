@@ -14,7 +14,14 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
+import {
+  inventoryPackage,
+  normalizePackageModes,
+  packageFiles,
+  packageProblems,
+} from "./product-entrypoints.js";
+import { sourceIdentity } from "./workflow-plan.js";
 
 const args = process.argv.slice(2);
 const option = (key: string) => {
@@ -75,6 +82,8 @@ const source = async () => ({
       ])
     ).stdout.length > 0,
   generatedDependencyPathsExcluded: ["node_modules", "eval/node_modules"],
+  // Covers untracked bytes too, which the commit, diff and dirty flag cannot see.
+  digest: sourceIdentity(root).digest,
 });
 const before = await source();
 const version: string = JSON.parse(
@@ -94,6 +103,20 @@ for (const name of [
     workspace.includes(`"crates/mcu-${name}"`),
     `Missing Rust package ${name}`,
   );
+// A crash between the two promotion renames leaves only the old generation, under a private name.
+const orphans = (
+  await readdir(dirname(destination)).catch(() => [] as string[])
+)
+  .filter((name) => name.startsWith(`${basename(destination)}.previous-`))
+  .map((name) => resolve(dirname(destination), name));
+if (orphans.length && !(await stat(destination).catch(() => undefined))) {
+  assert.equal(
+    orphans.length,
+    1,
+    `Cannot tell which interrupted generation to restore: ${orphans.join(", ")}`,
+  );
+  await rename(orphans[0] as string, destination);
+}
 const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
 const staging = resolve(root, `build/rust-staging-${process.pid}`);
 const app = resolve(staging, "macOS Computer Use Worker.app");
@@ -333,6 +356,7 @@ try {
     entitlements,
     '<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.automation.apple-events</key><true/></dict></plist>',
   );
+  normalizePackageModes(app);
   const sign = async (path: string, identifier?: string, helperCode = false) =>
     run([
       "codesign",
@@ -361,12 +385,20 @@ try {
       .digest("hex");
     product.bytes = (await stat(resolve(app, product.path))).size;
   }
+  const packageInventory = inventoryPackage(app);
+  const stagedProblems = packageProblems(app, packageInventory, {
+    sealed: false,
+  });
+  assert.deepEqual(stagedProblems, [], "Incomplete package before signing");
   await writeFile(
     resolve(contents, "Resources/rust-build-manifest.json"),
-    `${JSON.stringify({ version: 1, runtime: "rust", buildId, packageVersion: version, source: before, universal, products: copied.map((product) => (product.path.endsWith("/macos-computer-use-worker") ? { path: product.path, dependencies: product.dependencies, sealedByBundle: true } : product)) }, null, 2)}\n`,
+    `${JSON.stringify({ version: 1, runtime: "rust", buildId, packageVersion: version, source: before, universal, products: copied.map((product) => (product.path.endsWith("/macos-computer-use-worker") ? { path: product.path, dependencies: product.dependencies, sealedByBundle: true } : product)), resources: packageInventory }, null, 2)}\n`,
+    { mode: 0o644 },
   );
   await sign(app, "dev.novnski.macos-computer-use.worker");
   await run(["codesign", "--verify", "--deep", "--strict", app]);
+  const signedProblems = packageProblems(app, packageInventory);
+  assert.deepEqual(signedProblems, [], "Incomplete package after signing");
   for (const product of copied) {
     product.sha256 = createHash("sha256")
       .update(await readFile(resolve(app, product.path)))
@@ -378,6 +410,7 @@ try {
     before,
     "Source changed during Rust product build",
   );
+  const files = packageFiles(app);
   await mkdir(dirname(destination), { recursive: true });
   const previous = `${destination}.previous-${process.pid}`;
   if (await stat(destination).catch(() => undefined))
@@ -391,7 +424,7 @@ try {
   await rm(previous, { recursive: true, force: true });
   await writeFile(
     resolve(root, `build/rust-build-${timestamp}.json`),
-    `${JSON.stringify({ ok: true, candidate: destination, buildId, source: before, universal, products: copied }, null, 2)}\n`,
+    `${JSON.stringify({ ok: true, candidate: destination, buildId, source: before, universal, products: copied, files }, null, 2)}\n`,
   );
   console.log(
     JSON.stringify({

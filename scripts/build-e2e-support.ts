@@ -1,14 +1,17 @@
 // Development-only Rust fixtures and manifest-bound aliases. Never copied into the product app.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmod,
   copyFile,
+  cp,
   mkdir,
   readFile,
   realpath,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -16,9 +19,97 @@ import { productExecutable, rustBuildManifest } from "./product-entrypoints.js";
 
 const args = process.argv.slice(2);
 assert.ok(
-  args.length === 0 || (args.length === 2 && args[0] === "--source-checkout"),
-  "usage: build-e2e-support.ts [--source-checkout ROOT]",
+  args.length === 0 ||
+    (args.length === 2 &&
+      ["--source-checkout", "--prepare-previous"].includes(args[0] as string)),
+  "usage: build-e2e-support.ts [--source-checkout ROOT | --prepare-previous REF]",
 );
+if (args[0] === "--prepare-previous") {
+  await preparePrevious(args[1] as string);
+  process.exit(0);
+}
+// Upgrade, rollback and same-signer refusal need real inputs that a single build cannot provide:
+// an app from different source, and a validly signed bundle that lost a file. Both stay in dist/.
+async function preparePrevious(ref: string) {
+  const source = await realpath(resolve(import.meta.dir, ".."));
+  const git = (...command: string[]) =>
+    execFileSync("git", command, { cwd: source, encoding: "utf8" }).trim();
+  const commit = git("rev-parse", "--verify", `${ref}^{commit}`);
+  assert.notEqual(commit, git("rev-parse", "HEAD"), "Previous must differ");
+  const checkout = resolve(source, `build/previous-source-${process.pid}`);
+  const previous = resolve(source, "dist/rust-previous.app");
+  const incomplete = resolve(source, "dist/rust-signed-incomplete.app");
+  await mkdir(resolve(source, "build"), { recursive: true });
+  await mkdir(resolve(source, "dist"), { recursive: true });
+  git("worktree", "add", "--detach", checkout, commit);
+  try {
+    await symlink(
+      resolve(source, "node_modules"),
+      resolve(checkout, "node_modules"),
+    );
+    // Build with this checkout's guard: it decides admission, not what the product contains.
+    await copyFile(
+      resolve(source, "scripts/cargo.py"),
+      resolve(checkout, "scripts/cargo.py"),
+    );
+    execFileSync(
+      process.execPath,
+      [
+        resolve(checkout, "scripts/build-rust-app.ts"),
+        "--source-checkout",
+        checkout,
+        "--out",
+        previous,
+      ],
+      { cwd: checkout, stdio: "inherit" },
+    );
+  } finally {
+    git("worktree", "remove", "--force", checkout);
+  }
+  await rm(incomplete, { recursive: true, force: true });
+  await cp(previous, incomplete, { recursive: true });
+  await rm(
+    resolve(
+      incomplete,
+      "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
+    ),
+  );
+  const identities = execFileSync(
+    "security",
+    ["find-identity", "-v", "-p", "codesigning"],
+    { encoding: "utf8" },
+  );
+  const suitable = [
+    ...identities.matchAll(
+      /\b([A-F0-9]{40}) "(?:Apple Development|Developer ID Application):[^"\n]+"/g,
+    ),
+  ].map((match) => match[1] as string);
+  const identity =
+    process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY ??
+    (suitable.length === 1 ? suitable[0] : undefined);
+  assert.ok(identity, "Select MACOS_COMPUTER_USE_SIGNING_IDENTITY");
+  execFileSync("codesign", [
+    "--force",
+    "--options",
+    "runtime",
+    "--timestamp=none",
+    "--identifier",
+    "dev.novnski.macos-computer-use.worker",
+    "--sign",
+    identity,
+    incomplete,
+  ]);
+  execFileSync("codesign", ["--verify", "--deep", "--strict", incomplete]);
+  console.log(
+    JSON.stringify({
+      outcome: "passed",
+      commit,
+      buildId: rustBuildManifest(previous).buildId,
+      previous,
+      incomplete,
+    }),
+  );
+}
 const root = await realpath(resolve(args[1] ?? resolve(import.meta.dir, "..")));
 const app = resolve(root, "build/macOS Computer Use Worker.app");
 const manifest = rustBuildManifest(app);
