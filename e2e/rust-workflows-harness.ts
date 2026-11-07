@@ -294,6 +294,7 @@ export async function harness(
     reset,
     command,
     terminateServer,
+    serverStderr: () => stderr,
     traceEnds,
     actionLockAvailable,
     scenarios,

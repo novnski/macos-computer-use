@@ -170,6 +170,11 @@ impl MigrationServer {
                 if let Some(object) = details.as_object_mut() {
                     object.insert("outcome".into(), json!(error.outcome()));
                     object.insert("replay".into(), json!(false));
+                    if let Some(reason) =
+                        super::production_errors::reason(error.code(), &error.to_string())
+                    {
+                        object.insert("reason".into(), json!(reason));
+                    }
                 }
                 PublicError {
                     code: super::production_errors::code(error.code()).into(),

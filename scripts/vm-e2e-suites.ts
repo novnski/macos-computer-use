@@ -118,6 +118,7 @@ export const allSuites: Record<string, string> = {
   "rust-read-budget": "bun e2e/rust-read-budget.ts",
   "rust-protected-target": "bun e2e/rust-protected-target.ts",
   "rust-blocklist": "bun e2e/rust-blocklist.ts",
+  "rust-blocked-sites": "bun e2e/rust-blocked-sites.ts",
   "rust-intervention": "bun e2e/rust-intervention.ts",
   "rust-key": "bun e2e/rust-key.ts",
   "rust-action-settle": "bun e2e/rust-action-settle.ts",
