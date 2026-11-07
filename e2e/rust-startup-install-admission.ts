@@ -31,6 +31,7 @@ import {
   eventually,
   fixtureCall,
   fixtureController,
+  kernelSignatureLog,
   type Row,
   ready,
   runCli,
@@ -201,7 +202,16 @@ async function receipt(test: Case, layout: Row) {
     async () => existsSync(test.receipt),
     Boolean,
     "real app startup receipt",
-  );
+  ).catch(async (error) => {
+    // The app reports why it refused to start only on stderr, in a directory that is not retained.
+    const stderr = await readFile(
+      resolve(test.directory, `app-${apps.length - 1}.stderr`),
+      "utf8",
+    ).catch(() => "");
+    throw new Error(
+      `${error.message}; stderr: ${stderr.slice(-2000)}; kernel: ${kernelSignatureLog()}`,
+    );
+  });
   const metadata = await lstat(test.receipt);
   assert(metadata.isFile());
   assert.equal(metadata.mode & 0o7777, 0o600);
@@ -287,7 +297,14 @@ try {
   const raw = await testCase("raw-dist");
   raw.env.MACOS_COMPUTER_USE_PRIVATE_ENGINE_MODE = "engine-host";
   raw.env.MACOS_COMPUTER_USE_RUST_APP_PREVIEW = "1";
-  const rawBinary = resolve(root, "dist/mcu-app");
+  // A signed copy outside any bundle. The build no longer leaves one in dist/.
+  const rawBinary = resolve(artifact, "mcu-app");
+  await cp(
+    resolve(candidate, "Contents/MacOS/macos-computer-use-worker"),
+    rawBinary,
+  );
+  // Its bundle signature names resources this location lacks, so it signs for where it now is.
+  signForTests(rawBinary);
   const rawRun = await start(raw, rawBinary, "native", ["--engine-host"]);
   rawRun.resume();
   const rawReceipt = await receipt(raw, layout);

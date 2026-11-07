@@ -35,6 +35,7 @@ assert.equal(
   "1",
 );
 const root = resolve(import.meta.dir, "..");
+const captureChecks = !process.argv.includes("--no-capture");
 const artifact = resolve(root, `artifacts/rust-distribution-${Date.now()}`);
 await mkdir(artifact, { recursive: true });
 const privateDir = await mkdtemp(resolve(tmpdir(), "mcu-rd-"));
@@ -218,8 +219,9 @@ try {
     doctor.checks.find((check) => check.id === "signature")?.status,
     "ok",
   );
-  const activeDoctor = await mcu(["doctor"]);
-  assert.equal(activeDoctor.status, "ok");
+  // Without capture checks no alert can appear, so upgrade and rollback are proven on their own.
+  if (captureChecks) assert.equal((await mcu(["doctor"])).status, "ok");
+  else assert.equal((await mcu(["status"])).ready, true);
   const owner = await mcu(["status", "--no-launch"]);
   assert.equal(owner.buildId, old.buildId);
   assert.equal(owner.ready, true);
@@ -339,12 +341,14 @@ try {
     "native AX value set",
   );
   const png = resolve(artifact, "fixture.png");
-  await mcu(["screenshot", fixturePid, "--out", png]);
-  assert.equal(
-    (await readFile(png)).subarray(0, 8).toString("hex"),
-    "89504e470d0a1a0a",
-  );
-  await mcu(["screenshot", fixturePid, "--out", png], 1);
+  if (captureChecks) {
+    await mcu(["screenshot", fixturePid, "--out", png]);
+    assert.equal(
+      (await readFile(png)).subarray(0, 8).toString("hex"),
+      "89504e470d0a1a0a",
+    );
+    await mcu(["screenshot", fixturePid, "--out", png], 1);
+  }
   checks.push(
     "real fixture observation/click/refusal/no replay/PNG capture/no overwrite",
   );
@@ -451,6 +455,24 @@ try {
   checks.push(
     "different-build upgrade/restart/rollback preserve real fixture state and do not replay input",
   );
+  const slot = resolve(
+    dirname(destination),
+    ".macos-computer-use-rollback.app/Contents/Resources/mcp/extension/setup.js",
+  );
+  const intact = await readFile(slot);
+  await writeFile(slot, "damaged predecessor");
+  const refused = await mcu(
+    ["rollback", "--destination", destination, "--restart"],
+    1,
+    sourceCli,
+  );
+  assert.equal(refused.error?.code, "package_incomplete");
+  assert.equal((await mcu(["version"])).appBuildId, old.sourceBuildId);
+  assert.equal((await state()).count, expectedCount);
+  await writeFile(slot, intact);
+  checks.push(
+    "damaged predecessor refused without replacing the valid installation",
+  );
   const processes = execFileSync("/bin/ps", ["-axo", "pid=,command="], {
     encoding: "utf8",
   })
@@ -533,7 +555,7 @@ try {
   );
   await writeFile(
     resolve(artifact, "result.json"),
-    `${JSON.stringify({ ok: !failure, suite: "rust-distribution", candidate, previous, destination, privateDir, checks, failure, transcript, repeat: "MACOS_COMPUTER_USE_E2E_VM=1 MACOS_COMPUTER_USE_RUST_PREVIOUS_APP=/path/to/previous.app bun e2e/rust-distribution.ts" }, null, 2)}\n`,
+    `${JSON.stringify({ ok: !failure, suite: "rust-distribution", candidate, previous, destination, privateDir, captureChecks, checks, failure, transcript, repeat: "MACOS_COMPUTER_USE_E2E_VM=1 MACOS_COMPUTER_USE_RUST_PREVIOUS_APP=/path/to/previous.app bun e2e/rust-distribution.ts" }, null, 2)}\n`,
   );
 }
 if (failure) throw new Error(failure);

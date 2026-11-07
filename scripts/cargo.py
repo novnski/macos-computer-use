@@ -113,7 +113,8 @@ def main():
                ("--target-dir", "--build-dir", "--config", "--manifest-path", "--out-dir", "--artifact-dir")):
             raise ValueError(f"Path/config override is outside the build budget: {arg}")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
-    installed_fork = "huacnlee/cargo" in plain([cargo, "--version"]).stdout
+    # A guest has no toolchain. Reporting status must still work there.
+    installed_fork = Path(cargo).exists() and "huacnlee/cargo" in plain([cargo, "--version"]).stdout
     use_fork = installed_fork and mode == "auto"
     if installed_fork and not use_fork:
         cargo = plain(["rustup", "which", "cargo"], cwd=ROOT).stdout.strip()

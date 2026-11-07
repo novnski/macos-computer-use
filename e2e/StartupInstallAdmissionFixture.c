@@ -158,6 +158,7 @@ static void suspended(int argc, char **argv) {
     free(child_argv);
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
+    errno = result;
     require(result == 0 && child > 0, "cannot spawn suspended owned app");
     printf("{\"phase\":\"spawned\",\"pid\":%d,\"suspended\":true}\n", child);
     fflush(stdout);

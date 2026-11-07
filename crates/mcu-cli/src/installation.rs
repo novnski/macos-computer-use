@@ -47,6 +47,13 @@ fn requirement(app: &Path) -> Result<String> {
     Ok(requirement.into())
 }
 fn verify(app: &Path, rust_required: bool) -> Result<(String, String)> {
+    verify_package(app, rust_required, false)
+}
+fn verify_package(
+    app: &Path,
+    rust_required: bool,
+    allow_unlisted: bool,
+) -> Result<(String, String)> {
     if fs::symlink_metadata(app)?.file_type().is_symlink() {
         return Err(Failure::new(
             "unsafe_installation",
@@ -60,6 +67,9 @@ fn verify(app: &Path, rust_required: bool) -> Result<(String, String)> {
             "Refusing to replace an unrelated application",
             1,
         ));
+    }
+    if rust_required {
+        crate::package_inventory::check(app, allow_unlisted)?;
     }
     let worker = requirement(app)?;
     let helper = app.join(HELPER);
@@ -359,7 +369,10 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 .file_name()
                 .ok_or_else(|| Failure::usage("Destination has no name"))?,
         );
-    let source_identity = verify(&source, true)?;
+    // Only an app that is already installed may predate the inventory.
+    let installed_predecessor =
+        args.command == "rollback" || (args.command == "repair" && same_path);
+    let source_identity = verify_package(&source, true, installed_predecessor)?;
     if destination.exists() && verify(&destination, false)? != source_identity {
         return Err(Failure::new(
             "signing_identity_changed",
@@ -392,7 +405,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     fs::create_dir(&stage)?;
     let _stage_cleanup = StageCleanup(stage.clone());
     runtime::command("/usr/bin/ditto", &[str_path(&source)?, str_path(&stage)?])?;
-    if let Err(error) = verify(&stage, true) {
+    if let Err(error) = verify_package(&stage, true, installed_predecessor) {
         let _ = fs::remove_dir_all(&stage);
         return Err(error);
     }

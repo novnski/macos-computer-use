@@ -1,5 +1,7 @@
 // Local Rust packaging. Notarization is an explicit --notarize operation; never publishes.
 // bun scripts/release-rust.ts [--skip-build] [--notarize] [--out DIR]
+// --test-package --candidate APP runs every packaging step on an existing app for E2Es. It accepts
+// a native or dirty build and its result always says distributable: false.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
@@ -7,16 +9,29 @@ import {
   mkdir,
   readdir,
   readFile,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
+import {
+  packageDifferences,
+  packageFiles,
+  packageProblems,
+  type RustBuildManifest,
+} from "./product-entrypoints.js";
 
 const root = resolve(import.meta.dir, "..");
 const args = process.argv.slice(2);
 for (const arg of args.filter((value) => value.startsWith("--")))
   assert.ok(
-    ["--skip-build", "--notarize", "--out"].includes(arg),
+    [
+      "--skip-build",
+      "--notarize",
+      "--out",
+      "--test-package",
+      "--candidate",
+    ].includes(arg),
     `Unknown option ${arg}`,
   );
 const outIndex = args.indexOf("--out");
@@ -30,6 +45,9 @@ const out = resolve(
     : (args[outIndex + 1] as string),
 );
 const artifact = resolve(root, `artifacts/release-rust-${stamp}`);
+// An explicit --out must not mix this generation into an earlier one.
+const existing = await readdir(out).catch(() => [] as string[]);
+assert.equal(existing.length, 0, `Release output is not empty: ${out}`);
 await mkdir(out, { recursive: true });
 await mkdir(artifact, { recursive: true });
 const stages: { name: string; ok: boolean; detail?: unknown }[] = [];
@@ -57,7 +75,22 @@ const identity =
   process.env.MACOS_COMPUTER_USE_RELEASE_IDENTITY ??
   process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY;
 const profile = process.env.MACOS_COMPUTER_USE_NOTARY_PROFILE;
-const candidate = resolve(root, "build/macOS Computer Use Worker.app");
+const testPackage = args.includes("--test-package");
+const candidateIndex = args.indexOf("--candidate");
+assert.ok(
+  candidateIndex < 0 || testPackage,
+  "--candidate is only for --test-package",
+);
+assert.ok(
+  !testPackage || (candidateIndex >= 0 && args.includes("--skip-build")),
+  "--test-package requires --candidate and --skip-build",
+);
+assert.ok(!testPackage || !notarize, "A test package is never notarized");
+const candidate = resolve(
+  candidateIndex < 0
+    ? resolve(root, "build/macOS Computer Use Worker.app")
+    : (args[candidateIndex + 1] as string),
+);
 const appName = "macOS Computer Use Worker.app";
 const imageRoot = resolve(out, "image");
 const app = resolve(imageRoot, appName);
@@ -96,28 +129,46 @@ try {
     for (const arch of ["arm64", "x86_64"])
       await run(["xcrun", "lipo", binary, "-verify_arch", arch]);
   };
-  for (const binary of await readdir(resolve(app, "Contents/MacOS")))
-    await verifyUniversal(resolve(app, "Contents/MacOS", binary));
-  await verifyUniversal(
-    resolve(
-      app,
-      "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
-    ),
-  );
+  if (!testPackage) {
+    for (const binary of await readdir(resolve(app, "Contents/MacOS")))
+      await verifyUniversal(resolve(app, "Contents/MacOS", binary));
+    await verifyUniversal(
+      resolve(
+        app,
+        "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
+      ),
+    );
+  }
   await run(["codesign", "--verify", "--deep", "--strict", app]);
   const manifest = JSON.parse(
     await readFile(
       resolve(app, "Contents/Resources/rust-build-manifest.json"),
       "utf8",
     ),
-  );
+  ) as RustBuildManifest & {
+    packageVersion: string;
+    source: { commit: string; dirty: boolean };
+  };
   assert.equal(manifest.runtime, "rust");
-  assert.equal(manifest.universal, true);
-  assert.equal(
-    manifest.source.dirty,
-    false,
-    "Release packaging requires a clean committed source",
+  assert.deepEqual(
+    packageProblems(app, manifest.resources),
+    [],
+    "Candidate package is incomplete",
   );
+  assert.equal(manifest.packageVersion, version, "Candidate version differs");
+  if (!testPackage) {
+    assert.equal(manifest.universal, true);
+    assert.equal(
+      manifest.source.dirty,
+      false,
+      "Release packaging requires a clean committed source",
+    );
+    assert.equal(
+      manifest.source.commit,
+      (await run(["git", "rev-parse", "HEAD"])).stdout.trim(),
+      "Candidate was built from a different commit than this checkout",
+    );
+  }
   const versionResult = await run([
     resolve(app, "Contents/MacOS/mcu"),
     "version",
@@ -231,6 +282,12 @@ try {
     ).stdout,
   );
   assert.equal(mountedVersion.data.runtime, "rust");
+  const dmgDifferences = packageDifferences(app, resolve(mounted, appName));
+  assert.deepEqual(
+    dmgDifferences,
+    [],
+    "DMG payload differs from the candidate",
+  );
   await run(["hdiutil", "detach", mounted]);
   mounted = undefined;
   stages.push({ name: "mounted DMG verification", ok: true });
@@ -270,6 +327,39 @@ try {
   const packError = await new Response(packed.stderr).text();
   assert.equal(await packed.exited, 0, packError.slice(-1500));
   await writeFile(resolve(artifact, "npm-pack.json"), packOutput);
+  const extracted = resolve(out, "npm-extracted");
+  await mkdir(extracted);
+  const tarball = resolve(out, JSON.parse(packOutput)[0].filename as string);
+  await run(["/usr/bin/tar", "-xzf", tarball, "-C", extracted]);
+  const npmDifferences = packageDifferences(
+    app,
+    resolve(extracted, "package/app", appName),
+  );
+  assert.deepEqual(
+    npmDifferences,
+    [],
+    "npm payload differs from the candidate",
+  );
+  await rm(extracted, { recursive: true });
+  const inventory = {
+    version: 1,
+    buildId: manifest.buildId,
+    source: manifest.source,
+    channels: { dmg: "equal", npm: "equal" },
+    files: packageFiles(app),
+    dmg: { path: dmg, sha256: hash },
+    npm: {
+      path: tarball,
+      sha256: createHash("sha256")
+        .update(await readFile(tarball))
+        .digest("hex"),
+    },
+  };
+  for (const directory of [out, artifact])
+    await writeFile(
+      resolve(directory, "package-inventory.json"),
+      `${JSON.stringify(inventory, null, 2)}\n`,
+    );
   stages.push({
     name: "native npm package and Homebrew cask",
     ok: true,
@@ -291,6 +381,7 @@ try {
     runtime: "rust",
     notarized: notarize && !failed,
     distributable: notarize && !failed,
+    testPackage,
     localSignedArtifacts: !failed,
     vmRuntimeAcceptance: "not_run_by_packager",
     homebrew: {
