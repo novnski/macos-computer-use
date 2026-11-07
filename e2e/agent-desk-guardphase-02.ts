@@ -149,7 +149,7 @@ export async function guardphase2(suiteContext: {
     // The result confirms the app is in front once it stayed there (round 3 answered
     // "dispatched" with isFrontmost false; docs/features/tool-loop.md, section 12c).
     const activatedApp = explicit.data.app as
-      | { isFrontmost?: boolean; pid?: number }
+      | { active?: boolean; pid?: number }
       | undefined;
     // Active for the window server too, which System Events, graders and keys follow: the
     // activator itself reports NSApp.isActive. lsappinfo (frontmostApp) already named an app whose
@@ -163,8 +163,10 @@ export async function guardphase2(suiteContext: {
     check(
       "macos_activate_app confirms the app is in front",
       explicit.ok &&
-        explicit.data.status === "frontmost" &&
-        activatedApp?.isFrontmost === true &&
+        explicit.data.status === "confirmed" &&
+        (explicit.data.frontmost as { targetActivated?: boolean } | undefined)
+          ?.targetActivated === true &&
+        activatedApp?.active === true &&
         frontmostApp().pid === aPid &&
         activeState.ok &&
         typeof (explicit.data.activation as { method?: string } | undefined)

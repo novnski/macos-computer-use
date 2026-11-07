@@ -112,6 +112,7 @@ impl DesktopOwner {
                     }
                 }
                 let released = self.release_desk(session, pid, options.window_id);
+                let mut destroyed = false;
                 if matches!(options.action, AgentDeskAction::Disable) {
                     if options.force {
                         self.desk.owners.clear();
@@ -126,11 +127,13 @@ impl DesktopOwner {
                             .all(|target| target.sessions.is_empty())
                     {
                         self.desk.display = None;
+                        destroyed = true;
                         wait_for_desk_offline();
                     }
                 }
                 let mut status = self.desk.status();
                 status["released"] = json!(released);
+                status["destroyed"] = json!(destroyed);
                 Ok(status)
             }
         }

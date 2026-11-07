@@ -202,7 +202,6 @@ impl Cursors {
             .filter(|v| v.is_finite())
             .unwrap_or(1.)
             .clamp(0.75, 1.75);
-        let mut rebuilt = false;
         for row in entries {
             if !matches!(row.state.as_str(), "waiting" | "acting")
                 && now.saturating_sub(row.started_ms + row.duration_ms) >= 30_000
@@ -440,7 +439,6 @@ impl Cursors {
             } else {
                 None
             };
-            rebuilt = true;
             self.panels.insert(
                 row.session.clone(),
                 Cursor {
@@ -466,10 +464,6 @@ impl Cursors {
                     last_move,
                 },
             );
-        }
-        if rebuilt {
-            // The window order changed; feedback reads it to prove the shadow is directly below.
-            self.last_order = windows().iter().map(|w| w.id).collect();
         }
         self.panels
             .values()

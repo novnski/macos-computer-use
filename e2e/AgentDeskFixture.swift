@@ -148,9 +148,11 @@ final class Fixture: NSObject, NSApplicationDelegate {
                         "frame": rectJSON(CGRect(x: placed.minX, y: primaryTop - placed.maxY, width: placed.width, height: placed.height))])
         return window
     }
+    /// A label that changes every 50 ms makes a paired screenshot refuse with observation_changed.
+    var labelFrozen = false
     func tick() {
         ticks += 1
-        label.stringValue = String(ticks)
+        if !labelFrozen { label.stringValue = String(ticks) }
         runCommands()
         let primaryTop = NSScreen.screens.first?.frame.maxY ?? 0
         var rows: [[String: Any]] = []
@@ -192,6 +194,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
         case "activate":
             activationsBefore = activations.count
             activateSelf(0)
+        case "freeze-label": labelFrozen = true
+        case "thaw-label": labelFrozen = false
         case "quit":
             NSApp.terminate(nil)
         default: break
