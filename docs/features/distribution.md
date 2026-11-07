@@ -40,9 +40,15 @@ packaging step on an existing app for E2Es. It accepts a native or dirty build a
 
 `bun scripts/build-e2e-support.ts --prepare-previous REF` builds `dist/rust-previous.app` from
 another commit, and `dist/rust-signed-incomplete.app`, a validly signed bundle that lost a file.
-`dist/` reaches the guest with the ordinary source sync. `rust-distribution` and
-`rust-distribution-package` need these, so run this once on a new VM workflow host checkout. REF must
-already contain `resources[]`, because `mcu install` refuses a fresh install without it.
+`dist/` reaches the guest with the ordinary source sync. `rust-distribution`,
+`rust-distribution-upgrade` and `rust-distribution-package` need these, so run this once in each
+checkout that runs them. REF must already contain `resources[]`, because `mcu install` refuses a fresh
+install without it.
+
+`rust-distribution-upgrade` is `rust-distribution --no-capture`. A newly installed location raises a
+macOS Screen Recording alert on its first capture, and `rust-distribution` stops there and leaves the
+alert up. While that behavior is undecided, run `rust-distribution` after suites that capture, or in
+a run of its own: it makes `cli` and `doctor` fail when they run after it.
 
 ## Contract
 
