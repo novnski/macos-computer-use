@@ -1,6 +1,10 @@
 import type { Input } from "./rust-document-types";
 // Executed inside the selected isolated world; never returns a DOM object.
-export function rustDocumentInspect(input: Input, node: Element) {
+export function rustDocumentInspect(
+  input: Input,
+  node: Element,
+  tools: { role: (node: Element) => string; name: (node: Element) => string },
+) {
   const value = input.args?.[0];
   const secure = (element: Element) =>
     element.matches(
@@ -33,6 +37,62 @@ export function rustDocumentInspect(input: Input, node: Element) {
   const methods: Record<string, () => unknown> = {
     isVisible: rendered,
     isHidden: () => !rendered(),
+    ariaSnapshot: () => {
+      // Bounded YAML subset of Playwright's format. Secure fields never expose a value.
+      let budget = 3000;
+      const lines: string[] = [];
+      const clean = (text: string) => text.replace(/\s+/g, " ").trim();
+      const quote = (text: string) => JSON.stringify(clean(text).slice(0, 240));
+      const visit = (element: Element, depth: number) => {
+        if (budget <= 0 || depth > 64) return;
+        const style = getComputedStyle(element);
+        if (
+          /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(element.tagName) ||
+          style.display === "none" ||
+          style.visibility === "hidden" ||
+          element.getAttribute("aria-hidden") === "true"
+        )
+          return;
+        const role = tools.role(element),
+          named = role !== "control",
+          label = named ? clean(tools.name(element)) : "";
+        if (named) {
+          budget--;
+          const state = [
+            /^H[1-6]$/.test(element.tagName)
+              ? `[level=${element.tagName[1]}]`
+              : "",
+            (element as HTMLInputElement).checked === true ? "[checked]" : "",
+            element.matches(":disabled") ? "[disabled]" : "",
+          ].filter(Boolean);
+          const value =
+            !secure(element) &&
+            (element instanceof HTMLInputElement ||
+              element instanceof HTMLTextAreaElement) &&
+            !["checkbox", "radio"].includes(element.type) &&
+            element.value
+              ? `: ${quote(element.value)}`
+              : "";
+          lines.push(
+            `${"  ".repeat(depth)}- ${[role, label ? quote(label) : "", ...state].filter(Boolean).join(" ")}${value}`,
+          );
+        }
+        const next = named ? depth + 1 : depth;
+        for (const child of (element.shadowRoot ?? element).childNodes) {
+          if (child instanceof Element) visit(child, next);
+          else if (child.nodeType === Node.TEXT_NODE) {
+            const text = clean(child.textContent ?? "");
+            if (text && text !== label && budget > 0) {
+              budget--;
+              lines.push(`${"  ".repeat(next)}- text: ${quote(text)}`);
+            }
+          }
+        }
+      };
+      visit(node, 0);
+      if (budget <= 0) lines.push("- text: [truncated]");
+      return lines.join("\n");
+    },
     fileInput: () => {
       if (!(node instanceof HTMLInputElement) || node.type !== "file")
         throw new Error("not_file_input");

@@ -14,6 +14,10 @@ import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { browserNativeBatchResize } from "./browser-native-batch-resize.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import {
+  browserParityResponse,
+  verifyBrowserParity,
+} from "./rust-browser-api-parity";
+import {
   browserCompatResponse,
   browserCompatScenarios,
 } from "./rust-browser-compat-scenarios.js";
@@ -89,6 +93,8 @@ const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch: (request) => {
+    const parity = browserParityResponse(request);
+    if (parity) return parity;
     const compatibility = browserCompatResponse(request);
     if (compatibility) return compatibility;
     const path = new URL(request.url).pathname;
@@ -281,6 +287,7 @@ try {
     /secure_field/,
   );
   await browserCompatScenarios(cell, url, artifact, page);
+  await verifyBrowserParity(cell, url);
   await page.evaluate(() => {
     const overlay = document.createElement("div");
     overlay.id = "occlusion-probe";

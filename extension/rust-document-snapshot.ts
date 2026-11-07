@@ -116,6 +116,7 @@ export function rustDocumentSnapshot(
               : (element as HTMLElement).isContentEditable,
           visible: rendered(element),
           inViewport: visible(element),
+          tag: element.tagName.toLowerCase(),
           actionable: actionable(element),
           placeholder: element.getAttribute("placeholder") ?? undefined,
           description: (
