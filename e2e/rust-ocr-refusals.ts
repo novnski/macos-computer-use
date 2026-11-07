@@ -120,8 +120,22 @@ export async function rustOcrRefusalEvidence(
       resolve(root, "crates/mcu-engine/src/native_capture.inc.rs"),
       "utf8",
     );
+    const guard = await readFile(
+      resolve(root, "crates/mcu-engine/src/service_capture_guard.inc.rs"),
+      "utf8",
+    );
+    // OCR captures through the implicit-observe variant of the shared guard; both variants
+    // must reach the one native capture pipeline audited below.
     const guardAudit =
-      perception.includes("self.guarded_capture(") &&
+      perception.includes("self.guarded_capture_with_implicit_guard(") &&
+      guard.includes(
+        "native::capture_implicit_observe(&capture_options, control, started)",
+      ) &&
+      guard.includes("native::capture(&capture_options, control)") &&
+      capture.includes("capture_with_implicit_guard(options, control, None)") &&
+      capture.includes(
+        "capture_with_implicit_guard(options, control, Some(started))",
+      ) &&
       capture.includes("capture_require_confirmation_status(") &&
       capture.includes("capture_require_confirmation_before_dispatch()?") &&
       capture.includes("capture_require_confirmation_answer()?") &&

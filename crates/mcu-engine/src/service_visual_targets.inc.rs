@@ -320,12 +320,7 @@ impl LocalEngine {
                 .filter(|value| value.owner == control.session_id())
                 .cloned()
         }
-        .ok_or_else(|| {
-            perception::error(
-                "visual_target_not_observed",
-                "No visual targets belong to this session and observation",
-            )
-        })?;
+        .ok_or_else(|| visual_target_refusal(visual_id, "unavailable"))?;
         if let Some(id) = authority
             .intents
             .get(visual_id)
@@ -343,12 +338,10 @@ impl LocalEngine {
                 return Err(EngineError::ElementDisabled);
             }
         }
-        let frame = *authority.targets.get(visual_id).ok_or_else(|| {
-            perception::error(
-                "visual_target_not_observed",
-                "Visual ID was not returned in this observation",
-            )
-        })?;
+        let frame = *authority
+            .targets
+            .get(visual_id)
+            .ok_or_else(|| visual_target_refusal(visual_id, "unknown"))?;
         if authority
             .capture
             .redacted_regions
@@ -358,11 +351,35 @@ impl LocalEngine {
             return Err(EngineError::SecureField);
         }
         #[cfg(target_os = "macos")]
-        native::perception_validate_capture(&authority.capture, control)?;
+        native::perception_validate_capture(&authority.capture, control).map_err(|failure| {
+            if failure.code() == "observation_changed" {
+                visual_target_refusal(visual_id, "stale")
+            } else {
+                failure
+            }
+        })?;
         control.check_before_dispatch()?;
         Ok((
             [frame.x + frame.width / 2.0, frame.y + frame.height / 2.0],
             authority.window,
         ))
     }
+}
+
+// Documented per-source refusal codes (docs/features/ocr.md 21-23, marks.md 26-27):
+// text ids are `t<hex>`, mark ids `m<n>`; anything else keeps the generic visual code.
+fn visual_target_refusal(visual_id: &str, kind: &str) -> EngineError {
+    let text = visual_id.starts_with('t');
+    let mark = visual_id.starts_with('m');
+    let (code, message) = match (kind, text, mark) {
+        ("unavailable", true, _) => ("text_target_unavailable", "This observation has no recognized text. Call macos_read_text (or macos_observe with text: \"ocr\") and use its observationId."),
+        ("unavailable", _, true) => ("mark_target_unavailable", "This observation has no marks. Observe with marks and use that observationId."),
+        ("unknown", true, _) => ("unknown_text_target", "Text id is not in this observation. Read text again and choose an id from that result."),
+        ("unknown", _, true) => ("unknown_mark", "Mark id is not in this observation. Observe again and choose a mark from that result."),
+        ("stale", true, _) => ("text_target_stale", "The window moved, resized or closed since its text was read. Nothing was sent; read text again before clicking."),
+        ("stale", _, true) => ("mark_target_stale", "The window moved, resized or closed since the marks were captured. Nothing was sent; observe again before clicking."),
+        ("unavailable", ..) => ("visual_target_not_observed", "No visual targets belong to this session and observation"),
+        _ => ("visual_target_not_observed", "Visual ID was not returned in this observation"),
+    };
+    perception::error(code, message)
 }

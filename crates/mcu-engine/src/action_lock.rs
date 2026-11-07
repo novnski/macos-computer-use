@@ -29,6 +29,17 @@ impl Drop for WaitingInput {
 }
 
 #[cfg(target_os = "macos")]
+const OWN_MAINTENANCE_WAIT: std::time::Duration = std::time::Duration::from_millis(750);
+
+#[cfg(target_os = "macos")]
+fn own_maintenance_holds() -> bool {
+    // No readable holder row means the holder is between flock and writing its row, or has
+    // truncated it and is about to unlock; a dead holder is still recovered once the wait ends.
+    crate::action_lock_health::holder_details()
+        .is_none_or(|row| row["holderIsThisWorker"] == true && row["method"] == "background_action")
+}
+
+#[cfg(target_os = "macos")]
 pub struct ActionLock(std::fs::File, crate::action_lock_health::LockHealth);
 
 #[cfg(target_os = "macos")]
@@ -80,7 +91,14 @@ impl ActionLock {
             if !matches!(error.raw_os_error(), Some(libc::EWOULDBLOCK)) {
                 return Err(EngineError::ActionLockUnavailable(error.to_string()));
             }
-            let wait = control.input_wait().saturating_sub(started.elapsed());
+            let mut wait = control.input_wait().saturating_sub(started.elapsed());
+            // This worker's own background maintenance (agent-desk monitor/recovery) holds the
+            // lock only briefly and never on a caller's behalf. Waiting for it is not a replay:
+            // nothing has been sent yet. Any other holder keeps the immediate refusal.
+            if wait.is_zero() && started.elapsed() < OWN_MAINTENANCE_WAIT && own_maintenance_holds()
+            {
+                wait = OWN_MAINTENANCE_WAIT.saturating_sub(started.elapsed());
+            }
             if wait.is_zero() {
                 if crate::action_lock_health::recover_abandoned(&file, control)? {
                     let health = crate::action_lock_health::LockHealth::acquired(&file, control);
