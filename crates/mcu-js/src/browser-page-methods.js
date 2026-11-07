@@ -71,7 +71,12 @@ async function finishBrowserAction(request,result,helpers={}){
   if(!result?.jobId)return result;const jobId=result.jobId;
   try{for(;;){await new Promise(resolve=>setTimeout(resolve,10));await helpers.pump?.();
     if(helpers.dialog!==false){const site=request('sensitive_site');if(!site.sensitive&&request('dialog').dialog){const error=new Error('dialog_pending: resolve the JavaScript dialog; do not replay the triggering input');error.details={delivery:'unknown',requiresObservation:true};throw error;}}
-    result=request('action_poll',{jobId});if(!result.pending)return result;
+    result=request('action_poll',{jobId});if(!result.pending){
+      // A native click returns before the page's handler opens its dialog, so look briefly after
+      // completion too; otherwise the opened dialog would be reported as a plain success.
+      if(helpers.dialog!==false&&result.requiresObservation)for(let look=0;look<4;look++){if(look)await new Promise(resolve=>setTimeout(resolve,40));if(!request('sensitive_site').sensitive&&request('dialog').dialog){const error=new Error('dialog_pending: resolve the JavaScript dialog; do not replay the triggering input');error.details={delivery:'delivered',requiresObservation:true};throw error;}}
+      return result;
+    }
   }}catch(error){helpers.invalidate?.();if(error&&typeof error==='object')error.details={...(error.details??{}),delivery:'unknown',requiresObservation:true};throw error;}
 }
 
