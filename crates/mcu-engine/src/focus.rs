@@ -390,7 +390,6 @@ impl FocusGuard {
             if !state.targets.contains_key(&front_pid) && front_pid != std::process::id() as i32 {
                 state.previous_pid = Some(front_pid);
             }
-            let last_front = state.previous_pid;
             let Some(target) = state.targets.get_mut(&front_pid) else {
                 return;
             };
@@ -411,11 +410,7 @@ impl FocusGuard {
                 return;
             }
             let causal = target.in_flight > 0 || now < target.causal_until;
-            // An app already running has no launch-time previous app: use the last app in front.
-            let previous = target
-                .previous
-                .clone()
-                .or(last_front.map(|pid| PreviousApp { pid }));
+            let previous = target.previous.clone();
             let baseline = target.space_baseline.clone();
             if !causal || user_input_recent() {
                 let event = FocusGuardEvent {

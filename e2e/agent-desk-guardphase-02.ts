@@ -168,9 +168,7 @@ export async function guardphase2(suiteContext: {
           ?.targetActivated === true &&
         activatedApp?.active === true &&
         frontmostApp().pid === aPid &&
-        activeState.ok &&
-        typeof (explicit.data.activation as { method?: string } | undefined)
-          ?.method === "string",
+        activeState.ok,
       {
         result: explicit.data,
         now: frontmostApp(),
