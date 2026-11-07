@@ -78,14 +78,21 @@ impl MigrationServer {
             )),
             "macos_blockers" => {
                 let target = args["app"].as_str().map(target);
-                Ok(success(
-                    self.public_data(
+                // Classify the target's own modal UI from the engine's passive observation; the
+                // raw observation is never returned.
+                let response = self
+                    .public_request(
                         "blockers",
                         json!({"target":target,"limit":500,"maxDepth":16}),
                         cancellation,
                     )
-                    .await?,
-                ))
+                    .await?;
+                let EngineResponse::Blockers(snapshot) = response else {
+                    return Err(PublicError::invalid(
+                        "blocker read returned another response",
+                    ));
+                };
+                Ok(success(super::blocker_report_data(snapshot)))
             }
             "macos_start_app" | "macos_activate_app" | "macos_quit_app" | "macos_window" => {
                 self.production_system(name, args, cancellation).await

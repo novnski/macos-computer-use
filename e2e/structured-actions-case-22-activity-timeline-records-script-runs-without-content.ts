@@ -16,20 +16,22 @@ export async function scenario22(suiteContext: {
 }) {
   const { b, records, check, scripted } = suiteContext;
 
+  // macos_activity returns the engine's rows: `operation`, `appName` and `errorCode`.
   const activity = await b.call("macos_activity", { limit: 500 });
   const runs = (
     (activity.data.entries as Record<string, unknown>[]) ?? []
-  ).filter((entry) => entry.method === "script_run");
+  ).filter((entry) => entry.operation === "script_run");
   records.scriptActivity = runs;
   check(
     "script runs are recorded with summaries and outcomes, never script text or results",
     runs.some(
       (entry) =>
-        entry.summary === "Computes a number" && entry.app === scripted.name,
+        entry.summary === "Computes a number" &&
+        entry.appName === scripted.name,
     ) &&
-      runs.some((entry) => entry.error === "script_timeout") &&
+      runs.some((entry) => entry.errorCode === "script_timeout") &&
       !JSON.stringify(runs).includes("6 * 7") &&
       !JSON.stringify(runs).includes("hello from the script"),
-    runs.map((entry) => [entry.summary, entry.error]),
+    runs.map((entry) => [entry.summary, entry.errorCode]),
   );
 }

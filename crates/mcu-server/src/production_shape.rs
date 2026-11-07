@@ -110,18 +110,24 @@ impl ResultShape {
         {
             return;
         }
-        let notice = result
+        let supplied = result
             .structured_content
             .as_ref()
             .and_then(|output| output["data"]["dataNotice"].as_str())
-            .map(str::to_owned)
-            .unwrap_or_else(|| self.app_notice().into());
+            .map(str::to_owned);
+        // A content notice from the engine (shortcut, script and App Intents results) is read
+        // before the content it labels, in both the structured and the text form.
+        let lead = supplied.is_some();
+        let notice = supplied.unwrap_or_else(|| self.app_notice().into());
         if let Some(data) = result
             .structured_content
             .as_mut()
             .and_then(|output| output["data"].as_object_mut())
         {
             data.entry("dataNotice").or_insert_with(|| json!(notice));
+            if lead {
+                notice_first(data);
+            }
         }
         if let Some(item) = result.content.iter_mut().find(|item| {
             serde_json::to_value(item)
@@ -139,6 +145,9 @@ impl ResultShape {
                             .and_then(serde_json::Value::as_object_mut)
                         {
                             data.entry("dataNotice").or_insert_with(|| json!(notice));
+                            if lead {
+                                notice_first(data);
+                            }
                         } else {
                             output["dataNotice"] = json!(notice);
                         }
@@ -438,4 +447,17 @@ impl Drop for ResultShape {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.directory);
     }
+}
+
+/// Moves `dataNotice` to the front of `data` (the map keeps insertion order).
+fn notice_first(data: &mut serde_json::Map<String, serde_json::Value>) {
+    if data.keys().next().map(String::as_str) == Some("dataNotice") {
+        return;
+    }
+    let Some(notice) = data.get("dataNotice").cloned() else {
+        return;
+    };
+    let rest = std::mem::take(data);
+    data.insert("dataNotice".into(), notice);
+    data.extend(rest.into_iter().filter(|(key, _)| key != "dataNotice"));
 }

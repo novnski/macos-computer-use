@@ -82,6 +82,11 @@ Protection
   processes' and protected blockers never do, nor a button a protected process draws inside
   the app's own sheet. Without `app`, only on-screen system
   security/permission UI is listed.
+- The report is `{target, blockers, blocked, checkedAt, windowNamesReadable, blockerScan?,
+  distractions?}`; `blocked` is true when any entry blocks the target. In the Rust product the
+  engine returns a passive observation of the target with its protected, Settings and foreign
+  blockers; the server classifies the target's own sheets and modal windows from it (the same
+  classifier `includeBlockers` uses) and never returns that observation.
 - Each blocker: `kind` (`app_sheet`, `app_alert`, `app_dialog`, `app_modal_window`,
   `system_security`, `system_permission`, `system_gatekeeper`, `system_alert`,
   `other_process_modal`), `ownerBundleId`, `ownerPid`, `windowId`, `title`, `message`

@@ -74,9 +74,12 @@ export async function scenario14(suiteContext: {
   );
   const bundle = String(permissionsB.data.bundlePath);
   const runnerPath = String(runner?.path);
+  // The Rust product keeps its relocated copy in its own directory, apart from the retired
+  // Swift worker's `scripts-helper`.
   check(
     "the helper runs from a copy outside the worker bundle",
-    runnerPath.includes("/macos-computer-use/scripts-helper/") &&
+    runnerPath.includes("/macos-computer-use/scripts-helper-rust/") &&
+      bundle.endsWith(".app") &&
       !runnerPath.startsWith(bundle),
     { runnerPath, bundle },
   );

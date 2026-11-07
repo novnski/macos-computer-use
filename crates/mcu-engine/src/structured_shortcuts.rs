@@ -1,9 +1,9 @@
 use super::*;
 use std::io::Read;
 fn cli() -> PathBuf {
-    // Fixture override is accepted only by an explicitly private test engine.
-    if std::env::var("MACOS_COMPUTER_USE_TEST_GRANTS").as_deref() == Ok("1")
-        && std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET").is_some()
+    // Fixture override is accepted only by an explicitly private test engine: the VM, test-grant
+    // and hypervisor guards plus a private socket (crate::private_engine_configuration).
+    if matches!(crate::private_engine_configuration(), Ok(Some(_)))
         && let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_E2E_SHORTCUTS_CLI")
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
