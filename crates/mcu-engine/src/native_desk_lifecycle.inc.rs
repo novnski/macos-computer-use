@@ -60,7 +60,7 @@ impl NativeAgentDesk {
     }
     fn status(&self) -> DesktopValue {
         let targets=self.targets.values().map(|target|json!({"pid":target.identity.app.pid,"bundleId":target.identity.app.bundle_id,"sessions":target.sessions,"observer":target.observer.is_some(),"windows":target.windows.iter().map(|window|json!({"windowId":window.id,"original":desktop_rect(window.original),"frame":desktop_rect(window.placed),"sessions":window.owners})).collect::<Vec<_>>()})).collect::<Vec<_>>();
-        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some(),"dirty":self.journal_dirty},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
+        json!({"enabled":self.display.is_some(),"capability":desk_capability(),"virtualDisplaysOnline":online_agent_desks(),"display":self.display_id().map(desktop_display_json),"targets":targets,"remainingSessions":self.owners.len(),"journal":{"path":desk_journal_path(),"locked":self.journal_lock.is_some(),"dirty":self.journal_dirty},"lastRecovery":self.last_recovery,"lastCreationError":self.last_creation_error,"placement":self.placement,"agentDeskEvents":self.events})
     }
 }
 impl DesktopOwner {
@@ -315,4 +315,24 @@ impl DesktopOwner {
         }
         results
     }
+}
+/// Agent Desk displays the system still lists, including one left behind by a crashed owner.
+fn online_agent_desks() -> Vec<u32> {
+    unsafe extern "C" {
+        fn CGGetOnlineDisplayList(max: u32, ids: *mut u32, count: *mut u32) -> i32;
+    }
+    let mut ids = [0u32; 32];
+    let mut count = 0u32;
+    let status = unsafe { CGGetOnlineDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut count) };
+    if status != 0 {
+        return Vec::new();
+    }
+    ids.iter()
+        .take(count as usize)
+        .copied()
+        .filter(|id| {
+            let display = core_graphics::display::CGDisplay::new(*id);
+            display.vendor_number() == 0x1D5E && display.model_number() == 0xA6D5
+        })
+        .collect()
 }

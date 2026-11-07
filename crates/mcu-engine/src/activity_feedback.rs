@@ -51,6 +51,7 @@ impl LocalEngine {
         );
         value["targets"] = json!(tasks);
         value["realPointerWarping"] = json!(false);
+        value["focusGuard"] = self.focus_guard.legacy_status();
         value["keepAwake"] = json!(self.keep_awake_status());
         value["foregroundPolicy"] = json!(operator.foreground_policy);
         let (ax_observers, ax_registrations) = crate::native::wait_observer_counts();
