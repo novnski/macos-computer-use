@@ -20,6 +20,7 @@ let fixtureShapes = [
     FixtureShape(runPrefix: "rust-system-lifecycle-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "rust-native-compatibility-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "cli-enrollment-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
+    FixtureShape(runPrefix: "rust-publication-authority-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "rust-menus-", binarySuffix: "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture"),
 ]
 struct Report: Codable {
