@@ -155,9 +155,23 @@ export function packageHarness(
         tools.some((tool) => tool.name === "js"),
         `${mode} lists js`,
       );
+      // The gateway has no implicit session; a direct server is its own.
+      const session =
+        mode === "gateway"
+          ? {
+              session_id: JSON.parse(
+                (
+                  (await client.callTool({
+                    name: "session_open",
+                    arguments: {},
+                  })) as { content: { text: string }[] }
+                ).content[0]?.text as string,
+              ).session_id as string,
+            }
+          : {};
       const call = (code: string) =>
         client.callTool(
-          { name: "js", arguments: { code, timeout_ms: 20000 } },
+          { name: "js", arguments: { ...session, code, timeout_ms: 20000 } },
           { timeout: 60000 },
         );
       const stored = await call("globalThis.packageMarker = 41");
@@ -166,7 +180,7 @@ export function packageHarness(
         await call('nodeRepl.write("value-" + (globalThis.packageMarker + 1))'),
       );
       assert.ok(read.includes("value-42"), read);
-      await client.callTool({ name: "js_reset", arguments: {} });
+      await client.callTool({ name: "js_reset", arguments: session });
       assert.ok(
         JSON.stringify(
           await call(
@@ -178,6 +192,16 @@ export function packageHarness(
       assertNoScriptRuntime();
     } finally {
       await client.close();
+      // The shared daemon outlives this client, and would keep running from the old root.
+      if (mode === "gateway") {
+        const stop = Bun.spawn([executable, "gateway", "--stop"], {
+          cwd: work,
+          env: productEnv(),
+          stdout: "ignore",
+          stderr: "ignore",
+        });
+        await stop.exited;
+      }
     }
   }
   async function hostHello(launcher: string, extensionId: string) {
