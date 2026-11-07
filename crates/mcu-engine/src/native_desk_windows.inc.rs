@@ -328,7 +328,12 @@ impl DesktopOwner {
                             {
                                 target.ignored.insert(id);
                             }
+                            let guarded = event["status"] == "moved";
+                            let window = event["windowId"].clone();
                             self.desk.event(event);
+                            if guarded {
+                                self.desk.event(json!({"type":"window_guarded","pid":pid,"windowId":window}));
+                            }
                         }
                         Err(_) => break,
                     }

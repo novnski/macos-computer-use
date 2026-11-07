@@ -90,10 +90,12 @@ impl DesktopOwner {
                 let _lock = super::action_lock::ActionLock::acquire_controlled(control)?;
                 self.enable_desk(&options, control)
             }
-            AgentDeskAction::Move | AgentDeskAction::AdoptLaunched => {
+            AgentDeskAction::Move => {
                 let _lock = super::action_lock::ActionLock::acquire_controlled(control)?;
                 self.move_to_desk(&options, control)
             }
+            // Only start_app sends this, and it already holds the input lock for the whole launch.
+            AgentDeskAction::AdoptLaunched => self.move_to_desk(&options, control),
             AgentDeskAction::Release | AgentDeskAction::Disable => {
                 let pid = options
                     .target
@@ -124,6 +126,7 @@ impl DesktopOwner {
                             .all(|target| target.sessions.is_empty())
                     {
                         self.desk.display = None;
+                        wait_for_desk_offline();
                     }
                 }
                 let mut status = self.desk.status();
@@ -365,4 +368,11 @@ fn desk_contact(
         "detached"
     };
     json!({"kind":kind,"sharedEdgePoints":edge,"touchingCorners":touching})
+}
+/// The system drops a released virtual display shortly after; report the real state, not the request.
+fn wait_for_desk_offline() {
+    let started = std::time::Instant::now();
+    while !online_agent_desks().is_empty() && started.elapsed() < std::time::Duration::from_secs(3) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

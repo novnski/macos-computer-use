@@ -186,7 +186,7 @@ async function run(selected: string[]) {
             `mcu_fg_dir=$(mktemp -d "\${TMPDIR:-/tmp}/mcu-e2e-foreground.XXXXXXXX") || { touch ${logs}/DONE; exit 1; }`,
             `trap 'rm -rf -- "$mcu_fg_dir"' EXIT`,
             `chmod 700 "$mcu_fg_dir" && [[ "$(stat -f %u "$mcu_fg_dir")" == "$(id -u)" ]] || { touch ${logs}/DONE; exit 1; }`,
-            `for suite in native-actions system-ui; do mcu_fg_file="$mcu_fg_dir/$suite.json"; (umask 077; print -r -- '{"mode":"always","idleSeconds":30}' > "$mcu_fg_file") && chmod 600 "$mcu_fg_file" || { touch ${logs}/DONE; exit 1; }; done`,
+            `for suite in native-actions system-ui agent-desk-guard; do mcu_fg_file="$mcu_fg_dir/$suite.json"; (umask 077; print -r -- '{"mode":"always","idleSeconds":30}' > "$mcu_fg_file") && chmod 600 "$mcu_fg_file" || { touch ${logs}/DONE; exit 1; }; done`,
           ]
         : []),
       `cd ${guestRepo}`,
@@ -214,7 +214,7 @@ async function run(selected: string[]) {
         (name) =>
           // Terminal stands in for the user's app: macOS 14 leaves no app in front once a
           // suite's fixture quits, and suites check that the user's app keeps the foreground.
-          `open -a Terminal; sleep 1; start=$(date +%s); ${rustForegroundSuites && (name === "native-actions" || name === "system-ui") ? `MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE="$mcu_fg_dir/${name}.json" ` : ""}${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
+          `open -a Terminal; sleep 1; start=$(date +%s); ${rustForegroundSuites && (name === "native-actions" || name === "system-ui" || name === "agent-desk-guard") ? `MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE="$mcu_fg_dir/${name}.json" ` : ""}${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
       ),
       ...(rustForegroundSuites
         ? [

@@ -180,14 +180,27 @@ export async function phase2(suiteContext: AgentDeskContext) {
 
     if (mode === "normal") {
       if (screenRecording) {
-        const shot = await client.callTool({
-          name: "macos_screenshot",
-          arguments: {
-            app: fixtures.windows.id,
-            maxLongEdge: 8192,
-            maxPixels: 40000000,
-          },
-        });
+        const capture = () =>
+          client.callTool({
+            name: "macos_screenshot",
+            arguments: {
+              app: fixtures.windows.id,
+              maxLongEdge: 8192,
+              maxPixels: 40000000,
+            },
+          });
+        // A read: "observe again" is what this error asks for when the window just arrived.
+        let shot = await capture();
+        for (
+          let tries = 0;
+          tries < 3 &&
+          (shot.structuredContent as { error?: { code: string } } | undefined)
+            ?.error?.code === "observation_changed";
+          tries += 1
+        ) {
+          await sleep(300);
+          shot = await capture();
+        }
         const image = (
           shot.content as { type: string; data?: string; mimeType?: string }[]
         ).find((part) => part.type === "image");

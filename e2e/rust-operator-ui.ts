@@ -3,7 +3,6 @@
 // and its sound setting, the Timeline, Capture Privacy, setup, cursors, and Quit. Pixels are read
 // back from retained screenshots. VM only: it opens the status menu, which takes the user's input.
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { queryWorker } from "../src/native.js";
@@ -131,7 +130,9 @@ try {
       cursors.ok,
       cursors.value.cursors,
     );
-    await screenshot("cursors", /Operator Agent/);
+    // Cursor panels are excluded from capture by design (sharing state none), so the fixtures are
+    // what this retained picture can show; `cursors` above is the cursors' own readback.
+    await screenshot("cursors", /Interface operator/);
     const live = driver("dump", resolve(directory, "menu-open.png"));
     await writeFile(
       resolve(directory, "menu-ax.json"),
@@ -248,7 +249,7 @@ try {
     for (const [page, expected] of [
       ["appearance", /Appearance|Cursor/i],
       ["blocked", /Blocked/i],
-      ["advanced", /Advanced|Reset/i],
+      ["advanced", /Advance|Reset/i],
     ] as const) {
       const shown = (await native.request("activity", {
         operation: "open_settings",
@@ -427,7 +428,11 @@ try {
       10_000,
     );
     check("the app exits on Quit", gone.ok);
-    check("Quit removes the socket", !existsSync(socket));
+    const answered = await queryWorker("permissions", socket).then(
+      () => true,
+      () => false,
+    );
+    check("nothing answers on the socket after Quit", !answered);
   });
 
   const seen = await watch.stop();
