@@ -2,7 +2,7 @@
 // Failure inventory: docs/research-map/evidence/cli-session-enrollment-failure-modes.txt.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   productAppPath,
@@ -171,14 +171,11 @@ try {
   assert.equal(afterExit.instanceId, initial.instanceId);
   evidence.abruptExit = { beforeExit, killed, afterExit };
 
-  fault = await dropCliEnrollmentReply(
-    resolve(lab.privateDirectory, "ack.sock"),
-    socket,
-  );
-  const rejected = await start(
-    ["apps"],
-    resolve(lab.privateDirectory, "ack.sock"),
-  ).done;
+  const faultSocket = resolve(lab.privateDirectory, "ack.sock");
+  fault = await dropCliEnrollmentReply(faultSocket, socket);
+  // The CLI refuses a private endpoint that is not an owned 0600 socket.
+  await chmod(faultSocket, 0o600);
+  const rejected = await start(["apps"], faultSocket).done;
   assert.notEqual(
     rejected.exit,
     0,
