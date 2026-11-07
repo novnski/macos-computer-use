@@ -19,6 +19,7 @@ import {
   helper,
   type packageHarness,
 } from "./rust-distribution-package-support.js";
+import { signForTests } from "./sign.js";
 
 export async function checkRefusals({
   candidate,
@@ -122,7 +123,7 @@ export async function checkRefusals({
   // Control: an intact file set reaches the signature check, which still refuses ad-hoc code.
   const adhoc = resolve(work, "variants/adhoc.app");
   await cp(candidate, adhoc, { recursive: true });
-  execFileSync("codesign", ["--force", "--sign", "-", adhoc]);
+  signForTests(adhoc);
   const adhocInstall = await mcu(
     resolve(candidate, "Contents/MacOS/mcu"),
     ["install", adhoc, "--destination", invalidDestination],
