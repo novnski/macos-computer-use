@@ -169,6 +169,8 @@ pub(super) fn content(
                         retained.get(second).copied().flatten()?,
                     )
                 }
+                // Not a publication; the handler revokes candidates that publish nothing.
+                ObservationExposure::Dropped => return None,
             };
             Some(JsPublication {
                 observation_id: candidate.observation_id,

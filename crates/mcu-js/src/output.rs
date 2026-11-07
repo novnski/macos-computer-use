@@ -497,22 +497,27 @@ impl Output {
             protected.push(items.len());
             items.push(JsOutput::Text(marker));
         }
+        // A witness removed by the final text budget leaves its candidate Dropped, never absent.
+        let kept = |index: usize| retained.get(index).copied().flatten();
         let observations = std::mem::take(&mut self.observations)
             .into_iter()
-            .filter_map(|mut candidate| {
+            .map(|mut candidate| {
                 candidate.exposure = match candidate.exposure {
-                    ObservationExposure::ScriptAccepted => ObservationExposure::ScriptAccepted,
-                    ObservationExposure::OutputItem(index) => {
-                        ObservationExposure::OutputItem(retained.get(index).copied().flatten()?)
-                    }
+                    ObservationExposure::OutputItem(index) => kept(index).map_or(
+                        ObservationExposure::Dropped,
+                        ObservationExposure::OutputItem,
+                    ),
                     ObservationExposure::OutputPair(first, second) => {
-                        ObservationExposure::OutputPair(
-                            retained.get(first).copied().flatten()?,
-                            retained.get(second).copied().flatten()?,
-                        )
+                        match (kept(first), kept(second)) {
+                            (Some(first), Some(second)) => {
+                                ObservationExposure::OutputPair(first, second)
+                            }
+                            _ => ObservationExposure::Dropped,
+                        }
                     }
+                    exposure => exposure,
                 };
-                Some(candidate)
+                candidate
             })
             .collect();
         *self = Self::default();

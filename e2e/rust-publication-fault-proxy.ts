@@ -1,8 +1,13 @@
 // VM E2E engine-wire proxy. Forwards real engine traffic and alters only the selected boundary:
-// a dropped request never reaches the engine, a dropped reply is applied but never returned.
+// a dropped request never reaches the engine, a dropped reply is applied but never returned, and
+// a held request waits at the proxy until the test releases it.
 import { createConnection, createServer, type Socket } from "node:net";
 
-export type Fault = "drop-request" | "drop-reply" | "corrupt-screenshot";
+export type Fault =
+  | "drop-request"
+  | "drop-reply"
+  | "corrupt-screenshot"
+  | "hold";
 export type Seen = {
   at: number;
   method?: string;
@@ -41,6 +46,7 @@ export async function publicationFaultProxy(
   const seen: Seen[] = [];
   const issued: Issued[] = [];
   const faults = new Map<string, { fault: Fault; left: number }>();
+  const held: { method?: string; release: () => void }[] = [];
   const take = (method: string | undefined) => {
     const rule = method === undefined ? undefined : faults.get(method);
     if (!rule || rule.left <= 0) return undefined;
@@ -97,6 +103,11 @@ export async function publicationFaultProxy(
         upstream.destroy();
         return;
       }
+      if (fault === "hold") {
+        // A closed client destroys upstream, so a late release can never reach the engine.
+        held.push({ method, release: () => upstream.write(request) });
+        return;
+      }
       upstream.write(request);
     });
     upstream.on("data", (chunk: Buffer) => {
@@ -148,6 +159,13 @@ export async function publicationFaultProxy(
     },
     clear() {
       faults.clear();
+    },
+    held(method: string) {
+      return held.filter((row) => row.method === method).length;
+    },
+    release(method: string) {
+      for (let index = held.length - 1; index >= 0; index -= 1)
+        if (held[index].method === method) held.splice(index, 1)[0].release();
     },
     abandoned(id: string) {
       return seen.filter(

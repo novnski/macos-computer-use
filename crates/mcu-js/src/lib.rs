@@ -204,6 +204,9 @@ pub enum ObservationExposure {
     ScriptAccepted,
     OutputItem(usize),
     OutputPair(usize, usize),
+    /// Emitted, but output shaping removed its witness. Still a candidate, so the server
+    /// revokes it instead of letting it become script-held authority.
+    Dropped,
 }
 
 enum Submission {

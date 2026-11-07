@@ -11,24 +11,16 @@ import { processEnv } from "./rust-action-settle-helpers.js";
 import { fixtureSessions } from "./rust-fixture-sessions.js";
 import { jsCellOrder } from "./rust-js-cell-order.js";
 import { publicationFaultProxy } from "./rust-publication-fault-proxy.js";
+import {
+  type Envelope,
+  publicationRecoveryCases,
+} from "./rust-publication-recovery.js";
 import { data, eventually, setup } from "./rust-system-lifecycle-helpers.js";
 import { socketPath } from "./socket-dir.js";
 
-type Envelope = {
-  ok: boolean;
-  error?: { code?: string; message?: string };
-  data?: {
-    observationId?: string | null;
-    requiresObservation?: boolean;
-    dispatched?: boolean;
-    observationPublication?: { status?: string; replay?: boolean };
-    screenshot?: { captureId?: string };
-    elements?: { elementId?: string; title?: string; role?: string }[];
-  };
-};
 type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
 
-const expected = 12;
+const expected = 15;
 const lab = await setup({
   suite: "rust-system-lifecycle-publication-authority",
   expected,
@@ -498,6 +490,26 @@ try {
     await settledClicks(before, `${stop}: no input`);
     pass(`${stop} retires the running cell's IDs`);
   }
+
+  await publicationRecoveryCases({
+    app,
+    client,
+    proxy,
+    rawObserve,
+    evidence,
+    js,
+    call,
+    observe,
+    connect,
+    decode,
+    output,
+    pressed,
+    button,
+    stale,
+    clicks,
+    settledClicks,
+    pass,
+  });
 } catch (error) {
   failure = error;
 } finally {

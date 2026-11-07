@@ -89,6 +89,8 @@ export async function axHarness() {
         "e2e/rust-ax-primitives.ts",
         "e2e/AXActionsFixture.swift",
         "e2e/NativeActionsFixture.swift",
+        "e2e/rust-ax-primitives-set-value.ts",
+        "e2e/RustAXValueFixture.swift",
       ].map((path) => [path, harnessFileDigest(resolve(root, path))]),
     );
   } catch (error) {
@@ -184,6 +186,7 @@ export async function axHarness() {
   }
   let scroll: Awaited<ReturnType<typeof fixture>>;
   let menus: Awaited<ReturnType<typeof fixture>>;
+  let value: Awaited<ReturnType<typeof fixture>>;
   try {
     scroll = await fixture(
       "Rust AX Scroll Fixture",
@@ -194,6 +197,11 @@ export async function axHarness() {
       "Rust AX Menu Fixture",
       "e2e/NativeActionsFixture.swift",
       ["AppKit", "WebKit"],
+    );
+    value = await fixture(
+      "Rust AX Value Fixture",
+      "e2e/RustAXValueFixture.swift",
+      ["AppKit"],
     );
   } catch (error) {
     for (const fixture of fixtures) fixture.kill();
@@ -318,6 +326,7 @@ export async function axHarness() {
     privateDir,
     scroll,
     menus,
+    value,
     domain,
     operator,
     receipts,
@@ -333,6 +342,7 @@ export async function axHarness() {
       ).catch(() => engine.kill("SIGKILL"));
       const finalScroll = await scroll.read();
       const finalMenus = await menus.read();
+      const finalValue = await value.read();
       for (const fixture of fixtures) fixture.kill();
       await Promise.all(fixtures.map((f) => f.exited));
       try {
@@ -362,6 +372,7 @@ export async function axHarness() {
             receipts,
             finalScroll,
             finalMenus,
+            finalValue,
             promptWatch,
             focus,
             focusError,

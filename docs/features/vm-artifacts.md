@@ -75,3 +75,58 @@ budget is full; no test command expires old results to make room.
 The existing Spotlight Search Privacy exclusion for
 `/Volumes/iulianT7/mcu-vm/mcu-macos-27/out` must remain in place for legacy outputs.
 Do not change host Spotlight settings as part of testing or artifact cleanup.
+
+## Rescuing an interrupted session
+
+A session killed before its export leaves `.vm-export-pending` in the guest, and every later
+session refuses with "Unexported artifacts retained". On 2026-11-07 the `t10` session hit this:
+`marks-electron` printed its failed summary at 13:09:59Z and never exited, the host was killed at
+about 13:54Z, and no export ran. `perception-fingerprint`, named in PR #8, never started.
+
+### Failure contract (written before implementation)
+
+Rescue:
+
+1. Another workflow owner is live: refuse immediately, before any guest or VM command.
+2. A stale lease from a dead owner: refuse and point to `bun run vm recover`. Never steal it.
+3. The VM is already running, so a crashed owner's suites may still be writing: refuse, and never
+   stop a guest this command did not start.
+4. Export fails, capacity is exceeded, host verification fails or an object is corrupt: keep the
+   marker. Only a host-verified manifest, validated again in the guest, may clear it.
+5. Nothing is pending: export nothing, change nothing, and say so.
+6. Never reuse an export directory, sync source or tools, refresh the build or delete artifacts.
+7. Always stop the VM it booted, on success, failure or interruption, and always write a session
+   report with the marker state before and after.
+
+Suite runs:
+
+1. A suite that hangs, including one that printed its summary and did not exit, must not stop the
+   run before the export.
+2. A timeout ends the suite's whole process group, not just its shell, so nothing leaks into the
+   next suite.
+3. A timed-out suite is reported as failed: exit 124 and a final failed summary line, whatever it
+   printed before.
+4. The limit leaves room for legitimate suites, and the suite's own exit code passes through.
+
+### Command
+
+```sh
+bun run vm status            # confirm no live owner and that the VM is stopped
+bun run vm rescue-artifacts 27
+```
+
+It takes the workflow lease, boots the existing guest headless with only the exchange share,
+exports `~/macos-computer-use/artifacts` to a new `out/rescue-<stamp>`, verifies it on the host,
+acknowledges it in the guest, confirms the marker is gone and stops the VM. It runs the guest's
+existing tools and does not sync or rebuild anything. Its report is in
+`~/Library/Caches/mcu-vm/sessions/<stamp>/result.json`, with `rescue.json` beside it. If the
+lease is stale, inspect the logged PID and run `bun run vm recover` first. The manual procedure
+above remains the fallback.
+
+### Per-suite timeout
+
+Each suite runs under `scripts/vm-suite-timeout.ts` in its own process group: 20 minutes for an
+ordinary suite (the longest takes about 260 s) and 3 hours for an explicit performance lane.
+`MCU_VM_SUITE_TIMEOUT_SECONDS` overrides both, up to 4 hours. A timeout ends the group, appends a
+failed summary line to the suite's log, records exit 124 in `exits.txt`, and the run continues to
+the next suite and the export.

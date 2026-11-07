@@ -10,22 +10,24 @@ impl Output {
         if observation_id.is_empty() || observation_id.len() > 256 || app_pid <= 0 {
             return;
         }
+        // An emitted look whose witness never reached the output, or names an impossible item,
+        // stays a candidate so the server revokes it.
         let exposure = if script {
             ObservationExposure::ScriptAccepted
         } else if let Ok(index) = usize::try_from(witness) {
             if index >= self.items.len() {
-                return;
-            }
-            if let Ok(other) = usize::try_from(second) {
+                ObservationExposure::Dropped
+            } else if let Ok(other) = usize::try_from(second) {
                 if other >= self.items.len() || other == index {
-                    return;
+                    ObservationExposure::Dropped
+                } else {
+                    ObservationExposure::OutputPair(index, other)
                 }
-                ObservationExposure::OutputPair(index, other)
             } else {
                 ObservationExposure::OutputItem(index)
             }
         } else {
-            return;
+            ObservationExposure::Dropped
         };
         let candidate = ExplicitObservation {
             observation_id,

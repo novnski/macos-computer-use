@@ -18,6 +18,7 @@ import { assertOwnedStorage, storageOverview } from "./workflow-storage.js";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { rescueArtifacts } from "./vm-artifact-rescue.js";
 import { checkRunMetadata, checkSessionCapacity } from "./vm-artifacts.js";
 import {
   allSuites,
@@ -92,6 +93,7 @@ bun run vm refresh 27                  # reinstall existing build, verify grants
 bun run vm bench 27 --suite macarena [--suite osworld-port] --max-usd 5 --approved [--prepared path] [--plan]
 bun run vm baseline 27                 # ONE verified app/settings baseline, never a VM copy
 bun run vm stop 27
+bun run vm rescue-artifacts 27         # export/verify/acknowledge an interrupted session's evidence, stop
 macOS 27 is the only VM. No routine command creates, copies or downloads a VM. See docs/features/reusable-vm.md.`;
 
 if (action === "help" || action === "--help") {
@@ -103,6 +105,12 @@ if (action === "help" || action === "--help") {
 } else if (action === "recover") {
   recoverVmLease();
   console.log("No live owner/VM; stale workflow lease removed.");
+} else if (action === "rescue-artifacts") {
+  const report = await rescueArtifacts(version);
+  console.log(
+    JSON.stringify({ outcome: report.outcome, failure: report.failure }),
+  );
+  process.exitCode = report.outcome === "failed" ? 1 : 0;
 } else {
   if (
     ![
