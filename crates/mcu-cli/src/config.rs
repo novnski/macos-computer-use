@@ -35,6 +35,28 @@ pub fn client_path(client: &str) -> Result<PathBuf> {
         _ => return Err(Failure::usage("Unknown MCP client")),
     })
 }
+/// Read-only: whether this server is in the client's config. `None` means the file is absent or
+/// can't be parsed, which doctor reports as unknown. No value from the file is returned.
+pub fn client_registered(client: &str) -> Option<bool> {
+    const NAME: &str = "macos-computer-use";
+    let text = fs::read_to_string(client_path(client).ok()?).ok()?;
+    if client == "codex" {
+        let document = text.parse::<DocumentMut>().ok()?;
+        return Some(
+            document
+                .get("mcp_servers")
+                .and_then(|servers| servers.get(NAME))
+                .is_some(),
+        );
+    }
+    let document = parse_jsonc(&text).ok()?;
+    let key = match client {
+        "opencode" => "mcp",
+        "vscode" => "servers",
+        _ => "mcpServers",
+    };
+    Some(document[key][NAME].is_object())
+}
 pub fn write_config(
     path: &Path,
     old: Option<&[u8]>,

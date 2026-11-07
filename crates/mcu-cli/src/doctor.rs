@@ -67,6 +67,22 @@ fn runtime_check() -> Value {
     json!({"status":if complete {"ok"} else {"fail"},"summary":if complete {"Native Rust CLI and runtime executables are present"} else {"Native Rust runtime files are missing or unreadable"},"detail":{"runtime":"rust","executable":executable,"nativeExecutable":native,"format":if native {Some("Mach-O")} else {None},"products":products}})
 }
 
+fn installation_check() -> Value {
+    let state = crate::installation::state();
+    let interrupted = state["pendingRecovery"] == true;
+    let dangling = state["cliLink"] == "dangling";
+    let summary = if interrupted {
+        "An installation was interrupted; run mcu repair"
+    } else if dangling {
+        "~/.local/bin/mcu points at a missing app; run mcu repair"
+    } else if state["installed"] == true {
+        "Installed"
+    } else {
+        "Not installed in ~/Applications"
+    };
+    json!({"status":if interrupted || dangling {"warn"} else {"info"},"summary":summary,"detail":state})
+}
+
 fn unreachable(
     mut checks: serde_json::Map<String, Value>,
     error: Failure,
@@ -107,6 +123,7 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
     let app = app_path();
     let mut checks = serde_json::Map::new();
     checks.insert("runtime".into(), runtime_check());
+    checks.insert("installation".into(), installation_check());
     let present = app.join("Contents/Info.plist").is_file();
     checks.insert("app".into(),json!({"status":if present{"ok"}else{"fail"},"summary":if present{"Worker bundle exists"}else{"Worker bundle missing"},"detail":{"path":app}}));
     let signature = command(
@@ -274,7 +291,7 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
     .filter_map(|client| {
         crate::config::client_path(client)
             .ok()
-            .map(|path| json!({"client":client,"present":path.is_file(),"path":path}))
+            .map(|path| json!({"client":client,"present":path.is_file(),"registered":crate::config::client_registered(client),"path":path}))
     })
     .collect();
     checks.insert("clients".into(),json!({"status":"info","summary":"MCP client configuration inventory","detail":{"clients":clients}}));
@@ -302,6 +319,7 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
         "skill".into(),
         json!({"status":"info","summary":"Agent skill inventory","detail":{"targets":skills}}),
     );
+    // Not read when the worker is unreachable: those early reports stop at the checks above.
     let gateway = env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join("Library/Caches/macos-computer-use/gateway-rust"));
@@ -329,6 +347,7 @@ fn doctor_report(checks: serde_json::Map<String, Value>, status: &str, exit: u8)
             check["title"] = json!(match id.as_str() {
                 "app" => "Worker app".to_owned(),
                 "runtime" => "Rust runtime".to_owned(),
+                "installation" => "Installation".to_owned(),
                 "signature" => "Signing identity".to_owned(),
                 "worker" => "Worker".to_owned(),
                 "accessibility" => "Accessibility".to_owned(),

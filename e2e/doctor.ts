@@ -382,6 +382,11 @@ try {
       /Status: (ok|degraded) \(exit [01]\)/.test(human),
     human,
   );
+  check(
+    "human output has the installation row",
+    /Installation/.test(human),
+    human,
+  );
 } finally {
   await cleanup();
   const seen = await watch.stop();

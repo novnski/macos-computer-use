@@ -170,6 +170,7 @@ export const allSuites: Record<string, string> = {
   cli: "bun run e2e:cli",
   installers: "bun e2e/rust-distribution-installers.ts",
   doctor: "bun run e2e:doctor",
+  "cli-diagnostics": "bun e2e/cli-diagnostics.ts",
   lifecycle: "bun scripts/install.ts && bun run e2e:lifecycle",
 };
 
