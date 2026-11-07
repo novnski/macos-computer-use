@@ -81,6 +81,7 @@ export function packageHarness(
       root: string;
       executable: string;
       buildId: string;
+      sourceBuildId: string;
       installed: string;
       launcher: string;
       extensionId: string;

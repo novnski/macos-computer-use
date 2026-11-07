@@ -201,7 +201,14 @@ async function receipt(test: Case, layout: Row) {
     async () => existsSync(test.receipt),
     Boolean,
     "real app startup receipt",
-  );
+  ).catch(async (error) => {
+    // The app reports why it refused to start only on stderr, in a directory that is not retained.
+    const stderr = await readFile(
+      resolve(test.directory, `app-${apps.length - 1}.stderr`),
+      "utf8",
+    ).catch(() => "");
+    throw new Error(`${error.message}; stderr: ${stderr.slice(-2000)}`);
+  });
   const metadata = await lstat(test.receipt);
   assert(metadata.isFile());
   assert.equal(metadata.mode & 0o7777, 0o600);

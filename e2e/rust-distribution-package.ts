@@ -287,7 +287,7 @@ try {
   const firstVersion = await mcu(firstCli, ["version"]);
   assert.equal(firstVersion.data.runtime, "rust");
   assert.equal(firstVersion.data.root, first);
-  assert.equal(firstVersion.data.buildId, manifest.buildId);
+  assert.equal(firstVersion.data.sourceBuildId, manifest.buildId);
   await mcpRoundTrip(firstCli, "mcp");
   await mcpRoundTrip(firstCli, "gateway");
   await clickOnce(firstCli);
