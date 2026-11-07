@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "commit": "03d704755c4390b51d1ea35e32f26f26fcb408f1",
+  "label": "main 2026-11-07, integrated baseline after PRs #1-#9",
+  "reason": "No release is tagged, so this commit stands in for the previous release. It is the build every W1-W10 branch starts from. It already ships the package inventory, which a fresh install requires, and every CLI command the upgrade suites send to the installed predecessor. A fixed commit is the same in every checkout and needs no fetched origin/main, and the build reuses its output until this file changes. Move it to the newest release once one is tagged."
+}

@@ -1,7 +1,8 @@
 // Failure inventory: invalid signing identity overwrites app; second worker survives restart;
 // update kills an in-flight native request; rollback replays input; damaged copy becomes installed;
 // startup requires Node/Bun/Swift; repair loses previous complete app; uninstall deletes user data.
-// VM only. Requires two certificate-signed Rust builds with different build IDs for upgrade proof.
+// More in rust-distribution-alert.ts and rust-distribution-recovery.ts. VM only. Upgrade proof needs
+// two certificate-signed builds with different build IDs; `bun run build` prepares the predecessor.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -18,10 +19,24 @@ import {
 import { createConnection, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
-import { type BackgroundApp, launchInBackground } from "./focus-guard.js";
+import type { BackgroundApp } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
-import { dropMutationReply } from "./rust-distribution-disconnect.js";
-import { signForTests } from "./sign.js";
+import {
+  captureAlertFlow,
+  unexplainedPrompts,
+} from "./rust-distribution-alert.js";
+import {
+  dropMutationReply,
+  engineCall,
+} from "./rust-distribution-disconnect.js";
+import {
+  distributionInputs,
+  launchBatchFixture,
+} from "./rust-distribution-inputs.js";
+import {
+  installedRecovery,
+  stagedRecovery,
+} from "./rust-distribution-recovery.js";
 
 assert.equal(
   process.env.MACOS_COMPUTER_USE_E2E_VM,
@@ -42,19 +57,7 @@ const privateDir = await mkdtemp(resolve(tmpdir(), "mcu-rd-"));
 await chmod(privateDir, 0o700);
 const home = resolve(artifact, "home");
 await mkdir(home);
-const candidate =
-  process.env.MACOS_COMPUTER_USE_RUST_DISTRIBUTION_APP ??
-  resolve(
-    root,
-    existsSync(resolve(root, "build/rust/macOS Computer Use Worker.app"))
-      ? "build/rust/macOS Computer Use Worker.app"
-      : "build/macOS Computer Use Worker.app",
-  );
-const previous =
-  process.env.MACOS_COMPUTER_USE_RUST_PREVIOUS_APP ??
-  (existsSync(resolve(root, "dist/rust-previous.app"))
-    ? resolve(root, "dist/rust-previous.app")
-    : undefined);
+const { candidate, previous, upgradeInputs } = distributionInputs(root);
 const sourceCli = resolve(candidate, "Contents/MacOS/mcu");
 const destination = resolve(home, "Applications/macOS Computer Use Worker.app");
 const cli = resolve(destination, "Contents/MacOS/mcu");
@@ -122,34 +125,8 @@ async function mcu(
   else assert.equal(exit, expected, `${args.join(" ")}: ${stdout} ${stderr}`);
   return (result.data ?? { error: result.error }) as Data;
 }
-async function engine(
-  request: Record<string, unknown>,
-  session = "distribution-control",
-) {
-  return new Promise<Record<string, unknown>>((yes, no) => {
-    const connection = createConnection(socket);
-    let response = "";
-    connection.on("error", no);
-    connection.on("connect", () =>
-      connection.write(
-        `${JSON.stringify({ op: "call", id: randomUUID(), trace: { traceId: randomUUID(), spanId: randomUUID() }, timeout_ms: 30000, session_id: session, input_wait_ms: 0, request })}\n`,
-      ),
-    );
-    connection.on("data", (bytes) => {
-      response += bytes;
-      const newline = response.indexOf("\n");
-      if (newline >= 0) {
-        connection.end();
-        const reply = JSON.parse(response.slice(0, newline));
-        if (!reply.ok) no(new Error(JSON.stringify(reply.error)));
-        else yes(reply.data.data as Record<string, unknown>);
-      }
-    });
-    connection.setTimeout(35000, () =>
-      connection.destroy(new Error("engine response timeout")),
-    );
-  });
-}
+const engine = (request: Record<string, unknown>, session?: string) =>
+  engineCall(socket, request, session);
 async function eventually<T>(
   read: () => Promise<T>,
   accept: (value: T) => boolean,
@@ -164,6 +141,17 @@ async function eventually<T>(
   assert.ok(accept(value), `${label}: ${JSON.stringify(value)}`);
   return value;
 }
+const worker = () =>
+  engine({ method: "lifecycle", action: "status" }).catch(
+    () => ({}) as Record<string, unknown>,
+  );
+const capture = captureAlertFlow({
+  root,
+  directory: privateDir,
+  mcu,
+  worker,
+  until: eventually,
+});
 const watch = await startPromptWatch(root, [
   "dev.novnski.macos-computer-use.worker",
 ]);
@@ -173,7 +161,7 @@ let failure: string | undefined;
 try {
   assert.ok(
     previous,
-    "MACOS_COMPUTER_USE_RUST_PREVIOUS_APP must name a different-build-ID Rust app signed with the same certificate",
+    `MACOS_COMPUTER_USE_RUST_PREVIOUS_APP must name a different-build-ID Rust app signed with the same certificate; build receipt: ${JSON.stringify(upgradeInputs ?? null)}`,
   );
   const old = await mcu(
     ["install", previous, "--destination", destination],
@@ -182,6 +170,9 @@ try {
   );
   assert.equal(old.installed, destination);
   assert.ok(old.buildId);
+  // The build receipt names this predecessor.
+  if (!process.env.MACOS_COMPUTER_USE_RUST_PREVIOUS_APP)
+    assert.equal(old.sourceBuildId, upgradeInputs?.previous?.buildId);
   checks.push("certificate-verified transactional fresh installation");
   const damaged = resolve(artifact, "Damaged.app");
   await cp(candidate, damaged, { recursive: true });
@@ -220,8 +211,10 @@ try {
     "ok",
   );
   // Without capture checks no alert can appear, so upgrade and rollback are proven on their own.
-  if (captureChecks) assert.equal((await mcu(["doctor"])).status, "ok");
-  else assert.equal((await mcu(["status"])).ready, true);
+  if (captureChecks) {
+    const outcome = await capture.activeDoctor("fresh-install");
+    checks.push(`first capture after a fresh install: alert ${outcome}`);
+  } else assert.equal((await mcu(["status"])).ready, true);
   const owner = await mcu(["status", "--no-launch"]);
   assert.equal(owner.buildId, old.buildId);
   assert.equal(owner.ready, true);
@@ -237,34 +230,8 @@ try {
   checks.push(
     "installed LaunchServices app starts and passive doctor verifies live grants",
   );
-  const fixtureApp = resolve(artifact, "Batch Fixture.app");
-  const fixtureBinary = resolve(fixtureApp, "Contents/MacOS/batch-fixture");
   const fixtureState = resolve(privateDir, "fixture.json");
-  await mkdir(resolve(fixtureApp, "Contents/MacOS"), { recursive: true });
-  execFileSync(
-    "xcrun",
-    [
-      "swiftc",
-      "-swift-version",
-      "5",
-      "-framework",
-      "AppKit",
-      "e2e/BatchFixture.swift",
-      "-o",
-      fixtureBinary,
-    ],
-    { cwd: root, stdio: "pipe" },
-  );
-  await writeFile(
-    resolve(fixtureApp, "Contents/Info.plist"),
-    '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.novnski.macos-computer-use.fixture.batch</string><key>CFBundleName</key><string>Batch Fixture</string><key>CFBundleExecutable</key><string>batch-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>',
-  );
-  signForTests(fixtureApp);
-  fixture = await launchInBackground(fixtureApp, [fixtureState], async () =>
-    existsSync(fixtureState)
-      ? JSON.parse(await readFile(fixtureState, "utf8")).pid
-      : undefined,
-  );
+  fixture = await launchBatchFixture(root, artifact, fixtureState);
   const state = async () =>
     JSON.parse(await readFile(fixtureState, "utf8")) as {
       pid: number;
@@ -438,6 +405,17 @@ try {
   assert.notEqual(after.pid, before.pid);
   assert.equal(after.buildId, upgraded.buildId);
   assert.equal((await state()).count, expectedCount);
+  if (captureChecks) {
+    // Same path and signer, new code: record whether macOS asks again.
+    const outcome = await capture.activeDoctor("in-place-upgrade");
+    const upgradedPng = resolve(artifact, "fixture-upgraded.png");
+    await mcu(["screenshot", fixturePid, "--out", upgradedPng]);
+    assert.equal(
+      (await readFile(upgradedPng)).subarray(0, 8).toString("hex"),
+      "89504e470d0a1a0a",
+    );
+    checks.push(`capture after in-place upgrade works: alert ${outcome}`);
+  }
   await mcu(["restart"]);
   const restarted = await engine({ method: "lifecycle", action: "status" });
   assert.notEqual(restarted.pid, after.pid);
@@ -473,6 +451,20 @@ try {
   checks.push(
     "damaged predecessor refused without replacing the valid installation",
   );
+  const recovery = {
+    mcu,
+    worker,
+    until: eventually,
+    count: async () => (await state()).count,
+    destination,
+    sourceCli,
+    candidate,
+    previous,
+    home,
+    checks,
+    builds: { old, upgraded },
+  };
+  await installedRecovery(recovery);
   const processes = execFileSync("/bin/ps", ["-axo", "pid=,command="], {
     encoding: "utf8",
   })
@@ -524,17 +516,18 @@ try {
   checks.push(
     "repair/uninstall preserve user data and leave worker unreachable",
   );
+  await stagedRecovery(recovery);
 } catch (error) {
   failure = error instanceof Error ? error.stack : String(error);
 } finally {
   pending?.destroy();
-  if (existsSync(destination)) {
-    try {
-      await mcu(["uninstall", "--destination", destination], 0, sourceCli);
-    } catch (error) {
-      failure ??= `Cleanup failed: ${String(error)}`;
-    }
-  }
+  // Leave no alert and no installed worker behind, even after a failure.
+  failure ??= await capture.leaveNothingBehind(
+    captureChecks ? 3000 : 500,
+    existsSync(destination)
+      ? () => mcu(["uninstall", "--destination", destination], 0, sourceCli)
+      : undefined,
+  );
   fixture?.kill();
   await fixture?.exited;
   await cp(
@@ -542,8 +535,10 @@ try {
     resolve(artifact, "fixture-state.json"),
   ).catch(() => {});
   const observations = await watch.stop();
+  // Only the alert this suite answered may appear.
+  const unexplained = unexplainedPrompts(observations.prompts, capture.alerts);
   if (
-    observations.prompts.length ||
+    unexplained.length ||
     observations.setupWindows.length ||
     observations.frontmost.length
   )
@@ -551,11 +546,11 @@ try {
       "Permission or worker setup windows appeared; see prompt-watch.json";
   await writeFile(
     resolve(artifact, "prompt-watch.json"),
-    `${JSON.stringify(observations, null, 2)}\n`,
+    `${JSON.stringify({ ...observations, unexplained, alerts: capture.alerts }, null, 2)}\n`,
   );
   await writeFile(
     resolve(artifact, "result.json"),
-    `${JSON.stringify({ ok: !failure, suite: "rust-distribution", candidate, previous, destination, privateDir, captureChecks, checks, failure, transcript, repeat: "MACOS_COMPUTER_USE_E2E_VM=1 MACOS_COMPUTER_USE_RUST_PREVIOUS_APP=/path/to/previous.app bun e2e/rust-distribution.ts" }, null, 2)}\n`,
+    `${JSON.stringify({ ok: !failure, suite: "rust-distribution", candidate, previous, upgradeInputs, destination, privateDir, captureChecks, checks, alerts: capture.alerts, failure, transcript, repeat: "bun run build; MACOS_COMPUTER_USE_E2E_VM=1 bun e2e/rust-distribution.ts" }, null, 2)}\n`,
   );
 }
 if (failure) throw new Error(failure);
