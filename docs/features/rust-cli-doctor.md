@@ -50,6 +50,16 @@ Install, repair, rollback, uninstall:
 21. A foreign link is overwritten, or a refused repair changes anything but the swap it reports.
 22. Recovery replays work. Nothing in these commands sends a tool request; only idle shutdown.
 
+Baseline failures added on 2026-11-07, from run `2026-11-07T03-37-56-916Z`:
+
+23. `doctor`: the active capture probe selected a display with an empty included window list, and
+    ScreenCaptureKit returned -3811 on macOS 27, so a healthy Mac read as degraded. The probe now
+    excludes every shareable window. It still captures no user-window pixels and keeps only the
+    image's dimensions.
+24. `rust-cli-session-enrollment`: the suite aimed the CLI at a socket path the lab no longer
+    listens on, so the CLI correctly reported `worker_unreachable`. It now uses `lab.socket`. No
+    assertion changed.
+
 ## Commands
 
 ```sh
