@@ -283,7 +283,8 @@ export async function prepareUpgradeInputs(
   const previousBuildId = rustBuildManifest(previous).buildId;
   // Same rule as the upgrade suite: identical source re-signed proves no upgrade.
   if (previousBuildId === candidateBuildId) return remove("same-build-id");
-  const after = await staleness(root, commit, expected);
+  // Reused inputs were just verified; rebuilt ones must pass the same checks.
+  const after = stale.length ? await staleness(root, commit, expected) : [];
   assert.deepEqual(after, [], `Upgrade inputs are not usable: ${after}`);
   return {
     prepared: true,
