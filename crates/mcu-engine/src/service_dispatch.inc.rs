@@ -246,6 +246,7 @@ impl LocalEngine {
                 Ok(EngineResponse::OperatorStatus(status))
             }
             EngineRequest::TurnEnded { session_id } => {
+                crate::end_turn_compatibility_waits(&session_id);
                 self.workflow_disconnect(&session_id);
                 self.stop_start_placements(&session_id);
                 self.recordings.end_turn(&session_id);

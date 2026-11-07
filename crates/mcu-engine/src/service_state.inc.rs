@@ -71,6 +71,7 @@ impl LocalEngine {
             self.operator.apply(command.clone());
         }
         self.operator_cancel_capture_work(&command);
+        crate::operator_compatibility_waits(&command);
         #[cfg(target_os = "macos")]
         if matches!(&command, OperatorCommand::Pause | OperatorCommand::StopAll) {
             native::policy_stop_consumers();
