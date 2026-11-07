@@ -140,8 +140,13 @@ try {
       component: `${canary}-component`,
       fields: { typed: `${canary}-typed-text`, path: `${home}/Documents` },
     })}\n`;
-  await writeFile(tracePath, traceRecord("process_panic", "error"));
-  await writeFile(`${tracePath}.1`, traceRecord("span_end", "info"));
+  // Telemetry writes its logs 0600, and the summary refuses anything looser.
+  await writeFile(tracePath, traceRecord("process_panic", "error"), {
+    mode: 0o600,
+  });
+  await writeFile(`${tracePath}.1`, traceRecord("span_end", "info"), {
+    mode: 0o600,
+  });
   const artifactPath = resolve(directory, `diagnostics-${canary}.json`);
   const diagnosticsEnv = {
     MACOS_COMPUTER_USE_APP_PATH: app,
@@ -211,7 +216,8 @@ try {
         rowIds.includes(id),
       ) &&
       manifest.counts?.clientsRegistered === 1 &&
-      manifest.architecture === process.arch &&
+      manifest.architecture ===
+        (process.arch === "arm64" ? "aarch64" : process.arch) &&
       /^[0-9a-f]{64}$/.test(manifest.buildId ?? ""),
     { doctor: manifest.doctor, counts: manifest.counts },
   );
