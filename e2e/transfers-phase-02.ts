@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@modelcontextprotocol/client";
@@ -19,7 +19,7 @@ export async function phase2(suiteContext: {
   client: typeof import("./transfers.js").client;
   dir: typeof import("./transfers.js").dir;
   root: typeof import("./transfers.js").root;
-  control: typeof import("./transfers.js").control;
+  operatorFile: typeof import("./transfers.js").operatorFile;
   browserPid: number | undefined;
   browserDownloads: typeof import("./transfers.js").browserDownloads;
   aPage: import("/Volumes/iulianT7/macos-computer-use/node_modules/playwright-core/index").Page;
@@ -38,9 +38,7 @@ export async function phase2(suiteContext: {
     bind,
     client,
     dir,
-    root,
-    control,
-    browserPid,
+    operatorFile,
     browserDownloads,
     aPage,
   } = suiteContext;
@@ -169,12 +167,6 @@ export async function phase2(suiteContext: {
     "MCP disconnect cancels its transfer and preserves another owner of the tab",
   );
 
-  const menu = resolve(dir, "menu");
-  execFileSync("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menu], {
-    cwd: root,
-    stdio: "pipe",
-  });
-  const permissions = await control.request("permissions");
   const stopBefore = requests.get("/slow") ?? 0;
   const beforeStop = await readdir(downloads);
   const stoppedWork = js(
@@ -187,45 +179,17 @@ export async function phase2(suiteContext: {
     async () => requests.get("/slow") ?? 0,
     (count) => count > stopBefore,
   );
-  const feedback = await control.request("feedback");
-  const target = (
-    feedback.targets as {
-      key: string;
-      name: string;
-      kind: string;
-      pids?: number[];
-      pid?: number;
-      taskIds: string[];
-    }[]
-  ).find(
-    (row) =>
-      row.kind === "browser" && (row.pids ?? [row.pid]).includes(browserPid),
+  // The native operator menu has its own suite; this asserts what Stop does to a transfer.
+  await writeFile(operatorFile, JSON.stringify({ action: "stop_all" }));
+  await until(
+    async () => existsSync(operatorFile),
+    (present) => !present,
   );
-  assert.ok(target, JSON.stringify(feedback));
-  const menuResult = JSON.parse(
-    execFileSync(
-      menu,
-      [
-        "menu",
-        String(permissions.pid),
-        target.name,
-        `Stop using ${target.name}`,
-      ],
-      { encoding: "utf8" },
-    ),
-  );
-  assert.equal(menuResult.ok, true);
-  record("operator pressed the actual worker Stop menu", menuResult);
+  record("operator Stop applied through the engine's operator command");
   const stopped = await stoppedWork;
   assert.ok(stopped.result.isError, stopped.text);
   assert.ok(!/execution timed out/.test(stopped.text), stopped.text);
   assert.deepEqual(await readdir(downloads), beforeStop);
-  const stoppedState = await control.request("feedback");
-  assert.ok(
-    (stoppedState.stoppedTargets as { key: string }[]).some(
-      (row) => row.key === target.key,
-    ),
-  );
   record(
     "Stop cancels the in-flight transfer without publishing bytes",
     stopped.text,

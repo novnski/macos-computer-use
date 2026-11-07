@@ -1,7 +1,9 @@
 // Repeat: bun run build && bun run e2e:transfers
 // Managed headless Chromium, mock Keychain, fresh profile, real extension and MCP.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import {
   appendFile,
   chmod,
@@ -18,10 +20,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { chromium } from "playwright-core";
-import { productLaunch } from "../scripts/product-entrypoints.js";
+import { productAppPath } from "../scripts/product-entrypoints.js";
 import { nativeHostManifest } from "./browser-harness.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { socketPath } from "./socket-dir.js";
-import { stageTestWorker } from "./test-worker.js";
 import { phase1 } from "./transfers-phase-01.js";
 import { phase2 } from "./transfers-phase-02.js";
 
@@ -36,12 +38,51 @@ for (const path of [
   resolve(dir, "profile/NativeMessagingHosts"),
 ])
   await mkdir(path, { recursive: true });
-process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
-process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
-process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
-process.env.MACOS_COMPUTER_USE_ARTIFACT_DIR = downloads;
-export const { NativeWorker } = await import("../src/native.js");
-export const control = new NativeWorker();
+const environment = () =>
+  Object.fromEntries(
+    Object.entries(process.env).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
+  );
+const app = productAppPath(root, {
+  ...process.env,
+  MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
+});
+// The build no longer refreshes dist/extension, so a dist/ path would load a stale extension.
+const extensionPath = resolve(app, "Contents/Resources/mcp/extension");
+const privateDir = resolve(dir, "private");
+const registry = resolve(privateDir, "registry");
+await mkdir(registry, { recursive: true, mode: 0o700 });
+await chmod(privateDir, 0o700);
+const engineSocket = socketPath("transfers-engine.sock");
+const engineReady = resolve(privateDir, "ready");
+const engineStop = resolve(privateDir, "stop");
+export const operatorFile = resolve(privateDir, "operator.json");
+// The collector publishes only into an owner-private directory.
+await chmod(downloads, 0o700);
+const blockedSites = resolve(privateDir, "sites.txt");
+await writeFile(blockedSites, "");
+const engine = spawn(appBinary(root), ["--engine-host"], {
+  env: privateEngineEnvironment(
+    root,
+    {
+      ...environment(),
+      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+      MACOS_COMPUTER_USE_READY_FILE: engineReady,
+      MACOS_COMPUTER_USE_STOP_FILE: engineStop,
+      MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operatorFile,
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+      MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDir, "engine-trace.jsonl"),
+    },
+    "engine-host",
+  ),
+  stdio: "ignore",
+});
+for (let attempt = 0; !existsSync(engineReady); attempt++) {
+  assert.ok(attempt < 1500 && engine.exitCode === null, "engine ready");
+  await sleep(20);
+}
 export const records: { step: string; value?: unknown }[] = [];
 export const record = (step: string, value?: unknown) => {
   records.push({ step, value });
@@ -198,7 +239,7 @@ export const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 export const launcher = resolve(dir, "host");
 await writeFile(
   launcher,
-  `#!/bin/sh\nexport MACOS_COMPUTER_USE_SOCKET_PATH=${quote(process.env.MACOS_COMPUTER_USE_SOCKET_PATH)}\nexport MACOS_COMPUTER_USE_APP_PATH=${quote(process.env.MACOS_COMPUTER_USE_APP_PATH)}\nexec ${quote(process.execPath)} ${quote(resolve(root, "dist/browser-host.js"))} "$@"\n`,
+  `#!/bin/sh\nexport MACOS_COMPUTER_USE_ENGINE_SOCKET=${quote(engineSocket)}\nexport MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR=${quote(registry)}\nexport MACOS_COMPUTER_USE_SENSITIVE_SITES=${quote(blockedSites)}\nexport MACOS_COMPUTER_USE_LOG_STDERR=0\nexport MACOS_COMPUTER_USE_TRACE_FILE=${quote(resolve(privateDir, "browser-trace.jsonl"))}\nexec ${quote(resolve(root, "dist/mcu-browser-host"))} "$@"\n`,
 );
 await chmod(launcher, 0o700);
 await writeFile(
@@ -224,7 +265,8 @@ export const candidates = (await readdir(cache))
 export const context = await chromium.launchPersistentContext(
   resolve(dir, "profile"),
   {
-    headless: true,
+    // Policy finds an ordinary browser through AppKit, which never lists a headless one.
+    headless: false,
     executablePath: resolve(
       cache,
       candidates[0],
@@ -234,8 +276,8 @@ export const context = await chromium.launchPersistentContext(
     args: [
       "--use-mock-keychain",
       "--password-store=basic",
-      `--disable-extensions-except=${resolve(root, "dist/extension")}`,
-      `--load-extension=${resolve(root, "dist/extension")}`,
+      `--disable-extensions-except=${extensionPath}`,
+      `--load-extension=${extensionPath}`,
     ],
   },
 );
@@ -243,13 +285,20 @@ export const clients: Client[] = [];
 export let passed = false;
 export async function client(label: string) {
   const result = new Client({ name: label, version: "1" });
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
   const transport = new StdioClientTransport({
-    ...productLaunch(root, "mcp", env),
+    command: resolve(root, "dist/mcu-server"),
+    env: {
+      ...environment(),
+      MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+      MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+      MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
+      MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR: registry,
+      MACOS_COMPUTER_USE_DOWNLOAD_DIR: downloads,
+      MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(privateDir, "artifacts"),
+      MACOS_COMPUTER_USE_ISOLATED_ROOT: resolve(privateDir, "isolated"),
+      MACOS_COMPUTER_USE_DIST_DIR: resolve(app, "Contents/MacOS"),
+      MACOS_COMPUTER_USE_LOG_STDERR: "0",
+    },
     stderr: "pipe",
   });
   transport.stderr?.on("data", (chunk) => {
@@ -344,7 +393,7 @@ try {
     client,
     dir,
     root,
-    control,
+    operatorFile,
     browserPid,
     browserDownloads,
     aPage,
@@ -361,10 +410,15 @@ try {
 } finally {
   await Promise.all(clients.map((owner) => owner.close().catch(() => {})));
   await context.close();
-  await control
-    .request("shutdown_if_idle")
-    .catch((error) => record("shutdown", String(error)));
-  control.close();
+  await writeFile(engineStop, "stop\n");
+  for (let attempt = 0; engine.exitCode === null && attempt < 500; attempt++)
+    await sleep(20);
+  if (engine.exitCode !== 0) {
+    engine.kill();
+    record("engine stop", { exitCode: engine.exitCode });
+    passed = false;
+    process.exitCode = 1;
+  }
   server.closeAllConnections();
   server.close();
   await writeFile(

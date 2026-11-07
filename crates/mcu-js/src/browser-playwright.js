@@ -16,16 +16,7 @@ function makeBrowserPlaywright(request,tab,helpers){
   const origin=()=>{const value=request('info').tab.url;return new URL(value).origin;};
   const cdp=(method,params={})=>request('cdp',{method,params,origin:origin()});
   const bytes=browserUtf8Bytes,decode64=browserDecode64,encode64=browserEncode64;
-  const requestObject=(id,data={})=>{
-    let value=requests.get(id);if(value)return value;
-    const headers=data.headers??{};
-    value=freeze({url:()=>data.url??'',method:()=>data.method??'GET',headers:()=>({...headers}),allHeaders:async()=>({...headers}),postData:()=>data.postData??null,postDataJSON:()=>data.postData?JSON.parse(data.postData):null,resourceType:()=>String(data.resourceType??'other').toLowerCase(),isNavigationRequest:()=>data.resourceType==='Document',failure:()=>data.failure??null,frame:()=>frame([{id:data.frameId,deep:true}]),response:async()=>data.response??null,_data:data});
-    if(requests.size>=500)requests.delete(requests.keys().next().value);requests.set(id,value);return value;
-  };
-  const responseObject=(id,data,req)=>{
-    const body=async()=>{const result=cdp('Network.getResponseBody',{requestId:id});return result.base64Encoded?decode64(result.body):bytes(result.body);};
-    return freeze({url:()=>data.url,status:()=>data.status,statusText:()=>data.statusText,ok:()=>data.status>=200&&data.status<300,headers:()=>({...data.headers}),allHeaders:async()=>({...data.headers}),request:()=>req,frame:()=>req.frame(),body,text:async()=>new TextDecoder().decode(await body()),json:async()=>JSON.parse(new TextDecoder().decode(await body())),finished:async()=>null,fromServiceWorker:()=>data.fromServiceWorker===true});
-  };
+  const {requestObject,responseObject}=makeBrowserNetworkObjects({requests,freeze,cdp,bytes,decode64,frame:scope=>frame(scope)});
   const emit=async(name,value)=>{
     for(const entry of [...(listeners.get(name)??[])]){if(entry.once)remove(name,entry.original);await entry.callback(value);}
     for(const waiter of [...waiters])if(waiter.name===name&&(!waiter.predicate||await waiter.predicate(value))){waiters.delete(waiter);waiter.resolve(value);}
@@ -51,7 +42,7 @@ function makeBrowserPlaywright(request,tab,helpers){
             const binding=bindings.get(data.name);if(!binding)continue;let payload;try{payload=JSON.parse(data.payload);}catch{throw new Error('invalid_binding_payload');}
             try{const result=await binding.callback(...(binding.functionOnly?payload.args:[{page,frame:frame([{id:data.frameId,deep:true}]),context:null},...payload.args]));request('binding',{action:'resolve',id:binding.id,contextId:data.executionContextId,sequence:payload.sequence,value:result??null});}catch(error){request('binding',{action:'resolve',id:binding.id,contextId:data.executionContextId,sequence:payload.sequence,error:String(error)});}
           }
-          else if(event.method==='Network.requestWillBeSent'){activeRequests.add(id);lastNetworkChange=Date.now();const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId});await emit('request',req);}
+          else if(event.method==='Network.requestWillBeSent'){activeRequests.add(id);lastNetworkChange=Date.now();const req=requestObject(id,{...data.request,resourceType:data.type,frameId:data.frameId}),hop=req._data.redirectedFrom;if(data.redirectResponse&&hop&&!hop._data.response){const answer=responseObject(id,{...data.redirectResponse,redirectHop:true},hop);hop._data.response=answer;await emit('response',answer);await emit('requestfinished',hop);}await emit('request',req);}
           else if(event.method==='Network.responseReceived'){const req=requestObject(id,{url:data.response.url,resourceType:data.type,frameId:data.frameId});const response=responseObject(id,data.response,req);req._data.response=response;await emit('response',response);}
           else if(event.method==='Network.loadingFinished'){activeRequests.delete(id);lastNetworkChange=Date.now();await emit('requestfinished',requestObject(id));}
           else if(event.method==='Network.loadingFailed'){activeRequests.delete(id);lastNetworkChange=Date.now();const req=requestObject(id);req._data.failure={errorText:data.errorText};await emit('requestfailed',req);}
@@ -59,7 +50,7 @@ function makeBrowserPlaywright(request,tab,helpers){
           else if(event.method==='Page.loadEventFired')await emit('load',page);
           else if(event.method==='Page.domContentEventFired')await emit('domcontentloaded',page);
           else if(event.method==='Page.frameNavigated')await emit('framenavigated',frame([{id:data.frame.id,deep:true}]));
-          else if(event.method==='Runtime.consoleAPICalled')await emit('console',freeze({type:()=>data.type,text:()=>data.args.map(arg=>arg.value===undefined?arg.description:String(arg.value)).join(' '),args:()=>data.args.map(arg=>freeze({jsonValue:async()=>arg.value})),location:()=>({url:data.stackTrace?.callFrames?.[0]?.url??'',lineNumber:data.stackTrace?.callFrames?.[0]?.lineNumber??0,columnNumber:0})}));
+          else if(event.method==='Runtime.consoleAPICalled')await emit('console',freeze({timestamp:()=>data.timestamp,type:()=>data.type,text:()=>data.args.map(arg=>arg.value===undefined?arg.description:String(arg.value)).join(' '),args:()=>data.args.map(arg=>freeze({jsonValue:async()=>arg.value})),location:()=>({url:data.stackTrace?.callFrames?.[0]?.url??'',lineNumber:data.stackTrace?.callFrames?.[0]?.lineNumber??0,columnNumber:0})}));
           else if(event.method==='Runtime.exceptionThrown')await emit('pageerror',new Error(data.exceptionDetails?.text??'page error'));
           else if(event.method==='Page.javascriptDialogOpening'){const dialog=await tab.getJsDialog();if(dialog)await emit('dialog',freeze({type:()=>dialog.type,message:()=>dialog.message,defaultValue:()=>dialog.defaultValue,accept:dialog.accept,dismiss:dialog.dismiss,page:()=>page}));}
         }
@@ -67,7 +58,7 @@ function makeBrowserPlaywright(request,tab,helpers){
     } finally{pumping=false;}
   };
   const remove=(name,callback)=>{const entries=listeners.get(name)??[];listeners.set(name,entries.filter(entry=>entry.original!==callback));return page;};
-  const on=(name,callback,once=false)=>{if(name==='filechooser')files.arm();if(typeof callback!=='function')throw new TypeError('listener expects callback');ensure();const entries=listeners.get(name)??[];entries.push({original:callback,callback:guardCallback(callback),once});listeners.set(name,entries);return page;};
+  const on=(name,callback,once=false)=>{if(name==='download')throw new Error("download_listener_unsupported: await tab.playwright.waitForEvent('download') before the triggering action");if(name==='filechooser')files.arm();if(typeof callback!=='function')throw new TypeError('listener expects callback');ensure();const entries=listeners.get(name)??[];entries.push({original:callback,callback:guardCallback(callback),once});listeners.set(name,entries);return page;};
   const waitForEvent=async(name,input={})=>{
     if(name==='download'&&helpers.waitForDownload)return helpers.waitForDownload(input);
     if(name==='filechooser')files.arm();
@@ -92,7 +83,7 @@ function makeBrowserPlaywright(request,tab,helpers){
   let pointer={x:0,y:0};
   const mouse=freeze({click:(x,y,config)=>{pointer={x,y};return input('click',{x,y,...options(config,['button','clickCount','delay'])});},dblclick:(x,y,config)=>{pointer={x,y};return input('click',{x,y,...options(config,['button','delay']),clickCount:2});},move:async(x,y,config)=>{const setting=options(config,['steps']),steps=setting.steps??1;if(!Number.isInteger(steps)||steps<1||steps>1000)throw new TypeError('steps must be 1..1000');const start=pointer,path=Array.from({length:steps},(_,index)=>({x:start.x+(x-start.x)*(index+1)/steps,y:start.y+(y-start.y)*(index+1)/steps}));pointer={x,y};return input('move',{x,y,path});},down:config=>input('mouseDown',{...pointer,...options(config,['button','clickCount'])}),up:config=>input('mouseUp',{...pointer,...options(config,['button','clickCount'])}),wheel:(deltaX,deltaY)=>input('wheel',{...pointer,deltaX,deltaY})});
   const frame=scope=>{if(scope.length===1&&scope[0].id&&scope[0].deep&&scope[0].id===request('frame_tree').tree.frame.id)return page;
-    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files,timeout:()=>defaultTimeout,invalidate:helpers.invalidate});
+    const locators=makeBrowserLocator(request,scope,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files,page:()=>page,timeout:()=>defaultTimeout,invalidate:helpers.invalidate});
     const query=(kind,value,input)=>locators.query(kind,value,input);
     const object={locator:(value,input)=>{const loc=query('css',value);return input===undefined?loc:loc.filter(input);},getByRole:(value,input)=>query('role',value,input),getByText:(value,input)=>query('text',value,input),getByLabel:(value,input)=>query('label',value,input),getByPlaceholder:(value,input)=>query('placeholder',value,input),getByTestId:value=>query('testId',value),getByAltText:(value,input)=>query('alt',value,input),getByTitle:(value,input)=>query('title',value,input),
       evaluate:(source,arg)=>evaluate(source,arg,{frame:scope}),evaluateHandle:(source,arg)=>evaluate(source,arg,{frame:scope,asHandle:true}),
@@ -101,16 +92,16 @@ function makeBrowserPlaywright(request,tab,helpers){
       waitForFunction:async(source,arg,input)=>{const config=options(input,['timeout','timeoutMs','polling']),deadline=Date.now()+(config.timeoutMs??config.timeout??defaultTimeout);do{if(await evaluate(source,arg,{frame:scope}))return;await sleep(typeof config.polling==='number'?config.polling:50);}while(Date.now()<deadline);throw new Error('wait_timeout');},
       content:()=>evaluate('document.documentElement.outerHTML',undefined,{frame:scope}),
     };
-    for(const name of ['click','dblclick','fill','type','press','check','uncheck','selectOption','hover','focus','dispatchEvent','textContent','innerText','innerHTML','inputValue','getAttribute','setInputFiles','isVisible','isHidden','isChecked','isDisabled','isEnabled','isEditable'])object[name]=(selector,...args)=>query('css',selector)[name](...args);
+    for(const name of ['tap','setChecked','click','dblclick','fill','type','press','check','uncheck','selectOption','hover','focus','dispatchEvent','textContent','innerText','innerHTML','inputValue','getAttribute','setInputFiles','isVisible','isHidden','isChecked','isDisabled','isEnabled','isEditable'])object[name]=(selector,...args)=>query('css',selector)[name](...args);
     installBrowserPageWaits(object,request,scope,{options,pump,sleep,ensure:()=>ensure(true),matches,invalidate:helpers.invalidate,timeout:()=>defaultNavigationTimeout,networkIdle:()=>activeRequests.size===0&&Date.now()-lastNetworkChange>=500,navigationResponse:url=>[...requests.values()].find(value=>value.url()===url)?._data.response});
-    const extended=addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files,timeout:()=>defaultTimeout,invalidate:helpers.invalidate})});return scope.length?freeze(extended):extended;
+    const extended=addBrowserPageMethods(object,request,scope,{options,query,frame,screenshot,pump,waitForEvent,invalidate:helpers.invalidate,page:()=>page,waitForLoadState:(...args)=>page.waitForLoadState(...args),locators:at=>makeBrowserLocator(request,at,{options,freeze,plans,evaluate,pump,downloadMedia,screenshot,createFrame:frame,files,page:()=>page,timeout:()=>defaultTimeout,invalidate:helpers.invalidate})});return scope.length?freeze(extended):extended;
   };
   page=frame([]);
-  Object.assign(page,{context:helpers.context,keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,close:tab.close,screenshot,domSnapshot:()=>tab.getAXState({emit:false}),
+  Object.assign(page,{context:helpers.context,keyboard,mouse,title:tab.title,url:()=>request('info').tab.url,close:tab.close,screenshot,isClosed:()=>{try{request('info');return false;}catch{return true;}},...makeBrowserEmulation({options,cdp,evaluate}),
     frame:selector=>frame([{...(typeof selector==='string'?{name:selector}:{...selector,url:selector.url instanceof RegExp?pattern(selector.url):selector.url}),deep:true}]),mainFrame:()=>page,frames:()=>{const tree=request('frame_tree').tree,all=[page];const walk=node=>{for(const child of node.childFrames??[]){all.push(frame([{id:child.frame.id,deep:true}]));walk(child);}};walk(tree);return all;},
     exposeBinding:async(name,callback,input)=>{options(input,['handle']);if(input?.handle)throw new Error('binding_handle_arguments_unavailable');if(typeof callback!=='function')throw new TypeError('exposeBinding expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:false});},
     exposeFunction:async(name,callback)=>{if(typeof callback!=='function')throw new TypeError('exposeFunction expects callback');ensure();const result=request('binding',{action:'register',name});bindings.set(result.internal,{...result,callback:guardCallback(callback),functionOnly:true});},
-    on:(name,callback)=>on(name,callback),once:(name,callback)=>on(name,callback,true),addListener:(name,callback)=>on(name,callback),off:remove,removeListener:remove,removeAllListeners:async(name)=>{if(name===undefined)listeners.clear();else listeners.delete(name);},waitForEvent,
+    on:(name,callback)=>on(name,callback),once:(name,callback)=>on(name,callback,true),addListener:(name,callback)=>on(name,callback),prependListener:(name,callback)=>on(name,callback),off:remove,removeListener:remove,removeAllListeners:async(name)=>{if(name===undefined)listeners.clear();else listeners.delete(name);},waitForEvent,
     waitForRequest:(matcher,input)=>waitForEvent('request',{...input,predicate:request=>matches(request,matcher)}),waitForResponse:(matcher,input)=>waitForEvent('response',{...input,predicate:response=>matches(response,matcher)}),
     waitForTimeout:async ms=>{if(!Number.isFinite(ms)||ms<0||ms>30000)throw new TypeError('invalid timeout');const end=Date.now()+ms;do{await sleep(Math.min(50,Math.max(0,end-Date.now())));await pump();}while(Date.now()<end);},
     route:async(matcher,callback,input)=>{if(typeof callback!=='function'||!pattern(matcher))throw new TypeError('route expects URL pattern and callback');const config=options(input,['times']);if(config.times!==undefined&&(!Number.isInteger(config.times)||config.times<1))throw new TypeError('invalid route times');request('route',{action:'enable'});routes.push({matcher,callback:guardCallback(callback),original:callback,times:config.times});ensure();},

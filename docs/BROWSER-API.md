@@ -159,6 +159,26 @@ helpers are `domSnapshot()` (including frame snapshots), `elementInfo({x,y})`,
 `downloadMedia()`. Reference-style `timeoutMs` options are adapted to Playwright
 timeouts. `waitForLoadState` also accepts `{state,timeoutMs}`.
 
+The Rust runtime implements this surface natively rather than proxying Node objects. Also
+available: page and frame `$`, `$$`, `ariaSnapshot()`, `domSnapshot()`, `setContent()`,
+`addScriptTag()`, `addStyleTag()`, `tap()` and `setChecked()`; frame `frameElement()` and `page()`;
+page `isClosed()`, `viewportSize()`, `setViewportSize()` and `emulateMedia()`; locator
+`elementHandle(s)()`, `ariaSnapshot()`, `frameLocator()`, `page()` and `describe()`; request
+`redirectedFrom/To()`, `headerValue()`, `headersArray()` and `postDataBuffer()`; response
+`headerValue(s)()` and `headersArray()`. Each redirect hop is its own request, and a redirect
+response has no retained body. `ariaSnapshot` is a bounded subset of Playwright's YAML and never
+shows a secure field's value. `addScriptTag({path})` refuses because it would read a host file.
+
+Not implemented; these throw instead of pretending:
+
+- Persist past the current document, so they could outrun the origin and site checks:
+  `addInitScript`, `setExtraHTTPHeaders`, `routeFromHAR`, `routeWebSocket`.
+- Would claim the user's profile as task state: context cookies, storage state, permissions,
+  geolocation, credentials, offline mode and `newContext`.
+- Would take the screen or stop a task: `bringToFront`, `pause`.
+- Not ported: `pdf`, `video`, `opener`, `workers`, `clock`, `coverage`, `touchscreen`,
+  `page.request`, `route.fetch`, `addLocatorHandler`, `locator.highlight`, `request.sizes/timing`.
+
 Page evaluation is ordinary Playwright evaluation, including mutations; the
 reference product's read-only evaluation policy is not reproduced here.
 

@@ -14,6 +14,27 @@ function addBrowserPageMethods(object,request,scope,helpers){
   object.elementInfo=async input=>{const {x,y,...config}=options(input,['x','y','includeNonInteractable']);return request('locator',{method:'elementInfo',point:{x,y},args:[config],frame:scope}).value;};
   object.elementScreenshot=async input=>{const {x,y,...config}=options(input,['x','y','includeNonInteractable']);request('locator',{method:'probeOverlay',point:{x,y},args:[config],frame:scope});try{return await screenshot({emit:false});}finally{request('locator',{method:'probeOverlay',action:'remove',frame:scope});}};
   object.waitForNavigation=async input=>{const config=options(input,['timeout','timeoutMs','waitUntil','url']);const target=await helpers.waitForEvent('framenavigated',{timeout:config.timeoutMs??config.timeout,predicate:current=>!config.url||current.url()===config.url});await helpers.waitForLoadState(config.waitUntil??'load',config.timeoutMs!==undefined?{timeoutMs:config.timeoutMs}:config.timeout!==undefined?{timeout:config.timeout}:undefined);return target;};
+  if(scope.length)object.page=()=>helpers.page();
+  object.frameElement=async()=>object.owner().elementHandle();
+  object.$=async selector=>{const found=query('css',selector);return (await found.count())?found.first().elementHandle():null;};
+  object.$$=async selector=>query('css',selector).elementHandles();
+  object.ariaSnapshot=input=>query('css','body').ariaSnapshot(input);
+  object.domSnapshot=async()=>{
+    const parts=[],visit=async(current,root)=>{let text;try{text=await current.ariaSnapshot();}catch(error){text=`[unavailable: ${String(error?.message??error).slice(0,120)}]`;}parts.push(root?text:`Frame ${current.url()}:\n${text}`);for(const child of current.childFrames())await visit(child,false);};
+    await visit(object,true);return parts.join('\n');
+  };
+  object.setContent=async(html,input)=>{
+    if(typeof html!=='string')throw new TypeError('setContent expects HTML text');const config=options(input,['timeout','timeoutMs','waitUntil']);helpers.invalidate?.();
+    await object.evaluate(value=>{document.open();document.write(value);document.close();},html);
+    await object.waitForLoadState(config.waitUntil??'load',config.timeoutMs!==undefined?{timeoutMs:config.timeoutMs}:config.timeout!==undefined?{timeout:config.timeout}:undefined);
+  };
+  const addTag=(kind,fields)=>async input=>{
+    const config=options(input,fields);if((typeof config.content==='string')===(typeof config.url==='string'))throw new TypeError(`${kind} tag expects exactly one of content or url`);
+    const added=await object.evaluateHandle(({kind,content,url,type,id})=>new Promise((resolve,reject)=>{const external=typeof url==='string',tag=document.createElement(kind==='script'?'script':external?'link':'style');if(id)tag.id=id;if(kind==='script'&&type)tag.type=type;if(external){tag.onload=()=>resolve(tag);tag.onerror=()=>reject(new Error(`${kind}_tag_load_failed`));if(kind==='script')tag.src=url;else{tag.rel='stylesheet';tag.href=url;}}else tag.textContent=content;(document.head??document.documentElement).append(tag);if(!external)resolve(tag);}),{kind,content:config.content,url:config.url,type:config.type,id:config.id});
+    return added.asElement();
+  };
+  object.addScriptTag=addTag('script',['content','url','type','id']);
+  object.addStyleTag=addTag('style',['content','url']);
   object.selectText=(selector,input)=>query('css',selector).selectText(input);
   object.dragAndDrop=(source,target,input)=>query('css',source).dragTo(query('css',target),input);
   object.$eval=(selector,source,arg)=>query('css',selector).evaluate(source,arg);
@@ -54,6 +75,8 @@ async function finishBrowserAction(request,result,helpers={}){
   }}catch(error){helpers.invalidate?.();if(error&&typeof error==='object')error.details={...(error.details??{}),delivery:'unknown',requiresObservation:true};throw error;}
 }
 
+function browserHeaderValue(headers,name){const wanted=String(name).toLowerCase();for(const key of Object.keys(headers))if(key.toLowerCase()===wanted)return String(headers[key]);return null;}
+function browserHeaderArray(headers){return Object.keys(headers).flatMap(name=>String(headers[name]).split('\n').map(value=>({name,value})));}
 function browserUtf8Bytes(text){return new TextEncoder().encode(text);}
 function browserDecode64(value){const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/',result=[];let buffer=0,bits=0;for(const char of value){if(char==='=')break;const n=alphabet.indexOf(char);if(n<0)continue;buffer=(buffer<<6)|n;bits+=6;if(bits>=8){bits-=8;result.push((buffer>>bits)&255);}}return new Uint8Array(result);}
 function browserEncode64(value){const data=typeof value==='string'?browserUtf8Bytes(value):value,alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';let result='';for(let i=0;i<data.length;i+=3){const n=(data[i]<<16)|((data[i+1]??0)<<8)|(data[i+2]??0);result+=alphabet[(n>>18)&63]+alphabet[(n>>12)&63]+(i+1<data.length?alphabet[(n>>6)&63]:'=')+(i+2<data.length?alphabet[n&63]:'=');}return result;}

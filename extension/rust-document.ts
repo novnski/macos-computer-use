@@ -272,7 +272,7 @@ export function rustDocumentOperation(
   }
   if (input.operation === "inspect") {
     try {
-      return inspect(input, node);
+      return inspect(input, node, { role, name });
     } catch (error) {
       return failure(
         error instanceof Error ? error.message : "browser_read_failed",

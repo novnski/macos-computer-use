@@ -218,6 +218,12 @@ pub(crate) fn install<'js>(
             "\n",
             include_str!("browser-snapshot.js"),
             "\n",
+            include_str!("browser-dom-cua.js"),
+            "\n",
+            include_str!("browser-emulation.js"),
+            "\n",
+            include_str!("browser-network-objects.js"),
+            "\n",
             include_str!("browser-registry.js"),
             "\n",
             include_str!("browser.js")
