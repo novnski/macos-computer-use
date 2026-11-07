@@ -38,10 +38,13 @@ MCP tool `macos_wait` (read-only):
 stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
 `matchedAtEpochMs`, `trigger`, per-condition `detail`, event counters, the
 resources it used, and (with `app` and `observe`) a fresh `observation`.
-`macos_feedback` reports live counts under `waits` (`active`,
-`axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
-`fileSources`) plus lifetime `totals`. The Rust engine polls file conditions, so `fileSources`
-counts the file conditions live waits are polling.
+`macos_feedback` reports live counts under `waits` (`active`, `sessionActive` for the calling
+session, `axObservers`, `axRegistrations`, `workspaceObservers`, `screenStreams`,
+`fileSources`) plus lifetime `totals` (`started`, `matched`, `timedOut`, `cancelled`, `failed`)
+for this worker process. The Rust engine polls file conditions, so `fileSources`
+counts the file conditions live waits are polling. A wait counts as `cancelled` when the request is
+cancelled or the operator pauses or stops it. `totals` is updated before `active` drops. Internal
+waits for action expectations and saved workflows count too.
 
 JavaScript: `await app.waitFor(conditionOrList, {mode, timeoutMs, recheckMs, observe,
 emit})` adopts the returned observation for the next action;

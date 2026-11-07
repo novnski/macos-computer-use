@@ -194,16 +194,30 @@ impl LocalEngine {
         seed: CompatibilityWaitSeed,
         control: &RequestControl,
     ) -> Result<CompatibilityWaitResult, EngineError> {
+        let CompatibilityWaitSeed {
+            mut activity,
+            app,
+            intervention,
+            states,
+            observer,
+        } = seed;
+        let result = self.run_compatibility_wait(options, app, intervention, states, observer, control);
+        activity.outcome = Some(WaitOutcome::of(&result));
+        result
+    }
+
+    fn run_compatibility_wait(
+        &self,
+        options: CompatibilityWaitOptions,
+        app: Option<RunningApplication>,
+        intervention: Option<InterventionStatus>,
+        mut states: Vec<CompatibilityWaitState>,
+        observer: Option<native::NativeWaitObserver>,
+        control: &RequestControl,
+    ) -> Result<CompatibilityWaitResult, EngineError> {
         validate_compatibility_wait(&options)?;
         let started = Instant::now();
         let deadline = started + Duration::from_millis(options.timeout_ms);
-        let CompatibilityWaitSeed {
-            _activity,
-            app,
-            intervention,
-            mut states,
-            observer,
-        } = seed;
         let mut checks = 0u64;
         let mut matched = Vec::new();
         let mut final_observation = None;

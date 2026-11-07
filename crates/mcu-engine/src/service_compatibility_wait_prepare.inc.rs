@@ -2,21 +2,108 @@ static ACTIVE_COMPATIBILITY_WAITS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 static ACTIVE_WAIT_FILE_SOURCES: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+/// Per-session live counts and lifetime outcomes, as `macos_feedback.waits` publishes them.
+struct WaitLedger {
+    sessions: std::collections::BTreeMap<String, usize>,
+    started: u64,
+    matched: u64,
+    timed_out: u64,
+    cancelled: u64,
+    failed: u64,
+}
+static WAIT_LEDGER: std::sync::Mutex<WaitLedger> = std::sync::Mutex::new(WaitLedger {
+    sessions: std::collections::BTreeMap::new(),
+    started: 0,
+    matched: 0,
+    timed_out: 0,
+    cancelled: 0,
+    failed: 0,
+});
+fn wait_ledger() -> std::sync::MutexGuard<'static, WaitLedger> {
+    WAIT_LEDGER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+#[derive(Clone, Copy)]
+enum WaitOutcome {
+    Matched,
+    TimedOut,
+    Cancelled,
+    Failed,
+}
+impl WaitOutcome {
+    fn of(result: &Result<CompatibilityWaitResult, EngineError>) -> Self {
+        match result {
+            Ok(result) if result.matched => Self::Matched,
+            Ok(_) | Err(EngineError::TimeoutBeforeDispatch | EngineError::TimeoutAfterDispatch) => {
+                Self::TimedOut
+            }
+            Err(
+                EngineError::CancelledBeforeDispatch
+                | EngineError::CancelledAfterDispatch
+                | EngineError::OperatorPaused
+                | EngineError::AppStoppedByUser,
+            ) => Self::Cancelled,
+            Err(_) => Self::Failed,
+        }
+    }
+}
 struct WaitActivity {
+    session: String,
     file_sources: usize,
+    outcome: Option<WaitOutcome>,
 }
 impl WaitActivity {
-    fn enter(file_sources: usize) -> Self {
+    fn enter(session: &str, file_sources: usize) -> Self {
+        {
+            let mut ledger = wait_ledger();
+            ledger.started += 1;
+            *ledger.sessions.entry(session.to_owned()).or_default() += 1;
+        }
         ACTIVE_COMPATIBILITY_WAITS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         ACTIVE_WAIT_FILE_SOURCES.fetch_add(file_sources, std::sync::atomic::Ordering::AcqRel);
-        Self { file_sources }
+        Self {
+            session: session.to_owned(),
+            file_sources,
+            outcome: None,
+        }
     }
 }
 impl Drop for WaitActivity {
+    /// Outcome first, so a reader that sees the wait gone also sees it counted. A prepared wait
+    /// dropped without finishing counts as failed.
     fn drop(&mut self) {
+        {
+            let mut ledger = wait_ledger();
+            match self.outcome.unwrap_or(WaitOutcome::Failed) {
+                WaitOutcome::Matched => ledger.matched += 1,
+                WaitOutcome::TimedOut => ledger.timed_out += 1,
+                WaitOutcome::Cancelled => ledger.cancelled += 1,
+                WaitOutcome::Failed => ledger.failed += 1,
+            }
+            if let Some(count) = ledger.sessions.get_mut(&self.session) {
+                *count -= 1;
+                if *count == 0 {
+                    ledger.sessions.remove(&self.session);
+                }
+            }
+        }
         ACTIVE_COMPATIBILITY_WAITS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
         ACTIVE_WAIT_FILE_SOURCES.fetch_sub(self.file_sources, std::sync::atomic::Ordering::AcqRel);
     }
+}
+fn session_active_compatibility_waits(session: &str) -> usize {
+    wait_ledger().sessions.get(session).copied().unwrap_or(0)
+}
+fn compatibility_wait_totals() -> serde_json::Value {
+    let ledger = wait_ledger();
+    serde_json::json!({
+        "started": ledger.started,
+        "matched": ledger.matched,
+        "timedOut": ledger.timed_out,
+        "cancelled": ledger.cancelled,
+        "failed": ledger.failed,
+    })
 }
 fn active_compatibility_waits() -> usize {
     ACTIVE_COMPATIBILITY_WAITS.load(std::sync::atomic::Ordering::Acquire)
@@ -26,7 +113,7 @@ fn active_wait_file_sources() -> usize {
 }
 
 pub(crate) struct CompatibilityWaitSeed {
-    _activity: WaitActivity,
+    activity: WaitActivity,
     app: Option<RunningApplication>,
     intervention: Option<InterventionStatus>,
     states: Vec<CompatibilityWaitState>,
@@ -110,7 +197,8 @@ impl LocalEngine {
             None
         };
         Ok(CompatibilityWaitSeed {
-            _activity: WaitActivity::enter(
+            activity: WaitActivity::enter(
+                control.session_id(),
                 options
                     .conditions
                     .iter()

@@ -56,11 +56,13 @@ impl LocalEngine {
         let (ax_observers, ax_registrations) = crate::native::wait_observer_counts();
         value["waits"] = json!({
             "active": crate::active_compatibility_waits(),
+            "sessionActive": crate::session_active_compatibility_waits(session),
             "axObservers": ax_observers,
             "axRegistrations": ax_registrations,
-            "workspaceObservers": ax_observers,
+            "workspaceObservers": crate::native::wait_workspace_observer_count(),
             "screenStreams": 0,
             "fileSources": crate::active_wait_file_sources(),
+            "totals": crate::compatibility_wait_totals(),
         });
         let own = value["cursors"]
             .as_array()

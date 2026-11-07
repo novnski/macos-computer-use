@@ -12,6 +12,24 @@ pub(super) fn wait_observer_counts() -> (usize, usize) {
 }
 static ACTIVE_WAIT_OBSERVERS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
+static ACTIVE_WAIT_WORKSPACE_OBSERVERS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+pub(super) fn wait_workspace_observer_count() -> usize {
+    ACTIVE_WAIT_WORKSPACE_OBSERVERS.load(Ordering::Acquire)
+}
+/// Held on the observer thread for as long as its workspace tokens are registered.
+struct WorkspaceObserverCount(usize);
+impl WorkspaceObserverCount {
+    fn raise(count: usize) -> Self {
+        ACTIVE_WAIT_WORKSPACE_OBSERVERS.fetch_add(count, Ordering::AcqRel);
+        Self(count)
+    }
+}
+impl Drop for WorkspaceObserverCount {
+    fn drop(&mut self) {
+        ACTIVE_WAIT_WORKSPACE_OBSERVERS.fetch_sub(self.0, Ordering::AcqRel);
+    }
+}
 
 struct WaitEventQueue {
     events: Mutex<std::collections::VecDeque<NativeWaitEvent>>,
@@ -226,6 +244,7 @@ pub(super) fn wait_observer(
             let _finished = Finished(queue.clone());
             objc2::rc::autoreleasepool(|_| {
                 let workspace = wait_workspace_notifications(queue.clone());
+                let _workspace_count = WorkspaceObserverCount::raise(workspace.observers.len());
                 let pid = app.as_ref().map_or(0, |app| app.pid);
                 let mut context = Box::new(WaitObserverContext {
                     pid,
