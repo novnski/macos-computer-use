@@ -2,6 +2,7 @@ mod arguments;
 mod browser;
 mod config;
 mod config_json;
+mod diagnostics;
 mod direct;
 mod installation;
 mod output;
@@ -51,7 +52,7 @@ impl From<serde_json::Error> for Failure {
 fn run(args: &Arguments) -> Result<(Value, u8)> {
     if args.command == "help" || args.flag("help") {
         println!(
-            "mcu — macOS Computer Use\n\npermissions, apps, observe, screenshot, click, type, set, key, scroll, wait, menu, layout\ndoctor [--passive] [--no-launch]\ninstall-client <claude|claude-desktop|codex|cursor|gemini|opencode|vscode> [--gateway] [--dry-run] [--force]\ninstall-skill [claude|codex|all] [--dry-run] [--force]\ninstall-browser [--browser ID ...|--all] [--replace] [--dry-run]\ninstall [SOURCE.app] [--destination PATH] [--restart]\nrepair [SOURCE.app] [--destination PATH]\nrollback [--destination PATH] [--restart]\nuninstall [--destination PATH]\nsetup, status, restart, stop, browsers, version, mcp, gateway [--status|--stop]\nworker-stdio, worker-daemon SOCKET\n\nEvery command accepts --json and --no-launch. Select one target with --role/--title/--label/--description/--value [--exact] [--nth N].\nExit: 0 success, 1 error, 2 unreachable, 3 outcome unknown (observe; never replay), 64 usage."
+            "mcu — macOS Computer Use\n\npermissions, apps, observe, screenshot, click, type, set, key, scroll, wait, menu, layout\ndoctor [--passive] [--no-launch]\ndiagnostics [--out NEW_FILE] [--trace FILE ...]\ninstall-client <claude|claude-desktop|codex|cursor|gemini|opencode|vscode> [--gateway] [--dry-run] [--force]\ninstall-skill [claude|codex|all] [--dry-run] [--force]\ninstall-browser [--browser ID ...|--all] [--replace] [--dry-run]\ninstall [SOURCE.app] [--destination PATH] [--restart]\nrepair [SOURCE.app] [--destination PATH] [--restart]\nrollback [--destination PATH] [--restart]\nuninstall [--destination PATH]\nstop [--expected-instance UUID]\nsetup, status, restart, browsers, version, mcp, gateway [--status|--stop]\nworker-stdio, worker-daemon SOCKET\n\nEvery command accepts --json and --no-launch. Select one target with --role/--title/--label/--description/--value [--exact] [--nth N].\nExit: 0 success, 1 error, 2 unreachable, 3 outcome unknown (observe; never replay), 64 usage."
         );
         return Ok((Value::Null, 0));
     }
@@ -97,6 +98,7 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
             installation::run(args).map(|value| (value, 0))
         }
         "doctor" => runtime::doctor(args),
+        "diagnostics" => diagnostics::run(args).map(|value| (value, 0)),
         "status" => Ok((
             readiness::control(
                 &runtime::socket_path(),

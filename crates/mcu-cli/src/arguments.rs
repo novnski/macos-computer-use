@@ -44,6 +44,7 @@ impl Arguments {
                 "role title description label value nth limit depth element type launched bundle quiet file condition timeout",
             ),
             "doctor" => (0, 0, "passive", ""),
+            "diagnostics" => (0, 0, "", "out trace"),
             "install-client" => (1, 1, "dry-run gateway force", "name"),
             "install-skill" => (0, 1, "dry-run force", ""),
             "install-browser" => (0, 0, "all replace dry-run", "browser"),
@@ -90,7 +91,9 @@ impl Arguments {
                     .map(str::to_string)
                     .or_else(|| iter.next())
                     .ok_or_else(|| Failure::usage(format!("--{key} needs a value")))?;
-                if key != "browser" && key != "condition" && result.options.contains_key(key) {
+                if !["browser", "condition", "trace"].contains(&key)
+                    && result.options.contains_key(key)
+                {
                     return Err(Failure::usage(format!("--{key} supplied twice")));
                 }
                 result.options.entry(key.into()).or_default().push(value);

@@ -10,6 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "installation_recovery.rs"]
+mod recovery;
+pub use recovery::state;
+use recovery::{default_destination, recover};
+
 const BUNDLE: &str = "dev.novnski.macos-computer-use.worker";
 const HELPER: &str = "Contents/Helpers/macOS Computer Use Scripts.app";
 fn str_path(path: &Path) -> Result<&str> {
@@ -260,76 +265,12 @@ fn link(destination: &Path) -> Result<Value> {
     symlink(&target, &path)?;
     Ok(json!({"path":path,"action":"create"}))
 }
-fn recover(parent: &Path, destination: &Path, rollback: &Path) -> Result<()> {
-    let journal = parent.join(".macos-computer-use-install.json");
-    let bytes = match fs::read(&journal) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    let metadata = fs::symlink_metadata(&journal)?;
-    if !metadata.is_file()
-        || metadata.file_type().is_symlink()
-        || metadata.uid() != unsafe { libc::geteuid() }
-        || metadata.mode() & 0o077 != 0
-    {
-        return Err(Failure::new(
-            "unsafe_installation",
-            "Unsafe installation recovery journal",
-            1,
-        ));
-    }
-    let state: Value = serde_json::from_slice(&bytes)?;
-    if state["destination"] != json!(destination) {
-        return Err(Failure::new(
-            "install_recovery_required",
-            "A different destination has an unfinished installation in this directory",
-            1,
-        ));
-    }
-    let managed = |key: &str, prefix: &str| -> Result<PathBuf> {
-        let name = state[key].as_str().ok_or_else(|| {
-            Failure::new(
-                "install_recovery_required",
-                "Invalid transaction journal",
-                1,
-            )
-        })?;
-        if !name.starts_with(prefix)
-            || !name.ends_with(".app")
-            || name.contains('/')
-            || name.contains('\\')
-        {
-            return Err(Failure::new(
-                "install_recovery_required",
-                "Invalid transaction path",
-                1,
-            ));
-        }
-        Ok(parent.join(name))
-    };
-    let stage = managed("stage", ".macos-computer-use-stage-")?;
-    let retired = managed("retired", ".macos-computer-use-retired-")?;
-    if stage.exists() {
-        verify(&stage, true)?;
-        if !destination.exists() {
-            verify(rollback, false)?;
-            fs::rename(rollback, destination)?;
-        }
-        if retired.exists() && !rollback.exists() {
-            verify(&retired, false)?;
-            fs::rename(&retired, rollback)?;
-        }
-        fs::remove_dir_all(stage)?;
+fn not_found(error: std::io::Error, code: &str, message: String) -> Failure {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        Failure::new(code, message, 1)
     } else {
-        verify(destination, true)?;
-        if retired.exists() {
-            verify(&retired, false)?;
-            fs::remove_dir_all(retired)?;
-        }
+        error.into()
     }
-    fs::remove_file(journal)?;
-    Ok(())
 }
 pub fn run(args: &Arguments) -> Result<Value> {
     if args.command == "stop" {
@@ -338,7 +279,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     let destination = args
         .text("destination")
         .map(PathBuf::from)
-        .unwrap_or_else(|| runtime::home().join("Applications/macOS Computer Use Worker.app"));
+        .unwrap_or_else(default_destination);
     if !destination.is_absolute() || destination.extension().is_none_or(|ext| ext != "app") {
         return Err(Failure::usage(
             "--destination must be an absolute .app path",
@@ -358,6 +299,13 @@ pub fn run(args: &Arguments) -> Result<Value> {
         return Ok(json!({"restarted":true,"previouslyRunning":running}));
     }
     if args.command == "uninstall" {
+        if fs::symlink_metadata(&destination).is_err() {
+            return Err(Failure::new(
+                "not_installed",
+                format!("Nothing is installed at {}", destination.display()),
+                1,
+            ));
+        }
         verify(&destination, false)?;
         if rollback.exists() {
             verify(&rollback, false)?;
@@ -388,7 +336,29 @@ pub fn run(args: &Arguments) -> Result<Value> {
                 }
             })
     };
-    let source = source.canonicalize()?;
+    let source = source.canonicalize().map_err(|error| {
+        if args.command == "rollback" {
+            not_found(
+                error,
+                "rollback_unavailable",
+                "No previous version is kept here; nothing was changed".into(),
+            )
+        } else {
+            not_found(
+                error,
+                "install_source_missing",
+                format!("Source app {} does not exist", source.display()),
+            )
+        }
+    })?;
+    // The source is canonical, so compare it through a resolved parent. Every other use keeps the
+    // caller's spelling: the journal and CLI link compare against it on later runs.
+    let same_path = source
+        == parent.canonicalize()?.join(
+            destination
+                .file_name()
+                .ok_or_else(|| Failure::usage("Destination has no name"))?,
+        );
     let source_identity = verify(&source, true)?;
     if destination.exists() && verify(&destination, false)? != source_identity {
         return Err(Failure::new(
@@ -397,13 +367,20 @@ pub fn run(args: &Arguments) -> Result<Value> {
             1,
         ));
     }
-    if args.command == "repair" && source == destination {
+    if args.command == "repair" && same_path {
         let cli = link(&destination)?;
-        return Ok(
-            json!({"repaired":destination,"cli":cli,"buildId":runtime::bundle_build_id(&destination)?,"sourceBuildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?}),
-        );
+        let restarted = args.flag("restart");
+        if restarted {
+            stop(None)?;
+        }
+        let reply = json!({"repaired":destination,"cli":cli,"restarted":restarted,"buildId":runtime::bundle_build_id(&destination)?,"sourceBuildId":runtime::plist(&destination,"MacOSComputerUseBuildID")?});
+        drop(_lock);
+        if restarted {
+            runtime::launch(&destination)?;
+        }
+        return Ok(reply);
     }
-    if source == destination {
+    if same_path {
         return Err(Failure::usage(
             "Source and destination are the same; use repair",
         ));
@@ -431,6 +408,11 @@ pub fn run(args: &Arguments) -> Result<Value> {
         uuid::Uuid::new_v4()
     ));
     let journal = parent.join(".macos-computer-use-install.json");
+    // Refuse a damaged predecessor before the journal exists; nothing has moved yet.
+    let had_rollback = rollback.exists();
+    if had_rollback {
+        verify(&rollback, false)?;
+    }
     runtime::atomic_file(
         &journal,
         &serde_json::to_vec(
@@ -440,40 +422,40 @@ pub fn run(args: &Arguments) -> Result<Value> {
     )?;
     // Keep one complete predecessor. Stage is fully verified before either installed path moves.
     // There is no request queue in this transaction, so restart and rollback cannot replay input.
-    let had_rollback = rollback.exists();
-    if had_rollback {
-        verify(&rollback, false)?;
-        fs::rename(&rollback, &retired)?;
+    if had_rollback && let Err(error) = fs::rename(&rollback, &retired) {
+        let _ = fs::remove_file(&journal);
+        return Err(error.into());
     }
     let had_destination = destination.exists();
+    // A failure below restores what moved. The journal goes only when every restore worked, so
+    // the next run still recovers a partly restored directory.
     if had_destination && let Err(error) = fs::rename(&destination, &rollback) {
-        if had_rollback {
-            let _ = fs::rename(&retired, &rollback);
+        if !had_rollback || fs::rename(&retired, &rollback).is_ok() {
+            let _ = fs::remove_file(&journal);
         }
-        let _ = fs::remove_dir_all(&stage);
         return Err(error.into());
     }
     if let Err(error) = fs::rename(&stage, &destination) {
-        if had_destination {
-            let _ = fs::rename(&rollback, &destination);
+        let restored = (!had_destination || fs::rename(&rollback, &destination).is_ok())
+            && (!had_rollback || fs::rename(&retired, &rollback).is_ok());
+        if restored {
+            let _ = fs::remove_file(&journal);
         }
-        if had_rollback {
-            let _ = fs::rename(&retired, &rollback);
-        }
-        let _ = fs::remove_dir_all(&stage);
         return Err(error.into());
     }
     if had_rollback {
         fs::remove_dir_all(retired)?;
     }
     fs::remove_file(journal)?;
-    let cli = link(&destination)?;
+    // A foreign CLI link is reported only after the worker this command stopped is running again.
+    let cli = link(&destination);
     let build_id = runtime::bundle_build_id(&destination)?;
     let source_build_id = runtime::plist(&destination, "MacOSComputerUseBuildID")?;
     drop(_lock);
     if was_running || args.flag("restart") {
         runtime::launch(&destination)?;
     }
+    let cli = cli?;
     Ok(
         json!({"installed":destination,"buildId":build_id,"sourceBuildId":source_build_id,"rollback":if had_destination{Some(rollback)}else{None},"restarted":was_running||args.flag("restart"),"cli":cli}),
     )

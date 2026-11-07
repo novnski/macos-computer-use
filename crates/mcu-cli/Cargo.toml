@@ -14,6 +14,7 @@ base64.workspace = true
 libc.workspace = true
 mcu-engine = { path = "../mcu-engine" }
 mcu-protocol = { path = "../mcu-protocol" }
+mcu-telemetry = { path = "../mcu-telemetry" }
 serde_json.workspace = true
 sha2 = "=0.10.9"
 toml_edit = "=0.22.27"
