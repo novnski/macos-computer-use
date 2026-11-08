@@ -399,13 +399,33 @@ export async function rustBrowserOperation(
           context,
         ),
       async () => {
-        const doc = await document(),
-          result = await doc.run("media_source", {
-            point:
-              typeof params.x === "number"
-                ? { x: params.x, y: params.y }
-                : undefined,
+        const doc = await document();
+        // A selector names exactly one element, like a strict locator; it was ignored before,
+        // which fell back to the focused element and could pick the wrong media.
+        let ref = params.ref;
+        if (typeof params.selector === "string") {
+          const query = await doc.run("query", {
+            plan: {
+              kind: "selector",
+              selector: { kind: "css", value: params.selector },
+            },
+            limit: 2,
           });
+          if (!query.ok) return query;
+          const rows = query.data?.elements as { ref: string }[];
+          if (rows.length !== 1)
+            throw new Refusal(
+              rows.length ? "strict_mode_violation" : "locator_not_found",
+            );
+          ref = rows[0].ref;
+        }
+        const result = await doc.run("media_source", {
+          ...(typeof ref === "string" ? { ref } : {}),
+          point:
+            typeof params.x === "number"
+              ? { x: params.x, y: params.y }
+              : undefined,
+        });
         return result.ok
           ? {
               ...result,
