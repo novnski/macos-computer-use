@@ -50,8 +50,9 @@ impl LocalEngine {
             }
             if Instant::now() >= deadline {
                 self.foreground_policy.authorize("foreground lease")?;
+                // A busy user has one code in the Rust worker (lease-video.md).
                 return Err(EngineError::Remote {
-                    code: "user_not_idle".into(),
+                    code: "user_interaction_active".into(),
                     message: "The lease idle timeout elapsed; nothing was activated or sent."
                         .into(),
                     outcome: mcu_protocol::Outcome::Refused,
