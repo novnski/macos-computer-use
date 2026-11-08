@@ -173,12 +173,13 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
             } else {
                 "app_modal_window"
             };
-            let mut texts = found.texts.clone();
+            // An untitled alert takes its first text as the title; the message keeps every
+            // text, so a sheet whose only text is its prompt still reports it as the message.
             let mut title = original_title.chars().take(200).collect::<String>();
-            if title.is_empty() && style == "alert" && !texts.is_empty() {
-                title = texts.remove(0);
+            if title.is_empty() && style == "alert" {
+                title = found.texts.first().cloned().unwrap_or_default();
             }
-            let message = texts.join("\n").chars().take(600).collect();
+            let message = found.texts.join("\n").chars().take(600).collect();
             let parent_window = app_blocker_parent_window(candidate, &by_id, observation);
             Blocker {
                 kind: kind.to_string(),
