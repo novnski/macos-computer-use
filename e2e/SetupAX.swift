@@ -107,8 +107,16 @@ case "popup":
         return nil
     }
     for window in windows() { if let button = popup(window) {
+        // A pop-up menu opens reliably only in the key window of the active app.
+        AXUIElementSetAttributeValue(app, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+        AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        usleep(200_000)
         AXUIElementPerformAction(button, kAXPressAction as CFString)
         usleep(300_000)
+        if !children(button).contains(where: { string($0, kAXRoleAttribute) == kAXMenuRole as String }) {
+            AXUIElementPerformAction(button, "AXShowMenu" as CFString)
+            usleep(300_000)
+        }
         guard let menu = children(button).first(where: { string($0, kAXRoleAttribute) == kAXMenuRole as String }),
             let item = children(menu).first(where: { string($0, kAXTitleAttribute) == arguments[4] })
         else {
