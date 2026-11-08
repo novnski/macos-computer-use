@@ -133,3 +133,9 @@ display even when Agent Desk is disabled. It is not an Agent Desk adoption reque
   uncertain write with a pointer retry. macOS 15+ stays on its measured pointer path.
 - Background Chromium drag remains guarded until real drag effects, no activation, and unchanged
   hardware-pointer state have passed the canonical VM E2E. Dispatch alone is insufficient evidence.
+- A modifier-only key (`shift`, `cmd+shift`) is valid only as a hold (`durationMs > 0`), as in the
+  legacy worker. A tap still refuses `unsupported_key`, since a bare modifier tap has no target
+  effect. A hold posts only FlagsChanged down/up, with no character key. It can fail by
+  latching a modifier, which the release guard still releases on every exit. It can also fail by
+  being dropped, so the fixture records flag events. External input during the hold stops it with
+  `user_interaction_active`. Covered by `intervention` (60 ms and 5 s Shift holds).

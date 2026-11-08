@@ -413,12 +413,27 @@ export async function runChromiumTypeTextD2(h: D2Context) {
     await check("chromium_foreground_auto_lease_trusted_input", async () => {
       await reset("one");
       const o = await observed("Chromium one-line input");
-      const result = requireSuccess(
-        await callText(h.client, o.observationId, leasedText, {
-          foreground: "lease",
-        }),
-        "Chrome auto lease",
-      );
+      const pageBefore = await evaluate<PageState>("window.__state()");
+      const reply = await callText(h.client, o.observationId, leasedText, {
+        foreground: "lease",
+      });
+      if (reply.isError === true) {
+        // Private evidence for a refused lease: which focus, selection or app state changed.
+        const pageAfter = await evaluate<PageState>("window.__state()");
+        const focusState = (state: PageState) => ({
+          active: state.active,
+          hasFocus: state.hasFocus,
+          oneLength: state.one.length,
+          oneSelection: state.oneSelection,
+          eventTypes: state.events.slice(-20).map((event) => event.type),
+        });
+        await writeFile(
+          resolve(h.privateDirectory, "chromium-foreground-lease-refusal.json"),
+          `${JSON.stringify({ before: focusState(pageBefore), after: focusState(pageAfter), frontmost: frontmostApp(), userFront: h.userFront, chromePid: o.app.pid })}\n`,
+          { mode: 0o600 },
+        );
+      }
+      const result = requireSuccess(reply, "Chrome auto lease");
       full(result, "keys", leasedText);
       requireTrue(
         result.keyRoute?.route === "foreground_session" &&

@@ -101,6 +101,13 @@ impl LocalEngine {
             false
         };
         let lease = !front || needs_hardware;
+        // Under Never the upgrade can never run: refuse before the idle wait and name the route
+        // the policy still allows (docs/features/tool-loop.md, "Foreground delivery").
+        if lease && matches!(self.foreground_policy.status().mode, ForegroundMode::Never) {
+            return Err(EngineError::ForegroundBlocked(
+                "delivery \"foreground\" needs the app in front and foreground mode Never does not allow it; use delivery \"background\" or ask the user".into(),
+            ));
+        }
         if !lease {
             contract.options.require_frontmost = true;
         }

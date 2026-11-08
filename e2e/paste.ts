@@ -48,6 +48,16 @@ for (const [name, args] of [
   );
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
+// The Rust worker defaults to foreground mode Never. Every step activates and pastes into this
+// suite's own fixture, so its isolated daemon gets a private Always policy, as the runner gives
+// native-actions. The user's policy file is never read or changed.
+const foregroundPolicy = resolve(dir, "foreground-policy.json");
+await writeFile(
+  foregroundPolicy,
+  `${JSON.stringify({ mode: "always", idleSeconds: 30 })}\n`,
+  { mode: 0o600 },
+);
+process.env.MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE ??= foregroundPolicy;
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
