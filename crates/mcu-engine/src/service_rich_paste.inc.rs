@@ -105,8 +105,20 @@ impl LocalEngine {
                     "Another writer replaced the clipboard during the paste, or its owner ended; the new clipboard was kept",
                 ))?;
                 std::thread::sleep(Duration::from_millis(40));
-                native::rich_paste_focus_check(&stored, element_id)
-                    .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
+                match native::rich_paste_focus_check(&stored, element_id) {
+                    Ok(()) => {}
+                    // A busy app may not answer the bounded focus read (a delayed paste blocks
+                    // its main thread). That sample is unsettled, never verification; focus that
+                    // moved elsewhere still ends the paste as an unknown outcome.
+                    Err(EngineError::NoFocusedElement) => {
+                        last = None;
+                        quiet_since = Instant::now();
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(EngineError::SystemOutcomeUnknown(error.code().into()));
+                    }
+                }
                 let mut options = stored.options.clone();
                 options.request_web_accessibility = false;
                 let observation = self.guarded_observe(options, control)?;

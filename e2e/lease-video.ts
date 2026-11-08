@@ -358,8 +358,13 @@ export async function setPolicy(mode: string) {
     await Bun.sleep(150);
   }
   const closed = helper("close", pid);
-  const now = ((await permissions()).foregroundPolicy as { mode?: string })
-    ?.mode;
+  // The pop-up's action reaches the engine asynchronously; read back for up to 3 s.
+  let now: string | undefined;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    now = ((await permissions()).foregroundPolicy as { mode?: string })?.mode;
+    if (now === mode) break;
+    await Bun.sleep(150);
+  }
   check(
     `Settings "Bring apps forward" set the foreground policy to ${mode}`,
     now === mode,

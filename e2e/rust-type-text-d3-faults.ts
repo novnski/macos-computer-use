@@ -113,7 +113,7 @@ export async function runD3Faults(h: Context) {
     const hostPid = h.hostPid();
     requireTrue(typeof hostPid === "number", "D3 host PID missing");
     requireTrue(journal.ownerPid !== hostPid, "D3 owner was not independent");
-    h.killExact(hostPid, "mcu-app");
+    h.killExact(hostPid, "Contents/MacOS/macos-computer-use-worker");
     h.collectStderr();
     await h.stopRuntime();
     await h.restore();
@@ -149,7 +149,7 @@ export async function runD3Faults(h: Context) {
     const hostPid = h.hostPid();
     requireTrue(typeof hostPid === "number", "D3 host PID missing");
     h.killExact(journal.ownerPid, "mcu-substitution-guard");
-    h.killExact(hostPid, "mcu-app");
+    h.killExact(hostPid, "Contents/MacOS/macos-computer-use-worker");
     requireTrue(
       h.quoteIsFalse(),
       "crashed owner did not strand the suspension",
