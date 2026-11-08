@@ -185,6 +185,10 @@ pub use perception::{
 };
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
+#[cfg(target_os = "macos")]
+mod termination;
+#[cfg(target_os = "macos")]
+pub use termination::{install_graceful_termination, termination_requested};
 mod capture_consent;
 mod permission_simulation;
 pub use permission_simulation::simulated_missing_grants;

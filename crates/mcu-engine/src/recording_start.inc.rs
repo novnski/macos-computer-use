@@ -119,6 +119,7 @@ pub(crate) fn start(
         stop_reason: None,
         error_code: None,
         path: None,
+        final_path: None,
         bytes: 0,
         duration_seconds: 0.0,
     };
@@ -130,6 +131,7 @@ pub(crate) fn start(
         settled: std::sync::atomic::AtomicBool::new(false),
     });
     let output = files::Output::new(&id, options.directory.as_deref(), options.label.as_deref())?;
+    entry.status.lock().unwrap().final_path = Some(output.final_path.to_string_lossy().into());
     {
         let mut entries = engine.recordings.entries.lock().unwrap();
         require_recording_start_capacity(&entries, &entry.owner)?;

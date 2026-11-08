@@ -134,6 +134,10 @@ fn main() -> ExitCode {
             eprintln!("Startup receipt failed: {error}");
             return ExitCode::from(78);
         }
+        // SIGTERM finalizes requested recordings (bounded), then ends this loop normally.
+        if let Err(error) = mcu_engine::install_graceful_termination(engine.clone()) {
+            eprintln!("Graceful termination unavailable: {error}");
+        }
         telemetry
             .event(Level::Info, "engine_host_start", None)
             .emit();
@@ -147,6 +151,7 @@ fn main() -> ExitCode {
         let start = Instant::now();
         while !stop.as_ref().is_some_and(|p| p.exists())
             && !engine.lifecycle_exit_ready()
+            && !mcu_engine::termination_requested()
             && !exit.is_some_and(|ms| start.elapsed() >= Duration::from_millis(ms))
         {
             if let Some(path) = &operator
@@ -204,6 +209,10 @@ fn main() -> ExitCode {
         return ExitCode::from(78);
     }
     let host = Arc::new(Mutex::new(Some(host)));
+    // SIGTERM finalizes requested recordings (bounded), then quits through the app's normal path.
+    if let Err(error) = mcu_engine::install_graceful_termination(engine.clone()) {
+        eprintln!("Graceful termination unavailable: {error}");
+    }
     telemetry
         .event(Level::Info, "engine_host_start", None)
         .emit();
@@ -346,6 +355,18 @@ fn main() -> ExitCode {
         if show {
             let _ = sender.unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
         }
+        cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+                if mcu_engine::termination_requested() {
+                    let _ = cx.update(|cx| cx.quit());
+                    break;
+                }
+            }
+        })
+        .detach();
         if private.is_some() && std::env::var_os("MACOS_COMPUTER_USE_READY_FILE").is_some() {
             cx.spawn(async move |cx| {
                 cx.background_executor()
