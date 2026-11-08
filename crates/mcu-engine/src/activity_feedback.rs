@@ -1,7 +1,40 @@
 //! Read-only compatibility feedback and consent. App approval stays with the MCP host.
 use crate::{EngineError, EngineRequest, EngineResponse, LocalEngine, RequestControl};
 use serde_json::{Value, json};
+/// The last read of visible Automation prompts and when it was taken.
+static AUTOMATION_PROMPTS: std::sync::Mutex<Option<(std::time::Instant, Vec<Value>)>> =
+    std::sync::Mutex::new(None);
 impl LocalEngine {
+    /// Visible Automation prompts for the Scripts helper (docs/features/tool-loop.md, section 9),
+    /// read again when the last read is 2 s old. Bounded to 1 s of Accessibility reads of
+    /// protected system UI; it never runs on the app's main thread.
+    pub fn automation_prompts(&self) -> Vec<Value> {
+        let mut cache = AUTOMATION_PROMPTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, prompts)) = cache.as_ref()
+            && at.elapsed() < std::time::Duration::from_secs(2)
+        {
+            return prompts.clone();
+        }
+        let prompts = crate::native::visible_automation_prompts();
+        *cache = Some((std::time::Instant::now(), prompts.clone()));
+        prompts
+    }
+    /// An agent is waiting on an app (macos_wait): that is agent work, so the operator can Pause or
+    /// Stop it from the menu bar even before the agent's first action.
+    pub fn operator_active_waits(&self) -> bool {
+        crate::active_compatibility_waits() > 0
+    }
+    /// The last read, without reading again (for the menu, which is built on the main thread).
+    pub fn automation_prompts_cached(&self) -> Vec<Value> {
+        AUTOMATION_PROMPTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|(_, prompts)| prompts.clone())
+            .unwrap_or_default()
+    }
     /// Only the local application reports native presentation readback.
     pub fn operator_update_feedback(&self, value: Value) {
         *self
@@ -51,6 +84,7 @@ impl LocalEngine {
         );
         value["targets"] = json!(tasks);
         value["realPointerWarping"] = json!(false);
+        value["automationPrompts"] = json!(self.automation_prompts());
         value["focusGuard"] = self.focus_guard.legacy_status();
         value["keepAwake"] = json!(self.keep_awake_status());
         value["foregroundPolicy"] = json!(operator.foreground_policy);

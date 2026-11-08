@@ -197,6 +197,7 @@ impl MenuDelegate {
         let rows = rows(
             &state.engine.operator_overview(),
             &state.engine.operator_activity_tasks(),
+            &state.engine.automation_prompts_cached(),
             mcu_engine::now_ms(),
         );
         let structure = rows.iter().map(Row::structure).collect::<Vec<_>>();
@@ -270,7 +271,17 @@ fn command(title: &str, key: &'static str, action: Action) -> Row {
 }
 /// The whole 6C menu as data: AppKit is built from it only on open, and `feedback` reads it without
 /// touching AppKit while the menu is closed.
-pub fn rows(status: &OperatorStatus, tasks: &[ActivityTask], now: u64) -> Vec<Row> {
+pub fn rows(
+    status: &OperatorStatus,
+    tasks: &[ActivityTask],
+    prompts: &[Value],
+    now: u64,
+) -> Vec<Row> {
+    // macOS's Automation prompt for the Scripts helper waits for the user; nothing answers it.
+    let prompt_targets = prompts
+        .iter()
+        .map(|prompt| prompt["target"].as_str().unwrap_or("an app").to_owned())
+        .collect::<Vec<_>>();
     let mut tasks = tasks.to_vec();
     tasks.sort_by_key(|t| t.started_ms);
     let mut sessions: Vec<(String, String, u64)> = Vec::new();
@@ -286,6 +297,8 @@ pub fn rows(status: &OperatorStatus, tasks: &[ActivityTask], now: u64) -> Vec<Ro
         "Stopped · resume to allow new tasks".to_owned()
     } else if status.paused {
         "Paused · no input until you resume".to_owned()
+    } else if let Some(target) = prompt_targets.first() {
+        format!("Waiting for you · answer the macOS prompt about {target}")
     } else if sessions.len() == 1 {
         "1 agent working".to_owned()
     } else if !sessions.is_empty() {
@@ -302,6 +315,16 @@ pub fn rows(status: &OperatorStatus, tasks: &[ActivityTask], now: u64) -> Vec<Ro
         },
         Row::new("", None, Kind::Separator),
     ];
+    if !prompt_targets.is_empty() {
+        out.push(Row::new("Waiting for you", None, Kind::Section));
+        for target in &prompt_targets {
+            out.push(Row::new(
+                &format!("Answer the macOS prompt to let scripts control {target}"),
+                None,
+                Kind::Note,
+            ));
+        }
+    }
     if !sessions.is_empty() {
         out.push(Row::new("Agents", None, Kind::Section));
     }
@@ -362,7 +385,7 @@ pub fn rows(status: &OperatorStatus, tasks: &[ActivityTask], now: u64) -> Vec<Ro
             out.push(Row::new(&target.name, Some(detail), Kind::Note));
         }
     }
-    if sessions.is_empty() && status.stopped_targets.is_empty() {
+    if sessions.is_empty() && status.stopped_targets.is_empty() && prompt_targets.is_empty() {
         out.push(Row::new("No agents are working", None, Kind::Note));
     }
     out.push(Row::new("", None, Kind::Separator));
