@@ -106,3 +106,33 @@ The artifact handler also covers the MCP startup/initialize handshake and record
 stderr and trace paths for every constructed connection, including a peer whose
 handshake fails. Peer connections are registered for cleanup and diagnostics before
 their handshake starts. A failed startup is never reported as a completed cell run.
+
+## Cell order within one connection (2026-11-08)
+
+Cells from one MCP connection run in the order their requests arrived. A later cell may use an
+earlier cell's definitions, so two calls from one client must never swap. Different connections
+are never serialized against each other: each has its own isolate and its own order.
+
+### Failure inventory (written before implementation)
+
+1. Two `js` calls arrive in order A, B, but B's handler reaches the isolate queue first. B then
+   runs without A's definitions (`ReferenceError`) or acts before A. `rust-publication-authority`
+   failed this way once at its "failed-queued" scenario (W1, PR #22).
+2. An earlier call that is cancelled, refused, or never reaches its handler keeps its place, so
+   every later cell on that connection waits forever.
+3. Ordering waits for an earlier cell to finish, not just to be queued. The queued cell then can
+   no longer start the moment the running cell ends, which changes the cleanup-race contract.
+4. Ordering blocks other connections, or orders requests that are not cells.
+5. A reset or the cell-lock wait lets a later cell overtake an earlier one.
+6. A cancelled waiting cell still enters the queue.
+
+### Contract
+
+The connection's transport sees requests in arrival order and records each `js` and
+`mcu_rust_js` call in a per-connection queue. A cell's handler waits until its request is the
+oldest one recorded, then takes the cell lock and queues its job with the isolate, which happens
+synchronously, and only then passes the turn on. It does not wait for the cell to finish. A
+request leaves the queue when its handler passes the turn or ends for any reason, when it is
+cancelled, or when its response is written. A waiting cell whose request is cancelled stops
+waiting and never queues. A request the transport did not record, such as one on a connection
+without the tracked transport, is not ordered.

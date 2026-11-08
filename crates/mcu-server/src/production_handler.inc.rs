@@ -103,6 +103,17 @@ impl ServerHandler for MigrationServer {
                 ),
             )),
         );
+        // Cells from this connection queue in request order (rust-javascript-runtime.md).
+        let cell_request = (request.name == "js").then(|| context.id.clone());
+        let cell_registry = self.progress_registry.clone();
+        let turn_cancellation = cancellation.clone();
+        let call = async move {
+            let turn = match &cell_request {
+                Some(id) => cell_registry.cell_turn(id, &turn_cancellation).await,
+                None => None,
+            };
+            mcp_progress_transport::with_cell_turn(turn, call).await
+        };
         tokio::pin!(call);
         let started=std::time::Instant::now();
         let mut interval=tokio::time::interval(Duration::from_secs(1));interval.tick().await;

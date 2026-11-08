@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { processEnv } from "./rust-action-settle-helpers.js";
 import { fixtureSessions } from "./rust-fixture-sessions.js";
+import { jsCellOrder } from "./rust-js-cell-order.js";
 import { publicationFaultProxy } from "./rust-publication-fault-proxy.js";
 import { data, eventually, setup } from "./rust-system-lifecycle-helpers.js";
 import { socketPath } from "./socket-dir.js";
@@ -27,7 +28,7 @@ type Envelope = {
 };
 type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
 
-const expected = 10;
+const expected = 12;
 const lab = await setup({
   suite: "rust-system-lifecycle-publication-authority",
   expected,
@@ -444,6 +445,9 @@ try {
       "a queued cell is refused while an accepted cell's ID survives a later failure",
     );
   }
+
+  // The failed-queued case above depends on request order; prove that order directly.
+  await jsCellOrder({ js, output, pass, evidence });
 
   // Reset and cancellation report only after the running cell's IDs are retired.
   for (const stop of ["reset", "cancel"] as const) {

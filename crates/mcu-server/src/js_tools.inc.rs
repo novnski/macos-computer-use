@@ -30,10 +30,17 @@ impl MigrationServer {
         &self,
         parameters: Parameters<RustJsParams>,
         cancellation: CancellationToken,
+        context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> CallToolResult {
-        let (mut result, publications, notice_reserved) = self
-            .rust_js_with_publication(parameters, cancellation.clone())
+        let turn = self
+            .progress_registry
+            .cell_turn(&context.id, &cancellation)
             .await;
+        let (mut result, publications, notice_reserved) = mcp_progress_transport::with_cell_turn(
+            turn,
+            self.rust_js_with_publication(parameters, cancellation.clone()),
+        )
+        .await;
         // Probe results bypass ResultShape, so the JS output-shaping boundary is final here.
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         if !self
@@ -60,15 +67,15 @@ impl MigrationServer {
             .span(SafeLabel::from_static("mcp.rust_js"), trace.clone());
         // Reset completion waits for this cell's cleanup, not just for its evaluation.
         let _cell = self.native_bridge.cells.clone().read_owned().await;
-        let result = self
-            .javascript
-            .execute_traced(
-                code,
-                Duration::from_millis(timeout_ms.unwrap_or(30_000)),
-                cancellation,
-                trace,
-            )
-            .await;
+        let reply = self.javascript.submit_traced(
+            code,
+            Duration::from_millis(timeout_ms.unwrap_or(30_000)),
+            cancellation,
+            trace,
+        );
+        // The cell is queued, so the connection's next cell may queue behind it now.
+        mcp_progress_transport::pass_cell_turn();
+        let result = reply.await;
         let mut prefix = Vec::new();
         let mut suffix = Vec::new();
         let invalidated = result.error.as_ref().is_some_and(|error| {
