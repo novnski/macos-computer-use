@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertUserFocusKept } from "./focus-guard.js";
+import { assertPrivateForegroundPolicy } from "./foreground-policy-file.js";
 import type { FixtureState, Rect, WindowJSON } from "./topology.js";
 export async function phase1(suiteContext: {
   call: typeof import("./topology.js").call;
@@ -61,6 +62,7 @@ export async function phase1(suiteContext: {
   suiteContext.restoreApp = apps.find((item) => item.isFrontmost)?.bundleId;
   // Launched without activation; the companion exists only to be made frontmost.
   if (foreground) {
+    assertPrivateForegroundPolicy(permissions);
     execFileSync("open", ["-g", "-n", frontApp, "--args", frontStatePath]);
     suiteContext.frontPid = (
       await until(
@@ -227,6 +229,15 @@ export async function phase1(suiteContext: {
         )?.zIndex;
         return z != null && frontRow?.zIndex != null && frontRow.zIndex < z;
       }),
+      {
+        front: { windowId: frontRow?.windowId, zIndex: frontRow?.zIndex },
+        frontState: front.windows[0],
+        fixture: initial.windows.map((w) => ({
+          title: w.title,
+          zIndex: layoutWindows.find((item) => item.windowId === w.windowNumber)
+            ?.zIndex,
+        })),
+      },
     );
     check(
       "user frontmost app and focused window",

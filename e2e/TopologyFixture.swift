@@ -71,8 +71,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
             NSRect(x: visible.minX + x, y: visible.maxY - yFromTop - height, width: width, height: height)
         }
         if front {
-            // Never activates itself; the E2E activates it only in explicit foreground mode.
-            make("Topology Front", at(40, 520, 360, 200)).orderFront(nil)
+            // Never activates itself; the E2E activates it only in explicit foreground mode. Like any
+            // app's document window it is the main/key window, so activation brings it forward
+            // (activation without options raises only main and key windows).
+            make("Topology Front", at(40, 520, 360, 200)).makeKeyAndOrderFront(nil)
         } else if placement {
             openPlacementWindow()
             openPlacementWindow()

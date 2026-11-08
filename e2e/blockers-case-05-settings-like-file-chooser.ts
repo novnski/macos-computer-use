@@ -1,4 +1,5 @@
 import type { Blocker, Observation } from "./blockers.js";
+import { assertPrivateForegroundPolicy } from "./foreground-policy-file.js";
 export async function scenario5(suiteContext: {
   command: typeof import("./blockers.js").command;
   until: typeof import("./blockers.js").until;
@@ -190,7 +191,19 @@ export async function scenario5(suiteContext: {
     (value) => value.responses.includes("contentsheet:closed"),
     "content sheet closed",
   );
-  await call("macos_activate_app", { app: fixtureId }, settingsLike);
+  assertPrivateForegroundPolicy(
+    (await call("macos_permissions", {}, settingsLike)).data ?? {},
+  );
+  const activated = await call(
+    "macos_activate_app",
+    { app: fixtureId },
+    settingsLike,
+  );
+  check(
+    "Settings-like chooser: the fixture is activated",
+    activated.ok,
+    activated.error,
+  );
   const observe = async () =>
     (await call("macos_observe", { app: fixtureId, limit: 2000 }, settingsLike))
       .data as unknown as Observation;

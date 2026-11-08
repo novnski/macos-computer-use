@@ -40,7 +40,8 @@ stay satisfied once seen. A match returns `matchedConditions`, `elapsedMs`,
 `ax:<notification>`, `workspace`, or `poll` for the Rust engine's bounded re-reads), per-condition
 rows (`kind`, `holds`, `detail`, `matchedAtMs`, `trigger`), event counters, the
 resources it used, and (with `app` and `observe`) a fresh `observation` (skipped with
-`observationSkipped` `app_not_running` or `app_not_responding`). A timeout is `wait_timeout` with
+`observationSkipped` `app_not_running` or `app_not_responding`). Notifications are drained before
+each read, so the match detail and that observation show the change that matched. A timeout is `wait_timeout` with
 the same rows in `details`. Refusals are `invalid_condition` and name the field. `app launched`
 counts only a process that was not running at the start. `turn_ended` ends the session's live
 waits with `wait_cancelled`; Pause and Stop end them with `operator_paused` or
@@ -179,6 +180,9 @@ and the gateway suite passed with and without `--native` (42 and 44 records,
 - A wait without a target app does not register a menu row, so the status item
   can be hidden while it runs; Pause/Stop all still cancel it.
 - `shutdown_if_idle` refuses while any client has a wait in progress.
+- Rust engine: every request has its own engine connection, so a session's reads are answered
+  while its batch runs; actions of every session stay exclusive through the per-user action
+  lock (`action_busy`). An observation of an app retires other sessions' observations of it.
 - Through the Executor gateway, calls of one gateway session stay serialized by the
   gateway itself (its documented rule), so there a wait still delays that session's
   next call; the native connection behind it no longer does.
