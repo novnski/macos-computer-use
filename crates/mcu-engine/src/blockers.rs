@@ -58,6 +58,9 @@ pub struct Blocker {
     pub close_button: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub close_button_element_id: Option<String>,
+    /// An open or save panel: ordinary file-chooser UI, also as a sheet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file_panel: bool,
     /// A protected window showing the Scripts helper's Automation prompt for the target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation_prompt: Option<serde_json::Value>,
@@ -212,6 +215,7 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                 layer: None,
                 readable: true,
                 text_truncated: false,
+                file_panel: panel,
                 close_button: close.is_some(),
                 close_button_element_id: close.map(|element| element.id.clone()),
                 automation_prompt: None,
