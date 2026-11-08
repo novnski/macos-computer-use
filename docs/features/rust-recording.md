@@ -11,33 +11,11 @@ It does not complete RM-025B or change production Swift recording defaults. Stil
 work, first-confirmation handling, physical display coverage and alternating performance gates
 remain separately owned.
 
-## Continuous stream source above 5 fps (2026-11-08)
+## Continuous stream source above 5 fps
 
-Above 5 fps (and `engine` other than `sampled_asset_writer`) the session reads one
-`SCStream` per recording (`engine: "sck_stream_asset_writer"`). ScreenCaptureKit sends no
-complete frame while a window is static, so the old "wait 2 s for a fresh frame" rule failed idle
-windows with `recording_frame_timeout` after a few frames. Failure modes, written before the fix:
-
-- An idle window must keep a continuous timeline: one frame per slot for the whole duration.
-- A field that moves or appears must never be masked at its new place on old pixels (the old
-  place would leak its bullets), so re-masking an older native frame needs proof that its secure
-  geometry still holds.
-- A frame delivered while the first scan runs, or while the writer is busy, must not be lost
-  forever if the window then stays static.
-- A stream that stops, returns invalid metadata or never delivers pixels still fails closed.
-
-Each output frame is masked with equal secure-field scans taken before and after it is chosen.
-A complete frame delivered after the first scan began is used as new. An older, never-validated
-frame is used only after three intervals (at least 100 ms) without newer pixels. A validated frame
-is masked again only while no newer complete frame exists and both scans equal the geometry
-validated when it was new; otherwise the session waits for new pixels and fails after 2 s.
-Idle statuses no longer re-mask the newest frame without that geometry comparison.
-
-VM evidence (session `2026-11-08T00-57-34-746Z`, `rust-recording` continuous case): 10 fps for
-3 s gave 30 of 30 masked frames and 30 decoded frames; 30 fps gave 90 of 90. Every decoded frame
-had the secure-field region at 115–125 (fill 120), at exact `index / fps` timestamps, with
-`stopReason: max_duration`. This is a stock single-display Tart guest; physical multi-display
-recording, audio and session-activity integration remain open.
+Above 5 fps a window recording reads one `SCStream` and keeps its timeline while the window is
+idle. Failure modes, frame-selection rules and VM evidence are in
+[the continuous stream source](rust-recording-continuous.md).
 
 ## Interface and ownership
 
@@ -146,6 +124,10 @@ Review regression inventory (written before the fix):
    partial that the next launch removes. A second SIGTERM, or a quit that has not ended the
    process 5 s later, restores the default action and re-raises it. Statuses carry `finalPath`,
    the destination the file is linked to on success (`path` stays null until then).
+   VM evidence (session `2026-11-08T05-56-18-396Z`, `rust-recording` owner evidence): SIGTERM to the
+   `--engine-host` during a 2 fps recording exited normally (code 0, no signal) in 172 ms and
+   linked the file at `finalPath` (mode 0600, no partial); its 3 decoded frames were playable with
+   the secure field masked. The 2 s timeout fallback is not provoked end to end (no product hook).
 8. Engine death closes capture/writer resources at process exit. It can leave private partial
    media on disk. The next engine startup uses nonblocking `flock` to remove abandoned generated
    partials and skips live writers. It never promotes a partial after a crash and preserves all
