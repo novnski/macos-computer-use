@@ -330,14 +330,16 @@ try {
         alive,
       }),
   );
-  // A Rust MCP server's session is bound to one engine and never moves to another. Case 07
-  // ended that engine, so its clients reconnect; the new servers launch a fresh worker.
-  if (!alive(pid)) {
+  // A Rust MCP server's session is bound to one engine and never moves to another. When a case
+  // ends that engine, its clients reconnect; the new servers launch or join the fresh worker.
+  const reconnectIfEnded = async (engine: number) => {
+    if (alive(engine)) return;
     for (const ended of [one, two]) await ended.close().catch(() => {});
     one = await connect("worker-health-one");
     two = await connect("worker-health-two");
     clients.push(one, two);
-  }
+  };
+  await reconnectIfEnded(pid);
   await check(
     "a lock-file row whose pid now names another process is never signaled",
     async () =>
@@ -370,6 +372,7 @@ try {
         workers,
       }),
   );
+  await reconnectIfEnded(pid);
   pid = await workerPid(one);
   await check(
     "a daemon that times out a request but answers ping is kept",
@@ -448,6 +451,8 @@ try {
         clickIncrement,
         two,
         responsive,
+        connect,
+        clients,
       }),
   );
   outcome = checks.every((item) => item.ok) ? "passed" : "failed";

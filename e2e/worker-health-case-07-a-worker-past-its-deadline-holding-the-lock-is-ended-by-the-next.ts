@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import type { Client } from "@modelcontextprotocol/client";
-import { queryWorker } from "../src/native.js";
+import { NativeWorker, queryWorker } from "../src/native.js";
 export async function scenario7(suiteContext: {
   one: Client;
   call: typeof import("./worker-health.js").call;
@@ -87,6 +87,15 @@ export async function scenario7(suiteContext: {
   }
   // A request that holds the lock with a 2 s deadline, sent the way a client without the
   // gateway's checks sends it; then that worker is stopped, so its watchdog cannot run.
+  // Rust MCP clients reach the engine directly, so start this socket's worker daemon first
+  // (the native client launches it on demand) and confirm it serves this same worker.
+  const starter = new NativeWorker();
+  try {
+    const served = await starter.request("ping");
+    assert.equal(Number(served.pid), suiteContext.pid, JSON.stringify(served));
+  } finally {
+    starter.close();
+  }
   const raw = sendRaw(socket, {
     id: 1,
     method: "e2e_stall",
