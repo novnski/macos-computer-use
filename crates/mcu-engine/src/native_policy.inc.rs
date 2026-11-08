@@ -1,9 +1,63 @@
     pub(super) fn resolve_target(
         target: &AppTarget,
     ) -> Result<RunningApplication, EngineError> {
-        let app = resolve_target_candidate(target)?;
+        let app = resolve_target_candidate(target).map_err(|error| not_running_hint(target, error))?;
         ensure_target_allowed(&app)?;
         Ok(app)
+    }
+
+    /// As native/Worker.swift resolve(): a name that matches no running app but names an installed
+    /// one says how to start it. The code stays application_not_found; internal callers that
+    /// branch on the bare error use resolve_target_candidate.
+    fn not_running_hint(target: &AppTarget, error: EngineError) -> EngineError {
+        let (EngineError::ApplicationNotFound, AppTarget::Query { query }) = (&error, target) else {
+            return error;
+        };
+        // A running process with this bundle ID (for example a background-only one) is not "not
+        // running"; keep the plain refusal rather than a misleading hint.
+        if !NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(query))
+            .is_empty()
+        {
+            return error;
+        }
+        match lifecycle_installed_path(query) {
+            Ok(path) => EngineError::Remote {
+                code: "application_not_found".into(),
+                message: format!(
+                    "{query} is installed ({path}) but not running. Start it with macos_start_app, which opens it in the background, then observe."
+                ),
+                outcome: mcu_protocol::Outcome::Error,
+            },
+            Err(_) => error,
+        }
+    }
+
+    /// The fallback names of native/Worker.swift runningApps(matching:): the bundle's file name,
+    /// CFBundleDisplayName, CFBundleName and localizedName, compared case-insensitively.
+    fn bundle_names_match(candidate: &NSRunningApplication, app: &RunningApplication, query: &str) -> bool {
+        let Some(path) = candidate.bundleURL().and_then(|url| url.path()).map(|path| path.to_string()) else {
+            return false;
+        };
+        let path = Path::new(&path);
+        if path.extension().is_none_or(|extension| extension != "app") {
+            return false;
+        }
+        let mut names = vec![app.name.clone()];
+        names.extend(path.file_stem().map(|name| name.to_string_lossy().into_owned()));
+        if let Some(url) = CFURL::from_path(path, true) {
+            // SAFETY: url is live for this call, and a non-null result is owned by the wrapper below.
+            let raw = unsafe { CFBundleCopyInfoDictionaryForURL(url.as_concrete_TypeRef()) };
+            if !raw.is_null() {
+                // SAFETY: raw follows the Create rule and is non-null.
+                let info: CFDictionary<CFString, CFType> =
+                    unsafe { CFDictionary::wrap_under_create_rule(raw) };
+                for key in ["CFBundleDisplayName", "CFBundleName"] {
+                    names.extend(dictionary_string(&info, &CFString::new(key)));
+                }
+            }
+        }
+        let query = query.to_lowercase();
+        names.iter().any(|name| name.to_lowercase() == query)
     }
 
     pub(super) fn resolve_blocker_target(
@@ -70,6 +124,16 @@
                 }
                 for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
                     include(&candidate);
+                }
+                if matches.is_empty() {
+                    for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+                        if let Some(app) = application(&candidate)
+                            && bundle_names_match(&candidate, &app, query)
+                            && seen_pids.insert(app.pid)
+                        {
+                            matches.push(app);
+                        }
+                    }
                 }
                 match matches.len() {
                     0 => Err(EngineError::ApplicationNotFound),

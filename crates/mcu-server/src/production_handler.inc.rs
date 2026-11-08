@@ -130,8 +130,16 @@ impl ServerHandler for MigrationServer {
                         note.message=Some(format!("macos_batch: step {} of {} ({}) last entered",entry.index+1,entry.total,entry.kind.as_str()));
                         note
                     }else{
-                        if wait_total.is_some_and(|total|progress+1.0>total){continue;}
-                        progress+=1.0;
+                        // docs/features/protocol.md: nothing in the first second, then at most one
+                        // per second until 30 s and one per 5 s after, 300 at most; progress is the
+                        // elapsed seconds. Ticks are 1 s apart, so the spacing tolerates tick jitter
+                        // but still stops a burst of delayed ticks.
+                        let elapsed=started.elapsed();
+                        let spacing=if elapsed>=Duration::from_secs(30){Duration::from_millis(4_900)}else{Duration::from_millis(900)};
+                        if elapsed<Duration::from_secs(1)||sent>=300||last_sent_at.is_some_and(|last|last.elapsed()<spacing){continue;}
+                        let value=(elapsed.as_secs_f64()*10.0).round()/10.0;
+                        if value<=progress||wait_total.is_some_and(|total|value>total){continue;}
+                        progress=value;sent+=1;last_sent_at=Some(std::time::Instant::now());
                         let mut note=rmcp::model::ProgressNotificationParam::new(token.clone(),progress);
                         note.total=wait_total;
                         note.message=Some(format!("{tool_name}: {}",if recognizing{"recognizing text; awaiting native result"}else{"waiting for native reply"}));

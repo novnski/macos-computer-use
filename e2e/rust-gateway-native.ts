@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
@@ -108,19 +108,34 @@ export async function verifyRustGateway(
     assert.equal(status.sessionRuntime, "rust");
     assert.match(status.runtimeIdentity, /^rust-/);
     assert.equal(status.sessions, 2);
-    const mismatch = Bun.spawnSync([binary], {
-      env: {
-        ...env,
+    // The Rust-only build ships no dist/server.js (only build-legacy.ts makes one). The legacy
+    // runtime's identity needs a regular file to name; the refusal comes before anything runs it.
+    const standIn = resolve(dirname(evidencePath), "legacy-server-stand-in.js");
+    await writeFile(standIn, "process.exit(97);\n", { mode: 0o600 });
+    const mismatches = [
+      {
         MACOS_COMPUTER_USE_GATEWAY_RUNTIME: "legacy",
-        MACOS_COMPUTER_USE_LEGACY_SERVER: resolve(root, "dist/server.js"),
+        MACOS_COMPUTER_USE_LEGACY_SERVER: standIn,
       },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      timeout: 10000,
-    });
-    assert.notEqual(mismatch.exitCode, 0);
-    assert.match(mismatch.stderr.toString(), /runtime identity mismatch/);
+      // Same backend and build, another engine socket (docs/features/rust-session-runtime.md).
+      { MACOS_COMPUTER_USE_ENGINE_SOCKET: `${engineSocket}.other` },
+    ];
+    for (const override of mismatches) {
+      const mismatch = Bun.spawnSync([binary], {
+        env: { ...env, ...override },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        timeout: 10000,
+      });
+      records.push({
+        mismatch: Object.keys(override),
+        exitCode: mismatch.exitCode,
+        stderr: mismatch.stderr.toString(),
+      });
+      assert.notEqual(mismatch.exitCode, 0);
+      assert.match(mismatch.stderr.toString(), /runtime identity mismatch/);
+    }
     const preserved = JSON.parse(
       execFileSync(binary, ["--status"], { env, encoding: "utf8" }),
     );

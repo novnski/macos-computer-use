@@ -89,6 +89,8 @@ pub struct EngineSocketHost {
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
     thread: Option<JoinHandle<()>>,
+    // Held for the host's lifetime; released after Drop has removed the socket.
+    _endpoint_lock: fs::File,
 }
 
 impl EngineSocketHost {
@@ -98,7 +100,7 @@ impl EngineSocketHost {
         max_frame_bytes: usize,
     ) -> Result<Self, EngineError> {
         let path = path.into();
-        prepare_socket(&path)?;
+        let endpoint_lock = prepare_socket(&path)?;
         let listener =
             UnixListener::bind(&path).map_err(|error| EngineError::Transport(error.to_string()))?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
@@ -174,6 +176,7 @@ impl EngineSocketHost {
             controls,
             pending_cancels,
             thread: Some(thread),
+            _endpoint_lock: endpoint_lock,
         })
     }
 
@@ -243,7 +246,7 @@ fn file_identity(path: &Path) -> Result<FileIdentity, EngineError> {
     })
 }
 
-fn prepare_socket(path: &Path) -> Result<(), EngineError> {
+fn prepare_socket(path: &Path) -> Result<fs::File, EngineError> {
     if path.as_os_str().as_encoded_bytes().len() > 100 {
         return Err(EngineError::Transport(
             "engine socket path exceeds 100 bytes".to_string(),
@@ -270,6 +273,37 @@ fn prepare_socket(path: &Path) -> Result<(), EngineError> {
         }
         Err(error) => return Err(EngineError::Transport(error.to_string())),
     }
+    // One owner per endpoint, as the worker socket (mcu-server worker_daemon.rs) and the Swift
+    // daemon: a second instance (for example `open -n`) must not unlink a live engine's socket and
+    // split later clients between two engines. The permanent lock file is never unlinked.
+    let lock = {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(PathBuf::from(lock_path))
+            .map_err(|error| EngineError::Transport(error.to_string()))?
+    };
+    let metadata = lock
+        .metadata()
+        .map_err(|error| EngineError::Transport(error.to_string()))?;
+    if !metadata.is_file() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
+        return Err(EngineError::Transport(
+            "engine socket lock is not an owned private file".to_string(),
+        ));
+    }
+    // SAFETY: the descriptor is open for the duration of this call.
+    if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(EngineError::Transport(
+            "engine_socket_busy: another engine owns this socket".to_string(),
+        ));
+    }
     match fs::symlink_metadata(path) {
         Ok(metadata) => {
             if !metadata.file_type().is_socket() || metadata.uid() != uid {
@@ -277,12 +311,18 @@ fn prepare_socket(path: &Path) -> Result<(), EngineError> {
                     "refusing to replace unsafe engine socket path".to_string(),
                 ));
             }
+            // An owner that predates the lock still answers here; only a stale socket is replaced.
+            if UnixStream::connect(path).is_ok() {
+                return Err(EngineError::Transport(
+                    "engine_socket_busy: an engine is already listening on this socket".to_string(),
+                ));
+            }
             fs::remove_file(path).map_err(|error| EngineError::Transport(error.to_string()))?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(EngineError::Transport(error.to_string())),
     }
-    Ok(())
+    Ok(lock)
 }
 
 include!("transport_wire.inc.rs");

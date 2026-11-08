@@ -165,10 +165,12 @@ fn looks_like_binary(text: &str) -> bool {
 }
 
 impl Output {
+    /// Written text, images or state reads. The session guide is not the cell's output: after
+    /// js_reset it precedes the first cell, whose completion value must still be returned.
     pub fn has_explicit_output(&self) -> bool {
         self.kinds
             .iter()
-            .any(|kind| *kind != OutputKind::Diagnostic)
+            .any(|kind| matches!(kind, OutputKind::User | OutputKind::State))
     }
 
     pub fn diagnostic(&mut self, text: String) {

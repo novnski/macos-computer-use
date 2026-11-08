@@ -208,6 +208,11 @@ fn main() -> ExitCode {
         .event(Level::Info, "engine_host_start", None)
         .emit();
     telemetry.event(Level::Info, "gpui_start", None).emit();
+    // A normal Quit reaches AppKit's terminate:, which exits the process right after GPUI's quit
+    // observers (bounded at 100 ms) and never returns from Application::run. The quit observer
+    // therefore finishes telemetry itself; the tail after run covers any other return.
+    let process = Arc::new(Mutex::new(Some(process)));
+    let app_process = process.clone();
     let app_host = host.clone();
     let app_telemetry = telemetry.clone();
     let show = arguments.iter().any(|a| a == "--show-setup")
@@ -231,11 +236,11 @@ fn main() -> ExitCode {
         }
         let quit_host = app_host.clone();
         let quit_telemetry = app_telemetry.clone();
+        let quit_process = app_process.clone();
         cx.on_app_quit(move |cx| {
             let journal = cx
                 .try_global::<presentation::SharedUi>()
                 .map(|s| s.journal.clone());
-            let executor = cx.background_executor().clone();
             if let Some(host) = quit_host
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -246,22 +251,39 @@ fn main() -> ExitCode {
                     .event(Level::Info, "engine_host_stop", None)
                     .emit();
             }
-            let telemetry = quit_telemetry.clone();
-            async move {
-                if let Some(journal) = journal {
-                    let flush = executor.spawn(async move { journal.flush() });
-                    let _ = futures::future::select(flush, executor.timer(Duration::from_secs(2)))
-                        .await;
-                }
-                telemetry.event(Level::Info, "app_stop", None).emit();
-                telemetry.event(Level::Info, "gpui_stop", None).emit();
+            // Synchronous on purpose: GPUI drops the returned future after 100 ms and AppKit then
+            // exits, so nothing after this observer is guaranteed to run.
+            if let Some(journal) = journal {
+                let (done, flushed) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = done.send(journal.flush());
+                });
+                let _ = flushed.recv_timeout(Duration::from_secs(2));
             }
+            quit_telemetry.event(Level::Info, "app_stop", None).emit();
+            quit_telemetry.event(Level::Info, "gpui_stop", None).emit();
+            // Dropping the guard drains the queue (bounded) and writes the terminal record.
+            if let Some(mut process) = quit_process
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                process.mark_clean();
+            }
+            async {}
         })
         .detach();
         presentation::install(cx, engine.clone());
         let sender = native_ui::install(cx, engine.clone(), snapshot.clone(), private.is_some());
         if let Err(error) = main_queue::install(cx, engine.clone()) {
             eprintln!("Main queue initialization failed: {}", error.code());
+            // Record the failure before quitting; the quit observer then finds no guard to mark.
+            drop(
+                app_process
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take(),
+            );
             cx.quit();
             return;
         }
@@ -394,7 +416,13 @@ fn main() -> ExitCode {
         drop(host);
     }
     let _ = telemetry.shutdown(Duration::from_secs(1));
-    process.mark_clean();
+    if let Some(mut process) = process
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()
+    {
+        process.mark_clean();
+    }
     ExitCode::SUCCESS
 }
 fn write_ready(value: &str) {
