@@ -22,7 +22,8 @@ export const retainedSuiteCoverage = [
     // e2e/rust-browser-retained-scenarios.ts retainedClosureScenarios: saved locator, bound method,
     // array element, frame, page and tab reused by a later cell (+6 clicks); a timer after a
     // returned or failed cell, a late request handler and a timer outliving js_reset deliver no
-    // input, and every call they make is background_work_refused.
+    // input. Any call such a callback makes must be background_work_refused; in the passing run
+    // (2026-11-08T03-38-33-744Z) none of them ran at all, so no attempt was recorded.
     pending: [],
   },
   {
