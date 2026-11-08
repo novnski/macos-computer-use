@@ -331,7 +331,7 @@
             .then(|| enable_chromium_accessibility(&app, &root, &mut budget))
             .flatten();
         let mut window_ids=HashMap::new();
-        let roots = perception_observation_roots(&root,options,&mut budget,control,&mut window_ids)?;
+        let (roots, sheet_window) = perception_observation_roots(&root,app.pid,options,&mut budget,control,&mut window_ids)?;
         let mut seen = HashSet::new();
         let prior_child_counts = prior_elements.map(|elements| {
             elements
@@ -374,6 +374,11 @@
         }
         let mut windows = observed_windows(app.pid, &elements,&window_ids);
         append_unreached_windows(app.pid, &mut windows, &window_ids);
+        if let Some(sheet) = sheet_window
+            && !windows.iter().any(|window| window.window_id == sheet.window_id)
+        {
+            windows.push(sheet);
+        }
         let (native_blockers, blocker_scan) = if options.include_blockers {
             name_remote_owners(&mut elements);
             external_blockers(Some(&app))

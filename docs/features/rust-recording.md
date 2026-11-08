@@ -134,7 +134,19 @@ Review regression inventory (written before the fix):
    engine separately monitors the transport process instance using public kqueue `NOTE_EXIT`, so
    abrupt MCP death also cancels and discards output. Native capture may take its bounded wait
    before observing owner loss. Process-exit monitoring does not guess liveness from reusable PIDs.
-7. Engine death closes capture/writer resources at process exit. It can leave private partial
+7. **Graceful SIGTERM (2026-11-08 decision).** SIGTERM asks for an orderly shutdown (for example
+   at logout), so the engine host saves requested recordings. Failure modes, written before the
+   implementation: work inside a signal handler; a finalization that hangs and keeps the process
+   alive; a file published without the normal authority, never-capture and operator checks; a
+   second SIGTERM ignored; SIGKILL or a crash changing behaviour. The host ignores the default
+   SIGTERM action only while a dispatch signal source is installed. Its handler runs on a normal
+   queue, stops every active recording with `stopReason: "engine_shutdown"` through the ordinary
+   stop path (same finalization and publication checks), waits at most 2 s, then quits through
+   the host's normal shutdown. Anything not finished by then keeps the contract below: a private
+   partial that the next launch removes. A second SIGTERM, or a quit that has not ended the
+   process 5 s later, restores the default action and re-raises it. Statuses carry `finalPath`,
+   the destination the file is linked to on success (`path` stays null until then).
+8. Engine death closes capture/writer resources at process exit. It can leave private partial
    media on disk. The next engine startup uses nonblocking `flock` to remove abandoned generated
    partials and skips live writers. It never promotes a partial after a crash and preserves all
    completed videos. Storage is capped at 512 generated recording directories, reserved under

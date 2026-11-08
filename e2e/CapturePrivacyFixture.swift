@@ -9,6 +9,8 @@ import CoreGraphics
 //   the granted window.
 // - capture-sensitive (on the test never-capture list): blue, over the granted window's lower left.
 // Arguments: <state path> [<granted state path> to place the window relative to the granted one].
+// --sheet: also attach a sheet (its own window, not an AX window) holding a plain and a secure field;
+// its window number and field frames are reported as `sheet` in the state file.
 // Windows are ordered front without activating anything.
 let role = Bundle.main.bundleIdentifier?.split(separator: ".").last.map(String.init) ?? "capture-granted"
 let positional = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("-") }
@@ -111,6 +113,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var overlappingWindow: NSWindow?
     let plain = NSTextField(string: "visible-text-4417")
     let secret = NSSecureTextField(string: "hunter2-secret")
+    var sheetWindow: NSWindow?
+    let sheetPlain = NSTextField(string: "sheet-text-5521")
+    let sheetSecret = NSSecureTextField(string: "sheet-secret-9907")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         var frame: NSRect
@@ -161,6 +166,22 @@ final class Delegate: NSObject, NSApplicationDelegate {
             content.addSubview(label)
         }
         window.orderFrontRegardless()
+        if CommandLine.arguments.contains("--sheet") {
+            let size = NSSize(width: 380, height: 180)
+            let sheet = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled], backing: .buffered, defer: false)
+            sheet.isReleasedWhenClosed = false
+            let view = ColorView(frame: NSRect(origin: .zero, size: size))
+            view.color = NSColor(srgbRed: 0, green: 0.69, blue: 0.31, alpha: 1)
+            for (field, y, id) in [(sheetPlain as NSTextField, 110.0, "sheet-plain"), (sheetSecret as NSTextField, 40.0, "sheet-secret")] {
+                field.frame = NSRect(x: 30, y: y, width: 300, height: 32)
+                field.font = .systemFont(ofSize: 20)
+                field.setAccessibilityIdentifier(id)
+                view.addSubview(field)
+            }
+            sheet.contentView = view
+            window.beginSheet(sheet, completionHandler: nil)
+            sheetWindow = sheet
+        }
         if CommandLine.arguments.contains("--ambiguous-overlap") {
             // Both windows are owned by this app and have identical Quartz bounds, but only
             // the first is exposed through AXWindows. Neither explicit ID can safely use its
@@ -205,7 +226,14 @@ final class Delegate: NSObject, NSApplicationDelegate {
             "source": "appkit_view_to_screen", "coordinateSpace": "quartz_global_points",
             "windowFrame": globalBox(window.frame), "secureControls": secureControls,
         ]
+        var sheetState: [String: Any] = [:]
+        if let sheet = sheetWindow, sheet.isVisible {
+            sheetState = ["windowNumber": sheet.windowNumber, "frame": globalBox(sheet.frame),
+                          "plain": globalBox(sheet.convertToScreen(sheetPlain.convert(sheetPlain.bounds, to: nil))),
+                          "secret": globalBox(sheet.convertToScreen(sheetSecret.convert(sheetSecret.bounds, to: nil)))]
+        }
         let state: [String: Any] = ["pid": Int(getpid()), "role": role, "windowNumber": window.windowNumber,
+                                    "sheet": sheetState,
                                     "frame": [frame.minX, frame.minY, frame.width, frame.height], "plain": plain.stringValue,
                                     "privacyGeometry": privacyGeometry,
                                     "overlappingWindowNumber": overlappingWindow?.windowNumber ?? 0,

@@ -1,9 +1,9 @@
 // Real app-owned engine lifecycle. Killing only the MCP owner must stop its surviving engine's
 // capture; status survives for the same logical session and media is never published on owner loss.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
+import { stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -19,6 +19,8 @@ export async function recordingOwnerEvidence(h: {
   recordings: string;
   domain: string;
   args: Record<string, unknown>;
+  videoProbe: string;
+  maskQuery: string;
 }) {
   const socket = resolve(h.directory, "owner-engine.sock");
   const ready = resolve(h.directory, "owner-ready");
@@ -108,6 +110,7 @@ export async function recordingOwnerEvidence(h: {
           state: string;
           stopReason: string | null;
           path: string | null;
+          finalPath?: string;
         };
       }
     ).data;
@@ -174,15 +177,84 @@ export async function recordingOwnerEvidence(h: {
     assert.equal(disconnected.state, "cancelled");
     assert.equal(disconnected.stopReason, "session_disconnected");
     assert.equal(disconnected.path, null);
+    const engineSurvived = engine.exitCode === null;
+    // Graceful SIGTERM (rust-recording.md item 7). Failure modes: the host dies before the file
+    // is finalized (no final file, or a partial left behind); the orderly shutdown hangs; the
+    // file is unplayable or unmasked; the default signal action ends the host instead.
+    const graceful = await connect("video-graceful-owner");
+    const gracefulStart = await call(graceful.client, "start", {
+      ...h.args,
+      max_duration_seconds: 30,
+    });
+    assert.equal(gracefulStart.state, "recording");
+    const finalPath = gracefulStart.finalPath ?? "";
+    assert.ok(
+      finalPath.startsWith(resolve(h.recordings, gracefulStart.recordingId)),
+      JSON.stringify(gracefulStart),
+    );
+    assert.equal(existsSync(finalPath), false, "not linked before finalizing");
+    await Bun.sleep(1_500);
+    const signalled = performance.now();
+    engine.kill("SIGTERM");
+    await until(
+      async () => engine.exitCode !== null || engine.signalCode !== null,
+      Boolean,
+      "engine host exits after SIGTERM",
+    );
+    const exitMs = performance.now() - signalled;
+    assert.equal(engine.signalCode, null, "SIGTERM took the orderly path");
+    assert.equal(engine.exitCode, 0, stderr);
+    assert.ok(exitMs < 7_000, `orderly shutdown took ${exitMs} ms`);
+    assert.equal(
+      existsSync(finalPath),
+      true,
+      "SIGTERM finalized the recording",
+    );
+    assert.equal(
+      existsSync(finalPath.replace(/\.mp4$/, ".partial.mp4")),
+      false,
+      "no partial file after a graceful SIGTERM",
+    );
+    const file = await stat(finalPath);
+    assert.ok(file.size > 0);
+    assert.equal(file.mode & 0o777, 0o600);
+    const video = JSON.parse(
+      execFileSync(
+        h.videoProbe,
+        [finalPath, h.maskQuery, resolve(h.directory, "sigterm-decoded")],
+        { encoding: "utf8", timeout: 30_000 },
+      ),
+    ) as {
+      playable: boolean;
+      readerCompleted: boolean;
+      error?: string;
+      frames: { maskMin: number[]; maskMax: number[]; greenPixels: number }[];
+    };
+    assert.equal(video.error, undefined);
+    assert.equal(video.playable, true);
+    assert.equal(video.readerCompleted, true);
+    assert.ok(video.frames.length >= 2, `${video.frames.length} frames`);
+    for (const frame of video.frames) {
+      assert.ok(frame.greenPixels > 20_000);
+      assert.ok(frame.maskMin.every((value) => value >= 108));
+      assert.ok(frame.maskMax.every((value) => value <= 132));
+    }
+    const sigterm = {
+      recordingId: gracefulStart.recordingId,
+      exitMs,
+      exitCode: engine.exitCode,
+      bytes: file.size,
+      framesDecoded: video.frames.length,
+    };
     await writeFile(
       resolve(h.directory, "owner-evidence.json"),
       JSON.stringify(
-        { crashed, disconnected, engineSurvived: engine.exitCode === null },
+        { crashed, disconnected, engineSurvived, sigterm },
         null,
         2,
       ),
     );
-    return { crashed, disconnected };
+    return { crashed, disconnected, sigterm };
   } finally {
     for (const client of sessions) await client.close().catch(() => {});
     await writeFile(stop, "stop");
