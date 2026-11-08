@@ -179,6 +179,7 @@ impl LocalEngine {
         self.workflow_disconnect(session);
         self.focus_guard.release_session(session);
         self.distractions.forget(session);
+        self.interventions.release_session(session);
         self.operator.turn_ended(session);
         self.refresh_presentation();
     }

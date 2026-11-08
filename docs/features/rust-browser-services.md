@@ -9,6 +9,14 @@ request-stage interception, so a redirect hop to a blocked site is refused befor
 history moves and a new tab's first navigation. `new_tab` opens `about:blank` because Chrome
 would start a URL before any interception existed; `tabs.new` then navigates it through `goto`.
 
+Per-app Stop ("Stop using <browser>", `stop_target` with the browser's bundle ID) expresses the
+user's intent about the app, so it applies to every agent: every session the engine knows when
+Stop is pressed is refused for that browser, including one that had not used it yet, while its
+other apps keep working. A session that starts after Stop may use the browser. Stop all instead
+pauses every session until Resume. `rust-browser-api` (`e2e/rust-browser-target-stop.ts`) proves an
+in-flight loop ends with no later click, a second owner is refused, a native session on another app
+still works and a new session can act; `transfers` proves Stop cancels an in-flight download.
+
 `tab.dev.network` captures bounded request metadata and strips query/fragment values from
 summaries. `tab.dev.trace` streams the real Chrome trace, summarizes main-thread long tasks,
 FCP/LCP, CLS and network activity, and saves its bytes and SHA-256 in a verified artifact.

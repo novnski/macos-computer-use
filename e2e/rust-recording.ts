@@ -472,6 +472,8 @@ try {
       recordings,
       domain,
       args,
+      videoProbe: probe,
+      maskQuery: query,
     }),
   });
   checks.push({

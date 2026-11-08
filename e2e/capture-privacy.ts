@@ -1,5 +1,6 @@
 import { capturephase1 } from "./capture-privacy-capturephase-01.js";
 import { capturephase2 } from "./capture-privacy-capturephase-02.js";
+import { scenario14 } from "./capture-privacy-case-14-a-sheet-is-captured-by-its-own-window-id.js";
 import {
   domain,
   fixturePrefix,
@@ -377,6 +378,24 @@ try {
     fixtureApps,
     fixtureState,
   });
+  await step("a sheet is captured by its own window ID", () =>
+    scenario14({
+      call,
+      check,
+      sleep,
+      saveImage,
+      probe,
+      inset,
+      toPixels,
+      fraction,
+      near,
+      records,
+      fixturePrefix,
+      fixtureDir,
+      binary,
+      dir,
+    }),
+  );
   await capturephase2({
     step,
     get displayId() {

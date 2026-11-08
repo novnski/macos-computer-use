@@ -6,9 +6,9 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use accessibility::{AXUIElement, AXUIElementAttributes};
+use accessibility::{AXAttribute, AXUIElement, AXUIElementAttributes};
 use core_foundation::{
-    base::{CFEqual, TCFType},
+    base::{CFEqual, CFType, TCFType},
     string::CFString,
 };
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,12 @@ use crate::{
     EngineError, ForegroundLeaseResult, RunningApplication,
     focus::{self, FocusGuard},
 };
+
+mod hid_trace;
+mod restore_report;
+pub(crate) use hid_trace::private_vm_diagnostics;
+use hid_trace::{LeaseCounterTrace, hid_counter, input_idle_seconds, mark_lease_trace};
+use restore_report::{focused_element, pointer_input_counter};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,131 +136,6 @@ impl ForegroundPolicy {
     }
 }
 
-/// True only in the verified private VM. Diagnostics behind this gate report IDs, counts, codes
-/// and geometry deltas, never titles, values or text.
-pub(crate) fn private_vm_diagnostics() -> bool {
-    std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
-        && crate::private_engine_configuration()
-            .ok()
-            .flatten()
-            .is_some()
-}
-
-const LEASE_TRACE_ROWS: usize = 16;
-const LEASE_TRACE_INPUT_TYPES: [u32; 16] =
-    [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 22, 23, 24, 25, 26, 27];
-
-#[derive(Clone, Copy, PartialEq)]
-struct HidCounters {
-    all: u32,
-    null: u32,
-    input: u32,
-}
-
-impl HidCounters {
-    fn read() -> Self {
-        Self {
-            all: hid_counter(u32::MAX),
-            null: hid_counter(0),
-            input: LEASE_TRACE_INPUT_TYPES
-                .iter()
-                .fold(0_u32, |sum, event_type| {
-                    sum.wrapping_add(hid_counter(*event_type))
-                }),
-        }
-    }
-}
-
-/// Places a hardware-generation change among the lease's phases and checkpoints for the VM run.
-/// It reads the guard's public counter and never feeds, rebases or relaxes any decision.
-struct LeaseCounterTrace {
-    started: std::time::Instant,
-    rows: Vec<(String, u128, HidCounters)>,
-    last: Option<(String, u128, HidCounters)>,
-    checkpoints: u32,
-    dropped: u32,
-}
-
-impl LeaseCounterTrace {
-    fn for_verified_vm() -> Option<Mutex<Self>> {
-        private_vm_diagnostics().then(|| {
-            Mutex::new(Self {
-                started: std::time::Instant::now(),
-                rows: Vec::with_capacity(LEASE_TRACE_ROWS),
-                last: None,
-                checkpoints: 0,
-                dropped: 0,
-            })
-        })
-    }
-
-    fn push(&mut self, row: (String, u128, HidCounters)) {
-        if self.rows.len() < LEASE_TRACE_ROWS {
-            self.rows.push(row);
-        } else {
-            self.dropped = self.dropped.saturating_add(1);
-        }
-    }
-
-    fn mark(&mut self, phase: &str) {
-        let row = (
-            phase.to_string(),
-            self.started.elapsed().as_millis(),
-            HidCounters::read(),
-        );
-        self.push(row.clone());
-        self.last = Some(row);
-    }
-
-    /// Unchanged checkpoints only count. A change records the samples on both sides of it.
-    fn checkpoint(&mut self) {
-        self.checkpoints = self.checkpoints.saturating_add(1);
-        let row = (
-            format!("cp{}", self.checkpoints),
-            self.started.elapsed().as_millis(),
-            HidCounters::read(),
-        );
-        if let Some(prior) = self.last.clone()
-            && prior.2 != row.2
-        {
-            if self.rows.last().is_none_or(|last| last.0 != prior.0) {
-                self.push(prior);
-            }
-            self.push(row.clone());
-        }
-        self.last = Some(row);
-    }
-
-    fn summary(&self, rebase: bool) -> String {
-        let rows = self
-            .rows
-            .iter()
-            .map(|(phase, at, counters)| {
-                format!(
-                    "{phase}@{at}:{}/{}/{}",
-                    counters.all, counters.null, counters.input
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        format!(
-            "rebase={};checkpoints={};dropped={};ms:all/null/input={rows}",
-            u8::from(rebase),
-            self.checkpoints,
-            self.dropped
-        )
-    }
-}
-
-fn mark_lease_trace(trace: &Option<Mutex<LeaseCounterTrace>>, phase: &str) {
-    if let Some(trace) = trace {
-        trace
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .mark(phase);
-    }
-}
-
 pub(crate) struct ForegroundLease {
     target_pid: i32,
     previous_pid: Option<i32>,
@@ -264,6 +145,10 @@ pub(crate) struct ForegroundLease {
     previous_key_window_id: Option<u32>,
     previous_space: Option<crate::native::DesktopSpaceBaseline>,
     restore_intervention: Option<crate::action_contract::RestoreIntervention>,
+    previous_element: Option<AXUIElement>,
+    pointer_before: Option<core_graphics::geometry::CGPoint>,
+    pointer_input_before: u32,
+    activated_at: std::time::Instant,
     operation: &'static str,
     focus_guard: Arc<FocusGuard>,
     policy: Arc<ForegroundPolicy>,
@@ -284,8 +169,9 @@ impl ForegroundLease {
             if focus::frontmost_pid() != Some(target.pid)
                 && input_idle_seconds() < options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0
             {
+                // A busy user has one code in the Rust worker (lease-video.md).
                 return Err(EngineError::Remote {
-                    code: "user_not_idle".into(),
+                    code: "user_interaction_active".into(),
                     message: "The user became active after lease acquisition; nothing was sent."
                         .into(),
                     outcome: mcu_protocol::Outcome::Refused,
@@ -318,6 +204,11 @@ impl ForegroundLease {
         if let Some((monitor, status)) = &restore_intervention {
             monitor.validate(status)?;
         }
+        // Restoration evidence captured before activation: the user's focused element and the
+        // pointer, plus the HID pointer counter that tells our own warps from user movement.
+        let previous_element = previous_pid.and_then(focused_element);
+        let pointer_before = crate::native::hardware_pointer_location().ok();
+        let pointer_input_before = pointer_input_counter();
         policy.authorize(operation)?;
         focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
         let (activated, activation_method) = if focus::frontmost_pid() == Some(target.pid) {
@@ -341,6 +232,10 @@ impl ForegroundLease {
             previous_key_window_id,
             previous_space,
             restore_intervention,
+            previous_element,
+            pointer_before,
+            pointer_input_before,
+            activated_at: std::time::Instant::now(),
             operation,
             focus_guard,
             policy,
@@ -368,6 +263,21 @@ impl ForegroundLease {
         let (restored, restore_method, key_window_restored, space_restored, reason) =
             self.restore();
         self.finished = true;
+        let foreground_ms = u64::try_from(self.activated_at.elapsed().as_millis())
+            .unwrap_or(u64::MAX)
+            .max(1);
+        let skipped = restore_method == "user_focus_changed";
+        let window_restore = match (key_window_restored, &self.previous_pid) {
+            (_, None) => "not_applicable",
+            (Some(true), _) if restore_method == "already_restored" => "same",
+            (Some(true), _) => "refocused",
+            (Some(false), _) => "unconfirmed",
+            (None, _) if skipped => "skipped_foreground_changed",
+            (None, _) => "missing",
+        }
+        .to_string();
+        let element_restore = self.restore_element(restored && !skipped).to_string();
+        let pointer_restore = self.restore_pointer(skipped).to_string();
         ForegroundLeaseResult {
             target_pid: self.target_pid,
             previous_pid: self.previous_pid,
@@ -389,6 +299,10 @@ impl ForegroundLease {
                 )
             }),
             space_restored,
+            window_restore,
+            element_restore,
+            pointer_restore,
+            foreground_ms,
         }
     }
 
@@ -404,17 +318,22 @@ impl ForegroundLease {
     }
 
     fn restore(&self) -> (bool, String, Option<bool>, Option<bool>, &'static str) {
-        let owns_focus = || {
+        let frontmost_owned = || {
             let current = focus::frontmost_pid();
-            (current == Some(self.target_pid)
+            current == Some(self.target_pid)
                 || current == self.previous_pid
-                || self.exited_target_released_focus())
-                && self
-                    .restore_intervention
-                    .as_ref()
-                    .is_none_or(|(monitor, status)| monitor.validate(status).is_ok())
+                || self.exited_target_released_focus()
         };
-        if !owns_focus() {
+        let intervention_unchanged = || {
+            self.restore_intervention
+                .as_ref()
+                .is_none_or(|(monitor, status)| monitor.validate(status).is_ok())
+        };
+        let owns_focus = || frontmost_owned() && intervention_unchanged();
+        // Only a user who put another app in front keeps it (lease-video.md). Input that reached
+        // the target aborts the operation, but the lease still gives the user's app back; it
+        // then skips the exact-Space proof, which needs uninterrupted owned input.
+        if !frontmost_owned() {
             self.focus_guard.disallow(self.target_pid);
             return (
                 false,
@@ -424,14 +343,19 @@ impl ForegroundLease {
                 "focus_or_intervention_changed",
             );
         }
-        let previous_space = self.previous_space.as_ref().and_then(|baseline| {
-            if self.restore_intervention.is_some() {
-                crate::native::desktop_focus_after_owned_input(baseline, owns_focus)
-            } else {
-                Some(baseline.clone())
-            }
-        });
-        if self.previous_space.is_some() && previous_space.is_none() {
+        let interrupted = !intervention_unchanged();
+        let previous_space = self
+            .previous_space
+            .as_ref()
+            .filter(|_| !interrupted)
+            .and_then(|baseline| {
+                if self.restore_intervention.is_some() {
+                    crate::native::desktop_focus_after_owned_input(baseline, owns_focus)
+                } else {
+                    Some(baseline.clone())
+                }
+            });
+        if !interrupted && self.previous_space.is_some() && previous_space.is_none() {
             self.focus_guard.disallow(self.target_pid);
             return (
                 false,
@@ -539,27 +463,4 @@ fn persist(path: &PathBuf, policy: StoredPolicy) -> Result<(), std::io::Error> {
     fs::rename(temporary, path)?;
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     Ok(())
-}
-
-fn hid_counter(event_type: u32) -> u32 {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventSourceCounterForEventType(state: i32, event_type: u32) -> u32;
-    }
-    // SAFETY: read-only query of the HID-system event counter; it takes no pointers.
-    unsafe { CGEventSourceCounterForEventType(1, event_type) }
-}
-
-fn input_idle_seconds() -> f64 {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
-    }
-    // SAFETY: read-only query for the age of any HID-system input event.
-    let value = unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
-    if value.is_finite() && value >= 0.0 {
-        value
-    } else {
-        0.0
-    }
 }

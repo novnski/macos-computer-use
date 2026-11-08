@@ -2,7 +2,7 @@
 // Pause, per-app Stop with an unrelated session surviving, Stop all and the global chord, Settings
 // and its sound setting, the Timeline, Capture Privacy, setup, cursors, and Quit. Pixels are read
 // back from retained screenshots. VM only: it opens the status menu, which takes the user's input.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { queryWorker } from "../src/native.js";
@@ -45,12 +45,28 @@ const agentB = await connect("Operator Agent B");
 let outcome = "failed";
 let stepFailed = false;
 const step = async (name: string, body: () => Promise<void>) => {
+  const started = Date.now();
   try {
     await body();
   } catch (error) {
     stepFailed = true;
+    const text = error instanceof Error ? (error.stack ?? "") : String(error);
+    // A request the worker never answered: keep every thread's stack as evidence of what
+    // held it, instead of guessing from the timeout alone.
+    let sample: string | undefined;
+    if (/timed out/i.test(text) && workerPid > 1) {
+      sample = resolve(directory, `sample-${name.replace(/\W+/g, "-")}.txt`);
+      const run = spawnSync(
+        "/usr/bin/sample",
+        [String(workerPid), "3", "-file", sample],
+        { encoding: "utf8", timeout: 20_000 },
+      );
+      if (run.status !== 0) sample = `unavailable: ${run.stderr || run.error}`;
+    }
     check(`${name} (threw)`, false, {
-      error: error instanceof Error ? error.stack : String(error),
+      error: text,
+      elapsedMs: Date.now() - started,
+      sample,
     });
   }
 };

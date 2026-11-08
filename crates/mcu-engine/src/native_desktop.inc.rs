@@ -17,9 +17,16 @@ pub(super) fn desktop_spawn(
         .spawn(move || {
             let mut owner = DesktopOwner::new(operator, interventions, focus, foreground);
             objc2::rc::autoreleasepool(|_| owner.recover_desk());
+            owner.desk.release_journal_if_idle();
             active.store(owner.has_active(), Ordering::Release);
+            // The sweep (escape guard, lost desk, pointer report) runs on a deadline, not only
+            // after 150 ms without a command: a client polling status every 100 ms would
+            // otherwise starve it, and new target windows would stay on the user's display.
+            let mut next_sweep = Instant::now() + Duration::from_millis(150);
             loop {
-                let command = receiver.recv_timeout(Duration::from_millis(150));
+                let command =
+                    receiver.recv_timeout(next_sweep.saturating_duration_since(Instant::now()));
+                let swept = matches!(command, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
                 let stop = objc2::rc::autoreleasepool(|_| match command {
                     Ok(DesktopCommand::Read(options, own_status_item, control, reply)) => {
                         // The desktop owner is a separate thread; carry the passive request
@@ -95,6 +102,10 @@ pub(super) fn desktop_spawn(
                         false
                     }
                 });
+                if swept {
+                    next_sweep = Instant::now() + Duration::from_millis(150);
+                }
+                owner.desk.release_journal_if_idle();
                 active.store(owner.has_active(), Ordering::Release);
                 if stop {
                     break;

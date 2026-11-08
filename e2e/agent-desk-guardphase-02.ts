@@ -48,8 +48,9 @@ export async function guardphase2(suiteContext: {
     ])
       note(name, "skip", foregroundSkipReason);
   } else {
-    // The agent presses "Activate Later"; the app then takes focus by itself.
-    await pressButton(fixtures.activator.id, "Activate Later");
+    // The agent presses "Activate Later"; the app then takes focus by itself. The guard reports
+    // in the session's next result, usually this very click, so it is collected too.
+    collect(await pressButton(fixtures.activator.id, "Activate Later"));
     const activated = await eventually(
       () => fixtureState(fixtures.activator.id),
       (s) => (s?.activations.length ?? 0) >= 1,
@@ -74,17 +75,23 @@ export async function guardphase2(suiteContext: {
         },
         (list) =>
           list.some(
-            (e) => e.type === "target_self_activated" && e.pid === aPid,
+            (e) => e.type === "target_self_activated" && e.targetPid === aPid,
           ),
         3000,
       );
       const event = reported.value.find(
-        (e) => e.type === "target_self_activated" && e.pid === aPid,
+        (e) => e.type === "target_self_activated" && e.targetPid === aPid,
       );
       check(
         "self-activation right after an agent action is reverted",
-        back.ok && event?.restored === true,
-        { event, attempts: activated.value?.activationAttempts },
+        back.ok &&
+          event?.restored === true &&
+          event?.previousPid === userFront.pid,
+        {
+          event,
+          now: back.value,
+          attempts: activated.value?.activationAttempts,
+        },
       );
     }
     // No agent action for longer than the causal window: like a keyboard-only or launcher

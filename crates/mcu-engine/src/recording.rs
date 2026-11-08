@@ -52,6 +52,9 @@ pub struct RecordingStatus {
     pub error_code: Option<String>,
     /// Absent until a fully finalized, private MP4 passes its byte bound.
     pub path: Option<String>,
+    /// Where a successful finalization links the file; `path` stays null until that happens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_path: Option<String>,
     pub bytes: u64,
     pub duration_seconds: f64,
 }
@@ -123,6 +126,40 @@ impl RecordingRegistry {
     /// Cancel this session's recordings for a closed session. The first cause wins: a clean
     /// disconnect is recorded before its owner process can exit, and a later owner exit (or the
     /// asynchronous cleanup that follows either) never rewrites it.
+    /// Graceful engine shutdown: stop every active recording through the ordinary stop path, so
+    /// the same finalization and publication checks apply, and wait at most `timeout`. Anything
+    /// still running keeps the crash contract: a private partial that the next launch removes.
+    pub(crate) fn finish_all(&self, reason: &'static str, timeout: Duration) -> bool {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire))
+            .cloned()
+            .collect::<Vec<_>>();
+        for entry in &entries {
+            entry
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert(reason);
+            entry.control.cancel();
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            if entries
+                .iter()
+                .all(|entry| entry.settled.load(std::sync::atomic::Ordering::Acquire))
+            {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     pub(crate) fn cancel_session(&self, session: &str, reason: &'static str) {
         let entries = self
             .entries

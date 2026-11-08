@@ -131,9 +131,15 @@ try {
         })
       ).structuredContent as { data: { observationId: string } }
     ).data;
+    // A valid input (PR #14: a bare modifier is a hold, never a tap), so only the busy action
+    // lock can refuse it.
     const conflicting = await clients[1].callTool({
       name: "macos_press_key",
-      arguments: { observationId: observeB.observationId, key: "shift" },
+      arguments: {
+        observationId: observeB.observationId,
+        key: "shift",
+        durationMs: 50,
+      },
     });
     const busyMs = Date.now() - started;
     await hold;

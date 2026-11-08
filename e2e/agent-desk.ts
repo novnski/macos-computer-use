@@ -158,6 +158,34 @@ for (const [name, fixture] of [
 }
 export const probe = (): Probe =>
   JSON.parse(execFileSync(binary, ["--probe"], { encoding: "utf8" }));
+/** Places the hardware pointer and reads it back (guest only; posts no input event). */
+export const warp = (x: number, y: number) =>
+  JSON.parse(
+    execFileSync(binary, ["--warp", String(x), String(y)], {
+      encoding: "utf8",
+    }),
+  ) as { status: number; pointer: { x: number; y: number } };
+/** Processes holding the desk owner lock next to `journalPath` (diagnostic evidence only). */
+export function lockHolders(journalPath: string) {
+  const lock = resolve(journalPath, "../owner.lock");
+  const run = (file: string, args: string[]) => {
+    try {
+      return execFileSync(file, args, { encoding: "utf8" }).trim();
+    } catch (error) {
+      return String((error as { stdout?: string }).stdout ?? "").trim();
+    }
+  };
+  const pids = run("/usr/sbin/lsof", ["-t", "--", lock])
+    .split(/\s+/)
+    .filter(Boolean);
+  return {
+    lock,
+    pids,
+    processes: pids.length
+      ? run("/bin/ps", ["-o", "pid=,lstart=,command=", "-p", pids.join(",")])
+      : "",
+  };
+}
 export const pngStats = (file: string, rgb: number[]) =>
   JSON.parse(
     execFileSync(binary, ["--png-stats", file, ...rgb.map(String)], {
@@ -199,13 +227,22 @@ export const env = Object.fromEntries(
       entry[1] !== undefined && entry[0] !== "MACOS_COMPUTER_USE_WORKER_MODE",
   ),
 );
-export const client = new Client({ name: "agent-desk-e2e", version: "1" });
-await client.connect(
-  new StdioClientTransport({
-    ...productLaunch(root, "mcp", env),
-    stderr: "pipe",
-  }),
-);
+async function connectClient() {
+  const next = new Client({ name: "agent-desk-e2e", version: "1" });
+  await next.connect(
+    new StdioClientTransport({
+      ...productLaunch(root, "mcp", env),
+      stderr: "pipe",
+    }),
+  );
+  return next;
+}
+export let client = await connectClient();
+/** A new MCP session, the way a client restarts its server; `mcu mcp` starts a worker if none answers. */
+export async function reconnect() {
+  await client.close().catch(() => {});
+  client = await connectClient();
+}
 
 export async function call(
   name: string,
@@ -357,6 +394,9 @@ try {
     systemAlert,
     foreground,
     pressButton,
+    warp,
+    lockHolders,
+    reconnect,
     get workerPid() {
       return workerPid;
     },

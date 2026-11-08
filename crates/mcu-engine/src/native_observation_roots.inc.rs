@@ -1,10 +1,13 @@
+/// The walk roots, requested window first. A requested attached sheet (its own Quartz window, not
+/// an AX window) moves its owning window first and is returned for the observation's window list.
 fn perception_observation_roots(
     root: &AXUIElement,
+    pid: i32,
     options: &ObserveOptions,
     budget: &mut NativeAxReadBudget,
     control: Option<&RequestControl>,
     window_ids: &mut HashMap<u64, u32>,
-) -> Result<Vec<AXUIElement>, EngineError> {
+) -> Result<(Vec<AXUIElement>, Option<ObservedWindow>), EngineError> {
     let mut roots = budget
         .read_structural(root, true, || root.windows())
         .map(|windows| {
@@ -59,6 +62,34 @@ fn perception_observation_roots(
             }
         }
     }
+    let mut sheet_window = None;
+    if let Some(id) = options.window_id
+        && requested_index.is_none()
+    {
+        let checkpoint = || control.map_or(Ok(()), |control| control.check_before_dispatch());
+        // An unreadable sheet walk leaves the ID unresolved (window_not_found) for a tree read;
+        // the capture path itself refuses such a sheet as capture_privacy_incomplete.
+        let resolved = match capture_sheet_window(&roots, pid, id, budget, &checkpoint) {
+            Ok(resolved) => resolved,
+            Err(EngineError::CapturePrivacyIncomplete(_)) => None,
+            Err(error) => return Err(error),
+        };
+        if let Some((_, owner, bounds)) = resolved {
+            requested_index = Some(owner);
+            sheet_window = Some(ObservedWindow {
+                window_id: id,
+                title: String::new(),
+                bounds: WindowBounds {
+                    x: bounds.origin.x,
+                    y: bounds.origin.y,
+                    width: bounds.size.width,
+                    height: bounds.size.height,
+                },
+                on_screen: capture_window_on_screen(id),
+                match_strategy: "sheet".into(),
+            });
+        }
+    }
     if options.window_id.is_some() {
         let index = requested_index.ok_or(EngineError::WindowNotFound)?;
         let window = roots.remove(index);
@@ -74,5 +105,5 @@ fn perception_observation_roots(
             roots.push(menu);
         }
     }
-    Ok(roots)
+    Ok((roots, sheet_window))
 }

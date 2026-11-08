@@ -18,12 +18,7 @@ impl MigrationServer {
             "macos_observe" | "macos_find" | "macos_read_text" | "macos_screenshot"
             | "macos_zoom" => self.production_perception(name, args, cancellation).await,
             "macos_permissions" => Ok(success(
-                self.public_data(
-                    "worker_permissions",
-                    json!({"recheckScreenCapture":false}),
-                    cancellation,
-                )
-                .await?,
+                self.permissions_with_identity(false, cancellation).await?,
             )),
             "macos_list_apps" => {
                 let response = self

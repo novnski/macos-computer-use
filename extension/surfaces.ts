@@ -198,6 +198,10 @@ export async function surfaceCommand(
           !queries.every((q) => typeof q === "string"))
       )
         throw new Error("History queries must contain up to 20 strings");
+      // A filter that is present but unusable must refuse, not fall back to the default range.
+      for (const key of ["from", "to"])
+        if (params[key] !== undefined && !Number.isFinite(params[key]))
+          throw new Error("History from/to must be epoch milliseconds");
       const from =
         typeof params.from === "number"
           ? params.from

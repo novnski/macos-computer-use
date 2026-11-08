@@ -285,7 +285,7 @@
         },
         "delivery": {
           "default": "background",
-          "description": "background: no raise, pointer untouched. foreground: the observed app is brought in front for this action, then the user's app restored. An app-only menu shortcut still uses background AXPress; an explicit foreground lease or frontmost requirement needs an observation.",
+          "description": "background: no raise, pointer untouched. foreground: the app in front for this action, then the user's app back.",
           "type": "string",
           "enum": [
             "background",

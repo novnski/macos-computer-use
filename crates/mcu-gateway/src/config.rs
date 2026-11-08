@@ -1,7 +1,7 @@
 use std::{
     env,
     fs::{self, OpenOptions},
-    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::PathBuf,
     time::Duration,
 };
@@ -84,10 +84,16 @@ impl Config {
     }
 
     pub fn prepare_private_directory(&self) -> Result<(), ConfigError> {
-        let existed = self.directory.exists();
-        fs::create_dir_all(&self.directory)?;
-        if !existed {
-            fs::set_permissions(&self.directory, fs::Permissions::from_mode(0o700))?;
+        if let Some(parent) = self.directory.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // One mkdir with the final mode. Creating with the umask mode and narrowing it afterwards
+        // let a concurrently starting proxy see the wider mode and refuse the directory as unsafe.
+        match fs::DirBuilder::new().mode(0o700).create(&self.directory) {
+            // A restrictive umask may also clear owner bits; this only ever narrows to 0700.
+            Ok(()) => fs::set_permissions(&self.directory, fs::Permissions::from_mode(0o700))?,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
         }
         let metadata = self.directory.metadata()?;
         // SAFETY: `geteuid` reads process metadata and takes no pointers.

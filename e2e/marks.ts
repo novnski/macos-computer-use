@@ -85,22 +85,29 @@ try {
   }
 } finally {
   quitFixtures();
-  await Bun.sleep(500);
+  const fixturePids = () =>
+    [
+      ...fixtureBinaries,
+      ...("blocked" in electron ? [] : [`${electron.app}/Contents/MacOS/`]),
+    ]
+      .map((binary) =>
+        spawnSync("pgrep", ["-f", binary], { encoding: "utf8" }).stdout.trim(),
+      )
+      .filter(Boolean);
+  // Electron needs more than half a second to quit after SIGTERM (2026-11-08: it outlived the
+  // check and covered the next suite's windows). Give every fixture up to 5 s to quit by itself.
+  const quitBy = Date.now() + 5000;
+  while (fixturePids().length && Date.now() < quitBy) await Bun.sleep(200);
   if (state.vmDesk)
     await call("macos_agent_desk", { action: "disable" }).catch(() => {});
-  const leftovers = [
-    ...fixtureBinaries,
-    ...("blocked" in electron ? [] : [`${electron.app}/Contents/MacOS/`]),
-  ]
-    .map((binary) =>
-      spawnSync("pgrep", ["-f", binary], { encoding: "utf8" }).stdout.trim(),
-    )
-    .filter(Boolean);
+  const leftovers = fixturePids();
   checks.push({
     name: "every fixture process quit",
     passed: leftovers.length === 0,
     ...(leftovers.length ? { detail: leftovers } : {}),
   });
+  // A failed check above is recorded; a fixture still running must not leak into the next suite.
+  if (leftovers.length) quitFixtures("SIGKILL");
   const seen = await watch.stop();
   await writeFile(
     resolve(dir, "prompt-watch.json"),

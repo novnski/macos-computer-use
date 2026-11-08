@@ -26,6 +26,7 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
         let mut system=crate::system_ui::SystemUi::new(engine.clone(),sender.clone());let mut cursors=Cursors::default();let mut power=crate::power::Power::default();let mut presence=crate::presence::Presence::default();
         let mut attempted=HashSet::new();let mut active=false;let mut interval=Duration::from_secs(1);let mut presentation_ready=false;
         let mut last_preferences=Instant::now()-Duration::from_secs(1);let preferences_pending=Arc::new(AtomicBool::new(false));
+        let mut last_prompts=Instant::now()-Duration::from_secs(2);let prompts_pending=Arc::new(AtomicBool::new(false));
         loop{
             let changed=if active{let event=events.next().fuse();let timer=cx.background_executor().timer(interval).fuse();futures::pin_mut!(event,timer);futures::select!{value=event=>{if value.is_none(){break;}true},_=timer=>false}}else{if events.next().await.is_none(){break;}true};
             let entries=engine.activity_snapshot();let tasks=engine.operator_activity_tasks();let operator=engine.operator_overview();
@@ -40,8 +41,15 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                 journal.configure(settings["enabled"].as_bool().unwrap_or(false),settings["maxAgeDays"].as_u64().unwrap_or(30),settings["maxEntries"].as_u64().unwrap_or(5000) as usize,settings["thumbnails"]==true);
                 let visual=cursors.update(&entries,&settings,operator.paused,&tasks)|presence.update(&tasks,&entries,&settings,&operator)|cx.update_global::<crate::teach_panels::TeachPanels,_>(|panels,_|panels.update(&engine,&sender));
                 let background=engine.operator_active_capture_work();let status=power.update(&tasks,allowed,operator.paused,background);let awake=status.active||status.display;engine.operator_update_keep_awake(status);
-                if let Some(system)=&mut system{system.update(&entries,&settings,&operator,&tasks,background);}
-                let menu_open=system.as_ref().is_some_and(|s|s.menu_open());active=visual||awake||background||menu_open;interval=if visual{Duration::from_millis(250)}else{Duration::from_secs(1)};
+                if last_prompts.elapsed()>=Duration::from_secs(2)&&prompts_pending.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire).is_ok(){
+                    // Automation prompts are read off the main thread; the menu shows the last read.
+                    last_prompts=Instant::now();let pending=prompts_pending.clone();let engine=engine.clone();
+                    cx.background_executor().spawn(async move{let before=engine.automation_prompts_cached();if engine.automation_prompts()!=before{engine.refresh_presentation();}pending.store(false,Ordering::Release);}).detach();
+                }
+                let prompts=engine.automation_prompts_cached();
+                let waiting=engine.operator_active_waits();
+                if let Some(system)=&mut system{system.update(&entries,&settings,&operator,&tasks,&prompts,background||waiting);}
+                let menu_open=system.as_ref().is_some_and(|s|s.menu_open());active=visual||awake||background||waiting||menu_open;interval=if visual{Duration::from_millis(250)}else{Duration::from_secs(1)};
                 if changed{
                     if engine.lifecycle_exit_ready(){cx.quit();return;}
                     journal.update(&entries);

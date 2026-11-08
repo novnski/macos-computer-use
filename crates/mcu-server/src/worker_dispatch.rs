@@ -8,6 +8,43 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 impl MigrationServer {
+    /// Permissions plus the serving engine's process identity. Clients compare `buildId` with
+    /// the installed app, so the MCP tool and the worker wire report the same fields.
+    pub(super) async fn permissions_with_identity(
+        &self,
+        recheck_screen_capture: bool,
+        cancellation: CancellationToken,
+    ) -> PublicResult<Value> {
+        let mut data = self
+            .public_data(
+                "worker_permissions",
+                json!({"recheckScreenCapture":recheck_screen_capture}),
+                cancellation.clone(),
+            )
+            .await?;
+        let identity = self
+            .public_data("lifecycle", json!({"action":"status"}), cancellation)
+            .await?;
+        if let Some(data) = data.as_object_mut() {
+            for key in [
+                "pid",
+                "buildId",
+                "sourceBuildId",
+                "instanceId",
+                "busy",
+                "activeRequests",
+                "activeSessions",
+                "pendingCaptureConfirmation",
+                "stopping",
+            ] {
+                if let Some(value) = identity.get(key) {
+                    data.insert(key.into(), value.clone());
+                }
+            }
+        }
+        Ok(data)
+    }
+
     pub(super) async fn worker_request(
         &self,
         method: &str,
@@ -15,34 +52,9 @@ impl MigrationServer {
         cancellation: CancellationToken,
     ) -> PublicResult<Value> {
         if method == "permissions" {
-            let mut data = self
-                .public_data(
-                    "worker_permissions",
-                    json!({"recheckScreenCapture":args["recheckScreenCapture"]==true}),
-                    cancellation.clone(),
-                )
-                .await?;
-            let identity = self
-                .public_data("lifecycle", json!({"action":"status"}), cancellation)
-                .await?;
-            if let Some(data) = data.as_object_mut() {
-                for key in [
-                    "pid",
-                    "buildId",
-                    "sourceBuildId",
-                    "instanceId",
-                    "busy",
-                    "activeRequests",
-                    "activeSessions",
-                    "pendingCaptureConfirmation",
-                    "stopping",
-                ] {
-                    if let Some(value) = identity.get(key) {
-                        data.insert(key.into(), value.clone());
-                    }
-                }
-            }
-            return Ok(data);
+            return self
+                .permissions_with_identity(args["recheckScreenCapture"] == true, cancellation)
+                .await;
         }
         if method == "capabilities" {
             let permissions = self

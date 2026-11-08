@@ -9,7 +9,8 @@
   nothing changes (background routes and `*_requires_foreground` errors stay as before).
 - The user is working. Wait until every HID input type has been quiet for the idle
   threshold (default 2 s). If that does not happen within the bounded timeout, fail
-  `user_not_idle` without activating anything. A Stop, pause, disconnect or expired
+  `user_interaction_active` without activating anything (the Rust worker's single code for
+  a busy user; the legacy `user_not_idle` is retired). A Stop, pause, disconnect or expired
   observation during the wait ends it without activating anything.
 - Our own synthetic input looks like the user. Events posted through the session tap
   (the foreground `⌘V` and shortcuts) reset the HID idle counters; per-process events
@@ -134,7 +135,12 @@
   `foregroundMs` = activation to restore, `totalMs`). `await app.getLastLease()` returns the
   latest report (in the js tool an app is a service handle, so a property set later is not
   readable there).
-  Errors keep their code and append the restoration summary.
+  Errors keep their code and append the restoration summary. Suites assert on codes, never on
+  message wording. In the Rust worker, `restored.window` is `same`, `refocused`, `unconfirmed`,
+  `missing` or `skipped_foreground_changed`. `restored.element` is `same`, `refocused`,
+  `unconfirmed` or `missing`. `restored.pointer` is `unchanged`, `restored`, `user_moved`,
+  `unconfirmed` or `unavailable`. After input reaches the target and aborts the operation,
+  the user's app is still given back; only a user who put another app in front keeps it.
   `delivery: "foreground"` on an app in the background runs the same lease when the policy
   allows it (result `deliveryUpgrade: "foreground_lease"`) and is refused under `never`
   ([tool loop](tool-loop.md), section 6).
