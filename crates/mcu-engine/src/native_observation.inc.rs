@@ -292,6 +292,8 @@
                 | "AXComboBox"
                 | "AXDisclosureTriangle"
                 | "AXDockItem"
+                // NSStepper: AXIncrement/AXDecrement live on the incrementor itself.
+                | "AXIncrementor"
                 | "AXLink"
                 | "AXMenuItem"
                 | "AXPopUpButton"
