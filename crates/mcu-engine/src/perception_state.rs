@@ -44,6 +44,19 @@ pub(crate) struct PerceptionState {
     pub visual: HashMap<String, VisualAuthority>,
 }
 impl PerceptionState {
+    /// Visual and coordinate authority follow the newest live capture of an app window across all
+    /// sessions; it has no AX identity for dispatch to revalidate. AX looks stay per session.
+    pub fn visual_for_session(&self, id: &str, session: &str) -> Option<VisualAuthority> {
+        let authority = self.visual.get(id).filter(|value| value.owner == session)?;
+        let superseded = self.visual.iter().any(|(other_id, other)| {
+            other_id != id
+                && other.capture.app.pid == authority.capture.app.pid
+                && other.window.window_id == authority.window.window_id
+                && other.created > authority.created
+        });
+        (!superseded).then(|| authority.clone())
+    }
+
     pub fn prune(&mut self) {
         self.visual
             .retain(|_, value| value.created.elapsed() < Duration::from_secs(60));
