@@ -47,6 +47,7 @@ where
         let priority = progress.is_none().then(|| Priority::new(gate.clone()));
         let engine_lost = self.engine_lost.clone();
         let in_flight = self.in_flight.clone();
+        let engine_loss_exit = self.engine_loss_exit.clone();
         async move {
             let result = if progress.is_some() {
                 if let Some(ticket) = ticket {
@@ -97,7 +98,7 @@ where
                     && in_flight.load(Ordering::Acquire) == 0
                     && engine_lost.as_ref().is_some_and(|lost| lost())
                 {
-                    lifetime.cancel();
+                    engine_loss_exit.cancel();
                 }
             }
             result

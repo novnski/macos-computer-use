@@ -472,5 +472,7 @@ pub(super) struct TrackedMcpTransport<T> {
     /// True once this session's app-owned engine is gone; such a session never moves engines.
     pub engine_lost: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     pub in_flight: Arc<std::sync::atomic::AtomicUsize>,
+    /// Ends the MCP service (a clean exit) once the lost engine has been reported.
+    pub engine_loss_exit: CancellationToken,
 }
 include!("mcp_tracked_transport.inc.rs");

@@ -91,7 +91,8 @@ async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
     let stdin=LifetimeStdin{inner:input,lifetime:server.lifetime.clone()};
     let stdout=AbortableMcpOutput::new(output,server.mcp_abort.clone(),server.lifetime.clone(),server.telemetry.clone());
     let inner=rmcp::transport::async_rw::AsyncRwTransport::<rmcp::RoleServer,_,_>::new(stdin,stdout);
-    let transport=mcp_progress_transport::TrackedMcpTransport{inner,registry:server.progress_registry.clone(),abort:server.mcp_abort.clone(),lifetime:server.lifetime.clone(),gate:Arc::new(mcp_progress_transport::WriteGate::default()),telemetry:server.telemetry.clone(),engine_lost:server.remote_engine.clone().map(|remote|Arc::new(move||remote.owner_lost()) as Arc<dyn Fn()->bool+Send+Sync>),in_flight:Default::default()};
+    let engine_loss_exit=CancellationToken::new();
+    let transport=mcp_progress_transport::TrackedMcpTransport{inner,registry:server.progress_registry.clone(),abort:server.mcp_abort.clone(),lifetime:server.lifetime.clone(),gate:Arc::new(mcp_progress_transport::WriteGate::default()),telemetry:server.telemetry.clone(),engine_lost:server.remote_engine.clone().map(|remote|Arc::new(move||remote.owner_lost()) as Arc<dyn Fn()->bool+Send+Sync>),in_flight:Default::default(),engine_loss_exit:engine_loss_exit.clone()};
     let initialization=server.clone().serve(transport);tokio::pin!(initialization);
     let service=tokio::select!{
         result=&mut initialization=>result.map_err(|error|error.to_string()),
@@ -100,9 +101,12 @@ async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
     let service=match service{Ok(service)=>service,Err(error)=>{server.lifetime.cancel();runtime_session::cleanup(server).await?;return Err(error);}};
     let cancellation=service.cancellation_token();let lifetime=server.lifetime.clone();
     let signal=tokio::spawn(async move{runtime_session::stop_signal().await;lifetime.cancel();cancellation.cancel();});
+    // The lost engine was reported: end the service cleanly so the client starts a new session.
+    let loss_lifetime=server.lifetime.clone();let loss_cancellation=service.cancellation_token();
+    let loss_task=tokio::spawn(async move{engine_loss_exit.cancelled().await;loss_lifetime.cancel();loss_cancellation.cancel();});
     let abort=server.mcp_abort.clone();let abort_cancellation=service.cancellation_token();let abort_lifetime=server.lifetime.clone();
     let abort_task=tokio::spawn(async move{abort.cancelled().await;abort_lifetime.cancel();abort_cancellation.cancel();});
-    let outcome=service.waiting().await.map_err(|error|error.to_string());signal.abort();abort_task.abort();
+    let outcome=service.waiting().await.map_err(|error|error.to_string());signal.abort();abort_task.abort();loss_task.abort();
     let aborted=server.mcp_abort.is_cancelled();
     server.lifetime.cancel();runtime_session::cleanup(server).await?;
     if aborted{Err("MCP session aborted; observe before deciding and do not replay".into())}else{outcome.map(|_|())}
