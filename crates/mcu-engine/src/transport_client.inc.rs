@@ -18,7 +18,6 @@ impl EngineSocketClient {
             path: path.into(),
             timeout: Duration::from_secs(65),
             max_frame_bytes: DEFAULT_ENGINE_FRAME_BYTES,
-            owner: Default::default(),
         }
     }
 
@@ -31,7 +30,6 @@ impl EngineSocketClient {
             path: path.into(),
             timeout,
             max_frame_bytes: max_frame_bytes.max(256),
-            owner: Default::default(),
         }
     }
 
@@ -41,80 +39,10 @@ impl EngineSocketClient {
             path: self.path.clone(),
             timeout,
             max_frame_bytes: self.max_frame_bytes,
-            owner: self.owner.clone(),
         }
-    }
-
-    /// Bind every clone of this client to the engine owned by `pid`. Each later connection must
-    /// reach that same process; another engine at the same path is never used.
-    pub fn bind_owner(&self, pid: i32) {
-        self.owner.pid.store(pid, Ordering::Release);
-    }
-
-    /// The bound engine owner exited (or another process answered): nothing more is sent.
-    pub fn mark_owner_lost(&self) {
-        self.owner.lost.store(true, Ordering::Release);
-    }
-
-    pub fn owner_lost(&self) -> bool {
-        self.owner.lost.load(Ordering::Acquire)
-    }
-
-    fn connect_bound(&self) -> Result<UnixStream, EngineError> {
-        let lost = || {
-            EngineError::Transport(
-                "the app-owned engine this session belongs to has exited; nothing was sent; \
-                 restart the server for a new session and do not replay"
-                    .into(),
-            )
-        };
-        if self.owner_lost() {
-            return Err(lost());
-        }
-        let stream = UnixStream::connect(&self.path)
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
-        let expected = self.owner.pid.load(Ordering::Acquire);
-        if expected > 0 {
-            let mut pid = 0_i32;
-            let mut bytes = std::mem::size_of::<i32>() as libc::socklen_t;
-            // SAFETY: both pointers are live writable scalars; the kernel reports the peer.
-            let read = unsafe {
-                libc::getsockopt(
-                    stream.as_raw_fd(),
-                    libc::SOL_LOCAL,
-                    libc::LOCAL_PEERPID,
-                    (&raw mut pid).cast(),
-                    &raw mut bytes,
-                )
-            };
-            if read != 0 || pid != expected {
-                self.mark_owner_lost();
-                return Err(lost());
-            }
-        }
-        Ok(stream)
     }
 
     pub fn handle_with_id(
-        &self,
-        id: Uuid,
-        request: EngineRequest,
-        trace: TraceContext,
-        control: RequestControl,
-    ) -> Result<EngineResponse, EngineError> {
-        let result = self.handle_with_id_unbound(id, request, trace, control);
-        // A call can fail on its own socket the instant the engine dies, before any exit watch
-        // fires. Confirm the bound owner directly so this very reply already reports the loss.
-        if result.is_err() {
-            let pid = self.owner.pid.load(Ordering::Acquire);
-            if pid > 0 && !process_running(pid) {
-                self.mark_owner_lost();
-            }
-        }
-        result
-    }
-
-    fn handle_with_id_unbound(
         &self,
         id: Uuid,
         request: EngineRequest,
@@ -145,7 +73,8 @@ impl EngineSocketClient {
             None
         };
         let wants_progress = progress_total.is_some();
-        let mut stream = self.connect_bound()?;
+        let mut stream = UnixStream::connect(&self.path)
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
         stream
             .set_read_timeout(Some(io_timeout))
             .and_then(|()| stream.set_write_timeout(Some(io_timeout)))
@@ -290,7 +219,8 @@ impl EngineSocketClient {
     }
 
     pub fn cancel(&self, id: Uuid) -> Result<(), EngineError> {
-        let mut stream = self.connect_bound()?;
+        let mut stream = UnixStream::connect(&self.path)
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
         stream
             .set_write_timeout(Some(Duration::from_secs(2)))
             .map_err(|error| EngineError::Transport(error.to_string()))?;
@@ -310,21 +240,4 @@ impl EngineService for EngineSocketClient {
     ) -> Result<EngineResponse, EngineError> {
         self.handle_with_id(Uuid::new_v4(), request, trace, control)
     }
-}
-
-/// The PID names a running (not exited, not zombie) process. An exited owner can linger as a
-/// zombie until its parent reaps it, and a zombie still answers signal 0.
-fn process_running(pid: i32) -> bool {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
-    // SAFETY: the kernel writes at most `size` bytes into the zeroed record.
-    let read = unsafe {
-        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size)
-    };
-    if read != size {
-        return false;
-    }
-    // SAFETY: a full-size read initialized the record.
-    const SZOMB: u32 = 5;
-    unsafe { info.assume_init() }.pbi_status != SZOMB
 }

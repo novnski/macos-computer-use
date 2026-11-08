@@ -70,15 +70,6 @@ pub struct EngineSocketClient {
     path: PathBuf,
     timeout: Duration,
     max_frame_bytes: usize,
-    owner: std::sync::Arc<EngineOwnerBinding>,
-}
-
-/// The app process whose engine a connected server's sessions belong to. Shared by every clone
-/// of one client: sessions are never moved to another engine (rust-session-runtime.md).
-#[derive(Debug, Default)]
-struct EngineOwnerBinding {
-    pid: std::sync::atomic::AtomicI32,
-    lost: std::sync::atomic::AtomicBool,
 }
 
 // Cancellation frames use a separate connection, which can be refused when the host's
