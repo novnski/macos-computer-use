@@ -217,16 +217,25 @@ frontmost app, plus PNG colour statistics. It writes
 
 ## Rust state on the macOS 27 VM (November 2026)
 
-The Rust engine now reports `focusGuard`, `virtualDisplaysOnline`, `journalPath`, `destroyed`,
-`placement.contact`, `display.inScreenList` and `window_guarded`, and `start_app` with `onAgentDesk`
-no longer fails with `action_busy`. Still open, all seen on the VM:
+The Rust engine reports `focusGuard`, `virtualDisplaysOnline`, `journalPath`, `destroyed`,
+`placement.contact`, `display.inScreenList`, `window_guarded` and `pointer_on_agent_desk`, and
+`start_app` with `onAgentDesk` no longer fails with `action_busy`. W2 sessions
+`2026-11-08T00-07-37-150Z` and `2026-11-08T04-59-02-142Z` ran a desk user before `agent-desk` and
+`marks` after the desk suites:
 
-- macOS moves ordinary guest windows when the desk attaches, so both "no user window moved" checks
-  fail there. This needs a run on real hardware to tell a VM effect from a product one.
-- The guard does not report or revert self-activation, and `pointer_on_agent_desk` is not emitted.
-- After the worker is killed, the MCP server keeps answering `engine_transport_failed` and no new
-  worker starts, so crash recovery is unproven through that path.
-- "new window is guarded onto the desk" passed in one run and failed in the next.
+- An idle engine no longer holds the desk lock (item 24a), so a worker left running by an
+  earlier suite no longer refuses `enable`.
+- The focus guard reverts and reports self-activation; the report arrives in the session's next
+  result, usually the agent's own click (`targetPid`, `previousPid`, `restored`).
+- After the worker is killed, its session answers `engine_transport_failed`; a new session
+  starts a new worker, which restores the window from the journal and records it.
+- A just-shown window is read again before a move is refused (item 12a); the escape guard
+  and an Electron window moved right after `ready` both work.
+- Still open: "no user window (layer 0) moved over the full cycle". The attach check passes, but
+  Reminders' window alternates between y 263 and 171 on each detach, and in PR #4's run
+  Calculator and TextEdit moved on the first attach. `enable` reports no user display moved or
+  mode changed, and the desk sends nothing to non-target windows. Telling this VM behaviour from a
+  product effect needs a run on real hardware, so the check stays strict.
 
 ## Verified on this Mac only
 
