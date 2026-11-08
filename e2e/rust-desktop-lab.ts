@@ -256,7 +256,10 @@ export async function desktopLab() {
     );
     assert(ready);
     companions.push({ pid: ready.pid, statePath: companionState });
-    await writeFile(`${companionState}.cmd`, "activate");
+    // macOS 14+ activation is cooperative: a background app's own
+    // activate(ignoringOtherApps:) cannot take the foreground. The user-side test process
+    // activates the running companion through LaunchServices, as a user would.
+    execFileSync("/usr/bin/open", ["-a", companionBundle]);
     await eventually(
       readCompanion,
       (state) => state.active,

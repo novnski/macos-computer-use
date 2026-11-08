@@ -271,11 +271,16 @@ impl LocalEngine {
                 if !options.observe {
                     observation_skipped = Some("observe_false".to_owned());
                 } else if let Some(app) = &app {
-                    let alive = native::applications()
-                        .map(|applications| {
-                            applications.running.iter().any(|candidate| candidate.pid == app.pid)
-                        })
-                        .unwrap_or(true);
+                    // Workspace's running list can lag an app launched after this process
+                    // started (macOS 27 VM: a live, just-matched app was reported not running).
+                    // The direct PID lookup of the same app wins; the list stays a fallback.
+                    let alive = native::resolve_target(&AppTarget::Pid { pid: app.pid })
+                        .is_ok_and(|live| live.bundle_id == app.bundle_id)
+                        || native::applications()
+                            .map(|applications| {
+                                applications.running.iter().any(|candidate| candidate.pid == app.pid)
+                            })
+                            .unwrap_or(true);
                     if !alive {
                         observation_skipped = Some("app_not_running".to_owned());
                     } else if unresponsive {

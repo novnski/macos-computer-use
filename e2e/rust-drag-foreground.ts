@@ -443,7 +443,14 @@ try {
         readTarget,
         (state) => state.events.some((event) => event.kind === "drag_move"),
         "pause move",
-      );
+      ).catch(async (error: unknown) => {
+        // No input reached the fixture: report what the drag itself answered.
+        const answered = await Promise.race([
+          pending.then(resultText),
+          Bun.sleep(5_000).then(() => "no reply within 5 s"),
+        ]);
+        throw new Error(`${String(error)}; drag answered: ${answered}`);
+      });
       await command({ action: "pause" });
       const refused = await pending;
       assert.equal(refused.isError, true, resultText(refused));

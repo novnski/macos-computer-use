@@ -98,7 +98,23 @@ export async function scenario7(suiteContext: {
   raw.on("data", (chunk) => {
     rawReply = `${rawReply}${chunk}`.slice(0, 4000);
   });
-  await sleep(600);
+  // The daemon builds a session for the raw connection before it runs the request, so wait
+  // (passively) until the stall really holds the lock instead of assuming a fixed delay.
+  const holdingRow = async () => {
+    try {
+      const row = JSON.parse(await readFile(suiteContext.lockFile, "utf8"));
+      return row.method === "e2e_stall" && Number(row.pid) === suiteContext.pid;
+    } catch {
+      return false;
+    }
+  };
+  let holding = false;
+  const holdDeadline = Date.now() + 10_000;
+  while (!holding && Date.now() < holdDeadline) {
+    holding = await holdingRow();
+    if (!holding) await sleep(50);
+  }
+  assert.ok(holding, `e2e_stall never held the lock: ${rawReply}`);
   process.kill(suiteContext.pid, "SIGSTOP");
   try {
     const busy = await clickIncrement(three, responsive);

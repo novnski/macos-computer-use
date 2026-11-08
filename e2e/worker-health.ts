@@ -192,8 +192,8 @@ export let outcome = "failed";
 try {
   stopped = await startFixture(fixtureApp, resolve(dir, "stopped"));
   other = await startFixture(fixtureApp, resolve(dir, "other"));
-  const one = await connect("worker-health-one");
-  const two = await connect("worker-health-two");
+  let one = await connect("worker-health-one");
+  let two = await connect("worker-health-two");
   clients.push(one, two);
   const target = String(stopped.pid);
   const responsive = String(other.pid);
@@ -330,6 +330,14 @@ try {
         alive,
       }),
   );
+  // A Rust MCP server's session is bound to one engine and never moves to another. Case 07
+  // ended that engine, so its clients reconnect; the new servers launch a fresh worker.
+  if (!alive(pid)) {
+    for (const ended of [one, two]) await ended.close().catch(() => {});
+    one = await connect("worker-health-one");
+    two = await connect("worker-health-two");
+    clients.push(one, two);
+  }
   await check(
     "a lock-file row whose pid now names another process is never signaled",
     async () =>

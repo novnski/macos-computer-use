@@ -233,7 +233,7 @@ struct RustClickParams {
     button: Option<RustPointerButton>,
     /// Click count from 1 through 3. Defaults to 1.
     count: Option<u8>,
-    /// Hold duration from 0 through 10000 ms.
+    /// Hold duration 0-120000 ms.
     duration_ms: Option<u64>,
     /// Diagnostic per-process route. Defaults to auto.
     pointer_route: Option<RustPointerRoute>,

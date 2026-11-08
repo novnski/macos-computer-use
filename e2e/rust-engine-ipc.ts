@@ -1,5 +1,5 @@
 // App-owned Rust engine transport E2E. One mcu-app host serves two independent MCP server
-// processes; cross-server observation invalidation proves there is only one engine store.
+// processes; owner-bound authority and engine spans from both servers prove there is one engine store.
 import assert from "node:assert/strict";
 import {
   type ChildProcessWithoutNullStreams,
@@ -306,13 +306,17 @@ try {
   assert.equal(observationB.app.pid, fixture.pid);
   assert.notEqual(observationA.observationId, observationB.observationId);
 
-  const stale = await press(clientA, observationA);
-  staleRefusal = stale.content.find((item) => item.type === "text")?.text ?? "";
-  assert.equal(stale.isError, true, staleRefusal);
+  // Observation authority is owner-bound in the one app-owned store (rust-publication-authority.md):
+  // a session can never act through another session's observation, and another session's newer
+  // look of the same app never retires this session's look.
+  const foreign = await press(clientA, observationB);
+  staleRefusal =
+    foreign.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(foreign.isError, true, staleRefusal);
   assert.match(staleRefusal, /stale_observation/);
   assert.equal((await readState()).count, 0);
 
-  const pressed = await press(clientB, observationB);
+  const pressed = await press(clientA, observationA);
   pressResult =
     pressed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(pressed.isError, false, pressResult);
@@ -402,7 +406,7 @@ const mcpEngineSpans = appEngineSpans.filter(
 const operationCount = (operation: string) =>
   mcpEngineSpans.filter((event) => event.fields?.operation === operation)
     .length;
-// Two direct observes plus JS native.observe, the stale and the accepted press, JS listApps and
+// Two direct observes plus JS native.observe, the cross-session and the accepted press, JS listApps and
 // getState's permission read. The only other MCP children are publication commits.
 assert.deepEqual(
   {

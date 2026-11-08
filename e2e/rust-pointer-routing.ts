@@ -313,7 +313,7 @@ try {
       arguments: {
         observation_id: pidObservation.observationId,
         element_id: pidTarget.id,
-        duration_ms: 10_001,
+        duration_ms: 120_001,
       },
     },
     { timeout: 30_000 },
