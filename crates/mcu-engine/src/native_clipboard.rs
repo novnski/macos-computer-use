@@ -75,6 +75,11 @@ fn mime(kind: &str) -> String {
     }
 }
 
+/// The pasteboard type (UTI) a MIME entry is written as, for paste results.
+pub(crate) fn pasteboard_type(mime: &str) -> Result<String, EngineError> {
+    kind(mime)
+}
+
 fn kind(mime: &str) -> Result<String, EngineError> {
     if mime.is_empty() || mime.len() > 4096 {
         return Err(invalid("invalid MIME type"));

@@ -5,6 +5,7 @@
 //   close <pid>                      press the setup window's close button
 //   menu <pid> [title…]              open the status menu, read it, then press each title in turn
 //                                    (a row title opens its submenu); without titles it only reads
+//   popup <pid> <identifier> <item>  choose an item of a window's pop-up button by its AXIdentifier
 import AppKit
 
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
@@ -97,6 +98,26 @@ case "menu":
     if pressed.isEmpty || pressed.count < arguments.count - 3 { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
     if arguments.count == 3 { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
     emit(["ok": true, "menu": read, "pressed": pressed])
+case "popup":
+    guard arguments.count > 4 else { emit(["ok": false, "error": "usage"]) }
+    func popup(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+        guard depth < 25 else { return nil }
+        if string(element, kAXRoleAttribute) == kAXPopUpButtonRole as String, string(element, "AXIdentifier") == arguments[3] { return element }
+        for child in children(element) { if let found = popup(child, depth: depth + 1) { return found } }
+        return nil
+    }
+    for window in windows() { if let button = popup(window) {
+        AXUIElementPerformAction(button, kAXPressAction as CFString)
+        usleep(300_000)
+        guard let menu = children(button).first(where: { string($0, kAXRoleAttribute) == kAXMenuRole as String }),
+            let item = children(menu).first(where: { string($0, kAXTitleAttribute) == arguments[4] })
+        else {
+            if let menu = children(button).first { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
+            emit(["ok": false, "error": "item_not_found", "item": arguments[4], "value": string(button, kAXValueAttribute) ?? ""])
+        }
+        emit(["ok": AXUIElementPerformAction(item, kAXPressAction as CFString) == .success, "item": arguments[4]])
+    } }
+    emit(["ok": false, "error": "not_found", "popup": arguments[3], "windows": dump()])
 case "windows":
     // CoreGraphics window numbers for screenshots (Accessibility does not expose them).
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []

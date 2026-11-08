@@ -18,6 +18,13 @@ session's published look only if it is one of those IDs. It never works by PID, 
 survives. Foreign, missing and repeated IDs get the same reply and change nothing. It covers a lost image, a lost
 ID, a failed commit and a commit whose reply was lost after it applied.
 
+**Intervention stamps.** A look that claims to be clean must still match the input monitor when it
+publishes, so an older read cannot acknowledge later input. A look already stamped `requiresRequery` (read
+during or after user input) acknowledges nothing, so it publishes normally. Every action re-validates the
+stamp and refuses with `user_interaction_active` during the quiet period, then
+`user_intervention_requires_observation`. Revoking such a look would turn that guidance into
+`stale_observation` (the `rust-intervention` and D2 native intervention regression, 2026-11-07).
+
 **System authority.** `system_authority_revoke` removes one exact system ID owned by the caller. AX IDs live in a
 separate store and are unaffected. A system read inserts under admission then store, with the lease phase checked
 in the same step, so a closing session cannot insert after cleanup.
@@ -51,11 +58,14 @@ concurrent callers converge. Reads and cleanup requests are never fenced, and ot
 9. Reset reports success while the running cell's IDs are alive.
 10. A failed revoke silently reopens input, or blocks other sessions.
 11. A publication failure rewrites a dispatched action's outcome or invites replay.
+12. A look read during user input is revoked at publication, so the next action reports `stale_observation`
+    instead of the intervention refusal.
 
 ## Known limits
 
 - A reply lost in transit means the ID reached nobody, so exact revocation cannot name it. The row expires by TTL,
-  is replaced by the next look of that app, and is cleared on disconnect.
+  is replaced by the same session's next look of that app, and is cleared on disconnect. A look from another
+  session never retires it.
 - If a reset lands after a cell returned and before its commit took the gate, the candidate's revoke can finish
   just after the reset reports. That cell's result was never returned, and the new generation's ledger cannot
   admit its ID.

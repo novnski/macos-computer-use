@@ -1,14 +1,17 @@
 // The unshipped adversarial owner example replaces only the guest's staged sibling binary.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { copyFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { appBinary } from "./rust-environment.js";
 import {
   eventually,
   requireTrue,
   resultText,
   type ToolReply,
 } from "./rust-type-text-d2-core.js";
+import { useStagedHost } from "./rust-type-text-d3-runtime.js";
 
 export type Substitutions = {
   suspension: string;
@@ -60,16 +63,28 @@ const noAuthority = (result: Result) =>
   );
 
 export async function runD3Protocol(h: Context) {
-  const helper = resolve(h.root, "dist/mcu-substitution-guard");
   const fixture = resolve(h.root, "dist/mcu-owner-protocol-fixture");
-  const backup = resolve(h.privateDirectory, "real-substitution-guard");
   requireTrue(
     existsSync(fixture),
     "build/stage the owner_protocol_fixture example before VM sync",
   );
+  // The engine host spawns the guard beside its own executable, which is now the bundle-sealed
+  // main. Verify the real bundle, then stage a private APFS clone outside artifacts whose sibling
+  // guard is the unshipped fixture. Its seal is deliberately broken, so only these adversarial
+  // rows launch its main directly; the verified bundle serves every other row.
+  const verifiedHost = appBinary(h.root);
+  // Canonical path: the ps-based exit check below compares the guard command line exactly.
+  const stage = await realpath(await mkdtemp(join(tmpdir(), "mcu-d3-owner-")));
+  const bundle = resolve(stage, "macOS Computer Use Worker.app");
+  execFileSync("/bin/cp", [
+    "-cR",
+    dirname(dirname(dirname(verifiedHost))),
+    bundle,
+  ]);
+  const host = resolve(bundle, "Contents/MacOS/macos-computer-use-worker");
+  const helper = resolve(bundle, "Contents/MacOS/mcu-substitution-guard");
   h.collectStderr();
   await h.stopRuntime();
-  await copyFile(helper, backup);
   let running = false;
   let generation = 20;
   const stop = async () => {
@@ -82,6 +97,8 @@ export async function runD3Protocol(h: Context) {
     (await h.state()).selectedTextSetterCalls - before;
   try {
     await copyFile(fixture, helper);
+    useStagedHost(host);
+    const start = (next: number, mode: string) => h.startRuntime(next, mode);
     for (const [mode, code, outcome] of [
       ["setup_refused", "substitution_journal_failed", "refused"],
       ["setup_rollback_unknown", "substitution_restore_unconfirmed", "unknown"],
@@ -98,7 +115,7 @@ export async function runD3Protocol(h: Context) {
       ],
     ] as const) {
       await h.check("owner_protocol_" + mode + "_no_dispatch", async () => {
-        await h.startRuntime(++generation, mode);
+        await start(++generation, mode);
         running = true;
         await h.focusFollow();
         const before = (await h.state()).selectedTextSetterCalls;
@@ -140,7 +157,7 @@ export async function runD3Protocol(h: Context) {
           "owner setup failure replayed after observation",
         );
         await stop();
-        await h.startRuntime(++generation, "finish_on_eof");
+        await start(++generation, "finish_on_eof");
         running = true;
         await h.observed();
         requireTrue(
@@ -160,7 +177,7 @@ export async function runD3Protocol(h: Context) {
 
     await h.check("owner_buffered_final_output_after_exit", async () => {
       // Covers buffered final output only; no barrier forces the empty-read/try_wait race.
-      await h.startRuntime(++generation, "exit_with_final");
+      await start(++generation, "exit_with_final");
       running = true;
       await h.focusFollow();
       await h.armGate();
@@ -245,7 +262,7 @@ export async function runD3Protocol(h: Context) {
     await h.check(
       "owner_restore_failed_is_unverified_without_replay",
       async () => {
-        await h.startRuntime(++generation, "restore_failed");
+        await start(++generation, "restore_failed");
         running = true;
         await h.focusFollow();
         const before = (await h.state()).selectedTextSetterCalls;
@@ -292,7 +309,8 @@ export async function runD3Protocol(h: Context) {
   } finally {
     await h.releaseGate();
     await stop();
-    await copyFile(backup, helper);
+    useStagedHost(undefined);
+    await rm(stage, { recursive: true, force: true });
     await h.startRuntime(++generation);
   }
 }
