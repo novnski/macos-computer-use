@@ -182,11 +182,15 @@ export async function endUnresponsiveDaemon(path: string): Promise<boolean> {
   );
   if (answered) return false;
   // "<pid> <start in µs since 1970>": a process that reused the pid has another start time.
-  const [pidText, startText] = (
-    await readFile(`${path}.lock`, "utf8").catch(() => "")
-  )
-    .trim()
-    .split(/\s+/);
+  // A Rust daemon adds "engine <pid> <start>" for the app process that owns its engine.
+  const lockText = await readFile(`${path}.lock`, "utf8").catch(() => "");
+  const [pidText, startText] = lockText.trim().split(/\s+/);
+  const engineOwner = lockText
+    .split("\n")
+    .find((line) => line.startsWith("engine "))
+    ?.split(/\s+/)
+    .slice(1)
+    .map(Number);
   const pid = Number(pidText);
   const recordedStart = Number(startText) / 1e6;
   if (!(pid > 0) || pid === process.pid || !(recordedStart > 0)) return false;
@@ -236,7 +240,56 @@ export async function endUnresponsiveDaemon(path: string): Promise<boolean> {
     const deadline = Date.now() + 2000;
     while (alive() && Date.now() < deadline) await sleep(50);
   }
-  return !alive();
+  const ended = !alive();
+  // The Rust daemon is only the protocol adapter: an engine owner that stopped answering would
+  // outlive it and block the next start. End that exact process too (same uid and start time).
+  if (ended && engineOwner?.length === 2)
+    await endProcessIfSame(
+      engineOwner[0] as number,
+      (engineOwner[1] as number) / 1e6,
+    );
+  return ended;
+}
+async function endProcessIfSame(pid: number, recordedStart: number) {
+  if (!(pid > 0) || pid === process.pid || !(recordedStart > 0)) return;
+  const owner = await promisify(execFile)("/bin/ps", [
+    "-o",
+    "uid=,etime=",
+    "-p",
+    String(pid),
+  ]).then(
+    ({ stdout }) => stdout.trim().split(/\s+/),
+    () => [],
+  );
+  const [days, clock] = (owner[1] ?? "").includes("-")
+    ? (owner[1] ?? "").split("-")
+    : ["0", owner[1] ?? ""];
+  const elapsed =
+    Number(days) * 86400 +
+    clock
+      .split(":")
+      .map(Number)
+      .reduce((total, part) => total * 60 + part, 0);
+  if (
+    Number(owner[0]) !== process.getuid?.() ||
+    !Number.isFinite(elapsed) ||
+    Math.abs(Date.now() / 1000 - elapsed - recordedStart) > 2
+  )
+    return;
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    if (!alive()) break;
+    process.kill(pid, signal);
+    const deadline = Date.now() + 2000;
+    while (alive() && Date.now() < deadline) await sleep(50);
+  }
 }
 /**
  * E2E suites set MACOS_COMPUTER_USE_E2E_TEST_GRANTS=1 (e2e/test-worker.ts). The worker honors the

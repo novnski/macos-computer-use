@@ -240,7 +240,12 @@ pub(super) async fn run(
     path: PathBuf,
     engine_owner: Option<(i32, u64)>,
 ) -> Result<(), String> {
-    let (listener, owner) = bind(&path)?;
+    let (listener, mut owner) = bind(&path)?;
+    if let Some((pid, start)) = engine_owner {
+        // Clients that end an unresponsive daemon end the engine it serves too (worker-health
+        // item 8): a stuck engine owner would otherwise outlive it and block the next start.
+        writeln!(owner._lock, "engine {pid} {start}").map_err(|error| error.to_string())?;
+    }
     let shutdown = CancellationToken::new();
     let mut sessions = tokio::task::JoinSet::new();
     let mut failure = None;

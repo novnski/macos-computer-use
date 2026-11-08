@@ -162,7 +162,22 @@ fn main() -> ExitCode {
                 engine.apply_operator_command(command);
                 let _ = std::fs::remove_file(path);
             }
-            std::thread::sleep(Duration::from_millis(20));
+            // NSWorkspace's running and frontmost applications (and NSRunningApplication.isActive)
+            // change only while the main run loop runs in a common mode. A bare sleep froze them
+            // at first use, so this headless host missed apps launched or activated later.
+            let tick = Instant::now();
+            // SAFETY: runs the current (main) thread's run loop in its default mode for one tick.
+            unsafe {
+                core_foundation_sys::runloop::CFRunLoopRunInMode(
+                    core_foundation_sys::runloop::kCFRunLoopDefaultMode,
+                    0.02,
+                    0,
+                );
+            }
+            // A run loop without sources returns at once; never spin.
+            if let Some(rest) = Duration::from_millis(20).checked_sub(tick.elapsed()) {
+                std::thread::sleep(rest);
+            }
         }
         drop(host);
         telemetry

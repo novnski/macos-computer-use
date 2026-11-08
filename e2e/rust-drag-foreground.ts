@@ -21,6 +21,7 @@ import {
   privateEngineEnvironment,
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import { cancelledActionSettled } from "./rust-pointer-foreground-holds.js";
 import {
   foregroundBaselineReady,
   readForegroundBaseline,
@@ -132,7 +133,11 @@ type DragResult = {
   };
   drag?: { dispatchedPoints: number; buttonReleased: boolean };
 };
-type OperatorStatus = { paused: boolean; foregroundPolicy?: { mode?: string } };
+type OperatorStatus = {
+  paused: boolean;
+  foregroundPolicy?: { mode?: string };
+  focusGuard?: { targets: { pid: number; inFlight?: number }[] };
+};
 const processEnv = () =>
   Object.fromEntries(
     Object.entries(process.env).filter(
@@ -437,6 +442,15 @@ try {
       );
       controller.abort();
       assert.match(await pending, /abort|cancel/i);
+      // The client stops waiting at once; the engine still finishes the cancelled drag's
+      // release and restoration under the input lock. Wait (passively) until it has.
+      await cancelledActionSettled(
+        async () =>
+          (await status()).focusGuard?.targets.find(
+            (row) => row.pid === targetFixture?.pid,
+          )?.inFlight ?? 0,
+        "cancelled drag finished restoring",
+      );
     } else {
       const pending = drag(observation.observationId, points);
       await eventually(
