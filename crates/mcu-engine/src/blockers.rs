@@ -145,12 +145,12 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                 || remote
                     .and_then(|owner| owner.bundle_id.as_deref())
                     .is_some_and(|bundle| bundle.starts_with("com.apple.appkit.xpc."));
-            // NSAlert: untitled, only text and buttons, and always a default (Return) button.
+            // NSAlert: untitled, text and buttons, and always a default (Return) button. An
+            // accessory field (NSAlert.accessoryView) keeps it an alert; a content view does not.
             let style = if panel {
                 "panel"
             } else if original_title.is_empty()
                 && candidate.default_button.is_some()
-                && found.text_inputs == 0
                 && found.content_views == 0
                 && !found.buttons.is_empty()
                 && !found.texts.is_empty()
@@ -250,7 +250,8 @@ fn app_blocker_parent_window<'a>(
     for _ in 0..64 {
         let parent_id = parent?;
         let element = *by_id.get(parent_id)?;
-        if element.role.as_deref() == Some("AXWindow") {
+        // A sheet attached to another sheet (a file chooser's Go to Folder) names that sheet.
+        if matches!(element.role.as_deref(), Some("AXWindow" | "AXSheet")) {
             return Some(element);
         }
         parent = element.parent_id.as_deref();
