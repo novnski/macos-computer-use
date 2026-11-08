@@ -186,7 +186,23 @@ Accessibility rather than report "absent".
 
 The same check runs after the in-place upgrade (same path and signer, different code), followed by
 a screenshot. Each outcome is in `result.json` under `alerts`. The suite only records whether macOS
-asks again; it does not assert it. Cleanup sweeps for any remaining alert, answers it, and fails the
+asks again; it does not assert it.
+
+Observed on macOS 27.0 in session `2026-11-08T00-27-00-095Z`:
+
+- The alert says "“macOS Computer Use Worker” is requesting to bypass the system private window
+  picker and directly access your screen and audio." Its buttons are `Allow` and
+  `Open System Settings`.
+- It appeared 1.5 s after active doctor started and closed 0.2 s after Allow. Doctor itself
+  reported `ok`: the probe's image came back before the alert.
+- The in-place upgrade did not raise it again. The helper waited 12 s and the independent window
+  watch saw no second window, so the answer survives a code change at the same path and signer.
+
+The helper finds the notification agent through the on-screen window list as well as NSWorkspace.
+NSWorkspace's process list changes only while the main run loop runs, so a polling tool would never
+see an agent that launched after it started. The guest approval watcher in
+`scripts/vm-e2e-swift.ts` matches this alert's text and `Allow` button, but it polls NSWorkspace
+the same way and has never pressed it. That stale list is the likely reason; it is not proven. Cleanup sweeps for any remaining alert, answers it, and fails the
 suite if it found one, then uninstalls (retrying once after a late alert). The permission-window
 watch still fails on any protected window except the alert the suite answered: same process, shown
 between the triggering capture and the alert's disappearance.

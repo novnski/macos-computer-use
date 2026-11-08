@@ -31,18 +31,35 @@ struct Alert {
   let texts: [String]
   let buttons: [(String, AXUIElement)]
 }
+let agent = "com.apple.UserNotificationCenter"
+/// Processes of the system notification agent. NSWorkspace's list changes only while the main
+/// run loop runs, which this polling tool never does, so an agent launched after the helper
+/// started would stay invisible. The on-screen window list is read fresh on every call.
+func agentProcesses() -> Set<pid_t> {
+  var pids = Set(
+    NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == agent }.map(
+      \.processIdentifier))
+  let rows =
+    CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+  for row in rows {
+    guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+      NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == agent
+    else { continue }
+    pids.insert(pid)
+  }
+  return pids
+}
 /// Every window of the system notification agent.
 func notificationWindows() -> [Alert] {
   var found: [Alert] = []
-  for app in NSWorkspace.shared.runningApplications
-  where app.bundleIdentifier == "com.apple.UserNotificationCenter" {
-    let process = AXUIElementCreateApplication(app.processIdentifier)
+  for pid in agentProcesses().sorted() {
+    let process = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(process, 1)
     for window in value(process, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
       var texts: [String] = []
       var buttons: [(String, AXUIElement)] = []
       walk(window, 0, &texts, &buttons)
-      found.append(Alert(pid: app.processIdentifier, texts: texts, buttons: buttons))
+      found.append(Alert(pid: pid, texts: texts, buttons: buttons))
     }
   }
   return found
