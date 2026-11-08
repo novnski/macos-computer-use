@@ -377,7 +377,7 @@ export async function stopFixture(instance: BackgroundApp, app: string) {
     "only this fixture's processes were stopped within the cleanup deadline",
   );
 }
-export function quitFixtures() {
+export function quitFixtures(signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
   // Exact executable prefixes exclude diagnostic commands that merely mention these paths.
   for (const app of [
     boardApp,
@@ -385,14 +385,14 @@ export function quitFixtures() {
     appKitFixture,
     ...("blocked" in electron ? [] : [electron.app]),
   ])
-    signalFixture(app, "SIGTERM");
+    signalFixture(app, signal);
 }
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
   process.on(signal, () => {
     quitFixtures();
     process.exit(130);
   });
-process.on("exit", quitFixtures);
+process.on("exit", () => quitFixtures());
 // Also anything this checkout's build folder started (a second fixture instance included).
 endFixturesOnExit(resolve(root, "build"));
 /**
