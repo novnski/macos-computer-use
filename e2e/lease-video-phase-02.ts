@@ -265,8 +265,7 @@ export async function phase2(suiteContext: {
         [
           "user_interaction_active",
           "user_intervention_requires_observation",
-        ].includes(abortD.error?.code ?? "") &&
-        Boolean(abortD.error?.message.includes("Foreground lease ended")),
+        ].includes(abortD.error?.code ?? ""),
       { error: abortD.error, abortedAfterMs: Date.now() - injectedAt },
     );
     check(
@@ -351,8 +350,9 @@ export async function phase2(suiteContext: {
     await new Promise((done) => mover.once("exit", done));
     const targetAfterF = await state("target");
     check(
-      "busy user fails user_not_idle",
-      busy.error?.code === "user_not_idle",
+      // Rust reports a busy user with the target monitor's single code (coordinator decision).
+      "busy user fails user_interaction_active",
+      busy.error?.code === "user_interaction_active",
       busy.error,
     );
     check(

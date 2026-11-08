@@ -399,6 +399,17 @@ pub struct ForegroundLeaseResult {
     pub restore_diagnostic: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_restored: Option<bool>,
+    /// Each restoration item reported separately (lease-video.md); a missing item is reported
+    /// as missing or unconfirmed, never as restored.
+    #[serde(default)]
+    pub window_restore: String,
+    #[serde(default)]
+    pub element_restore: String,
+    #[serde(default)]
+    pub pointer_restore: String,
+    /// Activation to restore.
+    #[serde(default)]
+    pub foreground_ms: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

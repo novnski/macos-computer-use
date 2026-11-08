@@ -205,6 +205,13 @@ impl LocalEngine {
                     }
                 }
                 self.interventions.validate(&authority.intervention)?;
+                // Activation is observation-free: its own fresh read must not recover a session
+                // that explicitly observed this app before user input ("action refresh cannot
+                // recover"). That session observes again first.
+                if activating && app.pid > 0 {
+                    self.interventions
+                        .require_session_acknowledged(control.session_id(), app.pid)?;
+                }
                 if starting
                     && native::applications()?
                         .frontmost

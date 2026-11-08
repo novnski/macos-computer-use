@@ -120,8 +120,14 @@ impl LocalEngine {
             EngineRequest::SystemAction(options) => self
                 .system_action(options, control)
                 .map(EngineResponse::SystemAction),
+            // Only an explicit observation acknowledges user intervention for this session;
+            // automatic refreshes and action successors never do.
             EngineRequest::Observe(options) => self
                 .guarded_observe(options, control)
+                .inspect(|observation| {
+                    self.interventions
+                        .acknowledge_session(control.session_id(), &observation.intervention)
+                })
                 .map(EngineResponse::Observe),
             EngineRequest::ObserveRefresh { options, observation_id } => self
                 .guarded_refresh_observe(options, observation_id, control)
@@ -262,6 +268,7 @@ impl LocalEngine {
                 self.settle_turn_input(&session_id, control)?;
                 self.focus_guard.release_session(&session_id);
                 self.distractions.forget(&session_id);
+                self.interventions.release_session(&session_id);
                 let mut status = self.operator.turn_ended(&session_id);
                 status.focus_guard = Some(self.focus_guard.status(&session_id));
                 status.foreground_policy = Some(self.foreground_policy.status());

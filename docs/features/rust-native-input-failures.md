@@ -149,3 +149,11 @@ display even when Agent Desk is disabled. It is not an Agent Desk adoption reque
 
   The result lists `providedTypes`, the pasteboard types offered, never their contents. Covered by
   `paste`'s normal, delayed, watcher-only, drip and concurrent-owner rows.
+- Action refresh cannot recover from user intervention. Each explicit observation records the
+  app's intervention generation for that session; a read taken during or after input records it
+  as unacknowledged. `macos_activate_app` on an app the session observed is refused with
+  `user_interaction_active` during the quiet period, then `user_intervention_requires_observation`,
+  until that session observes the app again. Its own internal read never acknowledges. A
+  session that never observed the app is unaffected. `macos_feedback.interventionMonitors` lists
+  the session's acknowledgements, and `turn_ended` and session close release them. Covered by
+  `intervention`.
