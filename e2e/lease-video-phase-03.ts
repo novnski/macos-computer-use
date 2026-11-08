@@ -67,7 +67,8 @@ export async function phase3(suiteContext: {
       recording: Recording | undefined,
       seconds: [number, number],
     ) => {
-      const finished = recording?.state === "finished";
+      // Rust recording states: starting, recording, finishing, completed, cancelled, failed.
+      const finished = recording?.state === "completed";
       const file = recording?.path ?? "";
       const media = finished && existsSync(file) ? probe(file) : undefined;
       check(
@@ -208,7 +209,7 @@ export async function phase3(suiteContext: {
         (
           (await record({ action: "status" })).data.recordings as Recording[]
         ).find((row) => row.recordingId === boundedId),
-      (row) => ["finished", "failed"].includes(row?.state ?? ""),
+      (row) => ["completed", "failed"].includes(row?.state ?? ""),
       "bounded recording stopped by itself",
       6000,
     ).catch(() => undefined);
@@ -274,7 +275,7 @@ export async function phase3(suiteContext: {
               (await record({ action: "status" })).data
                 .recordings as Recording[]
             ).find((row) => row.recordingId === appStopId),
-          (row) => ["finished", "failed"].includes(row?.state ?? ""),
+          (row) => ["completed", "failed"].includes(row?.state ?? ""),
           "per-app stop",
           // Finalizing may take up to the worker's 8 s finish timeout.
           12000,
@@ -391,7 +392,7 @@ export async function phase3(suiteContext: {
           (
             (await record({ action: "status" })).data.recordings as Recording[]
           ).find((row) => row.recordingId === operatorId),
-        (row) => ["finished", "failed"].includes(row?.state ?? ""),
+        (row) => ["completed", "failed"].includes(row?.state ?? ""),
         "operator stop",
         12000,
       ).catch(() => undefined);
