@@ -72,26 +72,48 @@ export async function recordingOwnerEvidence(h: {
     }
     throw new Error(`${label}: ${stderr}`);
   }
-  async function connect(id: string) {
-    const client = new Client({
-      name: "rust-recording-owner-e2e",
-      version: "1",
-    });
-    const transport = new StdioClientTransport({
-      command: resolve(h.root, "dist/mcu-server"),
-      env: migrationProbeEnvironment({
-        ...environment,
-        MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
-        MACOS_COMPUTER_USE_ENGINE_SESSION_ID: id,
-        MACOS_COMPUTER_USE_TRACE_FILE: resolve(
-          h.directory,
-          `${id}-trace.jsonl`,
-        ),
-      }),
-    });
-    await client.connect(transport);
-    sessions.push(client);
-    return { client, transport };
+  // `afterOwnerCrash`: the surviving engine handles the crashed owner's kqueue NOTE_EXIT
+  // asynchronously. Until then the same session ID is refused as session_owner_mismatch before
+  // anything is sent, so registering again (bounded) is not a replay.
+  async function connect(id: string, afterOwnerCrash = false) {
+    const deadline = performance.now() + 10_000;
+    for (;;) {
+      const client = new Client({
+        name: "rust-recording-owner-e2e",
+        version: "1",
+      });
+      const transport = new StdioClientTransport({
+        command: resolve(h.root, "dist/mcu-server"),
+        env: migrationProbeEnvironment({
+          ...environment,
+          MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+          MACOS_COMPUTER_USE_ENGINE_SESSION_ID: id,
+          MACOS_COMPUTER_USE_TRACE_FILE: resolve(
+            h.directory,
+            `${id}-trace.jsonl`,
+          ),
+        }),
+        stderr: afterOwnerCrash ? "pipe" : "inherit",
+      });
+      let serverStderr = "";
+      transport.stderr?.on("data", (chunk) => {
+        serverStderr += String(chunk);
+      });
+      try {
+        await client.connect(transport);
+        sessions.push(client);
+        return { client, transport };
+      } catch (error) {
+        await Bun.sleep(50);
+        if (
+          !afterOwnerCrash ||
+          !serverStderr.includes("session_owner_mismatch") ||
+          performance.now() >= deadline
+        )
+          throw new Error(`${String(error)}: ${serverStderr}`);
+        await Bun.sleep(100);
+      }
+    }
   }
   async function call(
     client: Client,
@@ -138,7 +160,7 @@ export async function recordingOwnerEvidence(h: {
       assert.match(JSON.stringify(refused), /recording_not_found/);
     }
     process.kill(owner.transport.pid, "SIGKILL");
-    const inspector = await connect("video-crash-owner");
+    const inspector = await connect("video-crash-owner", true);
     const crashed = await until(
       () =>
         call(inspector.client, "status", { recording_id: start.recordingId }),
