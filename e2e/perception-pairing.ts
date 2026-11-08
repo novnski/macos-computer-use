@@ -222,13 +222,19 @@ export async function pairingEvidence(context: {
       );
     }
   })();
+  // docs/features/tool-loop-verification.md 11p: while the window changes, the observe answers
+  // with the tree alone and screenshotSkipped observation_changed. No pixels are published.
+  const skipped = changed.structured?.data?.screenshotSkipped as
+    | { code?: string }
+    | undefined;
   check(
-    "a changing window title refuses the pair without publishing pixels",
-    changed.isError &&
-      changed.structured?.error?.code === "observation_changed" &&
+    "a changing window title skips the screenshot without publishing pixels",
+    !changed.isError &&
+      skipped?.code === "observation_changed" &&
       !changed.content.some((item) => item.type === "image"),
     {
       error: changed.structured?.error,
+      screenshotSkipped: skipped,
       imageCount: changed.content.filter((item) => item.type === "image")
         .length,
     },

@@ -120,13 +120,15 @@ export async function phase2(suiteContext: {
   // Without windowId a screenshot takes the focused (else main) window and lists the other one
   // (docs/features/tool-loop.md, section 3).
   const shot = await call("macos_screenshot", { app });
-  const shotMeta = JSON.parse(
+  // The text block is the {ok, data} envelope; the screenshot fields are in data.
+  const shotText = JSON.parse(
     (
       shot.result.content.find((item) => item.type === "text") as {
         text: string;
       }
     ).text,
-  ) as {
+  ) as { data?: unknown };
+  const shotMeta = (shotText.data ?? shotText) as {
     windowId: number;
     windowChoice?: string;
     otherWindows?: { windowId: number }[];
