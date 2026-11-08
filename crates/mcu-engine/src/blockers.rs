@@ -1,5 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+#[path = "blocker_summary.rs"]
+pub(crate) mod summary;
+pub use summary::settings_bundle;
+
 use crate::{AppTarget, ElementFrame, Observation, ObservedElement, RunningApplication};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -61,6 +65,14 @@ pub struct Blocker {
     /// An open or save panel: ordinary file-chooser UI, also as a sheet.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub file_panel: bool,
+    /// Titles of the blocker's default (Return) and cancel (Escape) buttons, when it has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_button: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_button: Option<String>,
+    /// Another process that draws the blocker's view, such as the open and save panel service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_service: Option<serde_json::Value>,
     /// A protected window showing the Scripts helper's Automation prompt for the target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automation_prompt: Option<serde_json::Value>,
@@ -96,65 +108,63 @@ pub struct BlockerSnapshot {
 
 /// Classify sheets and app-modal windows from an already-authorized passive observation.
 /// No Accessibility calls or actions are made here. This is shared by blocker reads and quit.
+/// A System Settings sheet is a protected permission decision unless it is part of a file
+/// chooser (docs/features/blockers.md; docs/features/tool-loop.md, 11ab).
 pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
     let by_id = observation
         .elements
         .iter()
         .map(|element| (element.id.as_str(), element))
         .collect::<std::collections::HashMap<_, _>>();
-    observation
+    let children = summary::children(&observation.elements);
+    let settings = settings_bundle(observation.app.bundle_id.as_deref());
+    let candidates = observation
         .elements
         .iter()
         .filter(|element| {
             element.role.as_deref() == Some("AXSheet")
                 || (element.role.as_deref() == Some("AXWindow") && element.modal == Some(true))
         })
+        .collect::<Vec<_>>();
+    let choosers = candidates
+        .iter()
+        .copied()
+        .filter(|candidate| summary::file_panel(candidate, &children))
+        .collect::<Vec<_>>();
+    candidates
+        .iter()
         .map(|candidate| {
-            let descendants = observation
-                .elements
-                .iter()
-                .filter(|element| app_blocker_descendant_of(element, &candidate.id, &by_id))
-                .collect::<Vec<_>>();
-            let buttons = descendants
-                .iter()
-                .filter(|element| {
-                    matches!(
-                        element.role.as_deref(),
-                        Some("AXButton" | "AXPopUpButton" | "AXMenuButton")
-                    )
-                })
-                .filter(|element| {
-                    element
-                        .title
-                        .as_deref()
-                        .is_some_and(|title| !title.is_empty())
-                })
-                .take(12)
-                .copied()
-                .collect::<Vec<_>>();
-            let mut texts = descendants
-                .iter()
-                .filter(|element| element.role.as_deref() == Some("AXStaticText"))
-                .filter_map(|element| {
-                    let text = element.value.as_deref().unwrap_or_default().trim();
-                    (!text.is_empty()).then(|| text.chars().take(300).collect::<String>())
-                })
-                .take(40)
-                .collect::<Vec<_>>();
+            let original_title = candidate.title.as_deref().unwrap_or_default();
+            let found = summary::summarize(candidate, original_title, &children);
             let sheet = candidate.role.as_deref() == Some("AXSheet");
+            let remote = found.remote.first();
             let panel = candidate
                 .identifier
                 .as_deref()
-                .is_some_and(|id| matches!(id, "open-panel" | "save-panel"));
-            let original_title = candidate.title.as_deref().unwrap_or_default();
+                .is_some_and(|id| matches!(id, "open-panel" | "save-panel"))
+                || remote
+                    .and_then(|owner| owner.bundle_id.as_deref())
+                    .is_some_and(|bundle| bundle.starts_with("com.apple.appkit.xpc."));
+            // NSAlert: untitled, text and buttons, and always a default (Return) button. An
+            // accessory field (NSAlert.accessoryView) keeps it an alert; a content view does not.
             let style = if panel {
                 "panel"
-            } else if original_title.is_empty() && !texts.is_empty() && !buttons.is_empty() {
+            } else if original_title.is_empty()
+                && candidate.default_button.is_some()
+                && found.content_views == 0
+                && !found.buttons.is_empty()
+                && !found.texts.is_empty()
+            {
                 "alert"
             } else {
                 "custom"
             };
-            let kind = if sheet {
+            let part_of_chooser =
+                settings && sheet && summary::part_of_chooser(candidate, &choosers, &children);
+            let protected = settings && sheet && !part_of_chooser;
+            let kind = if protected {
+                "system_permission"
+            } else if sheet {
                 "app_sheet"
             } else if style == "alert" {
                 "app_alert"
@@ -163,16 +173,13 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
             } else {
                 "app_modal_window"
             };
+            // An untitled alert takes its first text as the title; the message keeps every
+            // text, so a sheet whose only text is its prompt still reports it as the message.
             let mut title = original_title.chars().take(200).collect::<String>();
-            if title.is_empty() && style == "alert" && !texts.is_empty() {
-                title = texts.remove(0);
+            if title.is_empty() && style == "alert" {
+                title = found.texts.first().cloned().unwrap_or_default();
             }
-            let message = texts.join("\n").chars().take(600).collect();
-            let close = descendants.iter().find(|element| {
-                element.role.as_deref() == Some("AXButton")
-                    && element.subrole.as_deref() == Some("AXCloseButton")
-                    && element.enabled != Some(false)
-            });
+            let message = found.texts.join("\n").chars().take(600).collect();
             let parent_window = app_blocker_parent_window(candidate, &by_id, observation);
             Blocker {
                 kind: kind.to_string(),
@@ -185,22 +192,28 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                     .and_then(|element| app_blocker_window_id(element, observation)),
                 title,
                 message,
-                buttons: buttons
+                buttons: found
+                    .buttons
                     .iter()
                     .map(|element| {
                         element
                             .title
                             .as_deref()
                             .unwrap_or_default()
+                            .trim()
                             .chars()
                             .take(80)
                             .collect()
                     })
                     .collect(),
-                button_element_ids: buttons.iter().map(|element| element.id.clone()).collect(),
+                button_element_ids: found
+                    .buttons
+                    .iter()
+                    .map(|element| element.id.clone())
+                    .collect(),
                 blocks_target: sheet || candidate.modal == Some(true),
-                agent_may_dismiss: true,
-                protected: false,
+                agent_may_dismiss: !protected,
+                protected,
                 reason: if sheet {
                     "sheet_on_window"
                 } else {
@@ -209,39 +222,24 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                 .to_string(),
                 style: Some(style.to_string()),
                 bounds: candidate.frame,
-                has_secure_field: descendants.iter().any(|element| element.secure),
+                has_secure_field: found.secure,
                 role: candidate.role.clone(),
                 subrole: candidate.subrole.clone(),
                 layer: None,
                 readable: true,
-                text_truncated: false,
-                file_panel: panel,
-                close_button: close.is_some(),
-                close_button_element_id: close.map(|element| element.id.clone()),
+                text_truncated: found.truncated,
+                file_panel: part_of_chooser || summary::file_panel(candidate, &children),
+                close_button: found.close.is_some(),
+                close_button_element_id: found.close.map(|element| element.id.clone()),
+                default_button: candidate.default_button.clone(),
+                cancel_button: candidate.cancel_button.clone(),
+                remote_service: remote.map(
+                    |owner| serde_json::json!({"pid": owner.pid, "bundleId": owner.bundle_id}),
+                ),
                 automation_prompt: None,
             }
         })
         .collect()
-}
-
-fn app_blocker_descendant_of(
-    element: &ObservedElement,
-    ancestor_id: &str,
-    by_id: &std::collections::HashMap<&str, &ObservedElement>,
-) -> bool {
-    let mut parent = element.parent_id.as_deref();
-    for _ in 0..64 {
-        let Some(parent_id) = parent else {
-            return false;
-        };
-        if parent_id == ancestor_id {
-            return true;
-        }
-        parent = by_id
-            .get(parent_id)
-            .and_then(|value| value.parent_id.as_deref());
-    }
-    false
 }
 
 fn app_blocker_parent_window<'a>(
@@ -253,7 +251,8 @@ fn app_blocker_parent_window<'a>(
     for _ in 0..64 {
         let parent_id = parent?;
         let element = *by_id.get(parent_id)?;
-        if element.role.as_deref() == Some("AXWindow") {
+        // A sheet attached to another sheet (a file chooser's Go to Folder) names that sheet.
+        if matches!(element.role.as_deref(), Some("AXWindow" | "AXSheet")) {
             return Some(element);
         }
         parent = element.parent_id.as_deref();

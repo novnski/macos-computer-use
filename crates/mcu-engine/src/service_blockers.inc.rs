@@ -15,13 +15,19 @@ impl LocalEngine {
             self.require_operator(control, app)?;
         }
         let ttl = { self.observation_store().ttl };
-        native::blocker_snapshot(
+        let mut snapshot = native::blocker_snapshot(
             target,
             options.limit,
             options.max_depth,
             Uuid::new_v4().to_string(),
             ttl,
             Some(control),
-        )
+        )?;
+        // Possible distractions (system lookalikes) are reported with the target's blockers, as
+        // macos_observe reports them.
+        if let Some(observation) = snapshot.observation.as_mut() {
+            self.attach_distractions(control.session_id(), observation);
+        }
+        Ok(snapshot)
     }
 }

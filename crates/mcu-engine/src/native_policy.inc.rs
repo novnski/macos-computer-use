@@ -136,6 +136,15 @@
             return Err(EngineError::WorkerTarget);
         }
         if let Some(kind) = protected_kind(app) {
+            // Still refused; a visible Automation prompt is named so the agent asks the user to
+            // answer it (docs/features/tool-loop.md, section 9).
+            if let Some(prompt) = protected_owner_prompt(app) {
+                return Err(EngineError::Structured {
+                    code: "automation_prompt_pending".into(),
+                    message: "macOS is asking the user whether macOS Computer Use Scripts may control an app. Ask the user to answer its protected Automation prompt; nothing was read or sent.".into(),
+                    details: serde_json::json!({"automationPrompt": prompt, "outcome": "refused", "replay": false}),
+                });
+            }
             return Err(EngineError::ProtectedTarget(kind));
         }
         Ok(())
@@ -152,18 +161,7 @@
     }
 
     fn is_settings_app(app: &RunningApplication) -> bool {
-        let Some(bundle) = app.bundle_id.as_deref() else {
-            return false;
-        };
-        bundle == "com.apple.systempreferences"
-            || std::env::var("MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS")
-                .ok()
-                .is_some_and(|value| {
-                    value
-                        .split(',')
-                        .map(str::trim)
-                        .any(|candidate| !candidate.is_empty() && candidate == bundle)
-                })
+        crate::settings_bundle(app.bundle_id.as_deref())
     }
 
     pub(super) fn is_system_ui_surface(app: &RunningApplication) -> bool {

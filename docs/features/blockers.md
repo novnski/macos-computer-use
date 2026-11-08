@@ -111,6 +111,19 @@ Protection
   message or buttons; RM-024C2B1). A protected row that shows the Automation prompt for the
   target adds `automationPrompt`; only its static text is matched. A sheet's own WindowServer
   window supplies its `windowId`.
+- Rust classification (`blocker_summary.rs`) follows the legacy summary: message text and titled
+  buttons come from outside content views (lists, tables, outlines, scroll and web areas), and
+  text inputs are never read, so file names stay out of a blocker. A blocker scan records each
+  window's and sheet's `AXDefaultButton`/`AXCancelButton` titles (`defaultButton`,
+  `cancelButton`; an alert style needs a default button) and the process that draws a remote
+  view (`remoteService`, for example the open and save panel service).
+- A target that is System Settings (or a bundle in `MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS`)
+  has its sheets reported as protected `system_permission` rows, except a file chooser and its
+  Go to Folder sheet, matched by shape with the legacy allow-list and the permission-wording
+  veto. An element action inside the smallest protected sheet containing it is refused as
+  `security_dialog_protected`. Observing or acting on a protected owner that shows the Scripts
+  helper's Automation prompt is refused as `automation_prompt_pending`. `macos_blockers` also
+  reports possible distractions, as `macos_observe` does.
 - Nothing here clicks, dismisses or answers system UI. Ask the user.
 
 ## Detection rules (verified on macOS 27.0.1, Apple M3 Max, two displays)

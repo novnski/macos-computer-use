@@ -250,3 +250,50 @@ fn protected_cover(app: &RunningApplication, target_window: u32, x: f64, y: f64)
     }
     Ok(())
 }
+
+/// In System Settings (or a bundle a test adds), a sheet is a permission decision unless it is
+/// part of a file chooser: an action inside the smallest sheet that contains the element is
+/// refused when that sheet is protected (docs/features/tool-loop.md, 11ab). One passive blocker
+/// read, only for elements inside a sheet of such an app.
+fn settings_sheet_gate(app: &RunningApplication, frame: Option<ElementFrame>) -> Result<(), EngineError> {
+    let Some(frame) = frame else {
+        return Ok(());
+    };
+    let (x, y) = (frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    let Ok(snapshot) = blocker_snapshot(
+        Some(app.clone()),
+        500,
+        16,
+        uuid::Uuid::new_v4().to_string(),
+        super::DEFAULT_OBSERVATION_TTL,
+        None,
+    ) else {
+        return Ok(());
+    };
+    let Some(observation) = snapshot.observation else {
+        return Ok(());
+    };
+    let sheet = super::app_blockers(&observation)
+        .into_iter()
+        .filter(|blocker| blocker.role.as_deref() == Some("AXSheet"))
+        .filter(|blocker| {
+            blocker.bounds.is_some_and(|bounds| {
+                x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height
+            })
+        })
+        .min_by(|left, right| {
+            let area = |blocker: &Blocker| blocker.bounds.map_or(f64::MAX, |bounds| bounds.width * bounds.height);
+            area(left).total_cmp(&area(right))
+        });
+    match sheet {
+        Some(sheet) if sheet.protected => Err(EngineError::Structured {
+            code: "security_dialog_protected".into(),
+            message: format!(
+                "this System Settings sheet asks for a permission decision ({}); nothing was sent. Ask the user.",
+                if sheet.title.is_empty() { "untitled" } else { sheet.title.as_str() }
+            ),
+            details: serde_json::json!({"kind": sheet.kind, "owner": {"pid": app.pid, "name": app.name, "bundleId": app.bundle_id}, "outcome": "refused", "replay": false}),
+        }),
+        _ => Ok(()),
+    }
+}
