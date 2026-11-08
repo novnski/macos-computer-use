@@ -157,6 +157,25 @@ display even when Agent Desk is disabled. It is not an Agent Desk adoption reque
   session that never observed the app is unaffected. `macos_feedback.interventionMonitors` lists
   the session's acknowledgements, and `turn_ended` and session close release them. Covered by
   `intervention`.
+- Visual and coordinate authority across sessions. These failure modes were written before the
+  change:
+  - A peer's newer capture of the same window wins while the owner's batch holds an OCR read,
+    and the owner's next text or mark step still clicks with the older pixels.
+  - A capture-ID point or capture-path drag is dispatched from an older capture after any
+    session captured that window again.
+  - A capture of a different window of the same app, or a plain AX read with no capture,
+    revokes visual authority it does not supersede.
+  - The strict rule leaks into AX element targets and breaks per-session AX authority
+    (`intervention`, `rust-intervention`).
+
+  Rule: the newest live capture of an app window, from any session (OCR and marks reads
+  included), supersedes older visual authority for that window. A text, mark, capture-point or
+  capture-path target from a superseded capture refuses with `stale_observation`, and a batch stops
+  there with nothing further dispatched. A batch's visual step re-reads the window from its source.
+  If any capture of that window completed while the re-read ran, the competing capture is the newest:
+  the batch retires its own read, keeps the winner's look, and stops with `stale_observation`. AX element targets keep per-session look replacement,
+  because dispatch revalidates them by identity. Covered by `batch` (visual source race, peer and
+  same-owner variants).
 
 ## Background coordinate input inside an attached sheet
 
