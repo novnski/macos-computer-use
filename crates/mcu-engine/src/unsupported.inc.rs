@@ -91,6 +91,9 @@ mod native {
     ) -> Option<serde_json::Value> {
         None
     }
+    pub(super) fn visible_automation_prompts() -> Vec<serde_json::Value> {
+        Vec::new()
+    }
     pub(super) fn structured_bundle_info(
         _path: &std::path::Path,
     ) -> Result<serde_json::Value, super::EngineError> {

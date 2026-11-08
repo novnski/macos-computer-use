@@ -80,13 +80,14 @@ impl SystemUi {
         settings: &Value,
         operator: &OperatorStatus,
         tasks: &[ActivityTask],
+        prompts: &[Value],
         capture_work: bool,
     ) {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
         self.menu_delegate.refresh_open();
-        self.menu_rows = crate::operator_menu::rows(operator, tasks, mcu_engine::now_ms());
+        self.menu_rows = crate::operator_menu::rows(operator, tasks, prompts, mcu_engine::now_ms());
         let visible = operator.paused
             || settings["menuBarAlways"] == true
             || !tasks.is_empty()

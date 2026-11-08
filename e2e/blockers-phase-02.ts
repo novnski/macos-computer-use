@@ -161,10 +161,21 @@ export async function phase2(suiteContext: {
       ) === true,
     "menu-bar panel lists the prompt",
   );
+  // The panel itself, not only the feedback list: the status menu's rows as the app built them.
+  const promptRow =
+    "Answer the macOS prompt to let scripts control Blockers Fixture";
+  const menu = await until(
+    async () =>
+      ((await call("macos_feedback", {})).data ?? {}) as {
+        menu?: { title?: string }[];
+      },
+    (value) => value.menu?.some((item) => item.title === promptRow) === true,
+    "menu-bar panel shows the prompt line",
+  ).catch(() => undefined);
   check(
     "automation prompt: the menu-bar panel asks the user to answer it",
-    true,
-    panel.automationPrompts,
+    menu !== undefined,
+    { automationPrompts: panel.automationPrompts, menu: menu?.menu },
   );
   await writeFile(`${guardPath}.cmd`, "plaintext");
   const guardAfterPrompt = await guardState();
