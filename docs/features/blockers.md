@@ -124,6 +124,12 @@ Protection
   `security_dialog_protected`. Observing or acting on a protected owner that shows the Scripts
   helper's Automation prompt is refused as `automation_prompt_pending`. `macos_blockers` also
   reports possible distractions, as `macos_observe` does.
+- In Rust, when a blocker read is truncated, each blocker's `AXDefaultButton`, `AXCancelButton`
+  and titled buttons outside content views are read directly. This is bounded to four blockers,
+  150 reads each, depth 6 and 500 ms. Buttons missing from the read join the observation as the
+  blocker's children with their own IDs. An action on such a button that the bounded
+  revalidation walk does not reach is revalidated from its retained element. Every identity
+  field is compared as for any row, and the modal gate uses the stored ancestors.
 - Nothing here clicks, dismisses or answers system UI. Ask the user.
 
 ## Detection rules (verified on macOS 27.0.1, Apple M3 Max, two displays)

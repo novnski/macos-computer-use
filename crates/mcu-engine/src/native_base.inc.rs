@@ -375,6 +375,9 @@
         let mut windows = observed_windows(app.pid, &elements,&window_ids);
         append_unreached_windows(app.pid, &mut windows, &window_ids);
         let (native_blockers, blocker_scan) = if options.include_blockers {
+            if truncated || !structurally_complete {
+                add_blocker_buttons(app.pid, &mut elements);
+            }
             name_remote_owners(&mut elements);
             external_blockers(Some(&app))
         } else {
