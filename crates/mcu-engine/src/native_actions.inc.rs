@@ -365,7 +365,7 @@
         let element = selected.ok_or_else(|| pointer_element_changed("gate=target_walk_unselected".to_string()))?;
         if unnamed_focused && !has_identity{
             type_focus_matches(&element,app.pid)?;
-            let window=if current.role.as_deref()==Some("AXWindow"){element.clone()}else{element.window().or_else(|_|element.top_level_ui_element()).map_err(|_|EngineError::PointerWindowUnavailable)?};
+            let window=if current.role.as_deref()==Some("AXWindow"){element.clone()}else{focused_owner_window(state,&element)?};
             let observed=pointer_observed_window(state,&window)?;pointer_validate_window(state,&window,observed,false)?;
         }
         if state.batch_resize_window_check {
@@ -435,35 +435,6 @@
             difference: None,
             elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         }
-    }
-
-    fn observation_roots(root: &AXUIElement) -> Vec<AXUIElement> {
-        let mut windows = root
-            .windows()
-            .ok()
-            .map(|windows| {
-                windows
-                    .iter()
-                    .map(|window| window.clone())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if !windows.is_empty() {
-            // Same order as observe, so a slow window cannot hide an observed target behind it.
-            main_windows_first(&mut windows, |focused| {
-                if focused {
-                    root.focused_window().ok()
-                } else {
-                    root.main_window().ok()
-                }
-            });
-            return windows;
-        }
-        vec![
-            root.focused_window()
-                .or_else(|_| root.main_window())
-                .unwrap_or_else(|_| root.clone()),
-        ]
     }
 
     fn same_frame(current: Option<ElementFrame>, expected: Option<ElementFrame>) -> bool {

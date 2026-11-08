@@ -180,3 +180,8 @@ Failure modes, written before the implementation (W5, 2026-11-08):
    cursor, hit-tested by the WindowServer) keep their existing routing. The child read is bounded
    by the window's 0.2 s messaging timeout. The `blocked_by_modal` gate still refuses a point in
    the blocked parent outside the sheet.
+7. A focused element inside a sheet (keys with no element, such as ⌘⇧G in a file chooser) names
+   the sheet, or no window for a remote panel view, so focused-target validation found no observed
+   window and refused `pointer_window_unavailable`. Its owner is the AX window the sheet is
+   attached to, accepted only through an `AXSheet` ancestor and then revalidated like any observed
+   window. Without a sheet ancestor the refusal is unchanged.
