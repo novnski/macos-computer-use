@@ -322,7 +322,17 @@ try {
     ["-p", String(daemonPid), "-o", "command="],
     { encoding: "utf8" },
   );
-  assert.ok(command.includes(process.env.MACOS_COMPUTER_USE_SOCKET_PATH));
+  // Only ever kill this run's isolated daemon. The Rust `mcu worker-daemon SOCKET` keeps the
+  // private socket on `mcu-server --daemon SOCKET`; the PID that owns the engine and its lease
+  // child is the staged test worker app, which never takes the socket argument.
+  const socketPath = process.env.MACOS_COMPUTER_USE_SOCKET_PATH ?? "";
+  assert.ok(
+    socketPath &&
+      execFileSync("ps", ["-axo", "command="], { encoding: "utf8" })
+        .split("\n")
+        .some((line) => line.includes("--daemon") && line.includes(socketPath)),
+    "the isolated daemon serves this run's private socket",
+  );
   assert.ok(command.includes(process.env.MACOS_COMPUTER_USE_APP_PATH));
   // A pending Screen Recording confirmation would lose the user's answer if its asker died.
   const consent = await waitForConsentSettled(() => queryWorker("permissions"));
