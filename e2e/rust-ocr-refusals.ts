@@ -112,10 +112,22 @@ export async function rustOcrRefusalEvidence(
     assert.equal(evidence.confirmation.lastCapture, "not_attempted");
     // Source audit complements real denial execution: all successful OCR captures still use
     // the engine's exact shared secure-field/confirmation pipeline, rather than a second path.
-    const perception = await readFile(
+    // The paired capture moved into service_perception_pair.inc.rs (coherence slice 1), which
+    // service_perception.inc.rs includes. Audit both, and require the include itself.
+    const perceptionModule = await readFile(
       resolve(root, "crates/mcu-engine/src/service_perception.inc.rs"),
       "utf8",
     );
+    assert.ok(
+      perceptionModule.includes('include!("service_perception_pair.inc.rs");'),
+      "the perception module must include its paired-capture file",
+    );
+    const perception =
+      perceptionModule +
+      (await readFile(
+        resolve(root, "crates/mcu-engine/src/service_perception_pair.inc.rs"),
+        "utf8",
+      ));
     const capture = await readFile(
       resolve(root, "crates/mcu-engine/src/native_capture.inc.rs"),
       "utf8",
