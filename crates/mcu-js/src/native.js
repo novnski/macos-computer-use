@@ -118,7 +118,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
         if(isArray(value)){
           if(imageInvalid)error("screenshot_required: the previous capture failed; take a fresh screenshot before coordinate input");
           if(value.length!==2||!finite(value[0])||!finite(value[1]))throw new TypeError("coordinates must be [finite x, finite y]");
-          if(screenshot?.observation&&signature(screenshot.observation,screenshot.actedSince===true)!==signature(state,screenshot.actedSince===true))error("screenshot_stale: capture fresh pixels before coordinate input; no action sent");
+          if(screenshot?.observation&&signature(screenshot.observation,screenshot.actedSince===true)!==signature(state,screenshot.actedSince===true))error("screenshot_stale: app state changed; recapture before coordinate input; nothing sent");
           if(screenshot?.authority===state.observationId)return {kind:"capture_point",x:value[0],y:value[1]};
           if(screenshot)return {kind:"point",x:screenshot.bounds.x+value[0]/screenshot.pixelsPerPoint,y:screenshot.bounds.y+value[1]/(screenshot.pixelsPerPointY??screenshot.pixelsPerPoint)};
           const frame=state.windows[0]?.bounds;if(!frame)error("screenshot_required: capture before coordinate input");

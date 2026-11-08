@@ -67,10 +67,24 @@ impl LocalEngine {
                 ImplicitObservePreparation::Continue(started) => started,
                 ImplicitObservePreparation::Skipped(result) => return Ok(*result),
             };
-        let before = if let Some(source) = source {
-            self.guarded_refresh_observe_exact(options.observe.clone(), source, control)?
+        let pairing =
+            options.include_screenshot || options.text.is_some() || options.marks.is_some();
+        let before = match if let Some(source) = source {
+            self.guarded_refresh_observe_exact(options.observe.clone(), source, control)
         } else {
-            self.guarded_observe(options.observe.clone(), control)?
+            self.guarded_observe(options.observe.clone(), control)
+        } {
+            // A requested window the app does not have now (legacy Observation.swift).
+            Err(EngineError::WindowNotFound) if pairing && options.window_id.is_some() => {
+                return Err(perception::error(
+                    "wrong_window",
+                    &format!(
+                        "Window {} is not one of the app's windows now. Nothing was captured; omit windowId to capture its frontmost window.",
+                        options.window_id.unwrap_or_default()
+                    ),
+                ));
+            }
+            result => result?,
         };
         // The Dock and other system UI never have a window to capture (round 3, 1dac89be).
         #[cfg(target_os = "macos")]
@@ -96,6 +110,8 @@ impl LocalEngine {
                 screenshot_skipped: None,
                 ocr: None,
                 marks: None,
+                coherence: None,
+                capture_attempts: None,
             });
         }
         let before_id = before.observation_id.clone();
@@ -175,6 +191,8 @@ impl LocalEngine {
                 }),
                 ocr: None,
                 marks: None,
+                coherence: None,
+                capture_attempts: None,
             })));
         }
         Ok(ImplicitObservePreparation::Continue(

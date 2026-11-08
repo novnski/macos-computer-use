@@ -379,6 +379,12 @@ impl MigrationServer {
         if let Some(skipped) = perception.screenshot_skipped {
             extras["screenshotSkipped"] = serde_json::to_value(skipped).unwrap();
         }
+        if let Some(coherence) = perception.coherence {
+            extras["coherence"] = coherence;
+        }
+        if let Some(attempts) = perception.capture_attempts {
+            extras["captureAttempts"] = json!(attempts);
+        }
         if let Some(ocr) = perception.ocr {
             extras["ocr"] = serde_json::to_value(ocr).unwrap();
         }
@@ -409,6 +415,12 @@ impl MigrationServer {
                 .as_object_mut()
                 .unwrap()
                 .remove("screenshotSkipped");
+            // Structured data only: the text answer does not grow with the pairing evidence.
+            content_extras.as_object_mut().unwrap().remove("coherence");
+            content_extras
+                .as_object_mut()
+                .unwrap()
+                .remove("captureAttempts");
         }
         if !content_extras.as_object().unwrap().is_empty() {
             let mut merged = false;

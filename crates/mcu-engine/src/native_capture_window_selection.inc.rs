@@ -1,18 +1,25 @@
     // Which Accessibility element's secure-field scan authorizes a Quartz window's pixels: the
     // focused/main window, an explicit AX window, or an attached sheet (its own Quartz window).
     fn capture_window(root: &AXUIElement, pid: i32, id: Option<u32>, control: &RequestControl) -> Result<AXUIElement, EngineError> {
+        capture_window_choosing(root, pid, id, control).map(|(window, _)| window)
+    }
+
+    /// The capture window and, without `id`, which rule chose it: `focused`, `main` or
+    /// `on_screen` (the only window). docs/features/tool-loop.md, "Screenshot window".
+    fn capture_window_choosing(root: &AXUIElement, pid: i32, id: Option<u32>, control: &RequestControl) -> Result<(AXUIElement, Option<&'static str>), EngineError> {
         let mut budget = capture_ax_budget(control);
         let Some(id) = id else {
-            let window = budget.read(root, || root.focused_window())
-                .or_else(|| budget.read(root, || root.main_window()))
+            let chosen = budget.read(root, || root.focused_window()).map(|window| (window, "focused"))
+                .or_else(|| budget.read(root, || root.main_window()).map(|window| (window, "main")))
                 .or_else(|| budget.read(root, || root.windows()).and_then(|windows| {
-                    (windows.len() == 1).then(|| windows.get(0).expect("one window").clone())
+                    (windows.len() == 1).then(|| (windows.get(0).expect("one window").clone(), "on_screen"))
                 }));
             capture_checkpoint(control)?;
             if budget.exhausted() || budget.timed_out() > 0 {
                 return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
             }
-            return capture_sheet_owner(window.ok_or(EngineError::WindowNotFound)?, pid, &mut budget, control);
+            let (window, choice) = chosen.ok_or(EngineError::WindowNotFound)?;
+            return capture_sheet_owner(window, pid, &mut budget, control).map(|window| (window, Some(choice)));
         };
         let bounds = capture_window_bounds(pid, id)?;
         let windows = budget.read(root, || root.windows()).ok_or(EngineError::WindowNotFound)?;
@@ -31,7 +38,7 @@
         }
         if let Some(window) = capture_window_by_frame(&window_frames, bounds, pid, id)? {
             capture_checkpoint(control)?;
-            return Ok(window);
+            return Ok((window, None));
         }
         // Not an AX window: an attached sheet is its own Quartz window. Its own subtree is then
         // the secure-field scan root, so the scan covers exactly the pixels captured.
@@ -39,7 +46,7 @@
         let checkpoint = || capture_checkpoint(control);
         let sheet = capture_sheet_window(&elements, pid, id, &mut budget, &checkpoint)?;
         capture_checkpoint(control)?;
-        sheet.map(|(sheet, _, _)| sheet).ok_or(EngineError::WindowNotFound)
+        sheet.map(|(sheet, _, _)| (sheet, None)).ok_or(EngineError::WindowNotFound)
     }
 
     fn capture_window_by_frame(window_frames: &[(AXUIElement, ElementFrame)], bounds: CGRect, pid: i32, id: u32)

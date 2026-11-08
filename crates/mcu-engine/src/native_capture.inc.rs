@@ -52,7 +52,7 @@ fn capture_with_implicit_guard(
             .max(0.001),
     )
     .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-    let window = capture_window(&root, app.pid, options.window_id, control)?;
+    let (window, window_choice) = capture_window_choosing(&root, app.pid, options.window_id, control)?;
     capture_checkpoint(control)?;
     let frame = capture_window_frame(&window, control)?;
     let (window_id, bounds) = match options.window_id {
@@ -159,6 +159,7 @@ fn capture_with_implicit_guard(
         png,
         elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         source_time:Some(raw.source_time),
+        window_choice,
     })
 }
 
