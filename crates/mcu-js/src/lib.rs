@@ -206,6 +206,24 @@ pub enum ObservationExposure {
     OutputPair(usize, usize),
 }
 
+enum Submission {
+    Queued(oneshot::Receiver<JsResult>),
+    Done(Box<JsResult>),
+}
+impl Submission {
+    async fn into_future(self, fail: impl FnOnce(JsError) -> JsResult) -> JsResult {
+        match self {
+            Self::Queued(response) => response.await.unwrap_or_else(|_| {
+                fail(JsError::new(
+                    "runtime_failure",
+                    "JavaScript isolate stopped",
+                ))
+            }),
+            Self::Done(result) => *result,
+        }
+    }
+}
+
 struct Job {
     code: String,
     control: JsCallContext,
@@ -436,6 +454,18 @@ impl JsSession {
         cancellation: CancellationToken,
         trace: TraceContext,
     ) -> JsResult {
+        self.submit_traced(code, timeout, cancellation, trace).await
+    }
+
+    /// Queues the cell synchronously, before this returns, and gives back its reply. A caller
+    /// that orders cells passes its turn on as soon as this returns, not when the cell ends.
+    pub fn submit_traced(
+        &self,
+        code: String,
+        timeout: Duration,
+        cancellation: CancellationToken,
+        trace: TraceContext,
+    ) -> impl std::future::Future<Output = JsResult> + Send + 'static {
         // MCP cancellation resolves at the client before native cleanup finishes. Enrol a
         // newly submitted cell in the successor epoch, never in the cancelled active epoch.
         // A cancelled queued cell is not the active cell and cannot reset its predecessor.
@@ -458,7 +488,7 @@ impl JsSession {
             (self.inner.generation.load(Ordering::SeqCst), token.clone())
         };
         let cell_id = NEXT_CELL_ID.fetch_add(1, Ordering::Relaxed);
-        let fail = |error| JsResult {
+        let fail = move |error| JsResult {
             cell_id,
             output: vec![],
             error: Some(error),
@@ -471,10 +501,11 @@ impl JsSession {
             publication_reset: None,
         };
         if code.len() > CODE_LIMIT {
-            return fail(JsError::new(
+            let refused = fail(JsError::new(
                 "invalid_input",
                 "JavaScript code exceeds 256 KiB",
             ));
+            return Submission::Done(Box::new(refused)).into_future(fail);
         }
         let (reply, response) = oneshot::channel();
         let control = JsCallContext {
@@ -492,7 +523,7 @@ impl JsSession {
             app_content: Arc::new(AtomicBool::new(false)),
         };
         if let Err(error) = control.check() {
-            return fail(error);
+            return Submission::Done(Box::new(fail(error))).into_future(fail);
         }
         match self
             .inner
@@ -504,20 +535,15 @@ impl JsSession {
                 control,
                 reply,
             }))) {
-            Ok(()) => response.await.unwrap_or_else(|_| {
-                fail(JsError::new(
-                    "runtime_failure",
-                    "JavaScript isolate stopped",
-                ))
-            }),
-            Err(mpsc::TrySendError::Full(_)) => fail(JsError::new(
+            Ok(()) => Submission::Queued(response),
+            Err(mpsc::TrySendError::Full(_)) => Submission::Done(Box::new(fail(JsError::new(
                 "queue_full",
                 "JavaScript session already has 32 queued cells",
-            )),
-            Err(mpsc::TrySendError::Disconnected(_)) => fail(JsError::new(
-                "runtime_failure",
-                "JavaScript isolate stopped",
-            )),
+            )))),
+            Err(mpsc::TrySendError::Disconnected(_)) => Submission::Done(Box::new(fail(
+                JsError::new("runtime_failure", "JavaScript isolate stopped"),
+            ))),
         }
+        .into_future(fail)
     }
 }
