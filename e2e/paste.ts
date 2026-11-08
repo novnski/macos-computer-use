@@ -170,7 +170,8 @@ function children(parent: number) {
       (row) =>
         row &&
         Number(row[2]) === parent &&
-        row[3]?.includes("--clipboard-lease"),
+        // The Rust worker's clipboard owner (the legacy Swift flag was --clipboard-lease).
+        row[3]?.includes("--pasteboard-lease-child"),
     )
     .map((row) => Number(row?.[1]));
 }

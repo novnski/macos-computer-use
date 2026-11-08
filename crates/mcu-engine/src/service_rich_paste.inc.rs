@@ -38,6 +38,11 @@ impl LocalEngine {
             self.foreground_policy
                 .authorize("formatted paste in front")?;
             let items = native::prepare_rich_paste(&stored, element_id, text, format)?;
+            let provided_types = items
+                .iter()
+                .flat_map(|item| item.entries.iter())
+                .filter_map(|entry| crate::native_clipboard::pasteboard_type(&entry.mime_type).ok())
+                .collect::<Vec<_>>();
             let _focus = self.focus_guard.begin(control.session_id(), &stored.app);
             let lease = if matches!(delivery, KeyDelivery::ForegroundLease) {
                 Some(foreground::ForegroundLease::begin(
@@ -79,41 +84,75 @@ impl LocalEngine {
             .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
             let mut result =
                 self.settled_action_successor(&stored, result, control, lease.as_ref())?;
-            let mut verified = result
+            // Verified means the focused control changed from the observed look and then stayed
+            // unchanged for PASTE_QUIET before the deadline, as in the legacy worker. A control
+            // still changing at the deadline is unsettled, never verified. The shortcut was sent,
+            // so every refusal from here is an unknown outcome: observe, never replay.
+            const PASTE_QUIET: Duration = Duration::from_millis(400);
+            let mut changed = result
                 .effect
                 .as_ref()
                 .is_some_and(|effect| matches!(effect.kind, ActionEffectKind::Changed));
+            let before = stored.elements.iter().find(|row| row.id == element_id);
+            let mut last = None;
+            let mut quiet_since = Instant::now();
+            let mut settled = false;
             let deadline = Instant::now() + Duration::from_secs(5);
-            while !verified && Instant::now() < deadline {
+            while Instant::now() < deadline {
                 checkpoint()?;
-                clipboard.check_active()?;
+                clipboard.check_active().map_err(|_| paste_refusal(
+                    "paste_clipboard_lost",
+                    "Another writer replaced the clipboard during the paste, or its owner ended; the new clipboard was kept",
+                ))?;
                 std::thread::sleep(Duration::from_millis(40));
                 native::rich_paste_focus_check(&stored, element_id)
                     .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
                 let mut options = stored.options.clone();
                 options.request_web_accessibility = false;
                 let observation = self.guarded_observe(options, control)?;
-                let before = stored.elements.iter().find(|row| row.id == element_id);
-                verified = observation
-                    .elements
-                    .iter()
-                    .find(|row| row.id == element_id)
-                    .zip(before)
-                    .is_some_and(|(after, before)| {
-                        after.value_fingerprint != before.value_fingerprint
-                            || after.selected_text_range != before.selected_text_range
-                            || after.value != before.value
-                    });
+                let after = observation.elements.iter().find(|row| row.id == element_id);
+                let sample = after.map(|row| {
+                    (row.value_fingerprint, row.selected_text_range, row.value.clone())
+                });
+                changed |= after.zip(before).is_some_and(|(after, before)| {
+                    after.value_fingerprint != before.value_fingerprint
+                        || after.selected_text_range != before.selected_text_range
+                        || after.value != before.value
+                });
                 self.observation_store().retire(&observation.observation_id);
+                if sample != last {
+                    last = sample;
+                    quiet_since = Instant::now();
+                } else if changed && quiet_since.elapsed() >= PASTE_QUIET {
+                    settled = true;
+                    break;
+                }
             }
             let restoration = clipboard.finish();
-            if !matches!(restoration.as_str(), "restored" | "preserved_new_owner") {
-                verified = false;
+            if restoration == "preserved_new_owner" {
+                return Err(paste_refusal(
+                    "paste_clipboard_lost",
+                    "Another writer replaced the clipboard during the paste; the new clipboard was kept",
+                ));
             }
+            if !changed {
+                return Err(paste_refusal(
+                    "paste_not_confirmed",
+                    "The paste shortcut was sent but the focused control did not change within 5 seconds; the clipboard was restored",
+                ));
+            }
+            if !settled {
+                return Err(paste_refusal(
+                    "paste_ui_not_settled",
+                    "The paste shortcut was sent but the focused control was still changing after 5 seconds; the clipboard was restored",
+                ));
+            }
+            let verified = restoration == "restored";
             result.paste = Some(PasteResult {
                 format,
                 verified,
                 clipboard_restoration: restoration,
+                provided_types,
             });
             // A rich import can continue after the key dispatch. Readback is evidence, never
             // another authority: preserve uncertainty and require a fresh explicit observation.
@@ -128,5 +167,15 @@ impl LocalEngine {
             }
             Ok(result)
         }
+    }
+}
+
+/// A dispatched paste whose effect or clipboard ownership could not be confirmed.
+#[cfg(target_os = "macos")]
+fn paste_refusal(code: &str, message: &str) -> EngineError {
+    EngineError::Remote {
+        code: code.into(),
+        message: format!("{message}. The paste may or may not have landed: observe first and do not replay it."),
+        outcome: Outcome::Unknown,
     }
 }

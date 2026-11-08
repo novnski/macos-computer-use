@@ -151,6 +151,9 @@ pub struct PasteResult {
     pub format: PasteFormat,
     pub verified: bool,
     pub clipboard_restoration: String,
+    /// Pasteboard types (UTIs) the temporary clipboard offered, never their contents.
+    #[serde(default)]
+    pub provided_types: Vec<String>,
 }
 
 impl std::fmt::Debug for CompatibilityOperation {
