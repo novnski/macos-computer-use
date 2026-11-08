@@ -263,11 +263,18 @@ export async function call(
   if (expectError)
     assert.equal(result.isError, true, JSON.stringify(output ?? text));
   else assert.notEqual(result.isError, true, JSON.stringify(output ?? text));
-  // Image tools answer in content only: their metadata is the JSON text block.
+  // Image tools answer in content only: their metadata is the JSON text block, which carries the
+  // same {ok, data} envelope as a structured result, so its data is unwrapped the same way.
   let parsed: Record<string, unknown> = {};
   if (!output)
     try {
-      parsed = JSON.parse(text);
+      const envelope = JSON.parse(text) as Record<string, unknown>;
+      parsed =
+        typeof envelope.ok === "boolean" &&
+        envelope.data !== null &&
+        typeof envelope.data === "object"
+          ? (envelope.data as Record<string, unknown>)
+          : envelope;
     } catch {}
   return {
     data: output?.data ?? parsed,
