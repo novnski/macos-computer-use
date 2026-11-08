@@ -21,14 +21,23 @@ func output(_ result: [String: Any], success: Bool) -> Never {
 }
 guard AXIsProcessTrusted() else { output(["trusted": false, "pressed": false], success: false) }
 if operation == "hotkey" {
-    // Control-Option-Command-period, the documented global Stop.
-    for down in [true, false] {
-        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 47, keyDown: down) else { exit(3) }
-        event.flags = [.maskCommand, .maskControl, .maskAlternate]
+    // Control-Option-Command-period, the documented global Stop. Press and release each
+    // modifier key as a user would. Posting only the period with modifier flags left Control,
+    // Option and Command set in the system-wide flags state for every later suite.
+    func post(_ key: CGKeyCode, _ down: Bool, _ flags: CGEventFlags) {
+        guard let event = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: down) else { exit(3) }
+        event.flags = flags
         event.post(tap: .cghidEventTap)
-        usleep(50_000)
+        usleep(30_000)
     }
-    output(["pressed": true], success: true)
+    let modifiers: [(CGKeyCode, CGEventFlags)] = [(55, .maskCommand), (59, .maskControl), (58, .maskAlternate)]
+    var held: CGEventFlags = []
+    for (key, flag) in modifiers { held.insert(flag); post(key, true, held) }
+    post(47, true, held)
+    post(47, false, held)
+    for (key, flag) in modifiers.reversed() { held.remove(flag); post(key, false, held) }
+    let leftover = CGEventSource.flagsState(.combinedSessionState).intersection([.maskCommand, .maskControl, .maskAlternate])
+    output(["pressed": true, "modifiersReleased": leftover.isEmpty], success: leftover.isEmpty)
 }
 let root = AXUIElementCreateApplication(pid)
 AXUIElementSetMessagingTimeout(root, 0.5)

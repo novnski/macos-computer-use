@@ -268,6 +268,7 @@ export const driver = (...args: string[]) => {
     pressed?: boolean;
     error?: string;
     uncertain?: boolean;
+    modifiersReleased?: boolean;
     rows?: unknown[];
   };
 };

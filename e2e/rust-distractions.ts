@@ -127,7 +127,34 @@ try {
     { timeout: 30_000 },
   );
   assert.equal(initial.isError, false, textOf(initial));
-  firstObservation = observationData(initial);
+  // The shared blockers fixture opens its "Review before continuing" sheet at launch, and the
+  // engine refuses input behind it (blocked_by_modal, docs/features/blockers.md item 14). Act on
+  // the blocker itself, as that refusal says, so this suite exercises distractions.
+  const launchSheet = observationData(initial);
+  const sheetCancel = launchSheet.elements.find(
+    (element) => element.title === "Cancel",
+  );
+  assert.ok(sheetCancel, "the fixture's launch sheet offers Cancel");
+  const dismissed = await client.callTool(
+    {
+      name: "mcu_rust_press",
+      arguments: {
+        observation_id: launchSheet.observationId,
+        element_id: sheetCancel.elementId,
+      },
+    },
+    { timeout: 30_000 },
+  );
+  assert.equal(dismissed.isError, false, textOf(dismissed));
+  const ready = await client.callTool(
+    {
+      name: "mcu_rust_observe",
+      arguments: { app: targetBundle, limit: 200, max_depth: 16 },
+    },
+    { timeout: 30_000 },
+  );
+  assert.equal(ready.isError, false, textOf(ready));
+  firstObservation = observationData(ready);
   assert.equal(firstObservation.distractions, undefined);
   const targetAction = firstObservation.elements.find(
     (element) => element.title === "Target Action",
