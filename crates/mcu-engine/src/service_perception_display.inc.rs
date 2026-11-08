@@ -175,6 +175,12 @@ fn perception_display_image(
     let bounds = source.display.frame;
     let points =
         perception_state::screen_rect(bounds, source.pixel_width, source.pixel_height, crop);
+    let all = source
+        .windows
+        .iter()
+        .flat_map(|window| window.redacted_regions.iter().copied())
+        .collect::<Vec<_>>();
+    let inside = perception::regions_in(&all, points);
     PerceptionImage {
         annotated: None,
         mark_count: None,
@@ -197,12 +203,9 @@ fn perception_display_image(
             .as_millis()
             .min(u128::from(u64::MAX)) as u64,
         acted_since: retained.acted,
-        redactions: source.redactions,
-        redacted_regions: source
-            .windows
-            .iter()
-            .flat_map(|window| window.redacted_regions.iter().copied())
-            .collect(),
+        redactions: inside.len(),
+        redacted_regions: inside,
+        redaction: perception::RedactionReport::scan(),
         source_region: crop,
         region: points,
         image_region: ElementFrame {
@@ -212,5 +215,27 @@ fn perception_display_image(
             height: crop.height * f64::from(retained.returned_height)
                 / f64::from(source.pixel_height),
         },
+        windows: Some(
+            source
+                .windows
+                .iter()
+                .map(|window| perception::DisplayImageWindow {
+                    window_id: window.window_id,
+                    pid: window.app.pid,
+                    app: window.app.name.clone(),
+                    bundle_id: window.app.bundle_id.clone(),
+                    bounds: window.frame,
+                    layer: 0,
+                })
+                .collect(),
+        ),
+        excluded: Some(perception::DisplayExcluded {
+            windows: source.excluded_windows,
+            apps: source.excluded_apps,
+            never_capture: source.excluded_never_capture,
+            not_requested: source.not_requested,
+        }),
+        app_rules: Some("off".into()),
+        background: Some(source.background.clone()),
     }
 }

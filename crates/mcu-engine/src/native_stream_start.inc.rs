@@ -140,6 +140,8 @@ impl ScreenStream {
             queue,
             state,
             template: first.clone(),
+            interval: Duration::from_secs_f64(1.0 / f64::from(fps.max(1))),
+            validated: Mutex::new(None),
         };
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let completion = RcBlock::new(move |native_error: *mut objc2_foundation::NSError| {

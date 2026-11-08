@@ -465,6 +465,7 @@ fn perception_image(
     let source = &retained.capture;
     let points =
         perception_state::screen_rect(source.frame, source.pixel_width, source.pixel_height, crop);
+    let inside = perception::regions_in(&source.redacted_regions, points);
     PerceptionImage {
         annotated: None,
         mark_count: None,
@@ -487,8 +488,9 @@ fn perception_image(
             .as_millis()
             .min(u128::from(u64::MAX)) as u64,
         acted_since: retained.acted,
-        redactions: source.redactions,
-        redacted_regions: source.redacted_regions.clone(),
+        redactions: inside.len(),
+        redacted_regions: inside,
+        redaction: perception::RedactionReport::scan(),
         source_region: crop,
         region: points,
         image_region: ElementFrame {
@@ -498,5 +500,9 @@ fn perception_image(
             height: crop.height * f64::from(retained.returned_height)
                 / f64::from(source.pixel_height),
         },
+        windows: None,
+        excluded: None,
+        app_rules: None,
+        background: None,
     }
 }

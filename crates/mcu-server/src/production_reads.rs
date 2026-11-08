@@ -277,10 +277,18 @@ impl MigrationServer {
             }
             "macos_record" => {
                 let (method, request, multiple) = super::production_recording::request(&args)?;
-                Ok(success(super::production_recording::result(
+                let data = super::production_recording::result(
                     self.public_data(method, request, cancellation).await?,
                     multiple,
-                )))
+                );
+                let links = if args["action"] == "stop" {
+                    super::production_recording::links(&data)
+                } else {
+                    Vec::new()
+                };
+                let mut result = success(data);
+                result.content.extend(links);
+                Ok(result)
             }
             _ => Err(PublicError::unsupported(name)),
         }

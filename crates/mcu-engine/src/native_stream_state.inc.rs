@@ -52,7 +52,10 @@ unsafe extern "C" {
 
 #[derive(Default)]
 struct StreamFrames {
+    /// Advances on every complete frame and on every idle status with a retained frame.
     sequence: u64,
+    /// Advances only when ScreenCaptureKit delivers new complete pixels.
+    complete: u64,
     latest: Option<RawCapture>,
     failure: Option<&'static str>,
 }
@@ -137,6 +140,7 @@ unsafe extern "C-unwind" fn stream_sample(
         Ok(Some(raw)) => {
             frames.latest = Some(raw);
             frames.sequence = frames.sequence.wrapping_add(1);
+            frames.complete = frames.complete.wrapping_add(1);
         }
         Ok(None) => {
             if frames.latest.is_some() {
@@ -260,4 +264,8 @@ pub(super) struct ScreenStream {
     queue: *mut c_void,
     state: std::sync::Arc<StreamState>,
     template: ScreenCapture,
+    /// One configured frame interval. ScreenCaptureKit delivers nothing while content is static.
+    interval: Duration,
+    /// The complete-frame number whose secure geometry was last validated, and that geometry.
+    validated: Mutex<Option<(u64, Vec<ElementFrame>)>>,
 }
