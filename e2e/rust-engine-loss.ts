@@ -163,11 +163,13 @@ async function call(
   } catch {}
   return { ok: result.isError !== true, data: text, error: { message: text } };
 }
-const engineSpans = async (trace: string) =>
+const traceEvents = async (trace: string) =>
   (await readFile(trace, "utf8").catch(() => ""))
     .split("\n")
     .filter(Boolean)
-    .map((line) => JSON.parse(line) as Json)
+    .map((line) => JSON.parse(line) as Json);
+const engineSpans = async (trace: string) =>
+  (await traceEvents(trace))
     .filter(
       (event) =>
         event.event === "span_start" &&
@@ -260,29 +262,56 @@ try {
     await until(() => !alive(idle.pid), 10_000),
     "the idle server exited after reporting the lost engine",
   );
-  // Engine B never served either old session: no engine operation reached it yet.
-  const servedByB = await engineSpans(b.trace);
-  assert.deepEqual(servedByB, [], JSON.stringify(servedByB));
-
   const fresh = await connect("fresh");
   const restarted = await call(fresh.client, "macos_observe", {
     app: bundleId,
     limit: 20,
   });
   assert.equal(restarted.ok, true, JSON.stringify(restarted.error));
+  await fresh.client.close();
+  await writeFile(stopPath, "stop\n");
+  assert.ok(await until(() => exited(b.host), 5_000), "engine B stopped");
+
+  // Every process has exited, so each trace is complete. Engine B served the new client's MCP
+  // traces and never one from either old session.
+  const traceIds = async (name: string) =>
+    new Set(
+      (
+        await traceEvents(
+          resolve(privateDirectory, `server-${name}-trace.jsonl`),
+        )
+      )
+        .filter((event) =>
+          String(event.fields?.operation ?? "").startsWith("mcp."),
+        )
+        .map((event) => String(event.traceId)),
+    );
+  const oldTraces = new Set([
+    ...(await traceIds("idle")),
+    ...(await traceIds("busy")),
+  ]);
+  const freshTraces = await traceIds("fresh");
+  const servedByB = (await traceEvents(b.trace)).filter(
+    (event) =>
+      event.event === "span_start" &&
+      String(event.fields?.operation ?? "").startsWith("engine.") &&
+      event.traceId,
+  );
+  assert.deepEqual(
+    servedByB.filter((event) => oldTraces.has(String(event.traceId))),
+    [],
+    "engine B never served an old session",
+  );
   assert.ok(
-    (await engineSpans(b.trace)).includes("engine.observe"),
-    "a new client is served by engine B",
+    servedByB.some((event) => freshTraces.has(String(event.traceId))),
+    JSON.stringify(servedByB.map((event) => event.fields?.operation)),
   );
   Object.assign(record, {
     inFlight: inFlight.error,
     lost: lost.error,
     restartedObservation: restarted.data?.observationId,
+    engineBOperations: servedByB.map((event) => event.fields?.operation),
   });
-
-  await fresh.client.close();
-  await writeFile(stopPath, "stop\n");
-  assert.ok(await until(() => exited(b.host), 5_000), "engine B stopped");
 } finally {
   for (const server of servers) await server.client.close().catch(() => {});
   for (const host of hosts) if (!exited(host)) host.kill("SIGTERM");
