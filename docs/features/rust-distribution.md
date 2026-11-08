@@ -129,7 +129,9 @@ install refuse; tag only builds that have it.
 
 The merge-base depends on how recently the checkout fetched `origin/main`, and it moves when `main`
 does. The receipt records the rule, ref and commit. A moved predecessor is rebuilt once per checkout:
-8.4 minutes the first time on 2026-11-08, mostly waiting in the shared build queue.
+8.4 minutes the first time on 2026-11-08, mostly waiting in the shared build queue. On `main` the
+predecessor is `HEAD`'s first parent, so the first build after every merge rebuilds
+`rust-previous.app` (accepted by the coordinator on 2026-11-08).
 `bun scripts/build-e2e-support.ts --prepare-previous REF` selects a commit explicitly until the next
 build.
 
