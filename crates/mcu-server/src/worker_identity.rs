@@ -3,6 +3,11 @@ use sha2::{Digest, Sha256};
 use std::{io::Read, sync::OnceLock};
 
 pub(super) fn process_start() -> Option<u64> {
+    process_start_of(std::process::id() as i32)
+}
+
+/// Start time in microseconds of the process that `pid` names now, as engine health reports it.
+pub(super) fn process_start_of(pid: i32) -> Option<u64> {
     #[cfg(target_os = "macos")]
     {
         let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
@@ -10,7 +15,7 @@ pub(super) fn process_start() -> Option<u64> {
         // The public kernel process query binds this timestamp to the actual current PID.
         if unsafe {
             libc::proc_pidinfo(
-                std::process::id() as i32,
+                pid,
                 libc::PROC_PIDTBSDINFO,
                 0,
                 info.as_mut_ptr().cast(),
@@ -29,6 +34,7 @@ pub(super) fn process_start() -> Option<u64> {
     }
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = pid;
         None
     }
 }

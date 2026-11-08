@@ -47,12 +47,13 @@ async fn main() -> ExitCode {
         Some(path)=>{let timeout=std::env::var("MACOS_COMPUTER_USE_ENGINE_REQUEST_TIMEOUT_MS").ok().and_then(|value|value.parse::<u64>().ok()).map(|value|Duration::from_millis(value.clamp(50,305_000))).unwrap_or(Duration::from_secs(65));let remote=EngineSocketClient::with_limits(path.clone(),timeout,DEFAULT_ENGINE_FRAME_BYTES);(Arc::new(remote.clone()),Some(remote))},
         None=>(Arc::new(LocalEngine::with_observation_ttl(telemetry.clone(),observation_ttl)),None),
     };
+    let mut engine_owner=None;
     if connected{
-        let ready=if worker{worker_control::health(engine.clone()).await.map(|_|()).map_err(|error|error.message)}else{engine.snapshot(TraceContext::root().with_benchmark_env()).map(|_|()).map_err(|error|error.to_string())};
+        let ready=if worker{worker_control::health(engine.clone()).await.map(|health|{engine_owner=worker_daemon::engine_owner(&health);}).map_err(|error|error.message)}else{engine.snapshot(TraceContext::root().with_benchmark_env()).map(|_|()).map_err(|error|error.to_string())};
         if let Err(error)=ready{eprintln!("connected mcu-server could not reach app-owned engine: {error}");let _=telemetry.shutdown(Duration::from_secs(1));return ExitCode::from(78);}
     }
     let factory=runtime_session::SessionFactory{telemetry:telemetry.clone(),engine,remote_engine,socket,migration_probe,catalog};
-    let outcome=if let Some(path)=daemon {worker_daemon::run(factory,path).await}
+    let outcome=if let Some(path)=daemon {worker_daemon::run(factory,path,engine_owner).await}
     else{
         let session_id=std::env::var("MACOS_COMPUTER_USE_ENGINE_SESSION_ID").ok().filter(|value|!value.is_empty()&&value.len()<=128&&value.bytes().all(|byte|byte.is_ascii_alphanumeric()||matches!(byte,b'.'|b'-'|b'_'|b':'))).unwrap_or_else(||Uuid::new_v4().to_string());
         if worker_stdio{
