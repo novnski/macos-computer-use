@@ -367,6 +367,11 @@ try {
     const chord = driver("hotkey");
     check("the global chord was posted", chord.pressed === true, chord);
     check(
+      "the global chord leaves no modifier held for later suites",
+      chord.modifiersReleased === true,
+      chord,
+    );
+    check(
       "the global chord stops everything",
       (await settled((s) => s.paused && s.stoppedAll)).ok,
     );
