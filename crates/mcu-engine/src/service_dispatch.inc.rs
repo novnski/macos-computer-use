@@ -137,6 +137,10 @@ impl LocalEngine {
                 .map(EngineResponse::Blockers),
             EngineRequest::Perceive(options) => self
                 .guarded_perceive(*options, control)
+                .inspect(|result| {
+                    self.interventions
+                        .acknowledge_session(control.session_id(), &result.observation.intervention)
+                })
                 .map(|result| EngineResponse::Perception(Box::new(result))),
             EngineRequest::PerceiveDisplay { capture, image } => self
                 .guarded_perceive_display(capture, image, control)

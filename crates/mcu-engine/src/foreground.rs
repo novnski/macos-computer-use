@@ -169,8 +169,9 @@ impl ForegroundLease {
             if focus::frontmost_pid() != Some(target.pid)
                 && input_idle_seconds() < options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0
             {
+                // A busy user has one code in the Rust worker (lease-video.md).
                 return Err(EngineError::Remote {
-                    code: "user_not_idle".into(),
+                    code: "user_interaction_active".into(),
                     message: "The user became active after lease acquisition; nothing was sent."
                         .into(),
                     outcome: mcu_protocol::Outcome::Refused,

@@ -368,10 +368,18 @@ export async function setPolicy(mode: string) {
       "foreground.policy",
       policyLabels[mode] ?? "",
     );
-    if (picked.ok === true || picked.error !== "not_found") break;
+    // A pop-up whose menu had not opened yet reports item_not_found; press it again.
+    if (
+      picked.ok === true ||
+      !["not_found", "item_not_found"].includes(String(picked.error))
+    )
+      break;
     await Bun.sleep(150);
   }
   const closed = helper("close", pid);
+  // Opening Settings brought the worker forward, as it would for a user; give their app back.
+  if (focusBefore.bundleId && frontmostApp().pid !== focusBefore.pid)
+    execFileSync("open", ["-b", focusBefore.bundleId]);
   // The pop-up's action reaches the engine asynchronously; read back for up to 3 s.
   let now: string | undefined;
   for (let attempt = 0; attempt < 20; attempt++) {
