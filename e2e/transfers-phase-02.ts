@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -6,6 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@modelcontextprotocol/client";
 
 export async function phase2(suiteContext: {
+  chromeApp: string;
   held: typeof import("./transfers.js").held;
   download: typeof import("./transfers.js").download;
   a: Client;
@@ -27,6 +29,7 @@ export async function phase2(suiteContext: {
   passed: typeof import("./transfers.js").passed;
 }) {
   const {
+    chromeApp,
     held,
     download,
     a,
@@ -204,8 +207,18 @@ export async function phase2(suiteContext: {
     async () => requests.get("/slow") ?? 0,
     (count) => count > stopBefore,
   );
-  // The native operator menu has its own suite; this asserts what Stop does to a transfer.
-  await writeFile(operatorFile, JSON.stringify({ action: "stop_all" }));
+  // The native operator menu has its own suite; this asserts what Stop does to a transfer. The
+  // legacy suite pressed "Stop using <browser>", so this is per-app Stop: Stop all pauses every
+  // session until Resume (rust-operator-state), which no fresh task could show continuing past.
+  const key = execFileSync(
+    "/usr/bin/defaults",
+    ["read", `${chromeApp}/Contents/Info`, "CFBundleIdentifier"],
+    { encoding: "utf8" },
+  ).trim();
+  await writeFile(
+    operatorFile,
+    JSON.stringify({ action: "stop_target", key, name: "Chrome" }),
+  );
   await until(
     async () => existsSync(operatorFile),
     (present) => !present,

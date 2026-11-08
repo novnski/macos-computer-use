@@ -281,15 +281,19 @@ export const cache = resolve(homedir(), "Library/Caches/ms-playwright");
 export const candidates = (await readdir(cache))
   .filter((name) => /^chromium-\d+$/.test(name))
   .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
+export const chromeApp = resolve(
+  cache,
+  candidates[0],
+  "chrome-mac-arm64/Google Chrome for Testing.app",
+);
 export const context = await chromium.launchPersistentContext(
   resolve(dir, "profile"),
   {
     // Policy finds an ordinary browser through AppKit, which never lists a headless one.
     headless: false,
     executablePath: resolve(
-      cache,
-      candidates[0],
-      "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+      chromeApp,
+      "Contents/MacOS/Google Chrome for Testing",
     ),
     downloadsPath: browserDownloads,
     args: [
@@ -399,6 +403,7 @@ try {
     blobBytes,
   });
   await phase2({
+    chromeApp,
     held,
     download,
     a,
