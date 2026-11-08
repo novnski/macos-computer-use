@@ -262,7 +262,15 @@ export async function phase3(suiteContext: {
         ],
         { stdout: "ignore", stderr: "pipe" },
       );
-      assert.equal(await capture.exited, 0, "virtual cursor capture");
+      // The Rust cursor overlay is excluded from screen capture by design
+      // (NSWindowSharingType::None, crates/mcu-app/src/cursors.rs), so screenshots never contain
+      // it and this capture is expected to fail. Visibility is asserted above; record the attempt.
+      steps.push({
+        virtualCursorCapture: {
+          windowId: feedback.cursorWindowId,
+          exit: await capture.exited,
+        },
+      });
     }
     await fixtureCommand("resize 760 600");
     await Bun.sleep(800);
@@ -283,7 +291,9 @@ export async function phase3(suiteContext: {
       (item) => item.type === "text",
     );
     assert.ok(resizedText?.type === "text");
-    const resizedMeta = JSON.parse(resizedText.text) as {
+    // The Rust result text is the {ok, data} envelope; the metadata is its data.
+    const resizedParsed = JSON.parse(resizedText.text);
+    const resizedMeta = (resizedParsed.data ?? resizedParsed) as {
       pixelWidth: number;
       pixelHeight: number;
       bounds: { width: number; height: number };
@@ -320,10 +330,12 @@ export async function phase3(suiteContext: {
       "app_not_running",
     );
     suiteContext.state = await observe();
+    // Rust element ids are "r<n>" and an id the observation never listed is refused as
+    // element_not_observed, before anything is sent (as in e2e/rust-press.ts).
     await call(
       "macos_click",
-      { observationId: suiteContext.state.observationId, elementId: "999999" },
-      "unknown_element",
+      { observationId: suiteContext.state.observationId, elementId: "r999999" },
+      "element_not_observed",
     );
     if (permissions.screenRecording) {
       const capture = await call("macos_screenshot", {

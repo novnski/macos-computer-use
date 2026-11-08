@@ -230,7 +230,7 @@ pub(super) fn system_action(
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             let mut stable_since = None;
-            let confirmed = loop {
+            loop {
                 checkpoint().map_err(unknown)?;
                 let done = if matches!(action, SystemAction::Quit) {
                     if native.isTerminated() || process_missing(target.pid) {
@@ -263,18 +263,7 @@ pub(super) fn system_action(
                     break false;
                 }
                 std::thread::sleep(Duration::from_millis(20));
-            };
-            // Activation alone left the app frontmost with its windows still under another app's
-            // (macOS 27). Once it is confirmed frontmost, the app handles AXRaise as the active app
-            // and brings its main (else focused) window forward, as the foreground lease does.
-            if confirmed && matches!(action, SystemAction::Activate) {
-                let root = AXUIElement::application(target.pid);
-                let _ = root.set_messaging_timeout(0.5);
-                if let Ok(window) = root.main_window().or_else(|_| root.focused_window()) {
-                    let _ = window.perform_action(&CFString::from_static_string("AXRaise"));
-                }
             }
-            confirmed
         }
         _ => {
             let (before, _, requested, _) = prepared.ok_or(EngineError::StaleObservation)?;
