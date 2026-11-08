@@ -57,7 +57,7 @@ never re-registers. Failure modes, written before the implementation:
 Startup reads the engine owner (PID and start time) from engine health and binds every clone of
 the engine client to it. Each connection checks the engine socket's peer PID against that owner
 (`LOCAL_PEERPID`); a different peer marks the session lost, and a lost session sends nothing more.
-A kqueue `NOTE_EXIT` watch on the owner marks it lost as soon as it exits. Every later call is
+A kqueue `NOTE_EXIT` watch on the owner marks it lost as soon as it exits, and a call that fails on its own socket checks the owner directly (gone or zombie), so even a call in flight at the moment of death reports the loss. Every later call is
 answered `engine_transport_failed` with nothing sent; calls in flight end with their own transport
 failure and are never replayed. Once such a reply is written and no other request is in flight,
 the session ends, skips the disconnect, and the server exits so the client starts a verified new

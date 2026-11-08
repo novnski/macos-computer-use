@@ -102,6 +102,25 @@ impl EngineSocketClient {
         trace: TraceContext,
         control: RequestControl,
     ) -> Result<EngineResponse, EngineError> {
+        let result = self.handle_with_id_unbound(id, request, trace, control);
+        // A call can fail on its own socket the instant the engine dies, before any exit watch
+        // fires. Confirm the bound owner directly so this very reply already reports the loss.
+        if result.is_err() {
+            let pid = self.owner.pid.load(Ordering::Acquire);
+            if pid > 0 && !process_running(pid) {
+                self.mark_owner_lost();
+            }
+        }
+        result
+    }
+
+    fn handle_with_id_unbound(
+        &self,
+        id: Uuid,
+        request: EngineRequest,
+        trace: TraceContext,
+        control: RequestControl,
+    ) -> Result<EngineResponse, EngineError> {
         control.check_before_dispatch()?;
         let admitted = monotonic_nanos().ok_or_else(|| {
             EngineError::Transport("monotonic engine deadline unavailable".to_string())
@@ -291,4 +310,21 @@ impl EngineService for EngineSocketClient {
     ) -> Result<EngineResponse, EngineError> {
         self.handle_with_id(Uuid::new_v4(), request, trace, control)
     }
+}
+
+/// The PID names a running (not exited, not zombie) process. An exited owner can linger as a
+/// zombie until its parent reaps it, and a zombie still answers signal 0.
+fn process_running(pid: i32) -> bool {
+    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+    // SAFETY: the kernel writes at most `size` bytes into the zeroed record.
+    let read = unsafe {
+        libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size)
+    };
+    if read != size {
+        return false;
+    }
+    // SAFETY: a full-size read initialized the record.
+    const SZOMB: u32 = 5;
+    unsafe { info.assume_init() }.pbi_status != SZOMB
 }
