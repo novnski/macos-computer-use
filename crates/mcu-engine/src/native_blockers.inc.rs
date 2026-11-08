@@ -132,6 +132,9 @@ fn external_blockers(
                 file_panel: false,
                 close_button: false,
                 close_button_element_id: None,
+                default_button: None,
+                cancel_button: None,
+                remote_service: None,
                 automation_prompt: None,
             })
         })
@@ -300,6 +303,9 @@ fn foreign_modal_blocker(
             file_panel: false,
             close_button: false,
             close_button_element_id: None,
+            default_button: None,
+            cancel_button: None,
+            remote_service: None,
             automation_prompt: None,
         });
     }
@@ -481,68 +487,4 @@ fn dictionary_f64(
     key: &CFString,
 ) -> Option<f64> {
     dictionary.find(key)?.downcast::<CFNumber>()?.to_f64()
-}
-
-/// A sheet is its own WindowServer window but not an AX window, so the observation's window list
-/// lacks it. Add the app's on-screen window whose bounds equal a sheet's frame, so the blocker
-/// carries a window id (for `macos_screenshot {windowId}`). Only geometry is compared.
-fn attach_sheet_windows(observation: &mut Observation, pid: i32) {
-    let near = |a: f64, b: f64| (a - b).abs() < 2.0;
-    let sheets = observation
-        .elements
-        .iter()
-        .filter(|element| element.role.as_deref() == Some("AXSheet"))
-        .filter_map(|element| element.frame)
-        .filter(|sheet| {
-            !observation
-                .windows
-                .iter()
-                .any(|window| near(window.bounds.width, sheet.width) && near(window.bounds.height, sheet.height))
-        })
-        .collect::<Vec<_>>();
-    if sheets.is_empty() {
-        return;
-    }
-    let screen = blocker_screen_windows();
-    for sheet in sheets {
-        if let Some(window) = screen.iter().find(|window| {
-            window.pid == pid
-                && near(window.bounds.x, sheet.x)
-                && near(window.bounds.y, sheet.y)
-                && near(window.bounds.width, sheet.width)
-                && near(window.bounds.height, sheet.height)
-        }) {
-            observation.windows.push(ObservedWindow {
-                window_id: window.id,
-                title: window.title.clone(),
-                bounds: WindowBounds {
-                    x: window.bounds.x,
-                    y: window.bounds.y,
-                    width: window.bounds.width,
-                    height: window.bounds.height,
-                },
-                on_screen: true,
-                match_strategy: "sheet".into(),
-            });
-        }
-    }
-}
-
-/// A protected row that shows the Scripts helper's Automation prompt for this app says so. The
-/// prompt's static text is matched transiently (structured_pending_prompt); no controls are read.
-fn attach_automation_prompt(observation: &mut Observation, app: &RunningApplication) {
-    if !observation.native_blockers.iter().any(|blocker| blocker.protected) {
-        return;
-    }
-    let Some(prompt) = structured_pending_prompt(app) else {
-        return;
-    };
-    let owner = prompt["owner"]["pid"].as_i64();
-    for blocker in observation
-        .native_blockers
-        .iter_mut()
-        .filter(|blocker| blocker.protected && owner == Some(i64::from(blocker.owner_pid)))
-    {
-        blocker.automation_prompt = Some(prompt.clone());
-    }
 }

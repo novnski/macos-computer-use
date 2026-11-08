@@ -369,6 +369,9 @@
             if gate.blocks_element(frame.map(|frame| (id, frame)), in_sheet) {
                 return Err(blocked_by_modal(&app));
             }
+            if in_sheet && crate::settings_bundle(app.bundle_id.as_deref()) {
+                settings_sheet_gate(&app, current.frame)?;
+            }
         }
         Ok(ValidatedTarget {
             app,

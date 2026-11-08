@@ -159,6 +159,9 @@ fn settings_sheet_blocker(
         file_panel: false,
         close_button: false,
         close_button_element_id: None,
+        default_button: None,
+        cancel_button: None,
+        remote_service: None,
         automation_prompt: None,
     })
 }
