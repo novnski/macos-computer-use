@@ -80,23 +80,11 @@ export async function scenario35(context: Context) {
           observationId: observation.observationId,
           elementId: ready.target.elementId,
           includeScreenshot: true,
-          summary: "case35.capture-diagnostic",
+          summary: "case35 sheet capture",
         },
       });
       reply = raw.structuredContent as Reply;
       evidence.reply = reply;
-      const shotError = (
-        reply.data?.screenshot as
-          | {
-              error?: { case35CaptureDiagnostic?: unknown };
-            }
-          | undefined
-      )?.error;
-      evidence.case35CaptureDiagnostic = shotError?.case35CaptureDiagnostic ?? {
-        available: false,
-        reason:
-          "capture succeeded, failed other than window_not_found, or the VM fixture gate was inactive",
-      };
       evidence.content = raw.content.map((item) => ({ type: item.type }));
     } catch (error) {
       evidence.actionError = String(error);

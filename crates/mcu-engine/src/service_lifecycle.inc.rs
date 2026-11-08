@@ -36,7 +36,7 @@ impl LocalEngine {
             .map(|previous| self.interventions.begin(previous.pid));
         let intervention = read.map(|read| self.interventions.finish(read, true));
         let focus = Mutex::new(None);
-        let (app, launch_diagnostic) = native::start_application(
+        let app = native::start_application(
             &plan,
             control,
             || {
@@ -61,9 +61,6 @@ impl LocalEngine {
         let mut result = serde_json::json!({"status":"dispatched","app":{"pid":app.pid,"bundleId":app.bundle_id,"name":app.name,"path":plan.launch.path,"isFrontmost":app.active,"isRunning":true},"requiresObservation":true});
         if !plan.documents.is_empty() {
             result["opened"] = serde_json::json!(plan.documents);
-        }
-        if let Some(diagnostic) = launch_diagnostic {
-            result["launchDiagnostic"] = diagnostic;
         }
         if let Some(summary) = options.summary {
             result["summary"] = serde_json::json!(summary);

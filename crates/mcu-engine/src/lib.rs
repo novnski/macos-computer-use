@@ -356,7 +356,6 @@ mod native {
     include!("native_type_text_keys.inc.rs");
     include!("native_type_text_key_flow.inc.rs");
     include!("native_type_text_reads.inc.rs");
-    include!("native_case35_capture_diagnostics.inc.rs");
     include!("native_capture.inc.rs");
     include!("native_display_capture.inc.rs");
     include!("native_display_selection.inc.rs");

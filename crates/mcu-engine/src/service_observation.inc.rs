@@ -2,6 +2,7 @@ include!("service_capture_only_successor.inc.rs");
 include!("service_capture_guard.inc.rs");
 include!("service_observation_refresh.inc.rs");
 include!("service_observation_timing.inc.rs");
+include!("service_observation_consume.inc.rs");
 struct SuccessorRead<'a> {
     before: Option<&'a [ObservedElement]>,
     settle_cap: Duration,
@@ -351,33 +352,6 @@ impl LocalEngine {
             self.successor_checkpoint(control, app, &final_intervention, lease)?;
         }
         Ok(result)
-    }
-
-    fn consume_observation(
-        &self,
-        stored: &StoredObservation,
-        observation_id: &str,
-        control: &RequestControl,
-    ) -> Result<(), EngineError> {
-        control.check_before_dispatch()?;
-        self.require_operator(control, &stored.app)?;
-        if stored.owner_session != control.session_id() {
-            return Err(EngineError::StaleObservation);
-        }
-        self.structured
-            .require_explicit_observation(control.session_id(), stored.app.pid, stored.freshness_generation)?;
-        self.interventions.validate(&stored.intervention)?;
-        self.revalidate_capture_for_dispatch(stored, control)?;
-        if self.observation_store().consume(observation_id, control.session_id()) {
-            self.distractions.note_action(
-                control.session_id(),
-                stored.app.pid,
-                native::on_screen_window_ids(),
-            );
-            Ok(())
-        } else {
-            Err(EngineError::StaleObservation)
-        }
     }
 
     fn guarded_observe(

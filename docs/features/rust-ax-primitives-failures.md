@@ -45,3 +45,40 @@
 VM E2Es use the existing AXActions and NativeActions fixtures, retain complete JSON
 receipts and fixture state, verify no foreground/pointer disturbance, and prove
 fresh-observation/one-use authority plus menu cleanup. No isolated unit tests.
+
+## C4 set-value obligations: failure inventory before implementation (2026-11-08)
+
+Covered by `e2e/rust-ax-primitives-set-value.ts` against `e2e/RustAXValueFixture.swift`. The
+fixture counts every Accessibility value setter call that reaches it, so the count is independent
+of the engine's own result.
+
+- A Stop applied while set-value is still validating its target is missed, and the value is
+  written anyway; or it is caught, but after the AX setter already ran.
+- A Stop is honoured, but the reply says `dispatched`, reports an unknown outcome, or spends the
+  authority, so the caller cannot tell that nothing was sent.
+- A Stop wins for one request, and then a delayed or retried setter call still reaches the app.
+- Stop all (Pause) is checked at a different point from per-app Stop, so one of them can lose the
+  race while the other wins.
+- The final Stop check runs before a read that can block (a WindowServer list, an AX read), so a
+  Stop that lands during that read is ignored.
+- One set-value sends the AX setter twice (a retry after an AX error or a timeout, or a second
+  write for verification), or sends none and still reports `dispatched`.
+- A refused set-value (stale, reused or secure target) still calls the setter.
+- A setter call arrives late, after the reply, so a count read straight after the reply hides it.
+- An observation read or settable query is mistaken for a setter call, which inflates the count.
+
+The fixture pause is deterministic. Armed after an observation, it holds the next value or
+settable read of the field, which comes from set-value's pre-dispatch target validation, on the
+fixture's main thread until the test has applied Stop and seen its receipt. It gives up after
+0.8 s, inside the engine's 1 s read budget, and records who released it, so a timeout is never
+mistaken for a Stop. Slider set-value uses stepped dispatch and is not counted here.
+
+Contract. Every action that spends observation authority through `consume_observation` passes one
+final gate: Stop, Pause and cancellation are read again in the same step that consumes the
+authority, under the observation store lock (the operator lock is a leaf below it). Reads that can
+block, such as the WindowServer list for distraction tracking, now happen before that gate. A Stop
+applied before the gate always wins: nothing is sent, the reply is `app_stopped_by_user` or
+`operator_paused` with outcome `refused`, and the authority stays unspent. Set-value calls the AX
+setter straight after the gate with nothing that can block in between, so a Stop applied after it
+finds the value already sent. Before 2026-11-08 the WindowServer read sat between the last Stop
+check and the setter, so a Stop that landed during it was ignored.
