@@ -15,9 +15,13 @@ use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 mod effects;
+mod error;
+mod exposure;
 mod isolate;
 mod isolate_setup;
 pub use effects::JsEffect;
+pub use error::JsError;
+pub use exposure::{ExplicitObservation, ObservationExposure};
 mod media;
 mod module_loader;
 mod output;
@@ -155,27 +159,6 @@ impl JsBridge for UnsupportedBridge {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct JsError {
-    pub code: &'static str,
-    pub message: String,
-    pub details: Option<JsonValue>,
-}
-impl JsError {
-    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            details: None,
-        }
-    }
-
-    pub fn with_details(mut self, details: JsonValue) -> Self {
-        self.details = Some(details);
-        self
-    }
-}
-
 #[derive(Debug)]
 pub struct JsResult {
     pub output: Vec<JsOutput>,
@@ -190,23 +173,6 @@ pub struct JsResult {
     /// Cancels when this cell's JavaScript generation is reset or invalidated.
     pub publication_reset: Option<CancellationToken>,
     pub cell_id: u64,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ExplicitObservation {
-    pub observation_id: String,
-    pub app_pid: i32,
-    pub exposure: ObservationExposure,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ObservationExposure {
-    ScriptAccepted,
-    OutputItem(usize),
-    OutputPair(usize, usize),
-    /// Emitted, but output shaping removed its witness. Still a candidate, so the server
-    /// revokes it instead of letting it become script-held authority.
-    Dropped,
 }
 
 enum Submission {
