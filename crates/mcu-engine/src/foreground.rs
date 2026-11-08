@@ -119,10 +119,16 @@ impl ForegroundPolicy {
         if status.allowed_now {
             return Ok(status);
         }
-        Err(EngineError::ForegroundBlocked(format!(
-            "{operation} is not authorized by foreground mode {:?} (idle {:.1}s, requires {}s)",
-            status.mode, status.input_idle_seconds, status.idle_seconds
-        )))
+        // Idle time decides only "when idle"; under "never" it would read as a threshold to wait out.
+        Err(EngineError::ForegroundBlocked(match status.mode {
+            ForegroundMode::WhenIdle => format!(
+                "{operation} is not authorized by foreground mode WhenIdle (idle {:.1}s, requires {}s)",
+                status.input_idle_seconds, status.idle_seconds
+            ),
+            mode => format!(
+                "{operation} is not authorized by foreground mode {mode:?}; only the user can change it, in the app"
+            ),
+        }))
     }
 
     /// `never` does not depend on the target, so a direct pointer request refuses it before

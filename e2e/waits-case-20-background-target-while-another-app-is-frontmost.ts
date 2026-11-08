@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertPrivateForegroundPolicy } from "./foreground-policy-file.js";
 export async function scenario20(suiteContext: {
   foreground: typeof import("./waits.js").foreground;
   launchFixture: typeof import("./waits.js").launchFixture;
@@ -32,6 +33,9 @@ export async function scenario20(suiteContext: {
   // front, untouched; MACOS_COMPUTER_USE_E2E_FOREGROUND=1 puts a companion fixture in front instead.
   let companion = 0;
   if (foreground) {
+    assertPrivateForegroundPolicy(
+      (await call(suiteContext.main, "macos_permissions")).data,
+    );
     companion = await launchFixture(companionState);
     pids.push(companion);
     const activated = await call(suiteContext.main, "macos_activate_app", {

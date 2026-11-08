@@ -184,6 +184,21 @@ fn active_wait_file_sources() -> usize {
     ACTIVE_WAIT_FILE_SOURCES.load(std::sync::atomic::Ordering::Acquire)
 }
 
+/// The wait reuses the post-action reader, which reports an operator Stop or Pause seen during
+/// a read as an interrupted follow-up ("after dispatch"). A wait sends nothing, so it ends with
+/// its documented app_stopped_by_user or operator_paused instead.
+fn wait_read_interruption(error: EngineError) -> EngineError {
+    match &error {
+        EngineError::SuccessorInterrupted(reason) if reason == "app_stopped_by_user" => {
+            EngineError::AppStoppedByUser
+        }
+        EngineError::SuccessorInterrupted(reason) if reason == "operator_paused" => {
+            EngineError::OperatorPaused
+        }
+        _ => error,
+    }
+}
+
 pub(crate) struct CompatibilityWaitSeed {
     activity: WaitActivity,
     app: Option<RunningApplication>,
@@ -333,7 +348,9 @@ impl LocalEngine {
                 read_deadline,
                 &prior,
                 &wait,
-            )? {
+            )
+            .map_err(wait_read_interruption)?
+            {
                 PassiveSuccessorRead::Completed(value) => match *value {
                     Ok((value, complete))
                         if complete
@@ -345,7 +362,7 @@ impl LocalEngine {
                     }
                     Ok(_) => {}
                     Err(EngineError::ApplicationNotFound) => {}
-                    Err(error) => return Err(error),
+                    Err(error) => return Err(wait_read_interruption(error)),
                 },
                 PassiveSuccessorRead::Deadline => {
                     ax_timed_out = true;

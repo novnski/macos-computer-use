@@ -13,6 +13,7 @@ import {
   type FrontmostApp,
   frontmostApp,
 } from "./focus-guard.js";
+import { privateForegroundPolicy } from "./foreground-policy-file.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 import { phase1 } from "./topology-phase-01.js";
@@ -137,6 +138,10 @@ export const foreground = process.env.MACOS_COMPUTER_USE_E2E_FOREGROUND === "1";
 export const skipped: string[] = [];
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
+// Foreground mode activates its own front fixture, so the private engine runs under "always".
+if (foreground)
+  process.env.MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE =
+    await privateForegroundPolicy(dir);
 export const { NativeWorker, queryWorker } = await import("../src/native.js");
 export const control = new NativeWorker();
 export const client = new Client({ name: "topology-e2e", version: "1" });

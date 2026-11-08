@@ -225,7 +225,13 @@ impl LocalEngine {
                             "Several windows match the recorded OCR window title; no input was sent",
                         ));
                     }
+                    // An OCR text target has no Accessibility selector to wait for; an element
+                    // wait needs one (invalid_condition), so such a target goes straight to OCR.
+                    let has_ax_selector = ["role", "identifier", "name"]
+                        .iter()
+                        .any(|key| !text(target, key).is_empty());
                     if !waited
+                        && has_ax_selector
                         && error.code() == "target_not_found"
                         && started.elapsed() < Duration::from_millis(timeout)
                     {

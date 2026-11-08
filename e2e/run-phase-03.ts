@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
+import { assertPrivateForegroundPolicy } from "./foreground-policy-file.js";
 import type { Observation } from "./run.js";
 export async function phase3(suiteContext: {
   daemonRun: typeof import("./run.js").daemonRun;
@@ -44,6 +45,7 @@ export async function phase3(suiteContext: {
       foregroundSteps: foregroundTests ? daemonCovers : foregroundSkipReason,
     });
   else {
+    assertPrivateForegroundPolicy((await call("macos_permissions")).data);
     await call("macos_activate_app", { app });
     await eventually(
       async () => (await call("macos_permissions")).data,
@@ -99,8 +101,9 @@ export async function phase3(suiteContext: {
       ),
       "persistent cua app binding",
     );
+    // Rust tree lines carry a snapshot-qualified ref after the index: "[4] @<snapshot>:r5 AXTextField".
     await call("js", {
-      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
+      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] (?:@\S+ )?AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
     });
     suiteContext.state = await eventually(
       observe,
@@ -114,7 +117,9 @@ export async function phase3(suiteContext: {
     );
     await call("js", { code: 'await app.pressKey("super+a");' });
     await call("js", {
-      code: 'await app.paste("Pasted through compatible cua"); await app.getAXState();',
+      // A successor does not survive its cell; a later cell reads before acting
+      // (docs/features/rust-javascript.md).
+      code: 'await app.getAXState({emit:false}); await app.paste("Pasted through compatible cua"); await app.getAXState();',
     });
     suiteContext.state = await eventually(
       observe,
@@ -132,7 +137,7 @@ export async function phase3(suiteContext: {
     await fixtureCommand("focusrich");
     await Bun.sleep(300);
     await call("js", {
-      code: 'await app.paste("**E2E bold** text", {format:"md"});',
+      code: 'await app.getAXState({emit:false}); await app.paste("**E2E bold** text", {format:"md"});',
     });
     await eventually(
       fixtureState,
@@ -189,7 +194,8 @@ export async function phase3(suiteContext: {
       "screenshot-coordinate timed click",
     );
     await call("js", {
-      code: `await app.click(${Number(increment.elementId)},{key:"shift"}); await app.getAXState();`,
+      // A JS index names a row of the preceding getAXState tree, not an MCP elementId.
+      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var incrementIndex = Number(tree.match(/\[(\d+)\] (?:@\S+ )?AXButton title="Increment"/)[1]); await app.click(incrementIndex,{key:"shift"}); await app.getAXState();`,
     });
     await eventually(
       fixtureState,
@@ -256,7 +262,15 @@ export async function phase3(suiteContext: {
         ],
         { stdout: "ignore", stderr: "pipe" },
       );
-      assert.equal(await capture.exited, 0, "virtual cursor capture");
+      // The Rust cursor overlay is excluded from screen capture by design
+      // (NSWindowSharingType::None, crates/mcu-app/src/cursors.rs), so screenshots never contain
+      // it and this capture is expected to fail. Visibility is asserted above; record the attempt.
+      steps.push({
+        virtualCursorCapture: {
+          windowId: feedback.cursorWindowId,
+          exit: await capture.exited,
+        },
+      });
     }
     await fixtureCommand("resize 760 600");
     await Bun.sleep(800);
@@ -277,7 +291,9 @@ export async function phase3(suiteContext: {
       (item) => item.type === "text",
     );
     assert.ok(resizedText?.type === "text");
-    const resizedMeta = JSON.parse(resizedText.text) as {
+    // The Rust result text is the {ok, data} envelope; the metadata is its data.
+    const resizedParsed = JSON.parse(resizedText.text);
+    const resizedMeta = (resizedParsed.data ?? resizedParsed) as {
       pixelWidth: number;
       pixelHeight: number;
       bounds: { width: number; height: number };
@@ -314,10 +330,12 @@ export async function phase3(suiteContext: {
       "app_not_running",
     );
     suiteContext.state = await observe();
+    // Rust element ids are "r<n>" and an id the observation never listed is refused as
+    // element_not_observed, before anything is sent (as in e2e/rust-press.ts).
     await call(
       "macos_click",
-      { observationId: suiteContext.state.observationId, elementId: "999999" },
-      "unknown_element",
+      { observationId: suiteContext.state.observationId, elementId: "r999999" },
+      "element_not_observed",
     );
     if (permissions.screenRecording) {
       const capture = await call("macos_screenshot", {

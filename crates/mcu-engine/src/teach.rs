@@ -457,16 +457,26 @@ fn summarize(observation: &Observation) -> String {
         observation.app.bundle_id.as_deref().unwrap_or(""),
         observation.observation_id
     );
+    // Names and values are JSON-quoted like observation text lines, so a name with spaces can
+    // never be read as part of the value.
+    let quoted = |value: &str| {
+        serde_json::to_string(&value.chars().take(200).collect::<String>()).unwrap_or_default()
+    };
     for row in observation.elements.iter().take(150) {
+        let name = saved_workflow::resolve::name(row);
         output.push_str(&format!(
-            "{}[{}] {} {}{}\n",
+            "{}[{}] {}{}{}\n",
             "  ".repeat(row.depth.min(32)),
             row.id,
             row.role.as_deref().unwrap_or(""),
-            saved_workflow::resolve::name(row),
+            if name.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", quoted(name))
+            },
             row.value
                 .as_deref()
-                .map(|v| format!(" value={}", v.chars().take(200).collect::<String>()))
+                .map(|v| format!(" value={}", quoted(v)))
                 .unwrap_or_default()
         ));
     }
