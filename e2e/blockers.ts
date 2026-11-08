@@ -21,6 +21,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { privateForegroundPolicy } from "./foreground-policy-file.js";
 import { socketPath } from "./socket-dir.js";
 import { endFixtureProcesses, stageTestWorker } from "./test-worker.js";
 
@@ -137,9 +138,17 @@ export const plain = await connect("blockers-e2e-plain", {
 });
 // For this client the fixture counts as System Settings: its sheets are permission decisions,
 // except a file chooser and the sheets attached to it (docs/features/tool-loop.md, 11ab).
+// Its foreground-only case activates the fixture and sends ⌘⇧G in front, so in foreground mode
+// this private engine runs under "always"; the shipped default ("never") stays everywhere else.
 export const settingsLike = await connect("blockers-e2e-settings", {
   MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS: fixtureId,
   MACOS_COMPUTER_USE_SOCKET_PATH: socketPath("s.sock"),
+  ...(foregroundTests
+    ? {
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE:
+          await privateForegroundPolicy(dir),
+      }
+    : {}),
 });
 
 export const steps: Record<string, unknown>[] = [];
