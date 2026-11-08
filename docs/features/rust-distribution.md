@@ -111,20 +111,31 @@ guest:
 
 | Input | Contents | Used by |
 | --- | --- | --- |
-| `dist/rust-previous.app` | The pinned predecessor, built in a temporary detached worktree with this checkout's Cargo guard | `rust-distribution`, `rust-distribution-upgrade` |
+| `dist/rust-previous.app` | The predecessor, built in a temporary detached worktree with this checkout's Cargo guard | `rust-distribution`, `rust-distribution-upgrade` |
 | `dist/rust-signed-incomplete.app` | A copy of it without `SKILL.md`, re-signed with the same identity | `rust-distribution-package` |
 
-**Which predecessor.** `scripts/rust-upgrade-predecessor.json` pins `main` at `03d70475`
-(2026-11-07), the integrated baseline after PRs #1–#9 that every W1–W10 branch starts from. No
-release is tagged, so this commit stands in for the previous release. It already ships the package
-inventory (`resources[]`), which a fresh install requires, and every CLI command the suite sends to
-the installed predecessor. A merge-base would differ between checkouts with different fetches,
-equal `HEAD` on `main`, and need a rebuild every time `main` moves. Move the pin to the newest
-release once one is tagged, or forward when the suite needs a predecessor command this build lacks.
+**Which predecessor.** It stands in for the previous release, chosen by the first rule that applies:
+
+1. The newest release tag (`v1.2`, `1.2.3`) reachable from `HEAD` that is not `HEAD` itself.
+2. The merge-base of `HEAD` with `origin/main`, or with local `main` when there is no remote branch:
+   the build this branch would replace once it merges.
+3. On `main` itself the merge-base is `HEAD`, so `HEAD`'s first parent: the previous `main` build.
+   This keeps the coordinator's full runs on merged `main` working.
+
+No release is tagged yet, so today rule 2 picks `03d70475` for every W1–W10 branch. That build already
+ships the package inventory (`resources[]`), which a fresh install requires, and every CLI command
+the suite sends to the installed predecessor. A tag older than `resources[]` would make the fresh
+install refuse; tag only builds that have it.
+
+The merge-base depends on how recently the checkout fetched `origin/main`, and it moves when `main`
+does. The receipt records the rule, ref and commit. A moved predecessor is rebuilt once per checkout:
+8.4 minutes the first time on 2026-11-08, mostly waiting in the shared build queue.
+`bun scripts/build-e2e-support.ts --prepare-previous REF` selects a commit explicitly until the next
+build.
 
 **Reuse.** The existing inputs are reused only when all of these hold; otherwise both are rebuilt:
 
-- the predecessor's manifest names the pinned commit, and the build is clean apart from a copied
+- the predecessor's manifest names the selected commit, and the build is clean apart from a copied
   Cargo guard;
 - both bundles pass `codesign --verify --deep --strict`;
 - both carry the candidate's worker and Scripts designated requirements, which is the comparison
@@ -132,13 +143,13 @@ release once one is tagged, or forward when the suite needs a predecessor comman
 - the predecessor has no package problems;
 - the incomplete copy has exactly one problem, the missing `SKILL.md`, and the same manifest bytes.
 
-**Skips.** Preparation is skipped and both inputs are removed in three cases: the candidate is the
-pinned commit with no diff, the candidate is ad-hoc signed (install refuses ad-hoc code), or the
-predecessor came out with the candidate's build ID. The suites then fail with their own message,
-which quotes the build receipt.
+**Skips.** Preparation is skipped and both inputs are removed in three cases: the candidate is an
+explicitly selected commit with no diff, the candidate is ad-hoc signed (install refuses ad-hoc
+code), or the predecessor came out with the candidate's build ID. The suites then fail with their own
+message, which quotes the build receipt.
 
 **Provenance.** `build/e2e-support-manifest.json` and `dist/rust-build-manifest.json` carry
-`upgradeInputs`: the commit, the pin file's SHA-256, whether the inputs were reused and why not, the
+`upgradeInputs`: the selection rule, ref and commit, whether the inputs were reused and why not, the
 predecessor's build ID, CDHash, manifest digest and designated requirements, and the incomplete
 copy's CDHash and expected problem. When inputs were prepared, `build-provenance.json` hashes every
 file of both bundles, so `vm verify --prepared` refuses changed inputs. The suite checks that the

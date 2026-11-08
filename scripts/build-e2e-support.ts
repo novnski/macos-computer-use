@@ -24,7 +24,7 @@ assert.ok(
 );
 // Upgrade, rollback and same-signer refusal need inputs a single build cannot provide: an app
 // from different source and a validly signed bundle that lost a file. Every build prepares them
-// from the pinned predecessor; an explicit REF replaces them until the next build.
+// from the selected predecessor; an explicit REF replaces them until the next build.
 if (args[0] === "--prepare-previous") {
   const root = await realpath(resolve(import.meta.dir, ".."));
   const upgradeInputs = await prepareUpgradeInputs(root, args[1] as string);

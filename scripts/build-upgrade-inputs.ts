@@ -32,7 +32,6 @@ export const upgradeApps = [
   "dist/rust-signed-incomplete.app",
 ] as const;
 const [previousPath, incompletePath] = upgradeApps;
-const pinPath = "scripts/rust-upgrade-predecessor.json";
 const helper = "Contents/Helpers/macOS Computer Use Scripts.app";
 const removed = "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md";
 const emptyDiff = createHash("sha256").update("").digest("hex");
@@ -74,7 +73,7 @@ function cdhash(app: string) {
 }
 /**
  * The predecessor builds under this checkout's Cargo guard, which decides admission and caching,
- * not what the product contains. A guard that differs from the pinned one is the only change
+ * not what the product contains. A guard that differs from the predecessor's is the only change
  * allowed in the predecessor's checkout, and it marks that build dirty.
  */
 function guardDiffers(root: string, commit: string) {
@@ -211,15 +210,51 @@ async function build(root: string, commit: string) {
   await rename(staged, incomplete);
 }
 
+type Selection = {
+  commit: string;
+  selectedBy: "tag" | "merge-base" | "first-parent" | "argument";
+  ref: string;
+};
+/**
+ * The predecessor stands in for the previous release: the newest release tag behind HEAD, else
+ * the merge-base with main, where this branch left it. On main itself that is HEAD, so the
+ * previous main build (HEAD's first parent) is used. The receipt records which rule chose it.
+ */
+function selectPredecessor(root: string, ref?: string): Selection {
+  const git = (...args: string[]) =>
+    spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const commitOf = (name: string) => {
+    const result = git("rev-parse", "--verify", "-q", `${name}^{commit}`);
+    return result.status === 0 ? result.stdout.trim() : undefined;
+  };
+  if (ref) {
+    const commit = commitOf(ref);
+    assert.ok(commit, `Unknown predecessor ref ${ref}`);
+    return { commit, selectedBy: "argument", ref };
+  }
+  const head = commitOf("HEAD");
+  assert.ok(head, "No HEAD commit");
+  for (const tag of git("tag", "--merged", "HEAD", "--sort=-creatordate")
+    .stdout.split("\n")
+    .filter((name) => /^v?\d+(\.\d+)+/.test(name))) {
+    const commit = commitOf(tag);
+    if (commit && commit !== head)
+      return { commit, selectedBy: "tag", ref: tag };
+  }
+  const main = ["origin/main", "main"].find((name) => commitOf(name));
+  assert.ok(main, "No main branch to upgrade from; fetch origin");
+  const base = git("merge-base", "HEAD", main).stdout.trim();
+  if (base && base !== head)
+    return { commit: base, selectedBy: "merge-base", ref: main };
+  const parent = commitOf("HEAD^1");
+  assert.ok(parent, "HEAD has no parent to upgrade from");
+  return { commit: parent, selectedBy: "first-parent", ref: "HEAD^1" };
+}
+
 export type UpgradeInputs =
-  | { prepared: false; skipped: string; commit: string; pin: string }
-  | {
+  | ({ prepared: false; skipped: string } & Selection)
+  | ({
       prepared: true;
-      commit: string;
-      pin: string;
-      pinSha256: string;
-      label?: string;
-      selectedBy: "pin" | "argument";
       guardCopied: boolean;
       reused: boolean;
       stale: string[];
@@ -238,10 +273,10 @@ export type UpgradeInputs =
         cdhash: string;
         packageProblems: string[];
       };
-    };
+    } & Selection);
 
 /**
- * Ensures dist/ holds a predecessor app built from the pinned commit (or an explicit ref) and a
+ * Ensures dist/ holds a predecessor app built from the selected commit (or an explicit ref) and a
  * validly signed copy that lost one file, both under the candidate's designated requirements.
  * Reuses verified existing inputs; otherwise rebuilds both. Returns the provenance receipt.
  */
@@ -250,27 +285,17 @@ export async function prepareUpgradeInputs(
   ref?: string,
 ): Promise<UpgradeInputs> {
   const started = Date.now();
-  const pinBytes = await readFile(resolve(root, pinPath));
-  const pin = JSON.parse(pinBytes.toString()) as {
-    version: number;
-    commit: string;
-    label?: string;
-  };
-  assert.equal(pin.version, 1, `Unknown ${pinPath} version`);
-  const commit = execFileSync(
-    "git",
-    ["rev-parse", "--verify", `${ref ?? pin.commit}^{commit}`],
-    { cwd: root, encoding: "utf8" },
-  ).trim();
+  const selection = selectPredecessor(root, ref);
+  const { commit } = selection;
   const candidate = resolve(root, "build/macOS Computer Use Worker.app");
   const candidateBuildId = rustBuildManifest(candidate).buildId;
   const built = source(candidate);
   const remove = async (skipped: string) => {
     for (const path of upgradeApps)
       await rm(resolve(root, path), { recursive: true, force: true });
-    return { prepared: false as const, skipped, commit, pin: pinPath };
+    return { prepared: false as const, skipped, ...selection };
   };
-  // An unmodified checkout of the predecessor itself has nothing to upgrade from.
+  // An unmodified checkout of an explicit predecessor has nothing to upgrade from.
   if (built.commit === commit && built.diff === emptyDiff)
     return remove("candidate-is-predecessor");
   const expected = identity(candidate);
@@ -288,11 +313,7 @@ export async function prepareUpgradeInputs(
   assert.deepEqual(after, [], `Upgrade inputs are not usable: ${after}`);
   return {
     prepared: true,
-    commit,
-    pin: pinPath,
-    pinSha256: sha256(pinBytes),
-    label: ref ? undefined : pin.label,
-    selectedBy: ref ? "argument" : "pin",
+    ...selection,
     guardCopied: guardDiffers(root, commit),
     reused: stale.length === 0,
     stale,

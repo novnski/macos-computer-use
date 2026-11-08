@@ -39,11 +39,11 @@ packaging step on an existing app for E2Es. It accepts a native or dirty build a
 `distributable: false`.
 
 `bun run build` also prepares the upgrade suites' inputs in `dist/`: `rust-previous.app`, built from
-the predecessor commit pinned in `scripts/rust-upgrade-predecessor.json`, and
+the newest release tag behind `HEAD` or else the merge-base with `main`, and
 `rust-signed-incomplete.app`, a validly signed copy that lost one file. `dist/` reaches the guest with
 the ordinary source sync, so `rust-distribution`, `rust-distribution-upgrade` and
 `rust-distribution-package` run in any `vm run`. See
-[the Rust distribution page](rust-distribution.md#upgrade-inputs) for the pin, reuse and provenance.
+[the Rust distribution page](rust-distribution.md#upgrade-inputs) for the selection, reuse and provenance.
 `bun scripts/build-e2e-support.ts --prepare-previous REF` replaces them with another commit until the
 next build; REF must already contain `resources[]`, because `mcu install` refuses a fresh install
 without it.
