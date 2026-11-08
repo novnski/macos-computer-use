@@ -175,7 +175,8 @@ impl NativeJsBridge {
                     None,
                 )?;
                 match response {
-                    EngineResponse::Blockers(value) => json(value),
+                    // The same classified report as macos_blockers, never the raw observation.
+                    EngineResponse::Blockers(value) => Ok(crate::blocker_report_data(value)),
                     _ => Err(JsError::new("runtime_failure", "unexpected blockers reply")),
                 }
             }

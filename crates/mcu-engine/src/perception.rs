@@ -228,9 +228,70 @@ pub struct PerceptionImage {
     pub acted_since: bool,
     pub redactions: usize,
     pub redacted_regions: Vec<ElementFrame>,
+    pub redaction: RedactionReport,
     pub source_region: ElementFrame,
     pub region: ElementFrame,
     pub image_region: ElementFrame,
+    /// Display captures only: every drawn window, front to back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows: Option<Vec<DisplayImageWindow>>,
+    /// Display captures only: windows and apps left out, counted without names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded: Option<DisplayExcluded>,
+    /// Display captures only: always `off`; tool approval belongs to the MCP host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_rules: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<String>,
+}
+/// How secure text fields were found for an image. Every returned image comes from complete,
+/// unchanged secure-field scans before and after its pixels; an incomplete scan refuses it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RedactionReport {
+    pub complete: bool,
+    pub source: String,
+    pub fill: String,
+}
+impl RedactionReport {
+    pub fn scan() -> Self {
+        Self {
+            complete: true,
+            source: "scan".into(),
+            fill: "#787878".into(),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayImageWindow {
+    pub window_id: u32,
+    pub pid: i32,
+    pub app: String,
+    pub bundle_id: Option<String>,
+    pub bounds: ElementFrame,
+    pub layer: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayExcluded {
+    pub windows: usize,
+    pub apps: usize,
+    pub never_capture: usize,
+    pub not_requested: usize,
+}
+/// Regions that touch a crop, so a zoom reports only the fills inside its image.
+pub fn regions_in(regions: &[ElementFrame], crop: ElementFrame) -> Vec<ElementFrame> {
+    regions
+        .iter()
+        .filter(|region| {
+            region.x < crop.x + crop.width
+                && crop.x < region.x + region.width
+                && region.y < crop.y + crop.height
+                && crop.y < region.y + region.height
+        })
+        .copied()
+        .collect()
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

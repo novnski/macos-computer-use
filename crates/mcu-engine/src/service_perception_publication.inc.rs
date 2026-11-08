@@ -32,7 +32,14 @@ impl LocalEngine {
         }
         // Policy may consult native process identity. Do not hold the store lock over that I/O.
         self.require_operator(control, &first.app)?;
-        self.interventions.validate(&first.intervention)?;
+        // A look that claims to be clean must still match the input monitor, so an older read
+        // cannot acknowledge later input. A look already stamped requiresRequery acknowledges
+        // nothing: every action re-validates its stamp and refuses with the intervention code
+        // (user_interaction_active, then user_intervention_requires_observation). Publishing it
+        // keeps that guidance; revoking it would turn the caller's next step into stale_observation.
+        for row in prepared.iter().filter(|row| !row.intervention.requires_requery) {
+            self.interventions.validate(&row.intervention)?;
+        }
         control.check_before_dispatch()?;
         let mut store = self.observation_store();
         let current = read_rows(&mut store)?;

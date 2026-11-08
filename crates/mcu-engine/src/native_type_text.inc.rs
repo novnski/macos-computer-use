@@ -67,6 +67,7 @@
         text_units: usize,
         previous_units: usize,
         route: TextDeliveryRoute,
+        focus_policy: TypeFocusPolicy,
     }
 
     /// D1 AX/value preflight remains a distinct route; it sends no input and can run before
@@ -105,7 +106,15 @@
         if !matches!(target.observed.role.as_deref(), Some("AXTextField" | "AXTextArea")) {
             return Err(EngineError::ValueTargetUnsupported);
         }
-        type_focus_matches(&target.element, target.app.pid)?;
+        // Same focus proof as the Chromium key route: a background Chromium renderer may expose
+        // no app AXFocusedUIElement, or only a focused AXGroup above the editor (macOS 27).
+        // The exact observed editor must still report focus; other apps keep the exact app focus.
+        let focus_policy = if matches!(pointer_app_kind_checked(&target.app), Some(PointerAppKind::Chromium)) {
+            TypeFocusPolicy::ObservedDescendant
+        } else {
+            TypeFocusPolicy::AppFocusedElement
+        };
+        type_focus_for_policy(&target.element, target.app.pid, focus_policy)?;
         let before = type_read_value(&target.element).ok_or(match options.mode {
             TypeTextMode::Replace => EngineError::ReplaceUnsupported,
             TypeTextMode::Insert => EngineError::ValueTargetUnsupported,
@@ -177,6 +186,7 @@
             text_units,
             previous_units: total_units,
             route,
+            focus_policy,
         })
     }
 
@@ -190,7 +200,7 @@
     ) -> Result<ActionResult, EngineError> {
         let PreparedAxTypeText {
             started, focused_id, target, before, old_range, selection, expected,
-            expected_range, text_units, previous_units, route,
+            expected_range, text_units, previous_units, route, focus_policy,
         } = prepared;
         let selected_attribute: AXAttribute<CFType> =
             AXAttribute::new(&CFString::from_static_string(kAXSelectedTextAttribute));
@@ -199,7 +209,7 @@
         // The last pre-write check compares the whole readable value, selection and actual
         // AXFocusedUIElement. It cannot make concurrent edits atomic; any resulting mismatch
         // after dispatch remains an uncertain result and must be observed afresh.
-        type_focus_matches(&target.element, target.app.pid)?;
+        type_focus_for_policy(&target.element, target.app.pid, focus_policy)?;
         if type_read_value(&target.element).as_deref() != Some(before.as_str())
             || type_read_range(&target.element) != Some(old_range) {
             return Err(EngineError::ElementChanged);
@@ -215,7 +225,7 @@
                 element_id: &focused_id,
                 before: Some(&before),
                 range: Some(old_range),
-                focus_policy: TypeFocusPolicy::AppFocusedElement,
+                focus_policy,
                 window: None,
                 foreground: false,
             },
@@ -241,7 +251,7 @@
                             target.app.pid,
                             &before,
                             selection,
-                            TypeFocusPolicy::AppFocusedElement,
+                            focus_policy,
                         )?;
                     }
                 }
@@ -271,7 +281,7 @@
             target.app.pid,
             &expected,
             expected_range,
-            TypeFocusPolicy::AppFocusedElement,
+            focus_policy,
             Some(&before),
             (false, options.disable_substitutions),
         )?;

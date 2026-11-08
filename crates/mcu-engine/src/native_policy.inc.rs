@@ -97,35 +97,9 @@
                     .ok_or(EngineError::ApplicationNotFound)
             }
             AppTarget::Query { query } => {
-                let mut matches = Vec::new();
-                let mut seen_pids = HashSet::new();
-                let mut include = |candidate: &NSRunningApplication| {
-                    let Some(app) = application(candidate) else {
-                        return;
-                    };
-                    let matched = app.name.eq_ignore_ascii_case(query)
-                        || (query.starts_with('/') && candidate.bundleURL().and_then(|url|url.path()).is_some_and(|path|path.to_string()==*query))
-                        || app
-                            .bundle_id
-                            .as_deref()
-                            .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query));
-                    if matched && seen_pids.insert(app.pid) {
-                        matches.push(app);
-                    }
-                };
-                // NSWorkspace's long-lived list can miss a newly relaunched process. The
-                // exact bundle lookup supplies fresh candidates; the workspace list still
-                // covers app-name queries and case-insensitive matching.
-                let bundle = NSString::from_str(query);
-                for candidate in
-                    NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).iter()
-                {
-                    include(&candidate);
-                }
-                for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
-                    include(&candidate);
-                }
+                let mut matches = query_candidates(query);
                 if matches.is_empty() {
+                    let mut seen_pids = HashSet::new();
                     for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
                         if let Some(app) = application(&candidate)
                             && bundle_names_match(&candidate, &app, query)
@@ -142,6 +116,39 @@
                 }
             }
         }
+    }
+
+    /// Every running app whose name, bundle ID or bundle path equals the query exactly.
+    fn query_candidates(query: &str) -> Vec<RunningApplication> {
+        let mut matches = Vec::new();
+        let mut seen_pids = HashSet::new();
+        let mut include = |candidate: &NSRunningApplication| {
+            let Some(app) = application(candidate) else {
+                return;
+            };
+            let matched = app.name.eq_ignore_ascii_case(query)
+                || (query.starts_with('/') && candidate.bundleURL().and_then(|url|url.path()).is_some_and(|path|path.to_string()==*query))
+                || app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query));
+            if matched && seen_pids.insert(app.pid) {
+                matches.push(app);
+            }
+        };
+        // NSWorkspace's long-lived list can miss a newly relaunched process. The
+        // exact bundle lookup supplies fresh candidates; the workspace list still
+        // covers app-name queries and case-insensitive matching.
+        let bundle = NSString::from_str(query);
+        for candidate in
+            NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).iter()
+        {
+            include(&candidate);
+        }
+        for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+            include(&candidate);
+        }
+        matches
     }
 
     /// An isolated browser runs headless, so AppKit never lists it. Only the browser host it
@@ -194,6 +201,15 @@
             return Err(EngineError::WorkerTarget);
         }
         if let Some(kind) = protected_kind(app) {
+            // Still refused; a visible Automation prompt is named so the agent asks the user to
+            // answer it (docs/features/tool-loop.md, section 9).
+            if let Some(prompt) = protected_owner_prompt(app) {
+                return Err(EngineError::Structured {
+                    code: "automation_prompt_pending".into(),
+                    message: "macOS is asking the user whether macOS Computer Use Scripts may control an app. Ask the user to answer its protected Automation prompt; nothing was read or sent.".into(),
+                    details: serde_json::json!({"automationPrompt": prompt, "outcome": "refused", "replay": false}),
+                });
+            }
             return Err(EngineError::ProtectedTarget(kind));
         }
         Ok(())
@@ -210,18 +226,7 @@
     }
 
     fn is_settings_app(app: &RunningApplication) -> bool {
-        let Some(bundle) = app.bundle_id.as_deref() else {
-            return false;
-        };
-        bundle == "com.apple.systempreferences"
-            || std::env::var("MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS")
-                .ok()
-                .is_some_and(|value| {
-                    value
-                        .split(',')
-                        .map(str::trim)
-                        .any(|candidate| !candidate.is_empty() && candidate == bundle)
-                })
+        crate::settings_bundle(app.bundle_id.as_deref())
     }
 
     pub(super) fn is_system_ui_surface(app: &RunningApplication) -> bool {

@@ -15,24 +15,25 @@ export async function scenario12(suiteContext: {
 }) {
   const { b, records, check } = suiteContext;
 
+  // macos_activity returns the engine's rows: `operation`, `appName` and `errorCode`.
   const activity = await b.call("macos_activity", { limit: 500 });
   const runs = (
     (activity.data.entries as Record<string, unknown>[]) ?? []
-  ).filter((entry) => entry.method === "shortcut_run");
+  ).filter((entry) => entry.operation === "shortcut_run");
   records.shortcutActivity = runs;
   check(
     "shortcut runs are recorded by name with summaries and outcomes, never output",
     runs.some(
       (entry) =>
         entry.summary === "Echoes a test string" &&
-        entry.app === "Shortcuts: MCU Echo",
+        entry.appName === "Shortcuts: MCU Echo",
     ) &&
       runs.some(
         (entry) =>
-          entry.error === "shortcut_timeout" &&
-          entry.app === "Shortcuts: MCU Sleep",
+          entry.errorCode === "shortcut_timeout" &&
+          entry.appName === "Shortcuts: MCU Sleep",
       ) &&
       !JSON.stringify(runs).includes("echo:"),
-    runs.map((entry) => [entry.app, entry.summary, entry.error]),
+    runs.map((entry) => [entry.appName, entry.summary, entry.errorCode]),
   );
 }

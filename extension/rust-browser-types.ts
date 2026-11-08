@@ -13,6 +13,8 @@ export type BrowserContext = {
   track?: <T>(work: () => Promise<T>) => Promise<T>;
   task: string;
   client: string;
+  /** False once a client has disconnected; its state is then being disposed. */
+  connected?: (client: string) => boolean;
   selected: Set<number>;
   active: () => void;
   attach: (tab: chrome.tabs.Tab) => Promise<unknown>;

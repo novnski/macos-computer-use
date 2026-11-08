@@ -433,28 +433,46 @@ pub fn run(args: &Arguments) -> Result<Value> {
         )?,
         false,
     )?;
+    // A failed move restores what moved. The journal goes only when every restore worked, so the
+    // next run still recovers a partly restored directory. Only a fully restored installation
+    // restarts the worker this command stopped; a partial one waits for `mcu repair`.
+    let undo = |error: std::io::Error, restored: bool| -> Failure {
+        let failure = Failure::from(error);
+        if !restored {
+            return failure;
+        }
+        let _ = fs::remove_file(&journal);
+        if !was_running || !destination.exists() {
+            return failure;
+        }
+        match runtime::launch(&destination) {
+            Ok(()) => failure,
+            Err(launch) => Failure::new(
+                &failure.code,
+                format!(
+                    "{}; the restored worker did not restart: {}",
+                    failure.message, launch.message
+                ),
+                failure.exit,
+            ),
+        }
+    };
     // Keep one complete predecessor. Stage is fully verified before either installed path moves.
     // There is no request queue in this transaction, so restart and rollback cannot replay input.
     if had_rollback && let Err(error) = fs::rename(&rollback, &retired) {
-        let _ = fs::remove_file(&journal);
-        return Err(error.into());
+        return Err(undo(error, true));
     }
     let had_destination = destination.exists();
-    // A failure below restores what moved. The journal goes only when every restore worked, so
-    // the next run still recovers a partly restored directory.
     if had_destination && let Err(error) = fs::rename(&destination, &rollback) {
-        if !had_rollback || fs::rename(&retired, &rollback).is_ok() {
-            let _ = fs::remove_file(&journal);
-        }
-        return Err(error.into());
+        return Err(undo(
+            error,
+            !had_rollback || fs::rename(&retired, &rollback).is_ok(),
+        ));
     }
     if let Err(error) = fs::rename(&stage, &destination) {
         let restored = (!had_destination || fs::rename(&rollback, &destination).is_ok())
             && (!had_rollback || fs::rename(&retired, &rollback).is_ok());
-        if restored {
-            let _ = fs::remove_file(&journal);
-        }
-        return Err(error.into());
+        return Err(undo(error, restored));
     }
     if had_rollback {
         fs::remove_dir_all(retired)?;

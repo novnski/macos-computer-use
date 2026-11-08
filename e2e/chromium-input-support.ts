@@ -109,6 +109,8 @@ export type Case = {
   action: Action;
   asserted: boolean;
   skip?: string;
+  /** Measured to raise its app (docs/features/chromium-input.md); runs only with foreground tests. */
+  expectedRaise?: boolean;
 };
 export const key = (
   c: Pick<Case, "app" | "placement" | "route" | "modifier" | "action">,

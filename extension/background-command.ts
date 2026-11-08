@@ -92,6 +92,7 @@ export function createCommandHandler(context: CommandContext) {
         track: (work) => trackWork(clientId, work),
         emit: (method, params) => emit(clientId, { method, params }),
         task: tasks.get(clientId) ?? clientId,
+        connected: (id) => tasks.has(id),
         selected: scopes.get(clientId) ?? new Set(),
         active: () => assertClientActive(clientId),
         attach: (tab) => attach(tab, clientId),

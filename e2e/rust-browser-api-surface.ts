@@ -4,6 +4,8 @@ import type { BrowserCompatCell } from "./rust-browser-compat-scenarios";
 const html = (body: string) =>
   new Response(body, { headers: { "content-type": "text/html" } });
 
+// The spacer keeps a full-page capture inside the product's 8192 device-pixel bound at the
+// guest's devicePixelRatio of 2 (4000 px measured 8400 and was refused, correctly).
 export function browserSurfaceResponse(request: Request): Response | undefined {
   const url = new URL(request.url);
   if (url.pathname === "/parity-image")
@@ -23,7 +25,7 @@ export function browserSurfaceResponse(request: Request): Response | undefined {
 <button id="plain-prompt" onclick="window.promptResult=prompt('parity prompt','seed')">Plain prompt</button>
 <a id="plain-nav" href="/parity-frame">Plain navigation</a>
 <img id="plain-image" alt="Plain image" src="/parity-image" width="40" height="40">
-<div style="height:4000px"></div>
+<div style="height:2000px"></div>
 <script>addEventListener('pointermove',()=>{window.moved=true});</script>`);
   return undefined;
 }
@@ -32,6 +34,9 @@ export function browserSurfaceResponse(request: Request): Response | undefined {
 // here is a product gap, so these cells assert the documented result, not just the absence of a
 // throw. Failure inventory: a member is absent, returns the wrong shape, reports success without
 // the effect (coordinates, wheel, keys, viewport), or lets a dialog stall instead of reporting it.
+// The members BROWSER-API.md lists as not implemented must stay absent, so calling one throws: a
+// silent stand-in would pretend to persist headers/scripts, claim the user's profile or take the
+// screen. They are only looked up, never called.
 export async function verifyDocumentedSurface(
   cell: BrowserCompatCell,
   rootUrl: string,
@@ -42,6 +47,11 @@ export async function verifyDocumentedSurface(
     `var plainTab=await browser.tabs.new({url:${JSON.stringify(url)}});var plain=plainTab.playwright;await plain.waitForURL(${JSON.stringify(url)});await plain.waitForLoadState();`,
   );
 
+  // Documented as not implemented (BROWSER-API.md): absent, so a call throws instead of pretending.
+  await cell(
+    `var unported=[];for(const name of ['addInitScript','setExtraHTTPHeaders','routeFromHAR','routeWebSocket','bringToFront','pause','pdf','video','opener','workers','clock','coverage','touchscreen','request','addLocatorHandler'])if(plain[name]!==undefined)unported.push('page.'+name);var plainContext=plain.context();for(const name of ['addInitScript','setExtraHTTPHeaders','routeFromHAR','routeWebSocket','cookies','addCookies','clearCookies','storageState','grantPermissions','clearPermissions','setGeolocation','setOffline','setHTTPCredentials','newContext'])if(plainContext[name]!==undefined)unported.push('context.'+name);if(plain.locator('#plain-field').highlight!==undefined)unported.push('locator.highlight');if(unported.length)throw new Error('documented as not implemented but present: '+unported.join(','));`,
+  );
+
   // Collections and session naming.
   await cell(
     `var page1=await browser.tabs.listPage({limit:1});if(page1.tabs.length!==1||!Number.isInteger(page1.total))throw new Error('listPage');if((await cua.browsers.getDefault()).id!==browser.id)throw new Error('getDefault');await browser.nameSession('rm053 parity');var open=await browser.user.openTabs();if(!Array.isArray(open))throw new Error('openTabs');var byId=await browser.user.claimTab(plainTab.id);if(byId!==plainTab)throw new Error('claimTab must return the bound tab');if((await cua.getTab({url:${JSON.stringify(url)}})).id!==plainTab.id)throw new Error('getTab by URL');`,
@@ -50,7 +60,7 @@ export async function verifyDocumentedSurface(
     `var chosen;try{chosen=await browser.tabs.selected();}catch(error){if(!/ambiguous_tab/.test(String(error)))throw error;}if(chosen&&!(await browser.tabs.list()).some(row=>row.id===chosen.id))throw new Error('selected tab is not listed');`,
   );
   await cell(
-    `var visits=[];for(let attempt=0;attempt<40&&!visits.length;attempt++){visits=await browser.history({queries:['parity-plain'],limit:5});if(!visits.length)await plain.waitForTimeout(250);}if(!visits.some(row=>row.url===${JSON.stringify(url)}))throw new Error('history '+JSON.stringify(visits));if(!visits[0].visitTime&&!visits[0].lastVisitTime&&!visits[0].timestamp)throw new Error('history timestamp '+JSON.stringify(visits[0]));if((await browser.history({queries:['absent-rm053-query'],limit:5})).length!==0)throw new Error('history filter');`,
+    `var visits=[];for(let attempt=0;attempt<40&&!visits.length;attempt++){visits=await browser.history({queries:['parity-plain'],limit:5});if(!visits.length)await plain.waitForTimeout(250);}if(!visits.some(row=>row.url===${JSON.stringify(url)}))throw new Error('history '+JSON.stringify(visits));if(!Number.isFinite(Date.parse(visits[0].dateVisited)))throw new Error('history timestamp '+JSON.stringify(visits[0]));if((await browser.history({queries:['absent-rm053-query'],limit:5})).length!==0)throw new Error('history filter');`,
   );
 
   // Capabilities.

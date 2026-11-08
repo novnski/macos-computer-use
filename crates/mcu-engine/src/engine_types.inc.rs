@@ -297,6 +297,23 @@ pub struct ObservedElement {
     pub focused: Option<bool>,
     pub child_count: usize,
     pub frame: Option<ElementFrame>,
+    /// Blocker scans only: the titles of a window's or sheet's default and cancel buttons.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_button: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_button: Option<String>,
+    /// Blocker scans only: another process that draws this element (a remote view, such as the
+    /// open and save panel service).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_owner: Option<RemoteOwner>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteOwner {
+    pub pid: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

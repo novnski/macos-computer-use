@@ -5,7 +5,7 @@ struct RustDisplayScreenshotParams {
     #[schemars(range(min = 1))]
     display_id: u32,
     /// Optional narrowing filter: 1–50 exact app names, bundle IDs or decimal PIDs.
-    /// Missing apps produce neutral fill; ambiguous names refuse. Cannot include excluded apps.
+    /// Missing apps produce neutral fill; shared names match all. Cannot include excluded apps.
     #[schemars(length(min = 1, max = 50))]
     apps: Option<Vec<String>>,
 }

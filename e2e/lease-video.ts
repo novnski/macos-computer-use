@@ -331,26 +331,45 @@ export function focusChanged(label: string) {
 }
 export let originalPolicy: { mode: string; idleSeconds: number } | undefined;
 export let policyChanged = false;
-export const policyTitles: Record<string, (idle: number) => string> = {
-  never: () => "Never bring apps to the front",
-  when_idle: (idle) => `Only when I'm away (${idle} s idle)`,
-  always: () => "Always allow",
+// The Rust app moved the legacy status-menu "Apps in front" submenu into Settings: the status
+// menu's "Settings…" opens the General page, whose "Bring apps forward" pop-up sets the policy.
+export const policyLabels: Record<string, string> = {
+  never: "Never",
+  when_idle: "When idle",
+  always: "Always",
 };
-/** Only the user (here: the opted-in test process, through the menu bar like a user) sets it. */
+/** Only the user (here: the opted-in test process, through Accessibility like a user) sets it. */
 export async function setPolicy(mode: string) {
-  const title = policyTitles[mode]?.(originalPolicy?.idleSeconds ?? 30);
-  const pid = Number((await permissions()).pid);
-  const result = JSON.parse(
-    spawnSync(menuHelper, ["menu", String(pid), "Apps in front", title ?? ""], {
-      encoding: "utf8",
-    }).stdout || "{}",
+  const pid = String(Number((await permissions()).pid));
+  const helper = (...args: string[]) =>
+    JSON.parse(
+      spawnSync(menuHelper, args, { encoding: "utf8" }).stdout || "{}",
+    ) as Record<string, unknown>;
+  const opened = helper("menu", pid, "Settings…");
+  let picked: Record<string, unknown> = {};
+  for (let attempt = 0; attempt < 20; attempt++) {
+    picked = helper(
+      "popup",
+      pid,
+      "foreground.policy",
+      policyLabels[mode] ?? "",
+    );
+    if (picked.ok === true || picked.error !== "not_found") break;
+    await Bun.sleep(150);
+  }
+  const closed = helper("close", pid);
+  // The pop-up's action reaches the engine asynchronously; read back for up to 3 s.
+  let now: string | undefined;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    now = ((await permissions()).foregroundPolicy as { mode?: string })?.mode;
+    if (now === mode) break;
+    await Bun.sleep(150);
+  }
+  check(
+    `Settings "Bring apps forward" set the foreground policy to ${mode}`,
+    now === mode,
+    { opened, picked, closed, now },
   );
-  const now = ((await permissions()).foregroundPolicy as { mode?: string })
-    ?.mode;
-  check(`menu-bar item set the foreground policy to ${mode}`, now === mode, {
-    menu: result,
-    now,
-  });
   policyChanged = now !== originalPolicy?.mode;
 }
 // LEASE_VIDEO_SECTIONS=lease or =video runs one half; the default runs both.

@@ -130,7 +130,7 @@ try {
       await record({ action: "stop", recordingId: started.recordingId })
     ).recording;
     const elapsedSeconds = (performance.now() - began) / 1000;
-    assert(ended?.state === "finished");
+    assert(ended?.state === "completed", JSON.stringify(ended));
     const media = JSON.parse(
       execFileSync(probe, ["probe", ended.path, resolve(artifact, "frames")], {
         encoding: "utf8",
@@ -172,11 +172,11 @@ try {
     stopped = (await record({ action: "status" })).recordings?.find(
       (r) => r.recordingId === bounded.recordingId,
     );
-    if (stopped?.state === "finished" || stopped?.state === "failed") break;
+    if (stopped?.state === "completed" || stopped?.state === "failed") break;
     await Bun.sleep(50);
   }
   assert(
-    stopped?.state === "finished",
+    stopped?.state === "completed",
     "maxDurationMs must stop and finalize without an explicit stop",
   );
   const boundedMedia = JSON.parse(

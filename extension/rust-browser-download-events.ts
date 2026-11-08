@@ -37,6 +37,21 @@ export async function disposeDownloadWaits(filter: {
       await cancelDownload(w.tabId, w.client);
     }
 }
+/**
+ * True while a connected client's download wait owns the tab (or the global limit is reached).
+ * Checked before the tab is attached: attaching a new owner evaluates feedback in the page, and
+ * Chrome holds that until the owner's download navigation finishes, so the refusal would arrive
+ * only afterwards. A disconnected client's wait is being disposed and does not count.
+ */
+export function downloadArmBusy(
+  tabId: number,
+  connected: (client: string) => boolean = () => true,
+) {
+  return (
+    waits.size >= 16 ||
+    [...waits.values()].some((w) => w.tabId === tabId && connected(w.client))
+  );
+}
 export async function downloadEventOperation(
   operation: string,
   params: Record<string, unknown>,
@@ -49,8 +64,12 @@ export async function downloadEventOperation(
     const timeout = Number(params.timeoutMs ?? 30000);
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 120000)
       throw new Refusal("invalid_input");
-    if (waits.size >= 16 || [...waits.values()].some((w) => w.tabId === tabId))
-      throw new Refusal("download_busy");
+    // Finish what a disconnected owner's cleanup would do (e.g. after js_reset) before judging.
+    const connected = context.connected ?? (() => true);
+    for (const w of [...waits.values()])
+      if (w.tabId === tabId && !connected(w.client))
+        await disposeDownloadWaits({ client: w.client, tabId });
+    if (downloadArmBusy(tabId, connected)) throw new Refusal("download_busy");
     const id = crypto.randomUUID();
     const w: Wait = {
       id,

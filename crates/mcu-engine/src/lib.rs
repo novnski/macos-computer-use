@@ -151,7 +151,9 @@ pub use compatibility_wait::{
     WaitMode,
 };
 mod pasteboard_lease;
-pub use blockers::{Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot, app_blockers};
+pub use blockers::{
+    Blocker, BlockerOptions, BlockerScanStatus, BlockerSnapshot, app_blockers, settings_bundle,
+};
 pub use browser_policy::BrowserPolicy;
 pub use pasteboard_lease::clipboard_lease_child;
 mod desktop;
@@ -177,9 +179,9 @@ mod perception;
 mod perception_native;
 mod perception_state;
 pub use perception::{
-    ImageOptions, ImageSize, MarkOptions, MarksResult, OcrCaptureGeometry, OcrLine, OcrResult,
-    OcrWord, PerceptionImage, PerceptionOptions, PerceptionResult, TextReadOptions, VisualMark,
-    ZoomOptions,
+    DisplayExcluded, DisplayImageWindow, ImageOptions, ImageSize, MarkOptions, MarksResult,
+    OcrCaptureGeometry, OcrLine, OcrResult, OcrWord, PerceptionImage, PerceptionOptions,
+    PerceptionResult, RedactionReport, TextReadOptions, VisualMark, ZoomOptions,
 };
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
@@ -367,6 +369,8 @@ mod native {
     include!("native_policy.inc.rs");
     include!("native_browser_policy.inc.rs");
     include!("native_blockers.inc.rs");
+    include!("native_blocker_context.inc.rs");
+    include!("native_modal_gate.inc.rs");
     include!("native_distractions.inc.rs");
     include!("native_settings_blockers.inc.rs");
     include!("native_read_budget.inc.rs");

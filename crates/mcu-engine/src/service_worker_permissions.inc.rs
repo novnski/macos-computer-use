@@ -44,6 +44,14 @@ impl LocalEngine {
         control.check_before_dispatch()?;
         // The live idle timer is left out, so repeated reads compare equal when nothing changed.
         let foreground = self.foreground_policy.status();
+        // While a capture confirmation is unresolved the engine refuses idle shutdown (it never
+        // defers an exit), so macOS keeps the asking process and the user's answer. The window is
+        // the passive confirmation observer's bound after a capture.
+        let consent_keep_alive = serde_json::json!({
+            "pending": self.operator_capture_confirmation_pending(),
+            "windowSeconds": 300,
+            "exitDeferred": false,
+        });
         let mut result = serde_json::json!({
             "automationPrompt":permissions.automation_prompt,
             "testMode":crate::private_engine_configuration()?.is_some(),
@@ -55,7 +63,7 @@ impl LocalEngine {
             "screenRecordingUsable":usable,"screenRecordingUsableKnown":usable.is_some(),
             "screenRecordingPendingRestart":pending,"screenRecordingPendingRestartKnown":pending.is_some(),
             "captureProbe":probe,"capturePrivacy":{"apps":settings,"passwordManagersExcludedByDefault":true,"keychainExcludedByDefault":true},
-            "capabilities":capabilities,"consentKeepAlive":{"available":false,"reason":"Tool approval is owned by the MCP host"},
+            "capabilities":capabilities,"consentKeepAlive":consent_keep_alive,"bundlePath":bundle_path(),
             "approvalAuthority":"harness","harnessMode":"unknown","pid":std::process::id()
         });
         #[cfg(target_os = "macos")]
@@ -80,4 +88,16 @@ impl LocalEngine {
         }
         Ok(result)
     }
+}
+
+/// The application bundle this engine runs from, or null outside a bundle.
+fn bundle_path() -> Option<String> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let contents = exe
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "Contents"))?;
+    contents
+        .parent()
+        .filter(|bundle| bundle.extension().is_some_and(|extension| extension == "app"))
+        .map(|bundle| bundle.to_string_lossy().into_owned())
 }

@@ -9,7 +9,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
+import {
+  appBinary,
+  migrationProbeEnvironment,
+  privateEngineEnvironment,
+} from "./rust-environment.js";
 import { stopChild } from "./rust-type-text-d2-cleanup.js";
 import { eventually } from "./rust-type-text-d2-core.js";
 import { signForTests } from "./sign.js";
@@ -76,6 +80,11 @@ type Config = {
   traceFile: string;
   ownerProtocolFixture?: string;
 };
+// Adversarial protocol rows only: the staged bundle clone whose sibling guard is the fixture.
+let stagedHost: string | undefined;
+export function useStagedHost(binary: string | undefined) {
+  stagedHost = binary;
+}
 const processEnv = () =>
   Object.fromEntries(
     Object.entries(process.env).filter(
@@ -92,7 +101,7 @@ export async function startD3Runtime(
   const currentStop = config.stopPath + "." + generation;
   const stderr: string[] = [];
   let failed = false;
-  const host = spawn(appBinary(config.root), ["--engine-host"], {
+  const host = spawn(stagedHost ?? appBinary(config.root), ["--engine-host"], {
     cwd: config.root,
     env: privateEngineEnvironment(
       config.root,
@@ -127,9 +136,10 @@ export async function startD3Runtime(
     const client = new Client({ name: "rust-type-text-d3-e2e", version: "1" });
     const transport = new StdioClientTransport({
       command: resolve(config.root, "dist/mcu-server"),
-      env: {
+      // The mcu_rust_* routes D3 exercises are published only in the explicit probe mode;
+      // the private engine socket still keeps every request on the separate engine host.
+      env: migrationProbeEnvironment({
         ...processEnv(),
-        MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
         MACOS_COMPUTER_USE_ENGINE_SOCKET: currentSocket,
         MACOS_COMPUTER_USE_ENGINE_SESSION_ID: "rust-type-text-d3-" + generation,
         MACOS_COMPUTER_USE_TRACE_FILE: config.traceFile,
@@ -138,7 +148,7 @@ export async function startD3Runtime(
         MACOS_COMPUTER_USE_SUITE: "rust-type-text-d3",
         MACOS_COMPUTER_USE_TASK_ID: "substitutions-owner",
         MACOS_COMPUTER_USE_EPISODE_ID: "single",
-      },
+      }),
       stderr: "pipe",
     });
     transport.stderr?.on("data", (chunk) => stderr.push(String(chunk)));

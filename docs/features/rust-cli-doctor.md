@@ -49,6 +49,14 @@ Install, repair, rollback, uninstall:
 20. Found: `repair --restart` on the installed bundle ignores `--restart`.
 21. A foreign link is overwritten, or a refused repair changes anything but the swap it reports.
 22. Recovery replays work. Nothing in these commands sends a tool request; only idle shutdown.
+25. Found on 2026-11-08 (W7): a failed rename restored the files but left the worker the install had
+    stopped not running. A fully restored installation now restarts it, as a successful install
+    does. A partly restored one keeps the journal and waits for `mcu repair`.
+
+Items 14 (both rename restores), 18, 19, 20 and 25 run end to end in `rust-distribution` and
+`rust-distribution-upgrade` against a real installed worker; see
+[install recovery coverage](rust-distribution.md#install-recovery-coverage). Items 13, 15, 16, 17 and
+21 run in `cli-diagnostics`.
 
 Baseline failures added on 2026-11-07, from run `2026-11-07T03-37-56-916Z`:
 
