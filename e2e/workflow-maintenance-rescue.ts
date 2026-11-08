@@ -23,7 +23,7 @@ const vm = "mcu-macos-27";
 // Runs the guest half locally: the shared exchange path maps to the sandbox host's out folder,
 // and the command gets a clean environment, as `tart exec` gives a guest command.
 const stub = (bun: string) => `#!${bun}
-const { appendFileSync, readFileSync, writeFileSync, readdirSync } = require("node:fs");
+const { appendFileSync, chmodSync, readFileSync, writeFileSync, readdirSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const args = process.argv.slice(2);
 appendFileSync(process.env.STUB_TART_LOG, JSON.stringify(args) + "\\n");
@@ -47,6 +47,8 @@ if (args[0] === "list") {
     const store = process.env.STUB_OUT + "/_artifact-objects";
     const prefix = readdirSync(store).sort()[0];
     const blob = readdirSync(store + "/" + prefix).sort()[0];
+    // Exported objects are read-only; this fault injection stands in for later corruption.
+    chmodSync(store + "/" + prefix + "/" + blob, 0o644);
     appendFileSync(store + "/" + prefix + "/" + blob, "corrupt");
   }
   process.exit(result.status ?? 1);
@@ -331,12 +333,14 @@ export async function verifyRescueAndTimeout(
     );
     const calls = await l.calls();
     const kinds = managed(calls);
-    assert.equal(kinds[0], "run", "it booted the guest once");
-    assert.equal(kinds.at(-1), "stop", "and stopped it last");
+    // `tart run` is spawned detached, so a readiness probe can be logged before it.
     assert.equal(
-      kinds.filter((kind) => kind === "run" || kind === "stop").length,
-      2,
+      kinds.filter((kind) => kind === "run").length,
+      1,
+      "it booted the guest once",
     );
+    assert.equal(kinds.at(-1), "stop", "and stopped it last");
+    assert.equal(kinds.filter((kind) => kind === "stop").length, 1);
     const scripts = calls.map((call) => call.join(" "));
     const exported = scripts.findIndex((text) =>
       text.includes("vm-artifacts.ts export"),
