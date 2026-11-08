@@ -207,13 +207,9 @@ impl LocalEngine {
                 self.interventions.validate(intervention)?;
             }
             let freshness_generation = self.structured.generation();
-            let (observation, ax_timed_out) = self.compatibility_wait_read(
-                &options,
-                app.as_ref(),
-                intervention.as_ref(),
-                control,
-                &mut events,
-            )?;
+            // Drain notifications before the read: an event latched here is then evaluated
+            // against a tree read after it, so the match detail and the returned observation
+            // show the change that matched, never the value from before it.
             let mut trigger = if checks == 0 { "initial".to_owned() } else { "poll".to_owned() };
             if let Some(observer) = &observer {
                 let mut workspace = false;
@@ -239,6 +235,13 @@ impl LocalEngine {
                     }
                 }
             }
+            let (observation, ax_timed_out) = self.compatibility_wait_read(
+                &options,
+                app.as_ref(),
+                intervention.as_ref(),
+                control,
+                &mut events,
+            )?;
             checks += 1;
             matched.clear();
             let now = Instant::now();

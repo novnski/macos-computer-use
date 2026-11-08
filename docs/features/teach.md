@@ -49,8 +49,8 @@ real control, wait for the user's Next, then run that step's actions and return 
 
 ## Contract
 
-`macos_teach {app, steps: [...], capture?, summary?}` and `cua.teach(app, steps, {capture?, summary?})` run 1–20
-steps. Each step:
+`macos_teach {app, steps: [...], capture?, summary?}` and `cua.teach(app, steps, {capture?, summary?, emit?})` run 1–20
+steps. In JavaScript a one-line summary and the fresh state text are also written to the cell output unless `emit: false`. Each step:
 
 ```js
 { explanation: "Press Save to store the form.",      // required, ≤ 2000 characters

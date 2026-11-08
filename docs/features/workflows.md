@@ -232,7 +232,7 @@ at replay, so a relabeled control still verifies.
 Each strategy must yield exactly one element of the recorded role in the recorded window; a
 strategy with several matches never chooses. If none resolves, the replay waits for the element
 to appear (identifier or role and name, `stepTimeoutMs`, default 5 s) with the event-driven waits
-and tries again before OCR. After acting it waits for every expectation (`mode: all`, exact
+and tries again before OCR. A text-only OCR target has no such selector and goes straight to OCR. After acting it waits for every expectation (`mode: all`, exact
 matches, the same timeout). The cache is rewritten after a run only if the file is unchanged.
 
 ### Report

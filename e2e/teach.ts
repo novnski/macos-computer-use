@@ -5,7 +5,6 @@
 // anchor and foreground-policy paths.
 // Repeat: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/teach.ts
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { fixtureBundle, type Json, setup } from "./workflow-harness.js";
 
@@ -368,16 +367,11 @@ nodeRepl.write(JSON.stringify({result}));`,
   await run(
     "foreground actions follow the user's foreground policy",
     async () => {
-      let policy = "";
-      try {
-        policy = execFileSync(
-          "defaults",
-          ["read", "dev.novnski.macos-computer-use.worker", "ForegroundPolicy"],
-          { encoding: "utf8" },
-        ).trim();
-      } catch {
-        policy = "never";
-      }
+      // The engine owns the policy and reports it; the retired worker's defaults domain is not
+      // read by the Rust product, so it cannot decide whether this case would take focus.
+      const policy = String(
+        (await h.call(main, "macos_permissions")).data.foregroundPolicy?.mode,
+      );
       if (policy !== "never")
         return {
           skipped: `foreground policy is ${policy}; this case would take the user's focus`,

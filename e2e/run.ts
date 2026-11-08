@@ -13,6 +13,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { privateForegroundPolicy } from "./foreground-policy-file.js";
 import { phase1 } from "./run-phase-01.js";
 import { phase2 } from "./run-phase-02.js";
 import { phase3 } from "./run-phase-03.js";
@@ -78,6 +79,12 @@ export const compile = Bun.spawn(
 );
 assert.equal(await compile.exited, 0, "fixture compile");
 
+// The daemon run's foreground steps activate the fixture on purpose, so its private engine runs
+// under "always"; the stdio run stays on the shipped default ("never").
+export const foregroundPolicy =
+  daemonRun && foregroundTests
+    ? await privateForegroundPolicy(directory)
+    : undefined;
 export const client = new Client({
   name: "macos-computer-use-e2e",
   version: "0.1.0",
@@ -85,6 +92,9 @@ export const client = new Client({
 export const transport = new StdioClientTransport({
   ...productLaunch(root, "mcp", {
     ...process.env,
+    ...(foregroundPolicy
+      ? { MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: foregroundPolicy }
+      : {}),
     MACOS_COMPUTER_USE_WORKER_MODE:
       process.env.MACOS_COMPUTER_USE_WORKER_MODE ?? "stdio",
   } as Record<string, string>),

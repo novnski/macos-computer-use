@@ -133,9 +133,9 @@ export async function phase2(suiteContext: {
     }),
   );
 
-  /** The Ready button (added if needed) in a fresh observation from `main`. */
-  async function observeReady(client = suiteContext.main) {
-    const observed = await call(client, "macos_observe", { app: target() });
+  /** The Ready button (added if needed) in a fresh observation of `app` from `client`. */
+  async function observeReady(client = suiteContext.main, app = target()) {
+    const observed = await call(client, "macos_observe", { app });
     assert.equal(observed.ok, true, JSON.stringify(observed.error));
     const ready = (
       observed.data.elements as { elementId: string; title: string }[]
@@ -190,6 +190,9 @@ export async function phase2(suiteContext: {
       },
       target,
       condition,
+      dir,
+      launchFixture,
+      pids,
     }),
   );
 

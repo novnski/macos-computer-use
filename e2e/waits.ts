@@ -32,6 +32,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
 import { foregroundTests, frontmostApp } from "./focus-guard.js";
+import { privateForegroundPolicy } from "./foreground-policy-file.js";
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
@@ -53,6 +54,14 @@ export const env = {
   MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
   MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
   MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+  // Foreground mode puts a companion fixture in front (case 20), so the private engine runs
+  // under "always". The waits themselves must still never raise their target.
+  ...(foreground
+    ? {
+        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE:
+          await privateForegroundPolicy(dir),
+      }
+    : {}),
 } as Record<string, string>;
 
 // biome-ignore lint/suspicious/noExplicitAny: wait results are dynamic JSON read by assertions.

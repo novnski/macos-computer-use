@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
+import { assertPrivateForegroundPolicy } from "./foreground-policy-file.js";
 import type { Observation } from "./run.js";
 export async function phase3(suiteContext: {
   daemonRun: typeof import("./run.js").daemonRun;
@@ -44,6 +45,7 @@ export async function phase3(suiteContext: {
       foregroundSteps: foregroundTests ? daemonCovers : foregroundSkipReason,
     });
   else {
+    assertPrivateForegroundPolicy((await call("macos_permissions")).data);
     await call("macos_activate_app", { app });
     await eventually(
       async () => (await call("macos_permissions")).data,
@@ -99,8 +101,9 @@ export async function phase3(suiteContext: {
       ),
       "persistent cua app binding",
     );
+    // Rust tree lines carry a snapshot-qualified ref after the index: "[4] @<snapshot>:r5 AXTextField".
     await call("js", {
-      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
+      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] (?:@\S+ )?AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
     });
     suiteContext.state = await eventually(
       observe,
@@ -189,7 +192,8 @@ export async function phase3(suiteContext: {
       "screenshot-coordinate timed click",
     );
     await call("js", {
-      code: `await app.click(${Number(increment.elementId)},{key:"shift"}); await app.getAXState();`,
+      // A JS index names a row of the preceding getAXState tree, not an MCP elementId.
+      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var incrementIndex = Number(tree.match(/\[(\d+)\] (?:@\S+ )?AXButton title="Increment"/)[1]); await app.click(incrementIndex,{key:"shift"}); await app.getAXState();`,
     });
     await eventually(
       fixtureState,
