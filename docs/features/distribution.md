@@ -38,17 +38,19 @@ installed (`rollback`, or `repair` in place) may predate `resources[]`; a fresh 
 packaging step on an existing app for E2Es. It accepts a native or dirty build and always reports
 `distributable: false`.
 
-`bun scripts/build-e2e-support.ts --prepare-previous REF` builds `dist/rust-previous.app` from
-another commit, and `dist/rust-signed-incomplete.app`, a validly signed bundle that lost a file.
-`dist/` reaches the guest with the ordinary source sync. `rust-distribution`,
-`rust-distribution-upgrade` and `rust-distribution-package` need these, so run this once in each
-checkout that runs them. REF must already contain `resources[]`, because `mcu install` refuses a fresh
-install without it.
+`bun run build` also prepares the upgrade suites' inputs in `dist/`: `rust-previous.app`, built from
+the newest release tag behind `HEAD` or else the merge-base with `main`, and
+`rust-signed-incomplete.app`, a validly signed copy that lost one file. `dist/` reaches the guest with
+the ordinary source sync, so `rust-distribution`, `rust-distribution-upgrade` and
+`rust-distribution-package` run in any `vm run`. See
+[the Rust distribution page](rust-distribution.md#upgrade-inputs) for the selection, reuse and provenance.
+`bun scripts/build-e2e-support.ts --prepare-previous REF` replaces them with another commit until the
+next build; REF must already contain `resources[]`, because `mcu install` refuses a fresh install
+without it.
 
-`rust-distribution-upgrade` is `rust-distribution --no-capture`. A newly installed location raises a
-macOS Screen Recording alert on its first capture, and `rust-distribution` stops there and leaves the
-alert up. While that behavior is undecided, run `rust-distribution` after suites that capture, or in
-a run of its own: it makes `cli` and `doctor` fail when they run after it.
+`rust-distribution-upgrade` is `rust-distribution --no-capture`. A newly installed app raises a macOS
+Screen Recording alert on its first capture; `rust-distribution` answers it with Allow and leaves no
+alert behind, so it no longer has to run after other capturing suites.
 
 ## Contract
 

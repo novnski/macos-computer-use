@@ -35,6 +35,7 @@ const client = new Client({ name: "marks-electron-e2e", version: "1" });
 const records: unknown[] = [];
 const checks: { name: string; passed: boolean }[] = [];
 let app: BackgroundApp | undefined;
+let workerPid = 0;
 let outcome = "failed";
 let failure: string | undefined;
 type Rect = { x: number; y: number; width: number; height: number };
@@ -114,6 +115,7 @@ try {
       stderr: "pipe",
     }),
   );
+  workerPid = Number((await call("macos_permissions", {})).pid);
   const before = frontmostApp();
   const desk = await call("macos_agent_desk", {
     action: "enable",
@@ -222,11 +224,40 @@ try {
   await call("turn_ended", {}).catch(() => {});
   await client.close().catch(() => {});
   await waitForConsentSettled(() => queryWorker("permissions", socket));
-  await queryWorker("shutdown_if_idle", socket).catch(() => {});
-  await removeStoppedSocket(socket, () => queryWorker("permissions", socket));
+  // This suite's daemon must not outlive it: a worker left running keeps its resources
+  // (formerly the Agent Desk owner lock) and later suites inherit them.
+  const shutdown = await queryWorker("shutdown_if_idle", socket).catch(
+    (error) => ({ error: String(error) }),
+  );
+  let stopped = await removeStoppedSocket(socket, () =>
+    queryWorker("permissions", socket),
+  );
+  records.push({ name: "worker shutdown", workerPid, shutdown, stopped });
+  checks.push({
+    name: "the suite's worker stopped when idle",
+    passed: stopped,
+  });
+  if (!stopped && workerPid > 0) {
+    try {
+      process.kill(workerPid, "SIGTERM");
+    } catch {}
+    stopped = await removeStoppedSocket(
+      socket,
+      () => queryWorker("permissions", socket),
+      5000,
+    );
+    records.push({ name: "worker terminated", workerPid, stopped });
+  }
+  if (outcome === "passed" && !checks.every((c) => c.passed)) {
+    outcome = "failed";
+    process.exitCode = 1;
+  }
   await writeFile(
     resolve(dir, "result.json"),
     JSON.stringify({ outcome, failure, checks, records }, null, 2),
   );
   console.log(JSON.stringify({ outcome, failure, checks, artifact: dir }));
+  // Always end once the result is reported: an open handle (the fixture's child process, the MCP
+  // transport) once kept a failed run alive until the VM session was killed (W10, 2026-11-07).
+  process.exit(outcome === "passed" ? 0 : 1);
 }

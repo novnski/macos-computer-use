@@ -30,5 +30,8 @@ export type AgentDeskContext = {
   systemAlert: typeof import("./agent-desk.js").systemAlert;
   foreground: typeof import("./agent-desk.js").foreground;
   pressButton: typeof import("./agent-desk.js").pressButton;
+  warp: typeof import("./agent-desk.js").warp;
+  lockHolders: typeof import("./agent-desk.js").lockHolders;
+  reconnect: typeof import("./agent-desk.js").reconnect;
   workerPid: typeof import("./agent-desk.js").workerPid;
 };

@@ -11,12 +11,17 @@ struct NativeAgentDesk {
     last_creation_error: Option<String>,
     placement: DesktopValue,
     slots: u32,
+    /// The hardware pointer was inside the desk at the last sweep (report entries only once).
+    pointer_on_desk: bool,
 }
 struct NativeDeskTarget {
     identity: super::system::AppIdentity,
     sessions: HashSet<String>,
     windows: Vec<NativeDeskWindow>,
     ignored: HashSet<u32>,
+    /// New windows the sweep refused as not movable, by first refusal: one shown a moment ago may
+    /// not be settable or matched to its window-server row yet, so it is read again for 2 s.
+    unsettled: HashMap<u32, Instant>,
     observer: Option<NativeDeskObserver>,
     intervention: InterventionStatus,
     _focus: super::focus::FocusActionGuard,
@@ -32,12 +37,21 @@ struct NativeDeskWindow {
 }
 impl NativeAgentDesk {
     /// Nothing placed, pending or unsaved, so a release would send nothing and find no journal
-    /// entry to clear. The journal file lock alone does not count: every engine holds it from start.
+    /// entry to clear. The journal file lock alone does not count.
     fn has_nothing_to_release(&self) -> bool {
         self.display.is_none()
             && self.targets.is_empty()
             && !self.journal_dirty
             && self.recovery_pending.is_empty()
+    }
+    /// The journal lock marks the one engine that owns desk state. An engine with no desk, no
+    /// placed window, no pending recovery and nothing unsaved has no journal entry to protect, so
+    /// it gives the lock up: otherwise any idle engine left running blocks every other engine's
+    /// `enable` with `agent_desk_owned_by_another_engine`. The kernel also drops it on exit.
+    fn release_journal_if_idle(&mut self) {
+        if self.journal_lock.is_some() && self.owners.is_empty() && self.has_nothing_to_release() {
+            self.journal_lock = None;
+        }
     }
     fn has_active(&self) -> bool {
         self.journal_dirty

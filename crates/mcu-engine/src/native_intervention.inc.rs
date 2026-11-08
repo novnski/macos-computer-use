@@ -107,13 +107,111 @@ pub(super) struct InterventionRead {
 
 pub(super) struct InterventionMonitor {
     targets: Mutex<HashMap<i32, TargetMonitor>>,
+    /// Per session and app: the generation the session's last explicit observation acknowledged,
+    /// or None when that read could not acknowledge (it ran during or after user input).
+    acknowledged: Mutex<HashMap<(String, i32), Option<String>>>,
 }
 
 impl InterventionMonitor {
     pub(super) fn new() -> Self {
         Self {
             targets: Mutex::new(HashMap::new()),
+            acknowledged: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Record a session's explicit observation. Action successors and automatic refreshes never
+    /// call this: only an explicit state read recovers a session after user intervention.
+    pub(super) fn acknowledge_session(&self, session: &str, status: &InterventionStatus) {
+        if status.pid <= 0 {
+            return;
+        }
+        let mut acknowledged = self
+            .acknowledged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if acknowledged.len() >= MAX_TARGETS * 16
+            && !acknowledged.contains_key(&(session.to_owned(), status.pid))
+        {
+            // Bounded map. Evict an acknowledged entry first: a pending (unacknowledged) entry
+            // is what keeps a later activation refused, so it is never dropped to make room.
+            let victim = acknowledged
+                .iter()
+                .find(|(_, generation)| generation.is_some())
+                .map(|(key, _)| key.clone());
+            match victim {
+                Some(key) => {
+                    acknowledged.remove(&key);
+                }
+                None => return,
+            }
+        }
+        let generation = (status.available && !status.requires_requery)
+            .then(|| status.generation.clone());
+        acknowledged.insert((session.to_owned(), status.pid), generation);
+    }
+
+    /// A session that explicitly observed this app must observe it again after user input before
+    /// an observation-free action (activation) may proceed. A session that never observed it is
+    /// unaffected; its action still takes the action's own intervention checks.
+    pub(super) fn require_session_acknowledged(
+        &self,
+        session: &str,
+        pid: i32,
+    ) -> Result<(), EngineError> {
+        let entry = self
+            .acknowledged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&(session.to_owned(), pid))
+            .cloned();
+        let Some(acknowledged) = entry else {
+            return Ok(());
+        };
+        let targets = self
+            .targets
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(target) = targets.get(&pid) else {
+            return Err(EngineError::UserInterventionRequiresObservation);
+        };
+        let state = target
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let remaining = state.remaining_ms();
+        if remaining > 0 {
+            return Err(EngineError::UserInteractionActive(remaining));
+        }
+        if acknowledged.as_deref() != Some(state.token().as_str()) {
+            return Err(EngineError::UserInterventionRequiresObservation);
+        }
+        Ok(())
+    }
+
+    /// The apps this session holds intervention acknowledgement for (feedback evidence).
+    pub(super) fn session_monitors(&self, session: &str) -> Vec<serde_json::Value> {
+        let acknowledged = self
+            .acknowledged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut rows = acknowledged
+            .iter()
+            .filter(|((owner, _), _)| owner == session)
+            .map(|((_, pid), generation)| {
+                serde_json::json!({"pid": pid, "acknowledged": generation.is_some()})
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|row| row["pid"].as_i64());
+        rows
+    }
+
+    /// End of turn or session: release every acknowledgement the session holds.
+    pub(super) fn release_session(&self, session: &str) {
+        self.acknowledged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(owner, _), _| owner != session);
     }
 
     pub(super) fn begin(&self, pid: i32) -> InterventionRead {

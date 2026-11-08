@@ -9,7 +9,8 @@
 // group untitled; tab.url()/title() disagree with the page; an unknown capability is invented;
 // readEvents ignores afterSequence or methods; a call issued but not awaited is dropped when its
 // cell returns or throws; an unobserved rejection passes the cell; a coordinate media download
-// misses the image; history ignores `from`; a frame's content is missing from the visible DOM; an
+// misses the image; history ignores `from`, or silently drops a non-number `from`/`to` (the
+// 24-hour default would then apply unseen); a frame's content is missing from the visible DOM; an
 // invalid clipboard PNG is accepted or a PNG item is lost; tabs.new() without a URL is not blank.
 import assert from "node:assert/strict";
 import type { Client } from "@modelcontextprotocol/client";
@@ -145,6 +146,10 @@ export async function retainedSurfaceGaps(input: {
   );
   await cell(
     "var gapRecent=await gapBrowser.history({queries:['parity-plain'],from:Date.now()-1800000,limit:20});if(!gapRecent.some(row=>row.url.includes('/parity-plain')))throw new Error('history from '+JSON.stringify(gapRecent).slice(0,300));if((await gapBrowser.history({queries:['parity-plain'],from:Date.now()+60000,limit:20})).length)throw new Error('history ignores from');",
+  );
+  await cell(
+    "await gapBrowser.history({queries:['parity-plain'],from:'2026-01-01'})",
+    /epoch milliseconds/,
   );
   await cell(
     `var gapFramed=await gapBrowser.tabs.new({url:${json(framedUrl)}});await gapFramed.playwright.waitForLoadState('load');var gapDom=await gapFramed.dom_cua.get_visible_dom();if(gapDom.frames.length<2||!gapDom.frames.flatMap(f=>f.nodes).some(n=>n.name==='Inner parity'))throw new Error('frame dom '+JSON.stringify(gapDom.frames.map(f=>f.url)));await gapFramed.close();`,

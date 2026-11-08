@@ -21,6 +21,7 @@ export async function phase3(suiteContext: {
   menuHelper: typeof import("./lease-video.js").menuHelper;
   permissions: typeof import("./lease-video.js").permissions;
   workerCommand: typeof import("./lease-video.js").workerCommand;
+  isolatedDaemon: typeof import("./lease-video.js").isolatedDaemon;
   socket: typeof import("./lease-video.js").socket;
 }) {
   const {
@@ -37,8 +38,7 @@ export async function phase3(suiteContext: {
     skipped,
     menuHelper,
     permissions,
-    workerCommand,
-    socket,
+    isolatedDaemon,
   } = suiteContext;
 
   // G. Session video.
@@ -304,10 +304,7 @@ export async function phase3(suiteContext: {
     const exitingRow = exiting.data.recording as Recording | undefined;
     await Bun.sleep(1500);
     const daemonPid = Number((await permissions()).pid);
-    assert.ok(
-      workerCommand(daemonPid).includes(socket),
-      "only signal the isolated daemon",
-    );
+    assert.ok(isolatedDaemon(daemonPid), "only signal the isolated daemon");
     process.kill(daemonPid, "SIGTERM");
     await until(
       async () => {

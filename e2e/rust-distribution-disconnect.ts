@@ -1,7 +1,40 @@
-// Transparent transport fault for a real product E2E: requests are forwarded unchanged to the
-// app-owned engine. Only the reply to an actual completed mutation is discarded. No worker data
-// or native action result is synthesized, and the fixture remains the independent effect oracle.
+// The distribution suite's direct engine socket: one control call, and a transparent transport
+// fault for a real product E2E. The fault forwards requests unchanged to the app-owned engine and
+// discards only the reply to an actual completed mutation. No worker data or native action result
+// is synthesized, and the fixture remains the independent effect oracle.
+import { randomUUID } from "node:crypto";
 import { createConnection, createServer, type Socket } from "node:net";
+
+/** One raw engine call; resolves with the reply's data or rejects with its error. */
+export function engineCall(
+  socket: string,
+  request: Record<string, unknown>,
+  session = "distribution-control",
+) {
+  return new Promise<Record<string, unknown>>((yes, no) => {
+    const connection = createConnection(socket);
+    let response = "";
+    connection.on("error", no);
+    connection.on("connect", () =>
+      connection.write(
+        `${JSON.stringify({ op: "call", id: randomUUID(), trace: { traceId: randomUUID(), spanId: randomUUID() }, timeout_ms: 30000, session_id: session, input_wait_ms: 0, request })}\n`,
+      ),
+    );
+    connection.on("data", (bytes) => {
+      response += bytes;
+      const newline = response.indexOf("\n");
+      if (newline >= 0) {
+        connection.end();
+        const reply = JSON.parse(response.slice(0, newline));
+        if (!reply.ok) no(new Error(JSON.stringify(reply.error)));
+        else yes(reply.data.data as Record<string, unknown>);
+      }
+    });
+    connection.setTimeout(35000, () =>
+      connection.destroy(new Error("engine response timeout")),
+    );
+  });
+}
 
 export async function dropMutationReply(path: string, engineSocket: string) {
   const receipt = {

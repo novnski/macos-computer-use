@@ -243,7 +243,7 @@ impl LocalEngine {
             data["message"] = serde_json::json!("AXPress returned -25204; its effect is unconfirmed. Review the fresh observation if present, otherwise observe before deciding. Do not replay.");
         }
         if let Some(lease) = data.get("foregroundLease").cloned() {
-            data["lease"] = serde_json::json!({"mode":"lease","activated":lease["activated"],"idleThresholdMs":options.options.lease_idle_ms.unwrap_or(2_000),"idleTimeoutMs":options.options.lease_timeout_ms.unwrap_or(15_000),"idleWaitMs":lease_wait_ms,"restored":{"app":if lease["restored"]==true {"restored"} else {"unconfirmed"},"keyWindow":if lease["keyWindowRestored"]==true {"restored"} else {"unconfirmed"},"space":if lease["spaceRestored"]==true {"restored"} else if lease.get("spaceRestored").is_none() {"unavailable"} else {"unconfirmed"}},"detail":lease});
+            contract_lease_report(&mut data, &lease, &options.options, lease_wait_ms);
         }
         contract_qt_route_hint(&app, stored.as_ref(), &wire, &mut data);
         if options.options.include_screenshot {

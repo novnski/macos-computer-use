@@ -185,6 +185,10 @@ pub use perception::{
 };
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};
+#[cfg(target_os = "macos")]
+mod termination;
+#[cfg(target_os = "macos")]
+pub use termination::{install_graceful_termination, termination_requested};
 mod capture_consent;
 mod permission_simulation;
 pub use permission_simulation::simulated_missing_grants;
@@ -233,6 +237,7 @@ include!("service_dispatch.inc.rs");
 include!("service_action_contract.inc.rs");
 include!("service_foreground_auto.inc.rs");
 include!("service_contract_lease.inc.rs");
+include!("service_contract_lease_report.inc.rs");
 include!("service_contract_expectation.inc.rs");
 include!("service_lifecycle.inc.rs");
 include!("service_launch_placement.inc.rs");

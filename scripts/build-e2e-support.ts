@@ -5,16 +5,15 @@ import { createHash } from "node:crypto";
 import {
   chmod,
   copyFile,
-  cp,
   mkdir,
   readFile,
   realpath,
   rename,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { prepareUpgradeInputs } from "./build-upgrade-inputs.js";
 import { productExecutable, rustBuildManifest } from "./product-entrypoints.js";
 import { createSwiftCompilerCache } from "./swift-compiler-cache.js";
 
@@ -25,91 +24,27 @@ assert.ok(
       ["--source-checkout", "--prepare-previous"].includes(args[0] as string)),
   "usage: build-e2e-support.ts [--source-checkout ROOT | --prepare-previous REF]",
 );
+// Upgrade, rollback and same-signer refusal need inputs a single build cannot provide: an app
+// from different source and a validly signed bundle that lost a file. Every build prepares them
+// from the selected predecessor; an explicit REF replaces them until the next build.
 if (args[0] === "--prepare-previous") {
-  await preparePrevious(args[1] as string);
-  process.exit(0);
-}
-// Upgrade, rollback and same-signer refusal need real inputs that a single build cannot provide:
-// an app from different source, and a validly signed bundle that lost a file. Both stay in dist/.
-async function preparePrevious(ref: string) {
-  const source = await realpath(resolve(import.meta.dir, ".."));
-  const git = (...command: string[]) =>
-    execFileSync("git", command, { cwd: source, encoding: "utf8" }).trim();
-  const commit = git("rev-parse", "--verify", `${ref}^{commit}`);
-  assert.notEqual(commit, git("rev-parse", "HEAD"), "Previous must differ");
-  const checkout = resolve(source, `build/previous-source-${process.pid}`);
-  const previous = resolve(source, "dist/rust-previous.app");
-  const incomplete = resolve(source, "dist/rust-signed-incomplete.app");
-  await mkdir(resolve(source, "build"), { recursive: true });
-  await mkdir(resolve(source, "dist"), { recursive: true });
-  git("worktree", "add", "--detach", checkout, commit);
-  try {
-    await symlink(
-      resolve(source, "node_modules"),
-      resolve(checkout, "node_modules"),
+  const root = await realpath(resolve(import.meta.dir, ".."));
+  const upgradeInputs = await prepareUpgradeInputs(root, args[1] as string);
+  for (const path of [
+    "build/e2e-support-manifest.json",
+    "dist/rust-build-manifest.json",
+  ]) {
+    const receipt = JSON.parse(await readFile(resolve(root, path), "utf8"));
+    const temporary = resolve(root, `${path}.${process.pid}.partial`);
+    await writeFile(
+      temporary,
+      `${JSON.stringify({ ...receipt, upgradeInputs }, null, 2)}\n`,
+      { mode: 0o600 },
     );
-    // Build with this checkout's guard: it decides admission, not what the product contains.
-    await copyFile(
-      resolve(source, "scripts/cargo.py"),
-      resolve(checkout, "scripts/cargo.py"),
-    );
-    execFileSync(
-      process.execPath,
-      [
-        resolve(checkout, "scripts/build-rust-app.ts"),
-        "--source-checkout",
-        checkout,
-        "--out",
-        previous,
-      ],
-      { cwd: checkout, stdio: "inherit" },
-    );
-  } finally {
-    git("worktree", "remove", "--force", checkout);
+    await rename(temporary, resolve(root, path));
   }
-  await rm(incomplete, { recursive: true, force: true });
-  await cp(previous, incomplete, { recursive: true });
-  await rm(
-    resolve(
-      incomplete,
-      "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
-    ),
-  );
-  const identities = execFileSync(
-    "security",
-    ["find-identity", "-v", "-p", "codesigning"],
-    { encoding: "utf8" },
-  );
-  const suitable = [
-    ...identities.matchAll(
-      /\b([A-F0-9]{40}) "(?:Apple Development|Developer ID Application):[^"\n]+"/g,
-    ),
-  ].map((match) => match[1] as string);
-  const identity =
-    process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY ??
-    (suitable.length === 1 ? suitable[0] : undefined);
-  assert.ok(identity, "Select MACOS_COMPUTER_USE_SIGNING_IDENTITY");
-  execFileSync("codesign", [
-    "--force",
-    "--options",
-    "runtime",
-    "--timestamp=none",
-    "--identifier",
-    "dev.novnski.macos-computer-use.worker",
-    "--sign",
-    identity,
-    incomplete,
-  ]);
-  execFileSync("codesign", ["--verify", "--deep", "--strict", incomplete]);
-  console.log(
-    JSON.stringify({
-      outcome: "passed",
-      commit,
-      buildId: rustBuildManifest(previous).buildId,
-      previous,
-      incomplete,
-    }),
-  );
+  console.log(JSON.stringify({ outcome: "passed", upgradeInputs }));
+  process.exit(0);
 }
 const root = await realpath(resolve(args[1] ?? resolve(import.meta.dir, "..")));
 const app = resolve(root, "build/macOS Computer Use Worker.app");
@@ -217,6 +152,7 @@ for (const [source, path] of [
 ] as const)
   await copy(resolve(output, source), path, `guarded-rust-build:${source}`);
 await buildClipboardBridge();
+const upgradeInputs = await prepareUpgradeInputs(root);
 assert.equal(
   createHash("sha256")
     .update(await readFile(manifestPath))
@@ -252,6 +188,7 @@ const receipt = {
   bundleBuildId: manifest.buildId,
   target: target ?? "native",
   products,
+  upgradeInputs,
 };
 for (const path of [
   "build/e2e-support-manifest.json",
@@ -269,6 +206,9 @@ console.log(
     runtime: "rust",
     developmentOnly: true,
     artifacts: products.length,
+    upgradeInputs: upgradeInputs.prepared
+      ? { commit: upgradeInputs.commit, reused: upgradeInputs.reused }
+      : { skipped: upgradeInputs.skipped },
     manifest: resolve(root, "build/e2e-support-manifest.json"),
     log,
   }),

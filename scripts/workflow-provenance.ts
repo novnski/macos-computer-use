@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { relative, resolve } from "node:path";
+import { upgradeApps } from "./build-upgrade-inputs.js";
 import { vmState } from "./vm-policy.js";
 import { sourceIdentity } from "./workflow-plan.js";
 export async function captureBuildProvenance(
@@ -61,6 +62,7 @@ export async function captureBuildProvenance(
   const support = JSON.parse(supportRaw.toString()) as {
     runtime: string;
     products: { path: string; sha256: string }[];
+    upgradeInputs?: { prepared?: boolean };
   };
   if (support.runtime !== "rust" || !Array.isArray(support.products))
     throw new Error("Missing Rust E2E support identity");
@@ -83,6 +85,9 @@ export async function captureBuildProvenance(
       throw new Error(`Support artifact drift: ${product.path}`);
     files.push({ path: product.path, sha256: actual, mode: metadata.mode });
   }
+  // The upgrade suites' predecessor and signed incomplete bundle are bound byte for byte too.
+  if (support.upgradeInputs?.prepared)
+    for (const path of upgradeApps) await walk(resolve(root, path));
   const sdk = execFileSync("xcrun", ["--show-sdk-path"], {
     encoding: "utf8",
   }).trim();

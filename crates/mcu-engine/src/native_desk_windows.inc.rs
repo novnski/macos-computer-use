@@ -61,6 +61,7 @@ impl DesktopOwner {
                 sessions: HashSet::new(),
                 windows: Vec::new(),
                 ignored: HashSet::new(),
+                unsettled: HashMap::new(),
                 observer: NativeDeskObserver::new(app.pid),
                 intervention: intervention.clone(),
                 _focus: focus,
@@ -84,26 +85,80 @@ impl DesktopOwner {
                 }
             }
         }
-        let mut result = Vec::new();
-        for (row, element) in rows.into_iter().zip(elements) {
-            if options
-                .window_id
-                .is_some_and(|requested| row.window_id != Some(requested))
-                || row
+        // A window shown a moment ago can still read as not movable (not yet settable, or not yet
+        // matched to its window-server row). Nothing is written for such a refusal, so its state
+        // is read again for up to 1 s before the move is refused; no AX write is repeated.
+        let settle = Instant::now() + Duration::from_secs(1);
+        let (mut rows, mut elements) = (rows, elements);
+        let mut result;
+        let mut retry_error = None;
+        loop {
+            result = Vec::new();
+            for (row, element) in rows.into_iter().zip(elements) {
+                if options
                     .window_id
-                    .is_some_and(|id| options.baseline_window_ids.contains(&id))
-            {
-                continue;
+                    .is_some_and(|requested| row.window_id != Some(requested))
+                    || row
+                        .window_id
+                        .is_some_and(|id| options.baseline_window_ids.contains(&id))
+                {
+                    continue;
+                }
+                control.check_before_dispatch()?;
+                self.allowed(control, Some(&app))?;
+                result.push(self.take_desk_window(
+                    app.pid,
+                    row,
+                    element,
+                    Some(control.session_id()),
+                    id,
+                )?);
             }
-            control.check_before_dispatch()?;
-            self.allowed(control, Some(&app))?;
-            result.push(self.take_desk_window(
-                app.pid,
-                row,
-                element,
-                Some(control.session_id()),
-                id,
-            )?);
+            let unsettled = !result.is_empty()
+                && result
+                    .iter()
+                    .all(|row| row["status"] == "refused" && row["code"] == "window_not_movable")
+                && self
+                    .desk
+                    .targets
+                    .get(&app.pid)
+                    .is_none_or(|target| target.windows.is_empty());
+            if !unsettled || Instant::now() >= settle {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            let read = self.interventions.begin(app.pid);
+            let reread = control
+                .check_before_dispatch()
+                .and_then(|_| system_windows(app.pid, control));
+            let (mut next, next_elements) = match reread {
+                Ok((next, next_elements, false)) => (next, next_elements),
+                Ok((_, _, true)) => break,
+                Err(error) => {
+                    retry_error = Some(error);
+                    break;
+                }
+            };
+            for (row, element) in next.iter_mut().zip(&next_elements) {
+                if let Some(id) = topology_window_id(element) {
+                    row.window_id = Some(id);
+                }
+            }
+            let intervention = self.interventions.finish(read, true);
+            if let Err(error) = self.interventions.validate(&intervention) {
+                retry_error = Some(error);
+                break;
+            }
+            (rows, elements) = (next, next_elements);
+        }
+        if let Some(error) = retry_error {
+            if !session_was_registered && let Some(target) = self.desk.targets.get_mut(&app.pid) {
+                target.sessions.remove(control.session_id());
+            }
+            self.desk
+                .targets
+                .retain(|_, target| !target.sessions.is_empty() || !target.windows.is_empty());
+            return Err(error);
         }
         let pending = self
             .desk
@@ -117,7 +172,13 @@ impl DesktopOwner {
             self.desk
                 .targets
                 .retain(|_, target| !target.sessions.is_empty() || !target.windows.is_empty());
-            return Err(desktop_error("window_move_refused"));
+            // Each window's own reason (window_not_movable, window_minimized, ...) and whether it
+            // was put back, so the caller can decide without probing the window again.
+            return Err(EngineError::Structured {
+                code: "window_move_refused".into(),
+                message: "Desktop operation refused: window move refused".into(),
+                details: json!({"outcome":"refused","replay":false,"windows":result}),
+            });
         }
         Ok(
             json!({"moved":result,"guarded":true,"pending":pending,"display":desktop_display_json(id),"requiresObservation":true}),
@@ -154,7 +215,7 @@ impl DesktopOwner {
         let fullscreen = system_bool(&element, "AXFullScreen", &mut budget);
         if minimized != Some(false) || fullscreen == Some(true) || !row.movable || !row.actionable {
             return Ok(
-                json!({"windowId":window_id,"status":"refused","code":if minimized==Some(true){"window_minimized"}else if fullscreen==Some(true){"window_fullscreen"}else{"window_not_movable"}}),
+                json!({"windowId":window_id,"status":"refused","code":if minimized==Some(true){"window_minimized"}else if fullscreen==Some(true){"window_fullscreen"}else{"window_not_movable"},"movable":row.movable,"actionable":row.actionable,"match":row.match_strategy,"minimizedRead":minimized.is_some()}),
             );
         }
         let original =
@@ -229,9 +290,23 @@ impl DesktopOwner {
         )
     }
     fn sweep_desk(&mut self) {
-        if self.desk.display.is_none() {
+        let Some(desk_id) = self.desk.display_id() else {
+            self.desk.pointer_on_desk = false;
             return;
+        };
+        // The desk only touches the user's displays at a corner, so the pointer should never be
+        // there. Report it once per entry; the desk never moves the pointer back by itself.
+        let pointer = hardware_pointer_location()
+            .ok()
+            .filter(|point| CGDisplay::new(desk_id).bounds().contains(point));
+        if let Some(point) = pointer
+            && !self.desk.pointer_on_desk
+        {
+            self.desk.event(
+                json!({"type":"pointer_on_agent_desk","displayId":desk_id,"x":point.x,"y":point.y}),
+            );
         }
+        self.desk.pointer_on_desk = pointer.is_some();
         unsafe {
             core_foundation_sys::runloop::CFRunLoopRunInMode(
                 core_foundation_sys::runloop::kCFRunLoopDefaultMode,
@@ -334,6 +409,13 @@ impl DesktopOwner {
                                     .and_then(|id| u32::try_from(id).ok())
                                 && let Some(target) = self.desk.targets.get_mut(&pid)
                             {
+                                let first = *target.unsettled.entry(id).or_insert_with(Instant::now);
+                                if event["code"] == "window_not_movable"
+                                    && first.elapsed() < Duration::from_secs(2)
+                                {
+                                    continue;
+                                }
+                                target.unsettled.remove(&id);
                                 target.ignored.insert(id);
                             }
                             let guarded = event["status"] == "moved";

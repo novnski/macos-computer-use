@@ -28,4 +28,20 @@ impl InterventionMonitor {
     }
 
     pub(super) fn expect_pointer(&self, _pid: i32, _x: f64, _y: f64) {}
+
+    pub(super) fn acknowledge_session(&self, _session: &str, _status: &InterventionStatus) {}
+
+    pub(super) fn require_session_acknowledged(
+        &self,
+        _session: &str,
+        _pid: i32,
+    ) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    pub(super) fn session_monitors(&self, _session: &str) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
+
+    pub(super) fn release_session(&self, _session: &str) {}
 }

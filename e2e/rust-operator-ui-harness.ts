@@ -230,8 +230,29 @@ export type Feedback = {
   } | null;
 };
 export const native = new NativeWorker();
-export const feedback = async () =>
-  (await native.request("feedback")) as Feedback;
+let slowSampled = false;
+/** Feedback readback. One that is still unanswered after 8 s samples the worker's threads once. */
+export const feedback = async () => {
+  const watchdog = setTimeout(() => {
+    if (slowSampled || workerPid <= 1) return;
+    slowSampled = true;
+    const file = resolve(directory, "sample-slow-feedback.txt");
+    const run = spawnSync(
+      "/usr/bin/sample",
+      [String(workerPid), "3", "-file", file],
+      { encoding: "utf8", timeout: 20_000 },
+    );
+    records.slowFeedback = {
+      at: new Date().toISOString(),
+      sample: run.status === 0 ? file : `unavailable: ${run.stderr}`,
+    };
+  }, 8000);
+  try {
+    return (await native.request("feedback")) as Feedback;
+  } finally {
+    clearTimeout(watchdog);
+  }
+};
 export const settled = (done: (state: Feedback) => boolean) =>
   until(feedback, done);
 export let workerPid = 0;
