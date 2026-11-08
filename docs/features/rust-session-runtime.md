@@ -38,3 +38,27 @@ sessions, child executable readback, closing one session while the other continu
 backend mismatch refusal with sessions preserved. Its Node and legacy-server paths are
 deliberately nonexistent. The suite also checks that the Rust daemon records no compatibility
 fallback. These scenarios are written but not yet run for the current candidate.
+
+## A connected server whose engine exits
+
+Coordinator decision (2026-11-08): a connected `mcu mcp` server stops after its engine dies and
+never re-registers. Failure modes, written before the implementation:
+
+1. The engine owner dies and a new engine starts at the same socket path. The server keeps sending
+   this session's calls to it: a silent migration that skips a fresh start's identity checks.
+2. An idle server exits at once, so the client's next call sees a closed connection instead of
+   `engine_transport_failed` (the agent-desk crash recovery expects that code).
+3. The server keeps answering errors forever and the client never restarts it.
+4. A call in flight when the engine dies is reported as success or replayed.
+5. Exit cleanup sends this session's disconnect to whatever engine now answers at the path.
+6. A reused PID passes for the old owner.
+7. Loss detection depends on one signal; if it fails, the new engine is used.
+
+Startup reads the engine owner (PID and start time) from engine health and binds every clone of
+the engine client to it. Each connection checks the engine socket's peer PID against that owner
+(`LOCAL_PEERPID`); a different peer marks the session lost, and a lost session sends nothing more.
+A kqueue `NOTE_EXIT` watch on the owner marks it lost as soon as it exits, and a call that fails on its own socket checks the owner directly (gone or zombie), so even a call in flight at the moment of death reports the loss. Every later call is
+answered `engine_transport_failed` with nothing sent; calls in flight end with their own transport
+failure and are never replayed. Once such a reply is written and no other request is in flight,
+the session ends, skips the disconnect, and the server exits so the client starts a verified new
+session. Covered by `rust-engine-loss`.

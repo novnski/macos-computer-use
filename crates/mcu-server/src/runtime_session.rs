@@ -124,6 +124,19 @@ pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
         .shutdown()
         .await
         .map_err(|error| format!("browser cleanup did not settle: {error}"))?;
+    // This session's engine owner is gone: never send its disconnect to whatever engine now
+    // answers at the same path. Its session ended with the engine that owned it.
+    if server
+        .remote_engine
+        .as_ref()
+        .is_some_and(mcu_engine::EngineSocketClient::owner_lost)
+    {
+        server
+            .telemetry
+            .event(mcu_telemetry::Level::Info, "session_engine_lost", None)
+            .emit();
+        return Ok(());
+    }
     let engine = server.engine.clone();
     let owner = server.session_id.clone();
     // A fresh cleanup control is deliberately independent from the cancelled request lifetime.

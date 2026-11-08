@@ -134,6 +134,7 @@ export const allSuites: Record<string, string> = {
   "rust-engine-ipc": "bun e2e/rust-engine-ipc.ts",
   "rust-engine-deadline": "bun e2e/rust-engine-deadline.ts",
   "rust-engine-read-cancel": "bun e2e/rust-engine-read-cancel.ts",
+  "rust-engine-loss": "bun e2e/rust-engine-loss.ts",
   "rust-operator-state": "bun e2e/rust-operator-state.ts",
   "rust-focus-guard": "bun e2e/rust-focus-guard.ts",
   "rust-foreground-policy": "bun e2e/rust-foreground-policy.ts",

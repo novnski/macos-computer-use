@@ -221,18 +221,7 @@ fn desktop_topology(
 ) -> Result<DesktopValue, EngineError> {
     let ids =
         CGDisplay::active_displays().map_err(|_| desktop_error("display_inventory_unavailable"))?;
-    let mut apps = applications()?;
-    // Workspace's frontmost application changes only while the main run loop runs, which a
-    // headless engine host never does. The window server's front process is always current.
-    if let Some(mut front) = super::focus::frontmost_pid().and_then(|pid| {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-            .as_deref()
-            .and_then(application)
-            .filter(|app| app.pid == pid && protected_kind(app).is_none() && !is_worker(app))
-    }) {
-        front.active = true;
-        apps.frontmost = Some(front);
-    }
+    let apps = applications()?;
     let app_by_pid = apps
         .running
         .iter()

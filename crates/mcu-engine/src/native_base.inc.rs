@@ -262,8 +262,13 @@
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
         let (inventory,foreground)=super::exception_boundary::applications()?;
-        let frontmost=foreground.as_deref().and_then(application).filter(|app|protected_kind(app).is_none()&&!is_worker(app));
+        // Workspace's frontmost application and list change only while the main run loop runs,
+        // which a headless engine host never does. The window server's front process is the
+        // same app (the one receiving key events) and always current; resolve it directly.
+        let live_front=super::focus::frontmost_pid().and_then(|pid|NSRunningApplication::runningApplicationWithProcessIdentifier(pid).as_deref().and_then(application).filter(|app|app.pid==pid)).map(|mut app|{app.active=true;app});
+        let frontmost=live_front.clone().or_else(||foreground.as_deref().and_then(application)).filter(|app|protected_kind(app).is_none()&&!is_worker(app));
         let mut running=inventory.iter().filter_map(|app|application(&app)).filter(|app|protected_kind(app).is_none()&&!is_worker(app)).collect::<Vec<_>>();
+        if let Some(front)=frontmost.as_ref().filter(|front|!running.iter().any(|app|app.pid==front.pid)){running.push(front.clone());}
         running.sort_by(|left, right| {
             left.name
                 .to_ascii_lowercase()
