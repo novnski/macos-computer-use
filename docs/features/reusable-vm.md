@@ -215,7 +215,7 @@ score is needed before claiming any change.
 
 Limitations:
 
-- Xcode 16.4 was left out to save 12 GB, so the one Xcode task (`3c1ab04a`) is [excluded and reported](evaluation-spend-ledger.md#current-exclusion-xcode-task-3c1ab04a), awaiting the user's confirmation.
+- Xcode 16.4 was left out to save 12 GB, so the one Xcode task (`3c1ab04a`) is [excluded and reported](evaluation-spend-ledger.md#current-exclusion-xcode-task-3c1ab04a). The exclusion was confirmed on 2026-11-08.
 - GIMP and Chrome fail `codesign --deep --strict` after the file-level copy, but both launch.
 
 The source archive stays at `/Volumes/iulianT7/mcu-vm/macos15-benchmark-environment/`, including the

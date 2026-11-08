@@ -116,7 +116,10 @@ try {
   assert.equal(report.excluded[0].id, xcode);
   assert.equal(report.excluded[0].source, "image-exclusion");
   assert.match(report.excluded[0].reason, /Xcode/);
-  assert.match(report.excluded[0].decision, /confirmation/);
+  assert.match(
+    report.excluded[0].decision,
+    /^Confirmed on \d{4}-\d{2}-\d{2}: keep this exclusion/,
+  );
   const named = await tasks("--tasks", xcode);
   assert.notEqual(named.exit, 0, named.output);
   assert.match(named.output, /is excluded/);

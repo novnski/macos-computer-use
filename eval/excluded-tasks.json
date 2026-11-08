@@ -4,7 +4,7 @@
     "3c1ab04a-79ef-4cc0-8dd3-5dd09d70f233": {
       "family": "macarena",
       "reason": "Needs Xcode, and Xcode 16.4 was left out of mcu-macos-27 to save 12 GB, so this task cannot pass on this image.",
-      "decision": "Awaiting the user's confirmation: restore Xcode or keep this exclusion.",
+      "decision": "Confirmed on 2026-11-08: keep this exclusion. Restoring Xcode costs 12 GB and a new benchmark baseline for one task.",
       "restore": "Import the Xcode bundle from /Volumes/iulianT7/mcu-vm/macos15-benchmark-environment/ into the guest, then delete this entry."
     }
   }

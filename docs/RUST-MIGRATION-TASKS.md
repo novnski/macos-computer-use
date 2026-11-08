@@ -28,19 +28,8 @@ Follow the [execution plan](SIMPLICITY-FIRST-EXECUTION-PLAN.md) and
 [release gates](SIMPLICITY-FIRST-RELEASE-GATES.md). Nothing here is release acceptance, and no paid
 benchmark spend is recorded.
 
-**Landed on 2026-11-07.** Nine task PRs merged into `main` at `03d70475`.
-
-| PR | Task | Result |
-| --- | --- | --- |
-| #1 | Publication authority | Atomic paired publication, exact revocation, per-cell provenance, system revoke, reset order and fenced recovery. See the [contract](features/rust-publication-authority.md). |
-| #2 | Blocked sites and workflow isolation | New `rust-blocked-sites` suite. Redirects to a blocked host are refused before the request is sent. The `rust-saved-workflows` isolation check now runs on the shared engine host. RM-052 is complete. |
-| #3 | CLI | `mcu doctor`, the safe diagnostics manifest, and install and repair recovery ([doc](features/rust-cli-doctor.md)). |
-| #4 | Operator UI | Production status menu and the `rust-operator-ui` suite. The agent-desk gate is still open. |
-| #5 | Packaging (C5) | One build manifest covers every shipped file. Build, release and `mcu install` refuse a mismatched package. Upgrade and rollback are proven without active capture. |
-| #6 | Benchmarks | A shared spend ledger enforces the $25 total across runs; it is not yet initialized. Xcode task `3c1ab04a` is excluded pending confirmation. |
-| #7 | Browser API (RM-053) | Documented gaps closed: getForUrl, snapshots, dom_cua, handles, redirects, emulation and injected content. |
-| #8 | OCR and marks | Refusal, quality and text contracts ported to the Rust engine. |
-| #9 | Waits | Wait result contract ported. `waits` passed 26/31 on its branch. |
+**Landed on 2026-11-07.** Nine task PRs merged into `main` at `03d70475`; see the
+[integration checkpoint](rust-migration/integration-2026-11-07.md) for what each one delivered.
 
 **Integrated run on `main`.** This is the first run of every ordinary suite on the merged tree:
 **86 of 132 pass**. Session `2026-11-07T21-32-11-867Z`; per-suite logs are in
@@ -77,16 +66,25 @@ guest kept `.vm-export-pending`, which correctly refused every later session, in
 `rescue-t10-2026-11-07T13-07-59-941Z`. A fresh worktree also needs `bun install --cwd eval` before the
 workflow's host check passes.
 
-**User decisions waiting.**
+**Decisions (2026-11-08).** The user delegated these decisions to the coordinator.
 
-- Xcode task `3c1ab04a` is excluded in `eval/excluded-tasks.json` (PR #6). Confirm, or restore Xcode
-  from `/Volumes/iulianT7/mcu-vm/macos15-benchmark-environment/`.
-- The frozen `macos_move` text says hover refuses windows on another Space, which is too broad under
-  a lease. The text is an immutable receipt, so it stays until the user decides.
-- For review, already merged in PR #1:
-  - `rust-js-app` now expects a bad-option refusal for `quit({force:true})` instead of a force-quit
-    refusal, because force quit is supported;
-  - publication uses a revoke-only fence instead of the drafted publication epochs.
+- **Xcode task `3c1ab04a`: the exclusion stays.** Restoring Xcode would add 12 GB to the guest and
+  need a new benchmark baseline capture, which breaks comparability, all for one task. Every run still
+  names the exclusion (`eval/excluded-tasks.json`, [ledger doc](features/evaluation-spend-ledger.md)).
+- **`macos_move` hover text: keep the lease behavior; the text changes with RM-080.** With
+  `foreground: "lease"` the engine switches to the window's Space before it hovers
+  (`native_hover.inc.rs`), like other lease actions. Without a lease it refuses
+  `hover_window_not_visible`. The description says windows on another Space are refused, which
+  understates what a lease allows. That is the safe direction, and the description must match the
+  frozen legacy receipt in `e2e/fixtures/public-catalog/` until RM-080 publishes the Rust-owned
+  catalog. Correct it then.
+- **PR #1 `quit({force:true})`: accepted.** Force quit is supported API. `rust-system-lifecycle` covers
+  it, including that a quit refusal never becomes a force quit. `rust-js-app` keeps a bad-option
+  refusal.
+- **PR #1 revoke-only fence: accepted, pending W10.** It is simpler than publication epochs and passes
+  `rust-publication-authority`. W10 reproduces the remaining cases end to end: reset between a cell's
+  return and its commit, fence overflow, and a witness dropped by output shaping. Any gap it finds
+  becomes a follow-up task.
 
 **Open items not tied to a failing suite.**
 
@@ -138,7 +136,7 @@ See [the checkpoint history](RUST-MIGRATION-HISTORY.md).
 | RM-063 | pending | RM-014, RM-061, RM-062 | Finalize signing, bundle/helper placement, entitlements, update/install/uninstall and permission-preserving upgrades. | Gate: clean-VM distribution and upgrade/rollback evidence. 2026-11-07: one build manifest for every shipped file, refusal of mismatched packages, and upgrade/rollback without active capture (PR #5). Open: the first-capture Screen Recording alert, the ordinary workflow not preparing the upgrade inputs, and notarized distribution (W7). |
 | RM-071 | complete | RM-010, RM-011 | Finish cross-process correlation, rotation/retention ownership, dropped-event accounting, crash terminal records and privacy-safe diagnostic summaries. | [Rust telemetry](features/rust-telemetry.md); `db2b4f2`; focused VM pass `2026-10-21T17-25-40-560Z`; exact-final 13-suite regression `17-26-59-224Z`. |
 | RM-072 | pending | RM-080, RM-071 | Measure and meet build, startup, gateway overhead, idle CPU/wakeups, memory attribution and telemetry-overhead gates against the frozen baseline. | Gate: repeatable before/after VM performance report. |
-| RM-080 | pending | RM-024, RM-025, RM-037–RM-045, RM-050–RM-053 | Publish the production tool catalog and schemas from the Rust MCP server with no compatibility handler for covered tools. | Gate: schema, token-budget, direct MCP and Executor E2Es pass. |
+| RM-080 | pending | RM-024, RM-025, RM-037–RM-045, RM-050–RM-053 | Publish the production tool catalog and schemas from the Rust MCP server with no compatibility handler for covered tools. | Gate: schema, token-budget, direct MCP and Executor E2Es pass. 2026-11-08: also correct the `macos_move` description, which says windows on another Space are refused, although a lease switches Space first. |
 | RM-081 | pending | RM-014, RM-063, RM-080, RM-012 | Switch app, server and gateway production defaults to Rust with an explicit rollback path that cannot replay uncertain work. | Gate: installed product runs Rust by default on a clean VM. |
 | RM-082 | pending | RM-081, RM-083 | Delete retired TypeScript/Swift runtime code only after every observable contract has a Rust owner and E2E deletion artifact. | Gate: distributable contains no runtime Node/Bun/Swift dependency. |
 | RM-083 | pending | RM-081 | Run all configured build/check/format gates and every E2E suite on the exact cutover commit, including clean install and rollback. | Gate: one complete immutable VM artifact set. |
@@ -150,9 +148,8 @@ See [the checkpoint history](RUST-MIGRATION-HISTORY.md).
 
 1. Work streams W1–W10 (delegated 2026-11-07) fix the 46 failing suites and the open items above.
    Merge their PRs, then rerun the complete ordinary matrix on `main` with `rust-distribution` last.
-2. The user confirms the Xcode exclusion or restores Xcode before the first paid benchmark.
+2. Initialize the spend ledger before any paid run. The Xcode exclusion is confirmed.
 3. Start the rest of Wave 2: C2 capture artifacts and C3 native search projection.
-4. Initialize the spend ledger before any paid run.
-5. Complete remaining features: `RM-025`, `RM-044`, `RM-045`, `RM-050`–`RM-053`, `RM-060`–`RM-063`.
-6. Cut over and retire: `RM-080`–`RM-083`, `RM-012`, `RM-014`. Then performance and benchmarks:
+4. Complete remaining features: `RM-025`, `RM-044`, `RM-045`, `RM-050`–`RM-053`, `RM-060`–`RM-063`.
+5. Cut over and retire: `RM-080`–`RM-083`, `RM-012`, `RM-014`. Then performance and benchmarks:
    `RM-072`, `RM-084`, `RM-085`.
