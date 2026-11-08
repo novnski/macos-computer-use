@@ -257,4 +257,7 @@ try {
     JSON.stringify({ outcome, failure, checks, records }, null, 2),
   );
   console.log(JSON.stringify({ outcome, failure, checks, artifact: dir }));
+  // Always end once the result is reported: an open handle (the fixture's child process, the MCP
+  // transport) once kept a failed run alive until the VM session was killed (W10, 2026-11-07).
+  process.exit(outcome === "passed" ? 0 : 1);
 }

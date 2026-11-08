@@ -66,7 +66,13 @@ Each item lists the failure and the required behaviour. Codes follow
     off the desk afterwards). Report `window_not_movable` / `window_move_refused` for
     that window and put it back at its original frame. Never retry blindly. When no window
     moved, the refusal's `details.windows` lists each window's own code and whether it was
-    put back.
+    put back, plus `movable`, `actionable` and `match` for a `window_not_movable` window.
+12a. **Window shown a moment ago reads as not movable** (not yet settable, or not yet matched
+    to its window-server row). Nothing is written for that refusal, so its state is read
+    again: for up to 1 s by `move`, and for 2 s of sweeps for a new window of a guarded app.
+    Only then is it refused or left alone. On the VM an Electron window moved a moment after
+    `ready` was refused this way, and the escape guard's new window was refused on its first
+    sweep and then ignored for good.
 13. **Full-screen window** (own Space; AX moves are ignored or break the Space).
     Refuse with `window_fullscreen`; never exit full screen implicitly.
 14. **Minimized window.** Skip with `window_minimized`; never unminimize it, which would

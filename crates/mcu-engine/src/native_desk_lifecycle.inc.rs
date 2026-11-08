@@ -19,6 +19,9 @@ struct NativeDeskTarget {
     sessions: HashSet<String>,
     windows: Vec<NativeDeskWindow>,
     ignored: HashSet<u32>,
+    /// New windows the sweep refused as not movable, by first refusal: one shown a moment ago may
+    /// not be settable or matched to its window-server row yet, so it is read again for 2 s.
+    unsettled: HashMap<u32, Instant>,
     observer: Option<NativeDeskObserver>,
     intervention: InterventionStatus,
     _focus: super::focus::FocusActionGuard,
