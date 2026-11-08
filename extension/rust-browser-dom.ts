@@ -5,6 +5,7 @@ import type {
   FrameTree as Tree,
   FrameWorld as World,
 } from "./rust-browser-frame-types";
+import { graftFrameTrees } from "./rust-browser-frames";
 import { Refusal, type Rule } from "./rust-browser-policy";
 import type { BrowserContext, Reply, Send } from "./rust-browser-types";
 import { rustDocumentOperation } from "./rust-document";
@@ -31,22 +32,14 @@ export async function rustDocumentRuntime(
   policy: Rule[],
 ): Promise<RustDocumentRuntime> {
   const tree = (await send("Page.getFrameTree")).frameTree as Tree;
+  const subtrees: Tree[] = [];
   for (const session of context.sessions?.(tabId) ?? []) {
     const child = await context
       .send(tabId, "Page.getFrameTree", {}, session)
       .catch(() => undefined);
-    const subtree = child?.frameTree as Tree | undefined;
-    if (!subtree) continue;
-    const queue = [tree];
-    while (queue.length) {
-      const current = queue.pop();
-      if (current?.frame.id === subtree.frame.id) {
-        current.childFrames = subtree.childFrames;
-        break;
-      }
-      queue.push(...(current?.childFrames ?? []));
-    }
+    if (child?.frameTree) subtrees.push(child.frameTree as Tree);
   }
+  if (tree) graftFrameTrees(tree, subtrees);
   if (!tree?.frame?.id) throw new Refusal("frame_unavailable");
   const scopedSend = (session?: string): Send =>
     session

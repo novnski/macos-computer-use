@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -6,6 +7,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Client } from "@modelcontextprotocol/client";
 
 export async function phase2(suiteContext: {
+  chromeApp: string;
+  held: typeof import("./transfers.js").held;
   download: typeof import("./transfers.js").download;
   a: Client;
   b: Client;
@@ -26,6 +29,8 @@ export async function phase2(suiteContext: {
   passed: typeof import("./transfers.js").passed;
 }) {
   const {
+    chromeApp,
+    held,
     download,
     a,
     b,
@@ -126,19 +131,42 @@ export async function phase2(suiteContext: {
   record("existing request routes are preserved and conflicts are explicit");
   const sameTab = await client("transfer-same-tab");
   await js(sameTab, bind("a"));
-  const busyBefore = requests.get("/slow") ?? 0;
-  const ownedSlow = download(a, "Download slow");
-  void ownedSlow.catch(() => {});
+  const tabOf = async (owner: Client) =>
+    jsonOutput(
+      (
+        await js(
+          owner,
+          "nodeRepl.write(JSON.stringify({evidence:{tab:t.providerTabId}}));",
+        )
+      ).text,
+    ).evidence.tab;
+  const ownerTabs = { a: await tabOf(a), sameTab: await tabOf(sameTab) };
+  const heldBefore = requests.get("/held") ?? 0;
+  const ownedHeld = download(a, "Download held");
+  void ownedHeld.catch(() => {});
   await until(
-    async () => requests.get("/slow") ?? 0,
-    (count) => count > busyBefore,
+    async () => requests.get("/held") ?? 0,
+    (count) => count > heldBefore,
   );
+  // The owner's download cannot finish until it is released, so the second owner's attempt is
+  // provably concurrent (the slow download finished first in the 2026-11-07 run). The fallback
+  // release keeps the owner inside its lease if the second owner's call is held up behind it.
+  const fallback = setTimeout(() => held.release(), 8000);
+  const busyStarted = Date.now();
   const busy = await js(
     sameTab,
-    "try { await t.playwright.waitForEvent('download',{timeout:1500}); } catch(error) { nodeRepl.write(JSON.stringify({evidence:{error:String(error)}})); }",
+    "var armStarted=Date.now(); try { await t.playwright.waitForEvent('download',{timeout:1500}); } catch(error) { nodeRepl.write(JSON.stringify({evidence:{error:String(error),elapsedMs:Date.now()-armStarted}})); }",
   );
+  const busyElapsedMs = Date.now() - busyStarted;
+  clearTimeout(fallback);
+  held.release();
+  record("same-tab attempt while the owner's download is held", {
+    ownerTabs,
+    busyElapsedMs,
+    reply: busy.text.slice(0, 600),
+  });
   assert.match(busy.text, /download_busy/);
-  await ownedSlow;
+  await ownedHeld;
   await sameTab.close();
   record("a second owner cannot collect or cancel the first owner's download");
 
@@ -179,8 +207,18 @@ export async function phase2(suiteContext: {
     async () => requests.get("/slow") ?? 0,
     (count) => count > stopBefore,
   );
-  // The native operator menu has its own suite; this asserts what Stop does to a transfer.
-  await writeFile(operatorFile, JSON.stringify({ action: "stop_all" }));
+  // The native operator menu has its own suite; this asserts what Stop does to a transfer. The
+  // legacy suite pressed "Stop using <browser>", so this is per-app Stop: Stop all pauses every
+  // session until Resume (rust-operator-state), which no fresh task could show continuing past.
+  const key = execFileSync(
+    "/usr/bin/defaults",
+    ["read", `${chromeApp}/Contents/Info`, "CFBundleIdentifier"],
+    { encoding: "utf8" },
+  ).trim();
+  await writeFile(
+    operatorFile,
+    JSON.stringify({ action: "stop_target", key, name: "Chrome" }),
+  );
   await until(
     async () => existsSync(operatorFile),
     (present) => !present,
