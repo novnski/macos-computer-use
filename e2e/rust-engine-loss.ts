@@ -196,7 +196,7 @@ try {
   });
   assert.equal(observed.ok, true, JSON.stringify(observed.error));
   assert.equal(
-    (await call(busy.client, "macos_permissions")).ok,
+    (await call(busy.client, "macos_list_apps")).ok,
     true,
     "busy client starts on engine A",
   );
