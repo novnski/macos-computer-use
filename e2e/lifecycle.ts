@@ -165,7 +165,13 @@ try {
   // stretches between actions, and goes away when the task ends.
   const task = new NativeWorker();
   try {
-    await task.request("browser_activity", { name: "Lifecycle task" });
+    // Start a task with one feedback row. The Rust browser_activity takes the browser pid, a
+    // browser operation and a delivery state (presentation_engine.inc.rs), not the legacy name.
+    await task.request("browser_activity", {
+      pid: process.pid,
+      operation: "browser.name_session",
+      delivery: "delivered_unverified",
+    });
     await new Promise((r) => setTimeout(r, 31000));
     const idle = await task.request("feedback");
     observations.push({ idleTask: idle });
