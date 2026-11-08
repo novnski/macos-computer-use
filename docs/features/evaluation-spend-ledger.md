@@ -79,8 +79,8 @@ bun eval/runner.ts tasks --suite macarena   # no VM, no model: what runs and wha
 
 ### Current exclusion: Xcode task `3c1ab04a`
 
-**Awaiting the user's confirmation.** The tracker asks the user to restore Xcode or exclude this
-task before the first paid benchmark. It is excluded for now so that it costs nothing. Xcode 16.4
+**Confirmed on 2026-11-08.** The exclusion stays. Restoring Xcode would add 12 GB to the guest and
+require a new benchmark baseline capture, which breaks comparability, all for one task. Xcode 16.4
 was left out of `mcu-macos-27` to save 12 GB. The bundle is still in
 `/Volumes/iulianT7/mcu-vm/macos15-benchmark-environment/`. Restoring it means importing that bundle,
 checking the guest's free disk space and app inventory, then deleting the entry.
