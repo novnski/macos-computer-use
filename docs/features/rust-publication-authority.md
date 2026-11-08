@@ -60,6 +60,16 @@ concurrent callers converge. Reads and cleanup requests are never fenced, and ot
 11. A publication failure rewrites a dispatched action's outcome or invites replay.
 12. A look read during user input is revoked at publication, so the next action reports `stale_observation`
     instead of the intervention refusal.
+13. Output shaping alone, with no transport fault, removes an emitted look's text, so the look stays
+    usable as script-held authority although nobody saw it in full.
+14. A reset lands after a cell returned, while its commit is in flight, and reports success while
+    that look is alive.
+15. Past 256 pending revokes the fence reopens, or closes other sessions.
+
+Cases 13–15 were added on 2026-11-08 (W10). Case 13 found a real gap: when the JavaScript layer
+removed a witness, the candidate disappeared before the server saw it, so the server's "dropped
+output" revoke never ran and the ID was accepted for later cells. A removed witness now leaves the
+candidate marked `Dropped`, and the server revokes it like any other unwitnessed look.
 
 ## Known limits
 
@@ -68,7 +78,8 @@ concurrent callers converge. Reads and cleanup requests are never fenced, and ot
   session never retires it.
 - If a reset lands after a cell returned and before its commit took the gate, the candidate's revoke can finish
   just after the reset reports. That cell's result was never returned, and the new generation's ledger cannot
-  admit its ID.
+  admit its ID. Nothing outside the server can hold that window, so it is not reproduced end to end. Case 14
+  holds the commit's engine request instead, which covers a reset after the gate.
 - The handler handoff is the last boundary the server can witness. Client receipt cannot be proven.
 - `publication_unconfirmed` leaves revoked IDs in the result body. They are refused, and the notice says to observe.
 - `mark_paired_public` in `native_batch_completion.inc.rs` is now redundant with the atomic pair and can be removed

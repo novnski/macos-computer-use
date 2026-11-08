@@ -47,9 +47,6 @@
         use objc2_screen_capture_kit::{
             SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
         };
-        let diagnostic = case35_capture_diagnostic_enabled(target_key.as_deref(), control)
-            .then(|| std::sync::Arc::new(Mutex::new(None::<serde_json::Value>)));
-        let callback_diagnostic = diagnostic.clone();
         let capture_job=CaptureJob::begin(control,target_key)?;
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
         let callback_control = control.clone();
@@ -82,21 +79,10 @@
                 .iter()
                 .find(|candidate| unsafe { candidate.windowID() } == window_id)
             else {
-                if let Some(slot) = &callback_diagnostic {
-                    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(serde_json::json!({
-                        "stage":"sck_window_missing", "selectedCGWindowId":window_id,
-                        "sckOwnerInventory":"not_collected",
-                    }));
-                }
                 let _ = sender.send(Err(EngineError::WindowNotFound));
                 return;
             };
             if unsafe { window.owningApplication() }.is_none_or(|app| unsafe { app.processID() } != pid) {
-                if let Some(slot) = &callback_diagnostic {
-                    *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(serde_json::json!({
-                        "stage":"sck_owner_mismatch", "selectedCGWindowId":window_id, "ownerMatches":false,
-                    }));
-                }
                 let _ = sender.send(Err(EngineError::WindowNotFound));
                 return;
             }
@@ -111,13 +97,6 @@
             let live_bounds = match capture_window_bounds(pid, window_id) {
                 Ok(value) => value,
                 Err(error) => {
-                    if matches!(&error, EngineError::WindowNotFound)
-                        && let Some(slot) = &callback_diagnostic
-                    {
-                        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(serde_json::json!({
-                            "stage":"sck_cg_revalidation_missing", "selectedCGWindowId":window_id,
-                        }));
-                    }
                     let _ = sender.send(Err(error));
                     return;
                 }
@@ -231,12 +210,6 @@
                 Ok(result) => {
                     capture_checkpoint(control)?;
                     if Instant::now() >= deadline { return Err(EngineError::CaptureTimeout); }
-                    if matches!(&result, Err(EngineError::WindowNotFound))
-                        && let Some(slot) = &diagnostic
-                        && let Some(value) = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
-                    {
-                        case35_capture_diagnostic_store(value);
-                    }
                     return result;
                 },
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {

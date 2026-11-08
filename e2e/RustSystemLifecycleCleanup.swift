@@ -30,7 +30,7 @@ struct Report: Codable {
     var actions: [Action] = []
     var errors: [String] = []
 }
-enum Failure: Error { case refused(String); case pathUnavailable(Int32) }
+enum Failure: Error { case refused(String); case pathUnavailable(Int32); case exiting(Int32) }
 var report = Report()
 
 func process(_ pid: Int32) -> (String?, proc_bsdinfo)? {
@@ -55,7 +55,8 @@ func identity(_ pid: Int32, path: String, info: proc_bsdinfo) throws -> Identity
 func stillOwned(_ expected: Identity) throws -> Bool {
     guard let (observedPath, info) = process(expected.pid) else {
         if kill(expected.pid, 0) != 0 && errno == ESRCH { return false }
-        throw Failure.refused("cannot revalidate live pid \(expected.pid)")
+        // The pid still exists but its kernel record is gone: it is being reaped. Not yet reusable.
+        throw Failure.exiting(expected.pid)
     }
     if info.pbi_status == SZOMB || info.pbi_start_tvsec != expected.startSeconds || info.pbi_start_tvusec != expected.startMicros { return false }
     guard let path = observedPath else { throw Failure.pathUnavailable(expected.pid) }
@@ -69,13 +70,15 @@ func waitForExit(_ expected: Identity, seconds: Double) throws -> Bool {
     while ProcessInfo.processInfo.systemUptime < deadline {
         // A signalled process loses its kernel path while it exits, before it is a zombie. Its start
         // time has already matched, so keep waiting. Signalling it still requires a readable path.
-        do { if try !stillOwned(expected) { return true } } catch Failure.pathUnavailable {}
+        // Later in the same exit it can also lose its kernel record while its pid still exists.
+        do { if try !stillOwned(expected) { return true } } catch Failure.pathUnavailable {} catch Failure.exiting {}
         usleep(10_000)
     }
-    return try !stillOwned(expected)
+    do { return try !stillOwned(expected) } catch Failure.exiting { return false }
 }
 func signal(_ expected: Identity, value: Int32, label: String) throws {
-    guard try stillOwned(expected) else { return }
+    // Never signal a process that cannot be revalidated; one already exiting needs no signal.
+    do { guard try stillOwned(expected) else { return } } catch Failure.exiting { return }
     if kill(expected.pid, value) != 0 && errno != ESRCH {
         throw Failure.refused("\(label) failed for pid \(expected.pid): \(errno)")
     }

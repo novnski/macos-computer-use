@@ -1,7 +1,8 @@
 // Failure inventory before implementation: mismatched default suite maps; implicit
 // benchmarks; missing paired dependencies; unknown changes under-tested; untracked
 // sources omitted from provenance; dirty/primary/evidence-bearing worktrees retired;
-// stale approval or active compiler accepted; helper cache stale/corrupt/failed compile.
+// stale approval or active compiler accepted; helper cache stale/corrupt/failed compile;
+// artifact rescue and per-suite timeout (see e2e/workflow-maintenance-rescue.ts).
 // Real CLI, Git worktrees and Swift compiler are exercised only inside the VM.
 import assert from "node:assert/strict";
 import {
@@ -17,6 +18,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { verifyRescueAndTimeout } from "./workflow-maintenance-rescue.js";
 
 if (process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
   throw new Error("guest-only");
@@ -257,6 +259,7 @@ try {
     (await readdir(resolve(first, ".."))).filter((n) => n === "helper").length,
     1,
   );
+  await verifyRescueAndTimeout(project, sandbox, results);
   const result = {
     outcome: "passed",
     checks: results.length,

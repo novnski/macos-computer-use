@@ -1,5 +1,5 @@
 // The same process: pid, bundle, executable and launch date. A display field (name, activation)
-// can change while the process starts, so it is recorded but is not identity.
+// can change while the process starts, so it is not identity.
 fn lifecycle_same_process(expected: &AppIdentity, current: &AppIdentity) -> bool {
     expected.app.pid == current.app.pid
         && expected.app.bundle_id == current.app.bundle_id
@@ -7,45 +7,12 @@ fn lifecycle_same_process(expected: &AppIdentity, current: &AppIdentity) -> bool
         && expected.launched_at == current.launched_at
 }
 
-#[derive(Default)]
-struct LifecycleStartProbe {
-    polls_before_executable: u32,
-    display_changes: Vec<&'static str>,
-}
-
-impl LifecycleStartProbe {
-    fn note_display(&mut self, expected: &AppIdentity, current: &AppIdentity) {
-        for (field, changed) in [
-            ("name", expected.app.name != current.app.name),
-            ("active", expected.app.active != current.app.active),
-            (
-                "activationPolicy",
-                expected.app.activation_policy != current.app.activation_policy,
-            ),
-        ] {
-            if changed && !self.display_changes.contains(&field) {
-                self.display_changes.push(field);
-            }
-        }
-    }
-
-    // Codes and counts only, for the verified private VM.
-    fn diagnostic(&self) -> Option<serde_json::Value> {
-        crate::foreground::private_vm_diagnostics().then(|| {
-            serde_json::json!({
-                "pollsBeforeExecutable": self.polls_before_executable,
-                "displayChanges": self.display_changes,
-            })
-        })
-    }
-}
-
 pub(super) fn start_application(
     plan: &super::app_lifecycle::StartPlan,
     control: &RequestControl,
     checkpoint: impl Fn() -> Result<(), EngineError>,
     launched: impl Fn(&RunningApplication),
-) -> Result<(RunningApplication, Option<serde_json::Value>), EngineError> {
+) -> Result<RunningApplication, EngineError> {
     use std::process::{Command, Stdio};
     control.check_before_dispatch()?;
     if system_launch_identity(&plan.launch.path)? != plan.launch {
@@ -86,7 +53,6 @@ pub(super) fn start_application(
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut enrolled: Option<AppIdentity> = None;
-    let mut probe = LifecycleStartProbe::default();
     loop {
         control
             .check_after_dispatch()
@@ -149,19 +115,15 @@ pub(super) fn start_application(
                     "launched_identity_changed:{field}"
                 )));
             }
-            if !executable_matches {
-                probe.polls_before_executable += 1;
-            } else {
-                if let Some(expected) = &enrolled {
-                    probe.note_display(expected, &identity);
-                } else {
+            if executable_matches {
+                if enrolled.is_none() {
                     launched(&app);
                     enrolled = Some(identity.clone());
                 }
                 if finished && native.isFinishedLaunching() {
                     system_revalidate_handle(&identity, &native)
                         .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
-                    return Ok((app, probe.diagnostic()));
+                    return Ok(app);
                 }
             }
         } else if enrolled.is_some() {
