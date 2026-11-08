@@ -233,6 +233,12 @@ pub struct PerceptionImage {
     pub region: ElementFrame,
     pub image_region: ElementFrame,
     /// Display captures only: every drawn window, front to back.
+    /// Window screenshots without windowId, when the app has several windows: which rule chose
+    /// this one (`focused`, `main`, `on_screen`) and the others (ID and title, at most 8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_choice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_windows: Option<Vec<serde_json::Value>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub windows: Option<Vec<DisplayImageWindow>>,
     /// Display captures only: windows and apps left out, counted without names.
@@ -422,6 +428,12 @@ pub struct PerceptionResult {
     pub ocr: Option<OcrResult>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub marks: Option<MarksResult>,
+    /// How the paired image was validated against the tree (docs/features/rust-paired-coherence.md).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coherence: Option<serde_json::Value>,
+    /// Attempts a settling UI needed; absent after one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_attempts: Option<u32>,
 }
 
 pub(crate) fn error(code: &str, message: &str) -> crate::EngineError {

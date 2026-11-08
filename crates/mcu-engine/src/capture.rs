@@ -29,6 +29,9 @@ pub struct ScreenCapture {
     /// Engine-private source time survives post-capture privacy/OCR work; wire format stays stable.
     #[serde(skip)]
     pub(crate) source_time: Option<(std::time::Instant, String)>,
+    /// Engine-private: which rule chose the window when none was requested.
+    #[serde(skip)]
+    pub(crate) window_choice: Option<&'static str>,
 }
 
 /// Geometry is in global desktop points. Rotation describes the physical display;

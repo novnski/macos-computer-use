@@ -385,6 +385,7 @@ mod native {
     include!("native_app_inventory.inc.rs");
     include!("native_qt_apps.inc.rs");
     include!("native_wait_observer.inc.rs");
+    include!("native_pair_monitor.inc.rs");
     include!("native_wait_workspace.inc.rs");
 }
 

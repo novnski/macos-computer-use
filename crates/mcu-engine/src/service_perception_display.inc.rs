@@ -215,6 +215,8 @@ fn perception_display_image(
             height: crop.height * f64::from(retained.returned_height)
                 / f64::from(source.pixel_height),
         },
+        window_choice: None,
+        other_windows: None,
         windows: Some(
             source
                 .windows
