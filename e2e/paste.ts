@@ -48,6 +48,16 @@ for (const [name, args] of [
   );
   assert.equal(result.status, 0, `Compile ${name}; see ${dir}`);
 }
+// The Rust worker defaults to foreground mode Never. Every step activates and pastes into this
+// suite's own fixture, so its isolated daemon gets a private Always policy, as the runner gives
+// native-actions. The user's policy file is never read or changed.
+const foregroundPolicy = resolve(dir, "foreground-policy.json");
+await writeFile(
+  foregroundPolicy,
+  `${JSON.stringify({ mode: "always", idleSeconds: 30 })}\n`,
+  { mode: 0o600 },
+);
+process.env.MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE ??= foregroundPolicy;
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();
 process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon";
@@ -160,7 +170,8 @@ function children(parent: number) {
       (row) =>
         row &&
         Number(row[2]) === parent &&
-        row[3]?.includes("--clipboard-lease"),
+        // The Rust worker's clipboard owner (the legacy Swift flag was --clipboard-lease).
+        row[3]?.includes("--pasteboard-lease-child"),
     )
     .map((row) => Number(row?.[1]));
 }
@@ -311,7 +322,17 @@ try {
     ["-p", String(daemonPid), "-o", "command="],
     { encoding: "utf8" },
   );
-  assert.ok(command.includes(process.env.MACOS_COMPUTER_USE_SOCKET_PATH));
+  // Only ever kill this run's isolated daemon. The Rust `mcu worker-daemon SOCKET` keeps the
+  // private socket on `mcu-server --daemon SOCKET`; the PID that owns the engine and its lease
+  // child is the staged test worker app, which never takes the socket argument.
+  const socketPath = process.env.MACOS_COMPUTER_USE_SOCKET_PATH ?? "";
+  assert.ok(
+    socketPath &&
+      execFileSync("ps", ["-axo", "command="], { encoding: "utf8" })
+        .split("\n")
+        .some((line) => line.includes("--daemon") && line.includes(socketPath)),
+    "the isolated daemon serves this run's private socket",
+  );
   assert.ok(command.includes(process.env.MACOS_COMPUTER_USE_APP_PATH));
   // A pending Screen Recording confirmation would lose the user's answer if its asker died.
   const consent = await waitForConsentSettled(() => queryWorker("permissions"));

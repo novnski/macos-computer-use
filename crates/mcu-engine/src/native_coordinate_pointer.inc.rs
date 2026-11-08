@@ -57,6 +57,17 @@ fn prepare_coordinate_pointer(
     if !window_bounds.contains(&point) {
         return Err(EngineError::PointerOutsideWindow);
     }
+    let gate = modal_gate(app.pid);
+    let frame = ElementFrame {
+        x: window_bounds.origin.x,
+        y: window_bounds.origin.y,
+        width: window_bounds.size.width,
+        height: window_bounds.size.height,
+    };
+    if !gate.is_empty() && gate.blocks_point((Some(expected.window_id), frame), point.x, point.y) {
+        return Err(blocked_by_modal(&app));
+    }
+    protected_cover(&app, expected.window_id, point.x, point.y)?;
 
     if set_window_location().is_none() {
         return Err(EngineError::WindowRoutingUnavailable);

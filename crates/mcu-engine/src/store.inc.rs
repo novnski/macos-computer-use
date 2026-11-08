@@ -106,10 +106,16 @@ impl ObservationStore {
     fn insert(&mut self, id: String, observation: &Observation, options: ObserveOptions, owner_session: &str, freshness_generation: u64) {
         self.prune();
         let pid = observation.app.pid;
+        // A newer look replaces only this session's older look of the app. Another session's
+        // authority is never revoked by a read; cross-session actions are fenced by the shared
+        // freshness generation, intervention stamps and dispatch-time target revalidation.
         let replaced = self
             .active
             .iter()
-            .filter_map(|(key, value)| (value.app.pid == pid).then_some(key.clone()))
+            .filter_map(|(key, value)| {
+                (value.app.pid == pid && value.owner_session == owner_session)
+                    .then_some(key.clone())
+            })
             .collect::<Vec<_>>();
         for old in replaced {
             self.retire(&old);

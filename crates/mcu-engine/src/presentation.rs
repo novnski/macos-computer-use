@@ -89,8 +89,10 @@ impl Presentation {
                 app_name: entry.app_name.clone(),
                 target_key: entry.target_key.clone(),
                 display_requested: false,
+                operation: entry.operation.clone(),
             });
         task.last_request_ms = entry.started_ms;
+        task.operation.clone_from(&entry.operation);
         if matches!(entry.state.as_str(), "waiting" | "acting") {
             task.in_flight = task.in_flight.saturating_add(1);
         }

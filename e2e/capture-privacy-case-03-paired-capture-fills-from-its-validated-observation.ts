@@ -19,9 +19,13 @@ export async function scenario3(suiteContext: {
   });
   check("paired capture succeeds", paired.ok, paired.error);
   const shot = paired.data.screenshot;
+  // The Rust engine fills paired captures from the same complete secure-field scans before and
+  // after the pixels as every other capture (not from the observation's element frames).
   check(
-    "paired capture reports redactions 1 from the observation",
-    shot?.redactions === 1 && shot?.redaction?.source === "observation",
+    "paired capture reports redactions 1 from a complete scan",
+    shot?.redactions === 1 &&
+      shot?.redaction?.source === "scan" &&
+      shot?.redaction?.complete === true,
     shot && { redactions: shot.redactions, redaction: shot.redaction },
   );
   if (!paired.images[0] || !suiteContext.secretBox) return;

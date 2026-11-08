@@ -58,6 +58,10 @@ dispatch** with `text_keys_require_foreground`/`refused`: no value, caret, key o
 change. That refusal does not consume the observation. The same observation ID must then work
 with explicit `value`, producing the exact value/caret and a trusted DOM input event with no key
 events or user-focus loss. A separate default-`auto` background case confirms the value route.
+On macOS 27, background Chrome exposes no app `AXFocusedUIElement`, or only a focused `AXGroup`
+above the editor. The value route therefore uses the Chromium key route's focus proof: the exact
+observed editor must report `AXFocused`, and any app focus must be that editor or an `AXGroup`
+ancestor of it. Other apps keep the exact app-focus check.
 With an authorized foreground lease, Chrome keys must produce trusted key and input events and
 restore the prior app/window. There is no synthetic-focus workaround for background typed keys.
 

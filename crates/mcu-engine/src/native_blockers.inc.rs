@@ -34,7 +34,7 @@ pub(super) fn blocker_snapshot(
                 window_names_readable,
             });
         }
-        let observation = observe(
+        let mut observation = observe(
             &ObserveOptions::bounded(AppTarget::Pid { pid: app.pid }, limit, max_depth)
                 .with_blockers(true)
                 .passive_only(),
@@ -42,6 +42,8 @@ pub(super) fn blocker_snapshot(
             ttl,
             control,
         )?;
+        attach_sheet_windows(&mut observation, app.pid);
+        attach_automation_prompt(&mut observation, &app);
         return Ok(BlockerSnapshot {
             target: Some(app),
             observation: Some(observation),
@@ -127,6 +129,13 @@ fn external_blockers(
                 layer: Some(window.layer),
                 readable: false,
                 text_truncated: false,
+                file_panel: false,
+                close_button: false,
+                close_button_element_id: None,
+                default_button: None,
+                cancel_button: None,
+                remote_service: None,
+                automation_prompt: None,
             })
         })
         .collect::<Vec<_>>();
@@ -291,6 +300,13 @@ fn foreign_modal_blocker(
             layer: Some(window.layer),
             readable: true,
             text_truncated: summary.truncated,
+            file_panel: false,
+            close_button: false,
+            close_button_element_id: None,
+            default_button: None,
+            cancel_button: None,
+            remote_service: None,
+            automation_prompt: None,
         });
     }
     None

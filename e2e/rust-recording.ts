@@ -345,16 +345,18 @@ try {
     );
   }
   checks.push({ name: "playable_masked_video", status: completed, video });
-  checks.push({
-    name: "continuous_native_stream",
-    evidence: await continuousRecordingEvidence(
-      connection.client,
-      args,
-      probe,
-      query,
-      artifact,
-    ),
-  });
+  const continuous = await continuousRecordingEvidence(
+    connection.client,
+    args,
+    probe,
+    query,
+    artifact,
+  );
+  checks.push({ name: "continuous_native_stream", evidence: continuous });
+  // The continuous recordings belong to this session too; the newest one is what a status read
+  // without an ID must still return after a cancelled start.
+  const newestBeforeCancel = continuous.at(-1)?.status.recordingId;
+  assert.ok(newestBeforeCancel, "continuous evidence recorded no status");
   assert.deepEqual(
     await data(connection, "stop", { recording_id: completed.recordingId }),
     completed,
@@ -365,7 +367,7 @@ try {
       connection.client,
       root,
       privateDirectory,
-      completed.recordingId,
+      newestBeforeCancel,
     ),
   });
   await refuse(

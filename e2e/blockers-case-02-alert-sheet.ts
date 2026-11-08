@@ -69,13 +69,14 @@ export async function scenario2(suiteContext: {
     "second window click",
   );
   // The JavaScript API reports the same blockers and surfaces the refusal as an error string.
+  // Rust tree lines read `[N] @ref AXButton title="…"`; the legacy form was `[N] AXButton "…"`.
   const js = await client.callTool({
     name: "js",
     arguments: {
       code: `const app = await cua.getApp(${JSON.stringify(fixtureId)});
 const found = await app.getBlockers({ emit: false });
 const text = await app.getAXState({ emit: false, disableDiffing: true });
-const id = Number(text.match(/\\[(\\d+)\\] AXButton "Main Action"/)[1]);
+const id = Number(text.match(/\\[(\\d+)\\] (?:@[^ ]+ )?AXButton (?:title=)?"Main Action"/)[1]);
 let error = "";
 try { await app.click(id); } catch (caught) { error = String(caught); }
 nodeRepl.write(JSON.stringify({ kinds: found.map((item) => item.kind), error }));`,

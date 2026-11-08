@@ -29,6 +29,7 @@
     }
 
     include!("native_observation_fair.inc.rs");
+    include!("native_observation_blocker_fields.inc.rs");
 
     fn visit_observation_node(
         element: &AXUIElement,
@@ -125,6 +126,8 @@
                     .map(bool::from)
             })
             .flatten();
+        let (default_button, cancel_button, remote_owner) =
+            observation_blocker_fields(traversal, element, role.as_deref(), modal.is_some());
         let settable = (!secure
             && role
                 .as_deref()
@@ -206,6 +209,9 @@
             focused,
             child_count,
             frame: element_frame,
+            default_button,
+            cancel_button,
+            remote_owner,
         });
         if traversal.wanted.is_some() && traversal.selected.is_some() {
             return;

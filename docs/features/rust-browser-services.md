@@ -3,7 +3,11 @@
 The Rust browser session owns opaque browser/tab handles, isolated Chrome profiles,
 completed download objects and private artifact publication. Extension service state is
 scoped to its exact client, task and tab. Explicit site blocks are checked on each call,
-frame and network redirect; a service never retries a triggering input.
+frame and network redirect; a service never retries a triggering input. Navigations run with
+request-stage interception, so a redirect hop to a blocked site is refused before it is sent:
+`goto` (including frame-scoped `goto`, also on an out-of-process frame's own target), `reload`,
+history moves and a new tab's first navigation. `new_tab` opens `about:blank` because Chrome
+would start a URL before any interception existed; `tabs.new` then navigates it through `goto`.
 
 `tab.dev.network` captures bounded request metadata and strips query/fragment values from
 summaries. `tab.dev.trace` streams the real Chrome trace, summarizes main-thread long tasks,

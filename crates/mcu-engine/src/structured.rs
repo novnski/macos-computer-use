@@ -12,6 +12,8 @@ use std::{
 
 #[path = "structured_checks.rs"]
 mod checks;
+#[path = "structured_files.rs"]
+mod files;
 #[path = "structured_intents.rs"]
 mod intents;
 #[path = "structured_process.rs"]
@@ -20,6 +22,7 @@ mod process;
 mod scripts;
 #[path = "structured_shortcuts.rs"]
 mod shortcuts;
+use files::{Directory, utf8, write_private};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StructuredOptions {
@@ -41,6 +44,8 @@ struct State {
     app_changes: HashMap<i32, u64>,
     observed: HashMap<(String, i32), (u64, String)>,
     session_births: HashMap<String, (uuid::Uuid, u64)>,
+    /// Why the newest change happened, keyed by app (None: every app), with its generation.
+    reasons: HashMap<Option<i32>, (u64, &'static str)>,
 }
 struct Run<'a> {
     id: String,
@@ -67,7 +72,7 @@ impl Registry {
     /// A dispatched action left this app's effect unconfirmed or changed its window context.
     /// Every session must publish a fresh look after this generation before observation-free input.
     pub(crate) fn require_public_look_after(&self, pid: i32) {
-        self.changed(Some(pid));
+        self.changed(Some(pid), None);
     }
     /// Reserve immediately after a batch mutation, before any later read, without gating a
     /// known-completed batch. The batch activates its last token only if output is uncertain.
@@ -170,7 +175,7 @@ impl Registry {
         }
         Ok(())
     }
-    fn changed(&self, pid: Option<i32>) {
+    fn changed(&self, pid: Option<i32>, reason: Option<&'static str>) {
         let mut state = self
             .state
             .lock()
@@ -189,10 +194,19 @@ impl Registry {
             if state.app_changes.len() >= 1024 {
                 state.global_change = generation;
                 state.app_changes.clear();
+                state.reasons.clear();
             }
             state.app_changes.insert(pid, generation);
         } else {
             state.global_change = generation;
+        }
+        match reason {
+            Some(reason) => {
+                state.reasons.insert(pid, (generation, reason));
+            }
+            None => {
+                state.reasons.remove(&pid);
+            }
         }
     }
     pub(crate) fn acknowledge_observed(
@@ -299,9 +313,26 @@ impl Registry {
             .map_or(0, |(generation, _)| *generation)
             .max(birth);
         if state.generation_exhausted || observed < changed {
+            // Name a known cause only when it is the newest change this look has not seen.
+            let app_change = state.app_changes.get(&pid).copied().unwrap_or(0);
+            let reason = [(Some(pid), app_change), (None, state.global_change)]
+                .into_iter()
+                .filter(|(_, generation)| *generation > observed && *generation == changed)
+                .find_map(|(key, generation)| {
+                    state
+                        .reasons
+                        .get(&key)
+                        .filter(|(noted, _)| *noted == generation)
+                        .map(|(_, reason)| *reason)
+                });
             return Err(failure(
                 "observation_required",
-                "The app may have changed since it was last observed. Observe the app before another command. Nothing was sent.",
+                match reason {
+                    Some(reason) => format!(
+                        "The app may have changed since it was last observed: {reason}. Observe the app before another command. Nothing was sent."
+                    ),
+                    None => "The app may have changed since it was last observed. Observe the app before another command. Nothing was sent.".to_string(),
+                },
                 "none",
             ));
         }
@@ -440,33 +471,6 @@ fn text<'a>(args: &'a Value, key: &str, max: usize) -> Result<&'a str, EngineErr
             ))
         })
 }
-struct Directory(PathBuf);
-impl Directory {
-    fn new(prefix: &str) -> Result<Self, EngineError> {
-        use std::os::unix::fs::DirBuilderExt;
-        let path = std::env::temp_dir().join(format!("mcu-{prefix}-{}", uuid::Uuid::new_v4()));
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .create(&path)
-            .map_err(io)?;
-        Ok(Self(path))
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), EngineError> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(io)?;
-    file.write_all(bytes).map_err(io)
-}
 fn guard(engine: &LocalEngine, run: &Run<'_>, app: &RunningApplication) -> Result<(), EngineError> {
     run.control.check_before_dispatch()?;
     engine.require_operator(&run.control, app)?;
@@ -491,7 +495,15 @@ fn guard(engine: &LocalEngine, run: &Run<'_>, app: &RunningApplication) -> Resul
     Ok(())
 }
 fn invalidate(engine: &LocalEngine, pid: Option<i32>) {
-    engine.structured.changed(pid);
+    // Scripts name their target app; shortcuts can change any app.
+    engine.structured.changed(
+        pid,
+        Some(if pid.is_some() {
+            "a script ran in it"
+        } else {
+            "a shortcut ran since it was last observed"
+        }),
+    );
     let mut store = engine.observation_store();
     let ids = store
         .active
@@ -540,17 +552,4 @@ pub(crate) fn installed_apps() -> Vec<PathBuf> {
     paths.sort();
     paths.dedup();
     paths
-}
-fn utf8(bytes: &[u8], limit: usize) -> Option<(String, bool)> {
-    let mut end = bytes.len().min(limit);
-    for _ in 0..4 {
-        if let Ok(text) = std::str::from_utf8(&bytes[..end]) {
-            return Some((text.into(), bytes.len() > end));
-        }
-        if bytes.len() <= limit || end == 0 {
-            break;
-        }
-        end -= 1;
-    }
-    None
 }

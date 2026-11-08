@@ -161,8 +161,10 @@ impl LocalEngine {
         if matches!(request, EngineRequest::BrowserClipboard { .. }) {
             return None;
         }
+        // Clipboard reads are not mutations, but they read other apps' data, so the operator sees
+        // them like any other non-passive call (docs/features/permissions.md, item 37).
         if std::env::var("MACOS_COMPUTER_USE_ACTIVITY").as_deref() == Ok("off")
-            || !crate::is_native_mutation(request)
+            || !(crate::is_native_mutation(request) || matches!(request, EngineRequest::Clipboard(_)))
         {
             return None;
         }

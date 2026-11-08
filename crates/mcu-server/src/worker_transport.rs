@@ -50,6 +50,13 @@ pub(super) async fn serve_registered<R: AsyncRead + Unpin>(
                 continue;
             }
         };
+        if let Err(error) = super::worker_control::line_limit(&method, &bytes) {
+            if let Err(error) = write(&output, reply(id, Err(error))).await {
+                failure = Some(error);
+                break;
+            }
+            continue;
+        }
         if method == "shutdown_if_idle" {
             shutdown_request = Some((id, args));
             break;

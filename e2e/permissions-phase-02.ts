@@ -153,14 +153,19 @@ export async function phase2(suiteContext: {
   const keepAlive = second.consentKeepAlive as
     | { pending: boolean; windowSeconds: number; exitDeferred: boolean }
     | undefined;
+  // Pending follows the Rust confirmation evidence: an unresolved refusal or a visible prompt.
+  const confirmation = consentAfter as {
+    unresolved?: boolean;
+    prompt?: string;
+  };
   check(
     "consent keep-alive is reported and idle without a refused capture",
     keepAlive?.windowSeconds === 300 &&
       keepAlive.pending ===
-        ((consentAfter as { lastOutcome?: string }).lastOutcome ===
-          "declined") &&
+        (confirmation.unresolved === true ||
+          confirmation.prompt === "visible") &&
       keepAlive.exitDeferred === false,
-    keepAlive,
+    { keepAlive, confirmation },
   );
   blocked.push({
     check: "worker outlives a pending Screen Recording confirmation",

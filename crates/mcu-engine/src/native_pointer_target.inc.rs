@@ -114,6 +114,7 @@ fn prepare_pointer_target(
     if matches!(delivery, KeyDelivery::Background) && !window_bounds.contains(&point) {
         return Err(EngineError::PointerOutsideWindow);
     }
+    protected_cover(&target.app, window_id, point.x, point.y)?;
     if set_window_location().is_none() {
         return Err(EngineError::WindowRoutingUnavailable);
     }

@@ -47,6 +47,8 @@ pub struct ActivityTask {
     pub app_name: Option<String>,
     pub target_key: Option<String>,
     pub display_requested: bool,
+    /// The task's latest operation, such as `clipboard` or `press`.
+    pub operation: String,
 }
 pub fn now_ms() -> u64 {
     SystemTime::now()

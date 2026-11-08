@@ -137,11 +137,11 @@ export const roles: Record<string, Role> = {
     extra:
       "<key>LSApplicationCategoryType</key><string>public.app-category.finance</string>",
   },
+  // A bundle ID from the engine's default password-manager list: the Rust engine reads no
+  // fixture category metadata, so only a listed ID exercises the shipped never-capture default.
   passwords: {
-    id: "dev.novnski.macos-computer-use.consent.passwords",
+    id: "com.bitwarden.desktop",
     name: "Consent Passwords",
-    extra:
-      "<key>MacOSComputerUseE2EConsentCategory</key><string>password_manager</string>",
   },
   devtools: {
     id: "dev.novnski.macos-computer-use.consent.devtools",

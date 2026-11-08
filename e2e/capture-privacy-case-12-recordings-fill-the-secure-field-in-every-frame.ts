@@ -60,7 +60,7 @@ export async function scenario12(suiteContext: {
   records.recording = recording;
   check(
     "the recording finished with masked frames",
-    recording?.state === "finished" &&
+    recording?.state === "completed" &&
       recording?.redaction?.maxRegions >= 1 &&
       recording?.redaction?.maskedFrames >= 1 &&
       recording?.redactions >= 1,
@@ -74,7 +74,7 @@ export async function scenario12(suiteContext: {
       link.uri === pathToFileURL(recording?.path ?? "/").href,
     { link, path: recording?.path },
   );
-  if (recording?.state !== "finished") return;
+  if (recording?.state !== "completed") return;
   const perPoint = recording.pixelWidth / suiteContext.windowBox.width;
   for (const time of [0.3, 1.2, 2.2]) {
     const pixels = await probe(

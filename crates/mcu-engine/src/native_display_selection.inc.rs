@@ -13,7 +13,7 @@
         let active = CGDisplay::active_displays()
             .map_err(|_| EngineError::Capture("active display list unavailable".into()))?;
         if id == 0 || active.len() > 32 || !active.contains(&id) {
-            return Err(EngineError::InvalidInput("display_not_found: select one active display ID".into()));
+            return Err(super::perception::error("display_not_found", "select one active display ID from macos_layout; nothing was sent"));
         }
         let bounds = CGDisplay::new(id).bounds();
         capture_displays(bounds).into_iter().find(|display| display.display_id == id)
@@ -79,14 +79,15 @@
         let mut pids = HashSet::new();
         for app in apps {
             capture_checkpoint(control)?;
-            let target = match app.parse::<i32>() {
-                Ok(pid) if pid > 0 => AppTarget::Pid { pid },
-                _ => AppTarget::Query { query: app.clone() },
-            };
-            match resolve_target_candidate(&target) {
-                Ok(app) => { pids.insert(app.pid); }
-                Err(EngineError::ApplicationNotFound) => {},
-                Err(error) => return Err(error),
+            // `apps` only narrows: a name or bundle ID shared by several processes names each
+            // of them, and every owner still passes the same eligibility checks before drawing.
+            match app.parse::<i32>() {
+                Ok(pid) if pid > 0 => match resolve_target_candidate(&AppTarget::Pid { pid }) {
+                    Ok(app) => { pids.insert(app.pid); }
+                    Err(EngineError::ApplicationNotFound) => {},
+                    Err(error) => return Err(error),
+                },
+                _ => pids.extend(query_candidates(app).into_iter().map(|app| app.pid)),
             }
         }
         Ok(Some(pids))

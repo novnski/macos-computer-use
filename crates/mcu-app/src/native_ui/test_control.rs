@@ -10,6 +10,7 @@ impl NativeUi {
                     Some("blocked") => Page::Blocked,
                     Some("activity") => Page::Activity,
                     Some("advanced") => Page::Advanced,
+                    Some("capture_privacy") => Page::CapturePrivacy,
                     _ => Page::General,
                 };
                 self.show(page, false, cx);

@@ -58,14 +58,23 @@ export async function scenario7(suiteContext: {
       denied,
     );
     const result = await pending;
-    const steps = result.data.steps as { status: string }[] | undefined;
-    const final = result.data.finalCapture as
-      | { error?: { code: string }; screenshot?: unknown }
+    const steps = result.data.steps as
+      | { status: string; dispatched?: boolean; error?: { code: string } }[]
       | undefined;
+    const final = result.data.finalCapture as
+      | { error?: { code: string }; skipped?: string; screenshot?: unknown }
+      | undefined;
+    // The engine re-checks the block during the wait, so the step may stop early (refused,
+    // never dispatched). Either way the final capture is refused or skipped for the block.
+    const step = steps?.[0];
     check(
       "the in-flight batch final capture respects the new block",
-      steps?.[0]?.status === "waited" &&
-        final?.error?.code === "consent_denied" &&
+      (step?.status === "waited" ||
+        (step?.status === "failed" &&
+          step.dispatched === false &&
+          step.error?.code === "consent_denied")) &&
+        (final?.error?.code === "consent_denied" ||
+          final?.skipped === "consent_denied") &&
         !final?.screenshot,
       result,
     );

@@ -1,4 +1,13 @@
 impl LocalEngine {
+    /// Shortcut refusals name the route the user's policy allows, never "activate the app".
+    fn shortcut_front_route(&self) -> &'static str {
+        if matches!(self.foreground_policy.status().mode, ForegroundMode::Never) {
+            "The user's foreground policy is \"never\", so the app stays in the background; use a menu command (macos_menu) or ask the user."
+        } else {
+            "Pass foreground: \"lease\" (or delivery \"foreground\") to send it with the app in front for this action; the user's app comes back afterwards."
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn compatibility_press_key(
         &self,
@@ -116,8 +125,8 @@ impl LocalEngine {
                         let result=native::press_prepared_menu_key(prepared,||self.consume_observation(&stored,observation_id,control))?;
                         return self.settled_action_successor(&stored,result,control,None);
                     }
-                    Err(EngineError::MenuItemDisabled(path)) if !editing=>return Err(EngineError::Remote{code:"shortcut_disabled".into(),message:format!("The app reports the shortcut disabled ({path}); nothing was sent"),outcome:Outcome::Refused}),
-                    Err(EngineError::MenuShortcutNotFound(_)|EngineError::MenuBarUnavailable) if !editing=>return Err(EngineError::Remote{code:"shortcut_requires_foreground".into(),message:"No app menu command matches this background shortcut; nothing was sent".into(),outcome:Outcome::Refused}),
+                    Err(EngineError::MenuItemDisabled(path)) if !editing=>return Err(EngineError::Remote{code:"shortcut_disabled".into(),message:format!("The app reports the shortcut disabled ({path}); nothing was sent. {}",self.shortcut_front_route()),outcome:Outcome::Refused}),
+                    Err(EngineError::MenuShortcutNotFound(_)|EngineError::MenuBarUnavailable) if !editing=>return Err(EngineError::Remote{code:"shortcut_requires_foreground".into(),message:format!("No app menu command matches this background shortcut; nothing was sent. {}",self.shortcut_front_route()),outcome:Outcome::Refused}),
                     Err(EngineError::MenuItemDisabled(_)|EngineError::MenuShortcutNotFound(_)|EngineError::MenuBarUnavailable)=>{},
                     Err(error)=>return Err(error),
                 }

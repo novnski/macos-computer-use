@@ -25,7 +25,20 @@ export async function phase3(suiteContext: {
       },
     );
     const used = await session.request("clipboard", { operation: "readText" });
-    const during = (await session.request("feedback")).result ?? {};
+    // The app shows the item from its presentation loop, a moment after the row begins; wait
+    // a bounded 3 s for the menu-bar state rather than reading it once.
+    let during: Record<string, unknown> = {};
+    for (const until = Date.now() + 3000; ; ) {
+      during = (await session.request("feedback")).result ?? {};
+      const rows = (during.targets ?? []) as { operation?: string }[];
+      if (
+        (during.statusItemVisible === true &&
+          rows.some((row) => row.operation === "clipboard")) ||
+        Date.now() > until
+      )
+        break;
+      await new Promise((done) => setTimeout(done, 100));
+    }
     const targets = (during.targets ?? []) as {
       name: string;
       operation: string;

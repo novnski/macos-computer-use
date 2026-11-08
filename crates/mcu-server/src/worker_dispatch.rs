@@ -57,6 +57,23 @@ impl MigrationServer {
                 .cloned()
                 .ok_or_else(|| PublicError::unsupported("native capability report"));
         }
+        if method == "consent_wait" || method == "consent_answer" {
+            return Err(PublicError {
+                code: "consent_not_supported".into(),
+                message: "Approval is owned by the MCP host; this server has no app-approval prompts or grants.".into(),
+                details: json!({"delivery":"not_delivered"}),
+            });
+        }
+        if method == "consent_open_apps" {
+            // Verified private VM app only (activity_control refuses anywhere else).
+            return self
+                .public_data(
+                    "activity_control",
+                    json!({"input":{"operation":"open_settings","page":"capture_privacy"}}),
+                    cancellation,
+                )
+                .await;
+        }
         if method == "record" {
             let (method, request, multiple) = super::production_recording::request(&args)?;
             return Ok(super::production_recording::result(
@@ -266,7 +283,15 @@ fn clipboard_args(args: &Value) -> PublicResult<Value> {
         "readText" | "read_text" => json!({"kind":"read_text"}),
         "write" => json!({"kind":"write","items":args["items"]}),
         "writeText" | "write_text" => json!({"kind":"write_text","text":args["text"]}),
-        _ => return Err(PublicError::invalid("invalid clipboard operation")),
+        // Refused like a malformed write: before the pasteboard is touched, never replayed.
+        _ => {
+            return Err(PublicError {
+                code: "clipboard_invalid".into(),
+                message: "unknown clipboard operation; use read, readText, write or writeText"
+                    .into(),
+                details: json!({"outcome":"refused","replay":false,"delivery":"not_delivered"}),
+            });
+        }
     };
     Ok(json!({"operation":operation}))
 }

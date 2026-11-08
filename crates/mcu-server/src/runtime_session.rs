@@ -140,6 +140,26 @@ pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
     if !matches!(result, EngineResponse::SessionDisconnected) {
         return Err("engine returned mismatched session disconnect".into());
     }
+    // An embedded engine exits with this process: let the session's recording thread discard
+    // its partial output first. An app-owned engine returns at once and finishes on its own.
+    // A timeout is not a failed disconnect: the next engine launch removes abandoned partials.
+    let engine = server.engine.clone();
+    let owner = server.session_id.clone();
+    let settled = tokio::task::spawn_blocking(move || {
+        engine.settle_session_cleanup(&owner, Duration::from_secs(12))
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    if !settled {
+        server
+            .telemetry
+            .event(
+                mcu_telemetry::Level::Warn,
+                "session_cleanup_unsettled",
+                None,
+            )
+            .emit();
+    }
     Ok(())
 }
 

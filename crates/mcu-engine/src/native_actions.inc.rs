@@ -326,6 +326,19 @@
         if structural_scroll && (validation_truncated || !budget.structurally_complete() || !same_structural_scroll(state,&elements,element_id)){return Err(EngineError::ElementChanged);}
         if structural_scroll {selected=wait_retained_element(app.pid,element_id);}
         if protected_observed_ancestor(&elements,element_id){return Err(EngineError::ProtectedTarget("system_dialog".into()));}
+        // A blocker's decision button that the bounded re-walk did not reach is revalidated from
+        // its retained element, field by field like any other row (docs/features/blockers.md).
+        let direct = !elements.iter().any(|element| element.id == element_id)
+            && blocker_button_row(&state.elements, expected);
+        if direct
+            && let Some(retained) = wait_retained_element(app.pid, element_id)
+            && let Some(mut row) = wait_event_element(app.pid, &retained)
+        {
+            row.parent_id.clone_from(&expected.parent_id);
+            row.depth = expected.depth;
+            elements.push(row);
+            selected = Some(retained);
+        }
         let current = elements
             .iter()
             .find(|element| element.id == element_id)
@@ -357,6 +370,25 @@
         }
         if state.batch_resize_window_check {
             batch_validate_resized_window(state, &element, current)?;
+        }
+        let gate = modal_gate(app.pid);
+        if !gate.is_empty() {
+            let (frame, in_sheet) = if direct {
+                modal_gate_window(&state.elements, expected)
+            } else {
+                modal_gate_window(&elements, current)
+            };
+            let id = if current.role.as_deref() == Some("AXWindow") {
+                topology_window_id(&element)
+            } else {
+                element.window().ok().and_then(|window| topology_window_id(&window))
+            };
+            if gate.blocks_element(frame.map(|frame| (id, frame)), in_sheet) {
+                return Err(blocked_by_modal(&app));
+            }
+            if in_sheet && crate::settings_bundle(app.bundle_id.as_deref()) {
+                settings_sheet_gate(&app, current.frame)?;
+            }
         }
         Ok(ValidatedTarget {
             app,

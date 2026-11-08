@@ -53,6 +53,10 @@ export function browserParityResponse(request: Request): Response | undefined {
     return new Response("final-body", {
       headers: { "X-Parity-Value": "end", "content-type": "text/plain" },
     });
+  // A real failed load: the suite's catch-all answers unknown paths with 200 HTML, which a script
+  // tag loads (onload fires), so addScriptTag would correctly resolve.
+  if (url.pathname === "/parity-missing.js")
+    return new Response("missing", { status: 404 });
   // Evaluation is refused on a page with a password field, so secure reads use their own page.
   if (url.pathname === "/parity-secret")
     return html(
