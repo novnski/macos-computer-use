@@ -119,6 +119,9 @@ impl LocalEngine {
         for control in controls {
             control.cancel();
         }
+        // Record the clean cause now, before the owner process can exit after this reply.
+        self.recordings
+            .cancel_session(control.session_id(), "session_disconnected");
         self.session_cleanup_changed(control.session_id());
         Ok(())
     }
@@ -158,7 +161,20 @@ impl LocalEngine {
         self.structured.forget_session(session);
         self.presentation.stop(Some(session), None);
         self.stop_start_placements(session);
-        self.recordings.cancel_session(session);
+        let owner_exited = self.capture_admission.with_sessions(|state| {
+            state
+                .sessions
+                .get(session)
+                .is_some_and(|lease| lease.owner_exited)
+        });
+        self.recordings.cancel_session(
+            session,
+            if owner_exited {
+                "owner_exited"
+            } else {
+                "session_disconnected"
+            },
+        );
         self.cancel_perception_session(session);
         self.workflow_disconnect(session);
         self.focus_guard.release_session(session);
