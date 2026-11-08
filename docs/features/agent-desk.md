@@ -49,8 +49,10 @@ Each item lists the failure and the required behaviour. Codes follow
 9. **Cursor wanders onto the desk.** Place the desk at the far bottom-right corner
    of the user's display union. macOS snaps it to touch a user display only at a
    corner point, so the pointer can cross only through that exact corner. `status`
-   reports the contact type, and the guard reports a `pointer_on_agent_desk` event if
-   the hardware pointer is ever inside the desk. The desk never warps the pointer.
+   reports the contact type, and the guard reports a `pointer_on_agent_desk` event (once per
+   entry, with the point) if the hardware pointer is ever inside the desk. The desk never warps
+   the pointer. The E2E's "never reported" check would pass vacuously if the event were never
+   emitted, so it also places the pointer inside the desk once and requires the event.
 10. **Mission Control and Spaces side effects.** With "Displays have separate Spaces",
     the desk has its own Space and menu bar and Mission Control shows it. This is
     documented, not hidden. A fixed vendor/product/serial identity keeps
@@ -62,7 +64,15 @@ Each item lists the failure and the required behaviour. Codes follow
 
 12. **Window refuses to move** (position not settable, AX error, or the window is still
     off the desk afterwards). Report `window_not_movable` / `window_move_refused` for
-    that window and put it back at its original frame. Never retry blindly.
+    that window and put it back at its original frame. Never retry blindly. When no window
+    moved, the refusal's `details.windows` lists each window's own code and whether it was
+    put back, plus `movable`, `actionable` and `match` for a `window_not_movable` window.
+12a. **Window shown a moment ago reads as not movable** (not yet settable, or not yet matched
+    to its window-server row). Nothing is written for that refusal, so its state is read
+    again: for up to 1 s by `move`, and for 2 s of sweeps for a new window of a guarded app.
+    Only then is it refused or left alone. On the VM an Electron window moved a moment after
+    `ready` was refused this way, and the escape guard's new window was refused on its first
+    sweep and then ignored for good.
 13. **Full-screen window** (own Space; AX moves are ignored or break the Space).
     Refuse with `window_fullscreen`; never exit full screen implicitly.
 14. **Minimized window.** Skip with `window_minimized`; never unminimize it, which would
@@ -100,9 +110,19 @@ Each item lists the failure and the required behaviour. Codes follow
 
 24. **Worker crash** leaves the display or stranded windows. The display dies with
     the process. Before moving a window, its original frame is written to a crash
-    journal next to the worker socket. The next worker that obtains the journal lock
-    restores the windows and clears the journal. A live worker holds the lock, so
-    another worker never restores windows it does not own.
+    journal in the engine's desktop state directory. The next worker that obtains the
+    journal lock (at startup, or at its next `enable`) restores the windows and clears
+    the journal. A worker with a desk, a placed window, a pending recovery or an unsaved
+    journal holds the lock, so another worker never restores windows it does not own.
+    The MCP session of the crashed worker is not moved to a new one: it answers
+    `engine_transport_failed`, and the next session (`mcu mcp`) starts the new worker.
+24a. **An idle worker keeps the lock** (it stays running after its client left, as an E2E
+    daemon or an app nobody quit). Every other worker's `enable` would fail with
+    `agent_desk_owned_by_another_engine` for as long as it runs. The lock therefore marks
+    desk ownership, not engine lifetime: a worker gives it up as soon as it has no desk,
+    no placed window, no pending recovery and nothing unsaved, including right after a
+    startup recovery that found nothing. When `enable` is still refused, the E2E records
+    which processes hold the lock file, so the leaking suite can be named.
 25. **Worker exit / SIGTERM / SIGINT / SIGHUP.** Restore every window and destroy the
     display before exiting. While the desk exists, signal handlers do this and then
     re-raise with a 2-second fallback, so a stuck main thread cannot make the worker
@@ -171,6 +191,22 @@ The self-activation step steals the user's focus by design, so it runs only with
 in the background (`open -g -n`, or `macos_start_app` without activation), and the
 suite fails if the frontmost app differs before and after it.
 
+Failure modes of the E2E's own cases (written before they were implemented):
+
+- **Pointer probe.** The fixture's warp is ignored or lands outside the desk: read the point
+  back and record the step as blocked, not as a product result. The event can lag by one
+  sweep (150 ms): wait up to 3 s. The pointer must go back to its baseline point, read back;
+  otherwise the step fails. The existing "hardware pointer unchanged" check runs first.
+- **Self-activation report.** The guard delivers `target_self_activated` in the session's
+  next result, which is usually the agent's own click: collect that result as well as
+  `status`. The Rust event names the target `targetPid` and the restored app `previousPid`.
+- **Crash.** After the kill, the old session must answer `engine_transport_failed` and
+  must not reach a new worker by itself (a silent migration fails). A new session must
+  report a new pid. Its `lastRecovery` must show the window restored and the journal file
+  must be gone; a missing record fails, even if macOS put the window back by itself.
+- **Ownership refusal.** If `enable` is refused as owned by another engine, record the
+  pids and commands holding `owner.lock` with the refusal.
+
 The E2E launches the signed build from the stable `stageTestWorker` path (one Screen
 Recording approval), on an isolated worker socket, with two fixture apps built from
 `e2e/AgentDeskFixture.swift`. The fixture binary also provides read-only probes:
@@ -181,16 +217,25 @@ frontmost app, plus PNG colour statistics. It writes
 
 ## Rust state on the macOS 27 VM (November 2026)
 
-The Rust engine now reports `focusGuard`, `virtualDisplaysOnline`, `journalPath`, `destroyed`,
-`placement.contact`, `display.inScreenList` and `window_guarded`, and `start_app` with `onAgentDesk`
-no longer fails with `action_busy`. Still open, all seen on the VM:
+The Rust engine reports `focusGuard`, `virtualDisplaysOnline`, `journalPath`, `destroyed`,
+`placement.contact`, `display.inScreenList`, `window_guarded` and `pointer_on_agent_desk`, and
+`start_app` with `onAgentDesk` no longer fails with `action_busy`. W2 sessions
+`2026-11-08T00-07-37-150Z` and `2026-11-08T04-59-02-142Z` ran a desk user before `agent-desk` and
+`marks` after the desk suites:
 
-- macOS moves ordinary guest windows when the desk attaches, so both "no user window moved" checks
-  fail there. This needs a run on real hardware to tell a VM effect from a product one.
-- The guard does not report or revert self-activation, and `pointer_on_agent_desk` is not emitted.
-- After the worker is killed, the MCP server keeps answering `engine_transport_failed` and no new
-  worker starts, so crash recovery is unproven through that path.
-- "new window is guarded onto the desk" passed in one run and failed in the next.
+- An idle engine no longer holds the desk lock (item 24a), so a worker left running by an
+  earlier suite no longer refuses `enable`.
+- The focus guard reverts and reports self-activation; the report arrives in the session's next
+  result, usually the agent's own click (`targetPid`, `previousPid`, `restored`).
+- After the worker is killed, its session answers `engine_transport_failed`; a new session
+  starts a new worker, which restores the window from the journal and records it.
+- A just-shown window is read again before a move is refused (item 12a); the escape guard
+  and an Electron window moved right after `ready` both work.
+- Still open: "no user window (layer 0) moved over the full cycle". The attach check passes, but
+  Reminders' window alternates between y 263 and 171 on each detach, and in PR #4's run
+  Calculator and TextEdit moved on the first attach. `enable` reports no user display moved or
+  mode changed, and the desk sends nothing to non-target windows. Telling this VM behaviour from a
+  product effect needs a run on real hardware, so the check stays strict.
 
 ## Verified on this Mac only
 

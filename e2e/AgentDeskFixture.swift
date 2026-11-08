@@ -2,6 +2,7 @@
 //   bundle id ...fixture.agent-desk            window fixture ("window <delayMs>" opens a window later)
 //   bundle id ...fixture.agent-desk.activator  activator ("activate <delayMs>" calls NSApp.activate)
 //   --probe | --png-stats <file> <r> <g> <b>   read-only CLI probes for the E2E (no UI, no permissions)
+//   --warp <x> <y>                             places the hardware pointer (guest-only pointer probe)
 // The app writes <bundle dir>/<bundle id>.state.json and reads commands from <state>.cmd.
 import AppKit
 import CoreGraphics
@@ -60,6 +61,15 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--probe" {
     emit(["displays": displays, "windows": windows, "pointer": ["x": pointer.x, "y": pointer.y],
           "frontmost": ["pid": Int(front?.processIdentifier ?? 0), "bundleId": front?.bundleIdentifier ?? "", "name": front?.localizedName ?? ""],
           "frontWindowOwner": frontWindow?[kCGWindowOwnerPID as String] as? Int ?? 0])
+    exit(0)
+}
+// Moves the pointer without posting an input event (no click, no HID activity), then reads it back.
+if CommandLine.arguments.count > 3, CommandLine.arguments[1] == "--warp",
+   let x = Double(CommandLine.arguments[2]), let y = Double(CommandLine.arguments[3]) {
+    let status = CGWarpMouseCursorPosition(CGPoint(x: x, y: y))
+    usleep(50_000)
+    let now = CGEvent(source: nil)?.location ?? CGPoint(x: -1, y: -1)
+    emit(["status": Int(status.rawValue), "pointer": ["x": now.x, "y": now.y]])
     exit(0)
 }
 if CommandLine.arguments.count > 5, CommandLine.arguments[1] == "--png-stats" {

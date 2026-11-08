@@ -32,3 +32,10 @@ Host GUI, permission prompts, native fixtures and installation are prohibited. P
 owns guarded Cargo checks and sequential reusable-VM E2Es. The VM artifact must include native AX
 control readback, settings relaunch readback, actual screenshots, menu command results, activity
 export/privacy assertions and idle/power evidence. Source/static checks alone do not establish parity.
+
+On 2026-11-07 the integrated run (`rust-operator-ui` as suite 37 of 132) had one `feedback`
+readback right after Stop all go unanswered for 60 s; the step aborted, so only 70 checks ran.
+The W2 branch passed 82/82 as the sixth suite of an eight-suite session on 2026-11-08, so the
+cause is unknown. A step that times out, or a `feedback` readback still
+unanswered after 8 s, now saves a `sample` of the worker's threads (`sample-*.txt`) in the run's
+artifacts, so a recurrence shows what held the worker.
