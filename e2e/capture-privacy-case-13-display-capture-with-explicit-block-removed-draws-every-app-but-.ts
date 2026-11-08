@@ -47,7 +47,17 @@ export async function scenario13(suiteContext: {
     await sleep(300);
   }
   check("app rules are off", rules === false, rules);
-  const denied = await call("macos_screenshot", { app: roles.denied.id });
+  // The removed block reaches the engine's policy cache within about a second; a refusal is
+  // certain and read-only, so asking again is not a replay.
+  let denied = await call("macos_screenshot", { app: roles.denied.id });
+  for (
+    let attempt = 0;
+    attempt < 12 && denied.error?.code === "consent_denied";
+    attempt++
+  ) {
+    await sleep(250);
+    denied = await call("macos_screenshot", { app: roles.denied.id });
+  }
   check(
     "with rules off the finance fixture can be captured",
     denied.ok,

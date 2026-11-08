@@ -57,6 +57,23 @@ impl MigrationServer {
                 .cloned()
                 .ok_or_else(|| PublicError::unsupported("native capability report"));
         }
+        if method == "consent_wait" || method == "consent_answer" {
+            return Err(PublicError {
+                code: "consent_not_supported".into(),
+                message: "Approval is owned by the MCP host; this server has no app-approval prompts or grants.".into(),
+                details: json!({"delivery":"not_delivered"}),
+            });
+        }
+        if method == "consent_open_apps" {
+            // Verified private VM app only (activity_control refuses anywhere else).
+            return self
+                .public_data(
+                    "activity_control",
+                    json!({"input":{"operation":"open_settings","page":"capture_privacy"}}),
+                    cancellation,
+                )
+                .await;
+        }
         if method == "record" {
             let (method, request, multiple) = super::production_recording::request(&args)?;
             return Ok(super::production_recording::result(

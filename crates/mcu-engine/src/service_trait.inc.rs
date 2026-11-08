@@ -55,6 +55,14 @@ pub trait EngineService: Send + Sync {
         self.handle_controlled(request, trace, RequestControl::unbounded())
     }
 
+    /// After `SessionDisconnected`, wait (bounded) until that session's native teardown, such as
+    /// discarding a cancelled recording's partial file, has finished. An embedded engine ends
+    /// with its host process, which must not exit first. App-owned engines keep running and
+    /// finish teardown themselves, so the default returns at once.
+    fn settle_session_cleanup(&self, _session: &str, _timeout: std::time::Duration) -> bool {
+        true
+    }
+
     fn snapshot(&self, trace: TraceContext) -> Result<EngineSnapshot, EngineError> {
         match self.handle(EngineRequest::Snapshot, trace)? {
             EngineResponse::Snapshot(value) => Ok(value),

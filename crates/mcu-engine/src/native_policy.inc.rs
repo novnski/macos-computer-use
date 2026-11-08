@@ -43,34 +43,7 @@
                     .ok_or(EngineError::ApplicationNotFound)
             }
             AppTarget::Query { query } => {
-                let mut matches = Vec::new();
-                let mut seen_pids = HashSet::new();
-                let mut include = |candidate: &NSRunningApplication| {
-                    let Some(app) = application(candidate) else {
-                        return;
-                    };
-                    let matched = app.name.eq_ignore_ascii_case(query)
-                        || (query.starts_with('/') && candidate.bundleURL().and_then(|url|url.path()).is_some_and(|path|path.to_string()==*query))
-                        || app
-                            .bundle_id
-                            .as_deref()
-                            .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query));
-                    if matched && seen_pids.insert(app.pid) {
-                        matches.push(app);
-                    }
-                };
-                // NSWorkspace's long-lived list can miss a newly relaunched process. The
-                // exact bundle lookup supplies fresh candidates; the workspace list still
-                // covers app-name queries and case-insensitive matching.
-                let bundle = NSString::from_str(query);
-                for candidate in
-                    NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).iter()
-                {
-                    include(&candidate);
-                }
-                for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
-                    include(&candidate);
-                }
+                let mut matches = query_candidates(query);
                 match matches.len() {
                     0 => Err(EngineError::ApplicationNotFound),
                     1 => Ok(matches.remove(0)),
@@ -78,6 +51,39 @@
                 }
             }
         }
+    }
+
+    /// Every running app whose name, bundle ID or bundle path equals the query exactly.
+    fn query_candidates(query: &str) -> Vec<RunningApplication> {
+        let mut matches = Vec::new();
+        let mut seen_pids = HashSet::new();
+        let mut include = |candidate: &NSRunningApplication| {
+            let Some(app) = application(candidate) else {
+                return;
+            };
+            let matched = app.name.eq_ignore_ascii_case(query)
+                || (query.starts_with('/') && candidate.bundleURL().and_then(|url|url.path()).is_some_and(|path|path.to_string()==*query))
+                || app
+                    .bundle_id
+                    .as_deref()
+                    .is_some_and(|bundle| bundle.eq_ignore_ascii_case(query));
+            if matched && seen_pids.insert(app.pid) {
+                matches.push(app);
+            }
+        };
+        // NSWorkspace's long-lived list can miss a newly relaunched process. The
+        // exact bundle lookup supplies fresh candidates; the workspace list still
+        // covers app-name queries and case-insensitive matching.
+        let bundle = NSString::from_str(query);
+        for candidate in
+            NSRunningApplication::runningApplicationsWithBundleIdentifier(&bundle).iter()
+        {
+            include(&candidate);
+        }
+        for candidate in NSWorkspace::sharedWorkspace().runningApplications().iter() {
+            include(&candidate);
+        }
+        matches
     }
 
     /// An isolated browser runs headless, so AppKit never lists it. Only the browser host it

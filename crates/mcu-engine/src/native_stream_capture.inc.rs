@@ -22,15 +22,43 @@ impl ScreenStream {
                 "Continuous capture window moved or resized",
             ));
         }
+        let scan_started = Instant::now();
         let before = capture_secure_regions(&window, control)?;
-        let sequence = self
-            .state
-            .frames
+        let (sequence, complete) = {
+            let frames = self
+                .state
+                .frames
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (frames.sequence, frames.complete)
+        };
+        let validated = self
+            .validated
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .sequence;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        let mut raw = loop {
+            .clone();
+        // ScreenCaptureKit sends no complete frame while the window is static (at most an idle
+        // status), and a content change produces a new complete frame within about one interval.
+        // - A complete frame delivered after this frame's first scan began lies between both
+        //   scans and is fresh.
+        // - A never-validated frame delivered earlier (the stream's first frame, or one that
+        //   arrived while the writer was busy) is fresh only after a settle period with no newer
+        //   pixels since the first scan began.
+        // - A validated frame is masked again only while no newer complete frame exists and the
+        //   fresh scans equal the geometry validated when it was new.
+        // A moved or new field therefore waits for new pixels; none within 2 s fails closed.
+        let never_validated =
+            |id: u64| validated.as_ref().is_none_or(|(seen, _)| *seen != id);
+        let reusable = |id: u64| {
+            validated
+                .as_ref()
+                .is_some_and(|(seen, regions)| *seen == id && *regions == before)
+        };
+        let started = Instant::now();
+        let idle_after = started + (self.interval * 2).max(Duration::from_millis(50));
+        let settle_after = started + (self.interval * 3).max(Duration::from_millis(100));
+        let deadline = started + Duration::from_secs(2);
+        let (mut raw, id, fresh) = loop {
             capture_checkpoint(control)?;
             {
                 let frames = self
@@ -44,10 +72,20 @@ impl ScreenStream {
                         "Continuous native stream stopped or returned invalid frame metadata",
                     ));
                 }
-                if frames.sequence != sequence
-                    && let Some(raw) = &frames.latest {
-                        break raw.clone();
+                if let Some(raw) = &frames.latest {
+                    let now = Instant::now();
+                    if frames.complete != complete
+                        || (never_validated(frames.complete)
+                            && (raw.source_time.0 >= scan_started || now >= settle_after))
+                    {
+                        break (raw.clone(), frames.complete, true);
                     }
+                    if (frames.sequence != sequence || now >= idle_after)
+                        && reusable(frames.complete)
+                    {
+                        break (raw.clone(), frames.complete, false);
+                    }
+                }
             }
             if Instant::now() >= deadline {
                 return Err(super::perception::error(
@@ -62,6 +100,12 @@ impl ScreenStream {
             return Err(EngineError::CapturePrivacyIncomplete(
                 "Secure geometry changed during continuous frame selection".into(),
             ));
+        }
+        if fresh {
+            *self
+                .validated
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((id, after.clone()));
         }
         redact_capture_rgba(&mut raw.rgba, raw.width, raw.height, frame, &after)?;
         let mut capture = self.template.clone();

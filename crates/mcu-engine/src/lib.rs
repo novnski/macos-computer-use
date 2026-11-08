@@ -177,9 +177,9 @@ mod perception;
 mod perception_native;
 mod perception_state;
 pub use perception::{
-    ImageOptions, ImageSize, MarkOptions, MarksResult, OcrCaptureGeometry, OcrLine, OcrResult,
-    OcrWord, PerceptionImage, PerceptionOptions, PerceptionResult, TextReadOptions, VisualMark,
-    ZoomOptions,
+    DisplayExcluded, DisplayImageWindow, ImageOptions, ImageSize, MarkOptions, MarksResult,
+    OcrCaptureGeometry, OcrLine, OcrResult, OcrWord, PerceptionImage, PerceptionOptions,
+    PerceptionResult, RedactionReport, TextReadOptions, VisualMark, ZoomOptions,
 };
 mod recording;
 pub use recording::{RecordingOptions, RecordingStatus};

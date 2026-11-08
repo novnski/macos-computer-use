@@ -27,6 +27,15 @@ pub struct DisplayCapture {
     pub pixel_height: u32,
     pub windows: Vec<DisplayCaptureWindow>,
     pub excluded_windows: usize,
+    /// Requested owners left out (blocked, never-capture, protected or not a regular app).
+    #[serde(default)]
+    pub excluded_apps: usize,
+    /// Windows of never-capture apps left out.
+    #[serde(default)]
+    pub excluded_never_capture: usize,
+    /// Windows left out because `apps` did not name their owner.
+    #[serde(default)]
+    pub not_requested: usize,
     pub redactions: usize,
     pub capture_engine: String,
     pub background: String,

@@ -15,7 +15,11 @@ it does not assign permission tiers.
 macOS privacy permissions, Stop/Pause, per-target stop, explicit user blocklists, protected
 worker/system UI, stale-target checks and capture redaction remain in effect. Capture Privacy…
 replaces the former Apps approval panel. The legacy test flag `--e2e-test-grants` now selects an
-isolated test defaults domain and fixture category metadata; it grants no application permission.
+isolated test defaults domain; it grants no application permission and reads no fixture category
+metadata. The E2E password-manager fixture therefore uses a bundle ID from the engine's default list.
+In the verified private VM app, the legacy `consent_open_apps` wire method opens the Capture Privacy
+page (AX identifier `consent-apps`). `consent_wait` and `consent_answer` refuse with
+`consent_not_supported`.
 
 The former implementation and its historical test evidence remain available in Git history.
 Current E2E coverage is `bun run e2e:consent`, using real MCP clients and native fixtures.
