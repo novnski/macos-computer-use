@@ -227,6 +227,14 @@ pub(super) fn system_action(
                 native.terminate();
             } else {
                 native.activateWithOptions(NSApplicationActivationOptions::empty());
+                // Activation alone left the app frontmost with its windows still under another
+                // app's (macOS 27). The caller asked to bring the app to the front, so raise its
+                // main (else focused) window through public Accessibility, as the lease does.
+                let root = AXUIElement::application(target.pid);
+                let _ = root.set_messaging_timeout(0.5);
+                if let Ok(window) = root.main_window().or_else(|_| root.focused_window()) {
+                    let _ = window.perform_action(&CFString::from_static_string("AXRaise"));
+                }
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             let mut stable_since = None;

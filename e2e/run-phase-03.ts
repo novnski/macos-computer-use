@@ -117,7 +117,9 @@ export async function phase3(suiteContext: {
     );
     await call("js", { code: 'await app.pressKey("super+a");' });
     await call("js", {
-      code: 'await app.paste("Pasted through compatible cua"); await app.getAXState();',
+      // A successor does not survive its cell; a later cell reads before acting
+      // (docs/features/rust-javascript.md).
+      code: 'await app.getAXState({emit:false}); await app.paste("Pasted through compatible cua"); await app.getAXState();',
     });
     suiteContext.state = await eventually(
       observe,
@@ -135,7 +137,7 @@ export async function phase3(suiteContext: {
     await fixtureCommand("focusrich");
     await Bun.sleep(300);
     await call("js", {
-      code: 'await app.paste("**E2E bold** text", {format:"md"});',
+      code: 'await app.getAXState({emit:false}); await app.paste("**E2E bold** text", {format:"md"});',
     });
     await eventually(
       fixtureState,

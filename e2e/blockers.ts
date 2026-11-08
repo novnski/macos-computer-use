@@ -358,13 +358,16 @@ export async function scenario(
       check(`${name}: cleanup`, false, String(error)),
     );
     // A foreground-only modal session may activate the fixture: record it and give the
-    // foreground back, instead of reporting the expected activation as stolen focus.
+    // foreground back, instead of reporting the expected activation as stolen focus. Only the
+    // settings-like engine is granted foreground mode; the others keep the default "never".
     const front = frontmostApp();
     if (options.mayActivate && userFront && front.pid !== userFront.pid) {
       userSwitches.push({ label: name, activatedByModalSession: front });
-      await call("macos_activate_app", { app: String(userFront.pid) }).catch(
-        () => {},
-      );
+      await call(
+        "macos_activate_app",
+        { app: String(userFront.pid) },
+        settingsLike,
+      ).catch(() => {});
     } else focusKept(name);
   }
 }
