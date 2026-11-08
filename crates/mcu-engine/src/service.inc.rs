@@ -2,6 +2,10 @@ include!("service_entrypoints.inc.rs");
 include!("service_stale_guidance.inc.rs");
 
 impl EngineService for LocalEngine {
+    fn settle_session_cleanup(&self, session: &str, timeout: std::time::Duration) -> bool {
+        self.wait_session_quiescent(session, timeout)
+    }
+
     fn decorate_public_error(
         &self,
         observation_id: Option<&str>,

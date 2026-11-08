@@ -166,6 +166,24 @@ impl LocalEngine {
         self.operator.turn_ended(session);
         self.refresh_presentation();
     }
+    /// Bounded wait for the disconnected session's recordings, perception jobs, workflows and
+    /// launch placements to finish their own teardown. It never cancels or replays anything.
+    pub(crate) fn wait_session_quiescent(
+        &self,
+        session: &str,
+        timeout: std::time::Duration,
+    ) -> bool {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if self.session_jobs_quiescent(session) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
     fn session_jobs_quiescent(&self, session: &str) -> bool {
         self.recordings.session_cleanup_ready(session)
             && self.perception_session_cleanup_ready(session)

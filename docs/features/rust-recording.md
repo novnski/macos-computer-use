@@ -127,7 +127,10 @@ Review regression inventory (written before the fix):
    Byte limits are strict on publication. An encoder may transiently write a partial file larger
    than the requested cap; a finalized file over the cap is discarded with `recording_byte_limit`.
 6. Clean MCP disconnect cancels that session's capture and drains thread cleanup for up to 12
-   seconds before embedded stdio exit, removing its partial file. The app-owned
+   seconds before embedded stdio exit, removing its partial file. (Restored 2026-11-08: the
+   disconnect had become asynchronous, so the embedded engine exited before the recording thread
+   discarded its partial; the server now waits through `EngineService::settle_session_cleanup`,
+   a no-op for the app-owned engine. A timeout logs `session_cleanup_unsettled`.) The app-owned
    engine separately monitors the transport process instance using public kqueue `NOTE_EXIT`, so
    abrupt MCP death also cancels and discards output. Native capture may take its bounded wait
    before observing owner loss. Process-exit monitoring does not guess liveness from reusable PIDs.
