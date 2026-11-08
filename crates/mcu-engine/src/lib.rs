@@ -367,6 +367,7 @@ mod native {
     include!("native_policy.inc.rs");
     include!("native_browser_policy.inc.rs");
     include!("native_blockers.inc.rs");
+    include!("native_modal_gate.inc.rs");
     include!("native_distractions.inc.rs");
     include!("native_settings_blockers.inc.rs");
     include!("native_read_budget.inc.rs");

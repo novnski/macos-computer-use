@@ -94,7 +94,13 @@ Protection
   `agentMayDismiss`, plus `scope`, `reason`, `style`, `protected`, `bounds`,
   `parentWindowId`, `defaultButton`, `cancelButton`, `hasSecureField`, `remoteService`.
 - `blocked_by_modal` errors carry `error.details.blockers`; `security_dialog_protected`
-  errors name the protected owner.
+  errors name the protected owner. In the Rust engine the check runs in the live
+  re-validation of every element action and in coordinate pointer preparation, before
+  dispatch: it reads only the target app's windows (`AXModal`, frames, `AXSheet` children)
+  within 400 ms. An element or point is refused when an app-modal window exists and it is in
+  another window, or when its window carries a sheet and it is outside that sheet. Unreadable
+  windows are skipped, so the gate refuses only on modality it read. The blocker list comes
+  from a passive blocker read on the refusal path only.
 - Nothing here clicks, dismisses or answers system UI. Ask the user.
 
 ## Detection rules (verified on macOS 27.0.1, Apple M3 Max, two displays)
