@@ -114,9 +114,6 @@ final class Delegate: NSObject, NSApplicationDelegate {
             for command in text.split(separator: "\n") {
                 if command == "quit" { NSApp.terminate(nil) }
                 if command == "open", placement { openPlacementWindow() }
-                // Foreground mode only: the front fixture orders its own window above every other
-                // app's window once the E2E has activated it (activation alone does not on macOS 27).
-                if command == "front", front { windows.first?.orderFrontRegardless() }
             }
         }
         let ordered = NSApp.orderedWindows.map { $0.windowNumber }

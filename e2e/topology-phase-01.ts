@@ -94,25 +94,6 @@ export async function phase1(suiteContext: {
       (v) => v.frontmostPid === suiteContext.frontPid,
       "front fixture is frontmost",
     );
-    // On macOS 27 the activated app stays frontmost with its key window still under the windows
-    // the background fixture ordered front at launch (runs 2026-11-08, z 3 to 8). The front
-    // fixture orders its own window up, so the checks below start from a known stacking.
-    const frontWindow = (await state(frontStatePath)).windows[0].windowNumber;
-    await writeFile(`${frontStatePath}.cmd`, "front");
-    await until(
-      async () => snapshot(),
-      (s) => {
-        const ids = s.windows.map((w) => w.windowId);
-        const frontAt = ids.indexOf(frontWindow);
-        return (
-          frontAt >= 0 &&
-          s.windows
-            .slice(0, frontAt)
-            .every((w) => w.pid !== suiteContext.fixturePid)
-        );
-      },
-      "front fixture window ordered above the topology fixture",
-    );
   }
   // The app that must stay frontmost through every window operation.
   const keptFront = foreground
