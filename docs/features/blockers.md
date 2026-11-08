@@ -82,6 +82,11 @@ Protection
   processes' and protected blockers never do, nor a button a protected process draws inside
   the app's own sheet. Without `app`, only on-screen system
   security/permission UI is listed.
+- The report is `{target, blockers, blocked, checkedAt, windowNamesReadable, blockerScan?,
+  distractions?}`; `blocked` is true when any entry blocks the target. In the Rust product the
+  engine returns a passive observation of the target with its protected, Settings and foreign
+  blockers; the server classifies the target's own sheets and modal windows from it (the same
+  classifier `includeBlockers` uses) and never returns that observation.
 - Each blocker: `kind` (`app_sheet`, `app_alert`, `app_dialog`, `app_modal_window`,
   `system_security`, `system_permission`, `system_gatekeeper`, `system_alert`,
   `other_process_modal`), `ownerBundleId`, `ownerPid`, `windowId`, `title`, `message`
@@ -89,7 +94,23 @@ Protection
   `agentMayDismiss`, plus `scope`, `reason`, `style`, `protected`, `bounds`,
   `parentWindowId`, `defaultButton`, `cancelButton`, `hasSecureField`, `remoteService`.
 - `blocked_by_modal` errors carry `error.details.blockers`; `security_dialog_protected`
-  errors name the protected owner.
+  errors name the protected owner. In the Rust engine the check runs in the live
+  re-validation of every element action and in coordinate pointer preparation, before
+  dispatch: it reads only the target app's windows (`AXModal`, frames, `AXSheet` children)
+  within 400 ms. An element or point is refused when an app-modal window exists and it is in
+  another window, or when its window carries a sheet and it is outside that sheet. Unreadable
+  windows are skipped, so the gate refuses only on modality it read. The blocker list comes
+  from a passive blocker read on the refusal path only. When none of a blocker's button titles
+  cancels or closes it, the message adds the Escape route and, with `closeButton`, the
+  `closeButtonElementId` route.
+- Rust pointer preparation (coordinate and element clicks) walks the WindowServer list front
+  to back down to the target window. A protected window containing the point refuses the event
+  with `security_dialog_protected` and `details.owner`, or with `automation_prompt_pending`
+  when that window shows the Scripts helper's Automation prompt for the target (item 12).
+- Rust rows for protected processes carry only WindowServer metadata (`readable: false`, no
+  message or buttons; RM-024C2B1). A protected row that shows the Automation prompt for the
+  target adds `automationPrompt`; only its static text is matched. A sheet's own WindowServer
+  window supplies its `windowId`.
 - Nothing here clicks, dismisses or answers system UI. Ask the user.
 
 ## Detection rules (verified on macOS 27.0.1, Apple M3 Max, two displays)

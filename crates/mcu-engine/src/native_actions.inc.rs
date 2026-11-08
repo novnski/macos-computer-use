@@ -358,6 +358,18 @@
         if state.batch_resize_window_check {
             batch_validate_resized_window(state, &element, current)?;
         }
+        let gate = modal_gate(app.pid);
+        if !gate.is_empty() {
+            let (frame, in_sheet) = modal_gate_window(&elements, current);
+            let id = if current.role.as_deref() == Some("AXWindow") {
+                topology_window_id(&element)
+            } else {
+                element.window().ok().and_then(|window| topology_window_id(&window))
+            };
+            if gate.blocks_element(frame.map(|frame| (id, frame)), in_sheet) {
+                return Err(blocked_by_modal(&app));
+            }
+        }
         Ok(ValidatedTarget {
             app,
             element,

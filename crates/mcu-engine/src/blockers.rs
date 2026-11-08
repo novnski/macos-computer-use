@@ -52,6 +52,18 @@ pub struct Blocker {
     pub layer: Option<i64>,
     pub readable: bool,
     pub text_truncated: bool,
+    /// The blocker window has a close button (AXCloseButton); its observation ID only in
+    /// `macos_observe` with `includeBlockers`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub close_button: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub close_button_element_id: Option<String>,
+    /// An open or save panel: ordinary file-chooser UI, also as a sheet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub file_panel: bool,
+    /// A protected window showing the Scripts helper's Automation prompt for the target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_prompt: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -156,6 +168,11 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                 title = texts.remove(0);
             }
             let message = texts.join("\n").chars().take(600).collect();
+            let close = descendants.iter().find(|element| {
+                element.role.as_deref() == Some("AXButton")
+                    && element.subrole.as_deref() == Some("AXCloseButton")
+                    && element.enabled != Some(false)
+            });
             let parent_window = app_blocker_parent_window(candidate, &by_id, observation);
             Blocker {
                 kind: kind.to_string(),
@@ -198,6 +215,10 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                 layer: None,
                 readable: true,
                 text_truncated: false,
+                file_panel: panel,
+                close_button: close.is_some(),
+                close_button_element_id: close.map(|element| element.id.clone()),
+                automation_prompt: None,
             }
         })
         .collect()

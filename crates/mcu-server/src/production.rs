@@ -163,12 +163,18 @@ impl MigrationServer {
         request: EngineRequest,
         cancellation: CancellationToken,
     ) -> PublicResult<EngineResponse> {
+        // Structured actions (shortcuts, scripts) report `none` when nothing ran or reached the
+        // target (docs/features/structured-actions.md); keep that answer.
+        let structured = matches!(request, EngineRequest::Structured(_));
         self.cancellable_engine_call(request, super::request_trace(), cancellation)
             .await
             .map_err(|error| {
                 let mut details = error.details().cloned().unwrap_or_else(|| json!({}));
+                let nothing_ran = structured && details["outcome"] == "none";
                 if let Some(object) = details.as_object_mut() {
-                    object.insert("outcome".into(), json!(error.outcome()));
+                    if !nothing_ran {
+                        object.insert("outcome".into(), json!(error.outcome()));
+                    }
                     object.insert("replay".into(), json!(false));
                     if let Some(reason) =
                         super::production_errors::reason(error.code(), &error.to_string())

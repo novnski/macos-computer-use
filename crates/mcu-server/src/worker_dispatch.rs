@@ -266,7 +266,15 @@ fn clipboard_args(args: &Value) -> PublicResult<Value> {
         "readText" | "read_text" => json!({"kind":"read_text"}),
         "write" => json!({"kind":"write","items":args["items"]}),
         "writeText" | "write_text" => json!({"kind":"write_text","text":args["text"]}),
-        _ => return Err(PublicError::invalid("invalid clipboard operation")),
+        // Refused like a malformed write: before the pasteboard is touched, never replayed.
+        _ => {
+            return Err(PublicError {
+                code: "clipboard_invalid".into(),
+                message: "unknown clipboard operation; use read, readText, write or writeText"
+                    .into(),
+                details: json!({"outcome":"refused","replay":false,"delivery":"not_delivered"}),
+            });
+        }
     };
     Ok(json!({"operation":operation}))
 }
