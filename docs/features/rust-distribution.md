@@ -66,6 +66,7 @@ an already absent owner is reported as `stopped: false` without starting any pro
 The VM suites are `rust-distribution-installers` and `rust-distribution`. The latter requires
 `MACOS_COMPUTER_USE_RUST_PREVIOUS_APP` or `dist/rust-previous.app`: another Rust app with a different
 build ID and the same signing certificate. A same-build reinstall cannot prove upgrade/rollback.
+`bun run build` prepares `dist/rust-previous.app`; see [upgrade inputs](#upgrade-inputs).
 Both suites retain command transcripts and `result.json`; the native suite also saves the real
 fixture PNG, dependency report, fixture state and permission-window observations.
 For actual DMG installation acceptance, mount the candidate DMG in the VM and point
@@ -88,3 +89,140 @@ it plus `.engine`. Default private launches use the normal signed AppKit app wit
 Headless mode also requires `MACOS_COMPUTER_USE_RUST_APP_PREVIEW=1` and accepts a standalone
 private engine socket without a legacy worker socket.
 Neither mode is a production default or an embedded-server fallback.
+
+## Upgrade inputs
+
+Failure inventory, written before implementation (W7, 2026-11-08):
+
+- The ordinary build leaves the inputs out, so `rust-distribution`, `rust-distribution-upgrade` and
+  `rust-distribution-package` always fail in a full VM run. This was the integrated run of
+  2026-11-07.
+- A stale predecessor is reused silently: another commit, a dirty source, another signer, or a
+  damaged or half-written bundle.
+- The predecessor has the candidate's build ID, so the "upgrade" re-signs identical source.
+- The signed incomplete bundle lacks more than its one file or has an invalid signature, so its
+  refusal could come from the signature check instead of the package inventory.
+- Building the predecessor changes this checkout's source or leaves its worktree registered.
+- Nothing binds a VM session to the predecessor bytes it actually ran.
+
+`bun run build` runs `scripts/build-upgrade-inputs.ts` after the candidate and the support aliases.
+It prepares two development-only bundles in `dist/`, which the ordinary source sync copies into the
+guest:
+
+| Input | Contents | Used by |
+| --- | --- | --- |
+| `dist/rust-previous.app` | The predecessor, built in a temporary detached worktree with this checkout's Cargo guard | `rust-distribution`, `rust-distribution-upgrade` |
+| `dist/rust-signed-incomplete.app` | A copy of it without `SKILL.md`, re-signed with the same identity | `rust-distribution-package` |
+
+**Which predecessor.** It stands in for the previous release, chosen by the first rule that applies:
+
+1. The newest release tag (`v1.2`, `1.2.3`) reachable from `HEAD` that is not `HEAD` itself.
+2. The merge-base of `HEAD` with `origin/main`, or with local `main` when there is no remote branch:
+   the build this branch would replace once it merges.
+3. On `main` itself the merge-base is `HEAD`, so `HEAD`'s first parent: the previous `main` build.
+   This keeps the coordinator's full runs on merged `main` working.
+
+No release is tagged yet, so today rule 2 picks `03d70475` for every W1–W10 branch. That build already
+ships the package inventory (`resources[]`), which a fresh install requires, and every CLI command
+the suite sends to the installed predecessor. A tag older than `resources[]` would make the fresh
+install refuse; tag only builds that have it.
+
+The merge-base depends on how recently the checkout fetched `origin/main`, and it moves when `main`
+does. The receipt records the rule, ref and commit. A moved predecessor is rebuilt once per checkout:
+8.4 minutes the first time on 2026-11-08, mostly waiting in the shared build queue. On `main` the
+predecessor is `HEAD`'s first parent, so the first build after every merge rebuilds
+`rust-previous.app` (accepted by the coordinator on 2026-11-08).
+`bun scripts/build-e2e-support.ts --prepare-previous REF` selects a commit explicitly until the next
+build.
+
+**Reuse.** The existing inputs are reused only when all of these hold; otherwise both are rebuilt:
+
+- the predecessor's manifest names the selected commit, and the build is clean apart from a copied
+  Cargo guard;
+- both bundles pass `codesign --verify --deep --strict`;
+- both carry the candidate's worker and Scripts designated requirements, which is the comparison
+  `mcu install` makes;
+- the predecessor has no package problems;
+- the incomplete copy has exactly one problem, the missing `SKILL.md`, and the same manifest bytes.
+
+**Skips.** Preparation is skipped and both inputs are removed in three cases: the candidate is an
+explicitly selected commit with no diff, the candidate is ad-hoc signed (install refuses ad-hoc
+code), or the predecessor came out with the candidate's build ID. The suites then fail with their own
+message, which quotes the build receipt.
+
+**Provenance.** `build/e2e-support-manifest.json` and `dist/rust-build-manifest.json` carry
+`upgradeInputs`: the selection rule, ref and commit, whether the inputs were reused and why not, the
+predecessor's build ID, CDHash, manifest digest and designated requirements, and the incomplete
+copy's CDHash and expected problem. When inputs were prepared, `build-provenance.json` hashes every
+file of both bundles, so `vm verify --prepared` refuses changed inputs. The suite checks that the
+installed predecessor's build ID is the one in the receipt. The suite's own checks are unchanged:
+`mcu install` compares designated requirements, and the upgrade must change both the executable
+build ID and the source build ID.
+
+## First-capture Screen Recording alert
+
+The first capture by a newly installed app raises a macOS Screen Recording alert from
+`com.apple.UserNotificationCenter` after the capture returns. Until it is answered the engine refuses
+captures with `screen_recording_consent_required` and defers idle shutdown, so the suite's cleanup
+uninstall also failed with `worker_busy`. That leftover alert made `cli` and `doctor` fail when they
+ran later in the same session.
+
+Failure inventory, written before implementation:
+
+- The alert is left on screen, so later suites' capture checks fail.
+- A control other than the alert's Allow is pressed (Open System Settings, Deny), or an alert that
+  does not name this product is touched.
+- The helper lacks Accessibility, so an unreadable screen reads as "no alert".
+- The worker exits before the answer is recorded; macOS then discards it.
+- A refused capture is retried as if it passed, or the next capture races the engine's own
+  observation of the answer.
+- The permission-window watch accepts any protected window, not only the answered alert.
+
+`rust-distribution` answers the alert the way the user who started that capture would. After active
+`doctor`, whose 2×2 probe is the build's first capture, `e2e/CaptureAlert.swift` waits up to 12 s for
+a UserNotificationCenter alert whose text names "macOS Computer Use". It records every text and
+button title and presses `Allow`, falling back to a title that starts with "Allow". It presses
+nothing else. The suite then waits until lifecycle status reports
+`pendingCaptureConfirmation: false` before it captures. The helper refuses to run without
+Accessibility rather than report "absent".
+
+The same check runs after the in-place upgrade (same path and signer, different code), followed by
+a screenshot. Each outcome is in `result.json` under `alerts`. The suite only records whether macOS
+asks again; it does not assert it.
+
+Observed on macOS 27.0 in session `2026-11-08T00-27-00-095Z`:
+
+- The alert says "“macOS Computer Use Worker” is requesting to bypass the system private window
+  picker and directly access your screen and audio." Its buttons are `Allow` and
+  `Open System Settings`.
+- It appeared 1.5 s after active doctor started and closed 0.2 s after Allow. Doctor itself
+  reported `ok`: the probe's image came back before the alert.
+- The in-place upgrade did not raise it again. The helper waited 12 s and the independent window
+  watch saw no second window, so the answer survives a code change at the same path and signer.
+
+The helper finds the notification agent through the on-screen window list as well as NSWorkspace.
+NSWorkspace's process list changes only while the main run loop runs, so a polling tool would never
+see an agent that launched after it started. The guest approval watcher in
+`scripts/vm-e2e-swift.ts` matches this alert's text and `Allow` button, but it polls NSWorkspace
+the same way and has never pressed it. That stale list is the likely reason; it is not proven. Cleanup sweeps for any remaining alert, answers it, and fails the
+suite if it found one, then uninstalls (retrying once after a late alert). The permission-window
+watch still fails on any protected window except the alert the suite answered: same process, shown
+between the triggering capture and the alert's disappearance.
+
+## Install recovery coverage
+
+`e2e/rust-distribution-recovery.ts` covers four install and repair paths from PR #3 (items 14, 18,
+19 and 20 of [the CLI doctor page](rust-cli-doctor.md)) against the real installed worker. Each
+failure is real:
+
+| Path | How it is produced | Expected |
+| --- | --- | --- |
+| Failed destination rename | `chflags uchg` on the installed bundle: `rename` returns EPERM | Predecessor back in its slot, no journal, stage or retired copy, the same build installed, and the stopped worker restarted |
+| Failed final rename | A dangling link at a second destination: a directory cannot replace a non-directory (ENOTDIR) | The moved predecessor slot is restored, the link is untouched, and the journal is removed |
+| Foreign `~/.local/bin/mcu` | A regular file in its place | `unrelated_cli`; the swap completes, the worker restarts on the new build, and the file is untouched |
+| `repair --restart` | The installed bundle | New worker process, same build, same bundle inode |
+| Repair through a symlinked parent | `--destination` spelled through a linked directory | Repaired in place: no swap, no stop, rollback slot untouched |
+
+Found while writing these cases: a failed rename restored the files but left the worker that the
+install had stopped not running. A fully restored installation now restarts it, as a successful
+install does; a partly restored one waits for `mcu repair`.
