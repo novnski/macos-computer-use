@@ -68,6 +68,14 @@ fn prepare_coordinate_pointer(
         return Err(blocked_by_modal(&app));
     }
     protected_cover(&app, expected.window_id, point.x, point.y)?;
+    // Background events name one window. The real cursor is hit-tested by the WindowServer.
+    let (window_id, window_frame, window_bounds) = match delivery {
+        KeyDelivery::Background => {
+            pointer_sheet_route(app.pid, &window, expected.window_id, window_frame, window_bounds, point)?
+                .unwrap_or((expected.window_id, window_frame, window_bounds))
+        }
+        KeyDelivery::ForegroundLease => (expected.window_id, window_frame, window_bounds),
+    };
 
     if set_window_location().is_none() {
         return Err(EngineError::WindowRoutingUnavailable);
@@ -82,13 +90,105 @@ fn prepare_coordinate_pointer(
         window,
         element_id: element_id.into(),
         point,
-        window_id: expected.window_id,
+        window_id,
         window_bounds,
         window_frame,
         plan,
         synthetic_focus,
         started: Instant::now(),
     })
+}
+
+/// A sheet is its own CoreGraphics window attached over its parent, but not an AX window, and
+/// AppKit drops a window-routed click on a parent that has an attached sheet. A point inside an
+/// `AXSheet` child of the authorized window therefore goes to that sheet's own window, with the
+/// sheet's frame and bounds (rust-native-input-failures.md, attached sheets). `None`: the point
+/// is outside every readable sheet and keeps the parent's routing.
+fn pointer_sheet_route(
+    pid: i32,
+    window: &AXUIElement,
+    parent_id: u32,
+    window_frame: ElementFrame,
+    window_bounds: CGRect,
+    point: CGPoint,
+) -> Result<Option<(u32, ElementFrame, CGRect)>, EngineError> {
+    const MAX_CHILDREN: usize = 64;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let Ok(children) = window.children() else {
+        return Ok(None);
+    };
+    let dx = window_bounds.origin.x - window_frame.x;
+    let dy = window_bounds.origin.y - window_frame.y;
+    let mut sheet = None;
+    for child in children.iter().take(MAX_CHILDREN) {
+        if Instant::now() >= deadline || child.set_messaging_timeout(0.2).is_err() {
+            break;
+        }
+        if child.role().ok().map(|role| role.to_string()).as_deref() != Some("AXSheet") {
+            continue;
+        }
+        let Some(frame) = frame(&child) else { continue };
+        let bounds = CGRect::new(
+            &CGPoint::new(frame.x + dx, frame.y + dy),
+            &CGSize::new(frame.width, frame.height),
+        );
+        if bounds.contains(&point) {
+            if sheet.is_some() {
+                return Err(EngineError::PointerWindowUnavailable);
+            }
+            sheet = Some((frame, bounds));
+        }
+    }
+    let Some((sheet_frame, sheet_bounds)) = sheet else {
+        return Ok(None);
+    };
+    let near = |left: f64, right: f64| (left - right).abs() <= 2.0;
+    let mut rows = pointer_owned_window_rows(pid)?.into_iter().filter(|(id, rect)| {
+        *id != parent_id
+            && near(rect.origin.x, sheet_bounds.origin.x)
+            && near(rect.origin.y, sheet_bounds.origin.y)
+            && near(rect.size.width, sheet_bounds.size.width)
+            && near(rect.size.height, sheet_bounds.size.height)
+    });
+    // A sheet AX reports without exactly one matching window (absent, ambiguous or still sliding
+    // in) cannot be addressed, and its parent would drop the click: refuse with nothing sent.
+    let (id, rect) = rows.next().ok_or(EngineError::PointerWindowUnavailable)?;
+    if rows.next().is_some() {
+        return Err(EngineError::PointerWindowUnavailable);
+    }
+    if !rect.contains(&point) {
+        return Err(EngineError::PointerWindowUnavailable);
+    }
+    Ok(Some((id, sheet_frame, rect)))
+}
+
+/// On-screen layer-0 CoreGraphics windows owned by `pid`, as `pointer_window_bounds` reads them.
+fn pointer_owned_window_rows(pid: i32) -> Result<Vec<(u32, CGRect)>, EngineError> {
+    let options = kCGWindowListExcludeDesktopElements | kCGWindowListOptionOnScreenOnly;
+    let list = create_window_list(options, kCGNullWindowID).ok_or(EngineError::WindowNotFound)?;
+    let descriptions = create_description_from_array(list).ok_or(EngineError::WindowNotFound)?;
+    if descriptions.len() > 4096 {
+        return Err(EngineError::PointerWindowUnavailable);
+    }
+    let owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
+    let number = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
+    let bounds = unsafe { CFString::wrap_under_get_rule(kCGWindowBounds) };
+    let layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };
+    Ok(descriptions
+        .iter()
+        .filter(|row| {
+            dictionary_number(row, &owner) == Some(i64::from(pid))
+                && dictionary_number(row, &layer) == Some(0)
+        })
+        .filter_map(|row| {
+            let id = u32::try_from(dictionary_number(&row, &number)?).ok()?;
+            let rect = row
+                .find(&bounds)
+                .and_then(|value| value.downcast::<CFDictionary>())
+                .and_then(|value| CGRect::from_dict_representation(&value))?;
+            Some((id, rect))
+        })
+        .collect())
 }
 
 fn revalidate_coordinate_target(

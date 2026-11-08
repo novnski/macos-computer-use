@@ -110,7 +110,13 @@ impl LocalEngine {
                 native::permissions_with_confirmation(),
             )),
             EngineRequest::Applications => native::applications().map(EngineResponse::Applications),
-            EngineRequest::ApplicationInventory { probe } => native::application_inventory(control, probe).map(EngineResponse::ApplicationInventory),
+            EngineRequest::ApplicationInventory { probe: Some(_), rows: Some(_) } => Err(EngineError::InvalidInput(
+                "application inventory probes return the raw inventory; omit rows".into(),
+            )),
+            EngineRequest::ApplicationInventory { probe, rows } => native::application_inventory(control, probe).map(|inventory| match rows {
+                Some(rows) => EngineResponse::ApplicationRows(inventory.rows(rows)),
+                None => EngineResponse::ApplicationInventory(inventory),
+            }),
             EngineRequest::BrowserPolicy { browser_pid, isolated } => self
                 .browser_policy(browser_pid, isolated, control)
                 .map(EngineResponse::BrowserPolicy),

@@ -1,3 +1,29 @@
+/// The app's main window, then its focused window, then the rest in AXWindows order, as the
+/// retained worker walked them (worker-health.md item 2): another window's unanswered pane must
+/// cost its own subtree, not the main window behind it. Only listed windows are reordered, and a
+/// single window needs no extra read.
+fn main_windows_first(
+    windows: &mut Vec<AXUIElement>,
+    mut read: impl FnMut(bool) -> Option<AXUIElement>,
+) {
+    if windows.len() < 2 {
+        return;
+    }
+    let mut front = 0;
+    for focused in [false, true] {
+        let Some(window) = read(focused) else { continue };
+        let index = windows[front..].iter().position(|candidate| {
+            // SAFETY: both retained AXUIElements are live Core Foundation objects.
+            unsafe { CFEqual(candidate.as_CFTypeRef(), window.as_CFTypeRef()) != 0 }
+        });
+        if let Some(index) = index {
+            let window = windows.remove(front + index);
+            windows.insert(front, window);
+            front += 1;
+        }
+    }
+}
+
 /// The walk roots, requested window first. A requested attached sheet (its own Quartz window, not
 /// an AX window) moves its owning window first and is returned for the observation's window list.
 fn perception_observation_roots(
@@ -17,6 +43,13 @@ fn perception_observation_roots(
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
+    main_windows_first(&mut roots, |focused| {
+        if focused {
+            budget.read(root, || root.focused_window())
+        } else {
+            budget.read(root, || root.main_window())
+        }
+    });
     if roots.is_empty() {
         if let Some(window) = budget
             .read_structural(root, true, || root.focused_window())

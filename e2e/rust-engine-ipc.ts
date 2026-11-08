@@ -389,20 +389,62 @@ const mcpTraceIds = new Set(
     .map((event) => event.traceId)
     .filter((value): value is string => Boolean(value)),
 );
+// Snapshot readiness and per-connection session registration and cleanup are host-internal
+// operations with their own root traces (runtime_session.rs), not children of an MCP tool span.
+const internalOperations = new Set([
+  "engine.snapshot",
+  "engine.session_connected",
+  "engine.session_disconnected",
+]);
 const mcpEngineSpans = appEngineSpans.filter(
-  (event) =>
-    event.fields?.operation !== "engine.snapshot" &&
-    event.fields?.operation !== "engine.session_disconnected",
+  (event) => !internalOperations.has(event.fields?.operation ?? ""),
 );
-// Four direct observe/press calls plus JavaScript applications and observation reads.
-assert.equal(mcpEngineSpans.length, 6, JSON.stringify(mcpEngineSpans));
+const operationCount = (operation: string) =>
+  mcpEngineSpans.filter((event) => event.fields?.operation === operation)
+    .length;
+// Two direct observes plus JS native.observe, the stale and the accepted press, JS listApps and
+// getState's permission read. The only other MCP children are publication commits.
+assert.deepEqual(
+  {
+    observe: operationCount("engine.observe"),
+    press: operationCount("engine.press"),
+    inventory: operationCount("engine.application_inventory"),
+    permissions: operationCount("engine.worker_permissions"),
+    other: mcpEngineSpans.filter(
+      (event) =>
+        ![
+          "engine.observe",
+          "engine.press",
+          "engine.application_inventory",
+          "engine.worker_permissions",
+          "engine.observation_published",
+        ].includes(event.fields?.operation ?? ""),
+    ).length,
+  },
+  { observe: 3, press: 2, inventory: 1, permissions: 1, other: 0 },
+  JSON.stringify(mcpEngineSpans),
+);
 assert.ok(
-  // Snapshot readiness and per-connection SessionDisconnected cleanup are host-internal
-  // operations, not children of an MCP tool span.
   mcpEngineSpans.every(
     (event) => event.traceId && mcpTraceIds.has(event.traceId),
   ),
   "trace ids cross the server/app boundary",
+);
+// A publication commit belongs to the MCP call that returned its observation.
+const callTraces = new Set(
+  mcpEngineSpans
+    .filter(
+      (event) => event.fields?.operation !== "engine.observation_published",
+    )
+    .map((event) => event.traceId),
+);
+assert.ok(
+  mcpEngineSpans
+    .filter(
+      (event) => event.fields?.operation === "engine.observation_published",
+    )
+    .every((event) => callTraces.has(event.traceId)),
+  JSON.stringify(mcpEngineSpans),
 );
 await writeFile(
   resolve(artifact, "result.json"),

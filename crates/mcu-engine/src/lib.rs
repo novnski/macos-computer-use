@@ -44,8 +44,8 @@ pub use action_contract::{ActionContractOptions, CommonActionOptions};
 pub use app_inventory::{
     ApplicationInventory, ApplicationInventoryActivationPolicy, ApplicationInventoryDecision,
     ApplicationInventoryDiagnostic, ApplicationInventoryEntry, ApplicationInventoryExceptionPhase,
-    ApplicationInventoryKind, ApplicationInventoryProbe, ApplicationListItem,
-    JsApplicationListItem,
+    ApplicationInventoryKind, ApplicationInventoryProbe, ApplicationListItem, ApplicationRowShape,
+    ApplicationRows, ApplicationRowsRequest, JsApplicationListItem,
 };
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
 pub use lifecycle::{LifecycleRequest, LifecycleStatus};

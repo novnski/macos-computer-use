@@ -93,27 +93,45 @@ export async function scenario7(suiteContext: {
     ms: 60000,
     deadlineMs: 2000,
   });
+  // A stall that holds the lock answers nothing until it ends; an early line is its refusal.
+  let rawReply = "";
+  raw.on("data", (chunk) => {
+    rawReply = `${rawReply}${chunk}`.slice(0, 4000);
+  });
   await sleep(600);
   process.kill(suiteContext.pid, "SIGSTOP");
-  const busy = await clickIncrement(three, responsive);
-  assert.equal(busy.error?.code, "action_busy", JSON.stringify(busy));
-  assert.equal(busy.error?.details?.holderPid, suiteContext.pid);
-  assert.equal(busy.error?.details?.method, "e2e_stall");
-  // Past the deadline plus the 10 s grace, the holder counts as abandoned.
-  await sleep(12500);
-  const started = Date.now();
-  const click = await clickIncrement(three, responsive);
-  raw.destroy();
-  assert.equal(click.ok, true, JSON.stringify(click.error));
-  assert.equal(
-    await until(() => !alive(suiteContext.pid), 2000),
-    true,
-    "holder ended",
-  );
-  return {
-    healthyRefusal,
-    busy: busy.error?.details,
-    clickMs: Date.now() - started,
-    ended: suiteContext.pid,
-  };
+  try {
+    const busy = await clickIncrement(three, responsive);
+    assert.equal(
+      busy.error?.code,
+      "action_busy",
+      JSON.stringify({ busy, rawReply }),
+    );
+    assert.equal(busy.error?.details?.holderPid, suiteContext.pid);
+    assert.equal(busy.error?.details?.method, "e2e_stall");
+    // Past the deadline plus the 10 s grace, the holder counts as abandoned.
+    await sleep(12500);
+    const started = Date.now();
+    const click = await clickIncrement(three, responsive);
+    raw.destroy();
+    assert.equal(click.ok, true, JSON.stringify(click.error));
+    assert.equal(
+      await until(() => !alive(suiteContext.pid), 2000),
+      true,
+      "holder ended",
+    );
+    return {
+      healthyRefusal,
+      busy: busy.error?.details,
+      clickMs: Date.now() - started,
+      ended: suiteContext.pid,
+    };
+  } catch (error) {
+    // Never leave this case's stopped test worker behind: later cases would talk to it and
+    // fail for this case's reason. It is ended exactly as a passing run ends it.
+    raw.destroy();
+    if (alive(suiteContext.pid)) process.kill(suiteContext.pid, "SIGKILL");
+    await until(() => !alive(suiteContext.pid), 5000);
+    throw error;
+  }
 }

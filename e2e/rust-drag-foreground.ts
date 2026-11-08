@@ -21,6 +21,11 @@ import {
   privateEngineEnvironment,
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import {
+  foregroundBaselineReady,
+  readForegroundBaseline,
+  settledObservation,
+} from "./rust-pointer-foreground-support.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -84,6 +89,9 @@ type UserState = {
   pid: number;
   active: boolean;
   keyWindow: string;
+  keyWindowId: number;
+  primaryWindowId: number;
+  secondaryWindowId: number;
   secondaryFullScreen: boolean;
   hardwarePointer: Point;
 };
@@ -106,6 +114,7 @@ type Observation = {
     identifier?: string;
     frame?: { x: number; y: number; width: number; height: number };
   }[];
+  windows?: { windowId?: number; bounds?: unknown; onScreen?: boolean }[];
 };
 type DragResult = {
   pointerRoute?: {
@@ -332,7 +341,20 @@ try {
     return user;
   };
 
-  const deniedObservation = await observe();
+  // The fixture's full-screen flag need not mean the Space transition has ended. An observation
+  // taken mid-transition carries geometry that later changes, so wait on passive reads only.
+  await eventually(
+    () => readForegroundBaseline(socketPath, readUser),
+    foregroundBaselineReady,
+    "fixture and engine agree before the first drag observation",
+  );
+  const deniedObservation = await settledObservation(
+    artifact,
+    observe,
+    500,
+    10_000,
+    "rust.drag.pad",
+  );
   const denied = await drag(
     deniedObservation.observationId,
     path(deniedObservation),

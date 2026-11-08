@@ -81,7 +81,7 @@ pub struct ApplicationInventory {
     pub diagnostic: Option<ApplicationInventoryDiagnostic>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationListItem {
     pub pid: i32,
@@ -90,20 +90,58 @@ pub struct ApplicationListItem {
     pub path: String,
     pub is_running: bool,
     pub is_frontmost: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ApplicationInventoryKind>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activation_policy: Option<ApplicationInventoryActivationPolicy>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsApplicationListItem {
     pub id: String,
     pub display_name: String,
     pub is_running: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ApplicationInventoryKind>,
+}
+
+/// Asks the engine to return only the rows a caller shows instead of the whole inventory.
+/// The engine projects from its complete inventory, so duplicate-bundle IDs stay exact, while
+/// background agents' paths never cross the process boundary for a caller that hides them.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplicationRowsRequest {
+    pub shape: ApplicationRowShape,
+    #[serde(default)]
+    pub include_background: bool,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ApplicationRowShape {
+    Js,
+    Public,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(tag = "shape", content = "rows", rename_all = "snake_case")]
+pub enum ApplicationRows {
+    Js(Vec<JsApplicationListItem>),
+    Public(Vec<ApplicationListItem>),
+}
+
+impl ApplicationRows {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Js(rows) => rows.len(),
+            Self::Public(rows) => rows.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 impl ApplicationInventory {
@@ -133,6 +171,17 @@ impl ApplicationInventory {
                     .flatten(),
             })
             .collect()
+    }
+
+    pub fn rows(&self, request: ApplicationRowsRequest) -> ApplicationRows {
+        match request.shape {
+            ApplicationRowShape::Js => {
+                ApplicationRows::Js(self.js_rows(request.include_background))
+            }
+            ApplicationRowShape::Public => {
+                ApplicationRows::Public(self.public_rows(request.include_background))
+            }
+        }
     }
 
     pub fn js_rows(&self, include_background: bool) -> Vec<JsApplicationListItem> {

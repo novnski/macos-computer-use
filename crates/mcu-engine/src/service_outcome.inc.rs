@@ -86,6 +86,10 @@ fn finish_engine_span(
             span.count("applications", inventory.entries.len() as u64);
             span.finish(Outcome::Success, None);
         }
+        Ok(EngineResponse::ApplicationRows(rows)) => {
+            span.count("applications", rows.len() as u64);
+            span.finish(Outcome::Success, None);
+        }
         Ok(
             EngineResponse::Permissions(_)
             | EngineResponse::CaptureProbe(_)

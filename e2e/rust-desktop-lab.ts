@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
-import { appBinary } from "./rust-environment.js";
+import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import {
   data,
   eventually,
@@ -106,24 +106,32 @@ export async function desktopLab() {
       cwd: root,
       detached: true,
       stdio: ["ignore", "ignore", "pipe"],
-      env: {
-        ...process.env,
-        MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-        MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-        MACOS_COMPUTER_USE_READY_FILE: ready,
-        MACOS_COMPUTER_USE_STOP_FILE: stop,
-        MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
-        MACOS_COMPUTER_USE_DESKTOP_STATE_DIR: resolve(
-          privateDirectory,
-          "desktop-state",
-        ),
-        MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: resolve(
-          privateDirectory,
-          "foreground-policy.json",
-        ),
-        MACOS_COMPUTER_USE_TRACE_FILE: resolve(privateDirectory, "trace.jsonl"),
-        MACOS_COMPUTER_USE_LOG_STDERR: "0",
-      },
+      // Engine-only startup requires the verified private VM configuration (startup.rs).
+      env: privateEngineEnvironment(
+        root,
+        {
+          ...process.env,
+          MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+          MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+          MACOS_COMPUTER_USE_READY_FILE: ready,
+          MACOS_COMPUTER_USE_STOP_FILE: stop,
+          MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
+          MACOS_COMPUTER_USE_DESKTOP_STATE_DIR: resolve(
+            privateDirectory,
+            "desktop-state",
+          ),
+          MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: resolve(
+            privateDirectory,
+            "foreground-policy.json",
+          ),
+          MACOS_COMPUTER_USE_TRACE_FILE: resolve(
+            privateDirectory,
+            "trace.jsonl",
+          ),
+          MACOS_COMPUTER_USE_LOG_STDERR: "0",
+        },
+        "engine-host",
+      ),
     });
     host.stderr?.on("data", (chunk) => {
       hostError = `${hostError}${chunk}`.slice(-8000);

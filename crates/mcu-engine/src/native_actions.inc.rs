@@ -438,7 +438,7 @@
     }
 
     fn observation_roots(root: &AXUIElement) -> Vec<AXUIElement> {
-        let windows = root
+        let mut windows = root
             .windows()
             .ok()
             .map(|windows| {
@@ -449,6 +449,14 @@
             })
             .unwrap_or_default();
         if !windows.is_empty() {
+            // Same order as observe, so a slow window cannot hide an observed target behind it.
+            main_windows_first(&mut windows, |focused| {
+                if focused {
+                    root.focused_window().ok()
+                } else {
+                    root.main_window().ok()
+                }
+            });
             return windows;
         }
         vec![
