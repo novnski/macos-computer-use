@@ -18,6 +18,7 @@ impl EngineSocketClient {
             path: path.into(),
             timeout: Duration::from_secs(65),
             max_frame_bytes: DEFAULT_ENGINE_FRAME_BYTES,
+            owner: Default::default(),
         }
     }
 
@@ -30,6 +31,7 @@ impl EngineSocketClient {
             path: path.into(),
             timeout,
             max_frame_bytes: max_frame_bytes.max(256),
+            owner: Default::default(),
         }
     }
 
@@ -39,7 +41,58 @@ impl EngineSocketClient {
             path: self.path.clone(),
             timeout,
             max_frame_bytes: self.max_frame_bytes,
+            owner: self.owner.clone(),
         }
+    }
+
+    /// Bind every clone of this client to the engine owned by `pid`. Each later connection must
+    /// reach that same process; another engine at the same path is never used.
+    pub fn bind_owner(&self, pid: i32) {
+        self.owner.pid.store(pid, Ordering::Release);
+    }
+
+    /// The bound engine owner exited (or another process answered): nothing more is sent.
+    pub fn mark_owner_lost(&self) {
+        self.owner.lost.store(true, Ordering::Release);
+    }
+
+    pub fn owner_lost(&self) -> bool {
+        self.owner.lost.load(Ordering::Acquire)
+    }
+
+    fn connect_bound(&self) -> Result<UnixStream, EngineError> {
+        let lost = || {
+            EngineError::Transport(
+                "the app-owned engine this session belongs to has exited; nothing was sent; \
+                 restart the server for a new session and do not replay"
+                    .into(),
+            )
+        };
+        if self.owner_lost() {
+            return Err(lost());
+        }
+        let stream = UnixStream::connect(&self.path)
+            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let expected = self.owner.pid.load(Ordering::Acquire);
+        if expected > 0 {
+            let mut pid = 0_i32;
+            let mut bytes = std::mem::size_of::<i32>() as libc::socklen_t;
+            // SAFETY: both pointers are live writable scalars; the kernel reports the peer.
+            let read = unsafe {
+                libc::getsockopt(
+                    stream.as_raw_fd(),
+                    libc::SOL_LOCAL,
+                    libc::LOCAL_PEERPID,
+                    (&raw mut pid).cast(),
+                    &raw mut bytes,
+                )
+            };
+            if read != 0 || pid != expected {
+                self.mark_owner_lost();
+                return Err(lost());
+            }
+        }
+        Ok(stream)
     }
 
     pub fn handle_with_id(
@@ -73,8 +126,7 @@ impl EngineSocketClient {
             None
         };
         let wants_progress = progress_total.is_some();
-        let mut stream = UnixStream::connect(&self.path)
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let mut stream = self.connect_bound()?;
         stream
             .set_read_timeout(Some(io_timeout))
             .and_then(|()| stream.set_write_timeout(Some(io_timeout)))
@@ -219,8 +271,7 @@ impl EngineSocketClient {
     }
 
     pub fn cancel(&self, id: Uuid) -> Result<(), EngineError> {
-        let mut stream = UnixStream::connect(&self.path)
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let mut stream = self.connect_bound()?;
         stream
             .set_write_timeout(Some(Duration::from_secs(2)))
             .map_err(|error| EngineError::Transport(error.to_string()))?;
