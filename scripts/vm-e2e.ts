@@ -31,6 +31,7 @@ import {
 } from "./vm-e2e-host.js";
 import { allSuites, ordinarySuites } from "./vm-e2e-suites.js";
 import { approveCapture, pinDisplay } from "./vm-e2e-swift.js";
+import { boundedSuiteCommand } from "./vm-suite-timeout.js";
 import { resetTerminalWindows } from "./vm-terminal-session.js";
 import { timed, timedSync, vmPhases } from "./vm-timing.js";
 
@@ -214,7 +215,8 @@ async function run(selected: string[]) {
         (name) =>
           // Terminal stands in for the user's app: macOS 14 leaves no app in front once a
           // suite's fixture quits, and suites check that the user's app keeps the foreground.
-          `open -a Terminal; sleep 1; start=$(date +%s); ${rustForegroundSuites && (name === "native-actions" || name === "system-ui" || name === "agent-desk-guard") ? `MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE="$mcu_fg_dir/${name}.json" ` : ""}${allSuites[name]} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
+          // Each suite is bounded, so one that hangs cannot stop the run before its export.
+          `open -a Terminal; sleep 1; start=$(date +%s); ${boundedSuiteCommand(name, allSuites[name], rustForegroundSuites && (name === "native-actions" || name === "system-ui" || name === "agent-desk-guard") ? `MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE="$mcu_fg_dir/${name}.json" ` : "")} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
       ),
       ...(rustForegroundSuites
         ? [

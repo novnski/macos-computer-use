@@ -232,15 +232,11 @@ impl LocalEngine {
             return Ok(None);
         }
         let visual_id = stored.authority_family.as_str();
-        let authority = {
-            self.perception
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .visual
-                .get(visual_id)
-                .filter(|value| value.owner == control.session_id())
-                .cloned()
-        };
+        let authority = self
+            .perception
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .visual_for_session(visual_id, control.session_id());
         let Some(authority) = authority else { return Err(EngineError::StaleObservation); };
         let capture_space = stored.capture_space;
         let Some((width, height)) = capture_space else {
@@ -312,15 +308,21 @@ impl LocalEngine {
         self.require_operator(control, &stored.app)?;
         self.interventions.validate(&stored.intervention)?;
         let authority = {
-            self.perception
+            let state = self
+                .perception
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let owned = state
                 .visual
                 .get(observation_id)
-                .filter(|value| value.owner == control.session_id())
-                .cloned()
-        }
-        .ok_or_else(|| visual_target_refusal(visual_id, "unavailable"))?;
+                .is_some_and(|value| value.owner == control.session_id());
+            match state.visual_for_session(observation_id, control.session_id()) {
+                Some(authority) => authority,
+                // Another session's newer capture of this window superseded these pixels.
+                None if owned => return Err(EngineError::StaleObservation),
+                None => return Err(visual_target_refusal(visual_id, "unavailable")),
+            }
+        };
         if let Some(id) = authority
             .intents
             .get(visual_id)

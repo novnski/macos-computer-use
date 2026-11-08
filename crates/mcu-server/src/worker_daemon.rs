@@ -141,8 +141,111 @@ fn bind(path: &Path) -> Result<(tokio::net::UnixListener, SocketOwner), String> 
     ))
 }
 
-pub(super) async fn run(factory: SessionFactory, path: PathBuf) -> Result<(), String> {
-    let (listener, _owner) = bind(&path)?;
+/// The app process that owns the engine this daemon's sessions are bound to, from its health.
+pub(super) fn engine_owner(health: &serde_json::Value) -> Option<(i32, u64)> {
+    let pid = i32::try_from(health["pid"].as_i64()?)
+        .ok()
+        .filter(|pid| *pid > 0)?;
+    let start = health["processStart"].as_u64().filter(|start| *start > 0)?;
+    Some((pid, start))
+}
+
+/// Sessions are bound to one engine and never move to another, so the daemon never relaunches
+/// it. When the engine's owner exits, `exited` is cancelled: the daemon stops serving and removes
+/// its socket, and the next client start launches a fresh daemon and worker.
+#[cfg(target_os = "macos")]
+fn watch_engine_owner((pid, start): (i32, u64), exited: CancellationToken) -> Result<(), String> {
+    // SAFETY: kqueue takes no arguments and returns a new descriptor this function owns.
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let change = libc::kevent {
+        ident: pid as libc::uintptr_t,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // SAFETY: one valid change record is registered and no events are read.
+    let registered = unsafe {
+        libc::kevent(
+            queue,
+            &raw const change,
+            1,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    let error = std::io::Error::last_os_error();
+    // A PID names a process only while it lives: confirm the registered PID is still the owner
+    // that answered health. ESRCH or another start time means that owner already exited.
+    let gone = registered < 0 && error.raw_os_error() == Some(libc::ESRCH)
+        || registered >= 0 && super::worker_identity::process_start_of(pid) != Some(start);
+    if registered < 0 && !gone {
+        // SAFETY: queue is this function's open descriptor.
+        unsafe { libc::close(queue) };
+        return Err(error.to_string());
+    }
+    if gone {
+        // SAFETY: queue is this function's open descriptor.
+        unsafe { libc::close(queue) };
+        exited.cancel();
+        return Ok(());
+    }
+    std::thread::Builder::new()
+        .name("mcu-engine-owner-watch".into())
+        .spawn(move || {
+            loop {
+                // SAFETY: an all-zero kevent is a valid output record.
+                let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+                // SAFETY: reads at most one event into `event` from the owned queue.
+                let count = unsafe {
+                    libc::kevent(
+                        queue,
+                        std::ptr::null(),
+                        0,
+                        &raw mut event,
+                        1,
+                        std::ptr::null(),
+                    )
+                };
+                if count > 0 && event.fflags & libc::NOTE_EXIT != 0 {
+                    exited.cancel();
+                    break;
+                }
+                if count < 0
+                    && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+                {
+                    // Watching failed; keep serving rather than guess that the owner exited.
+                    break;
+                }
+            }
+            // SAFETY: queue is this thread's open descriptor.
+            unsafe { libc::close(queue) };
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn watch_engine_owner(_owner: (i32, u64), _exited: CancellationToken) -> Result<(), String> {
+    Ok(())
+}
+
+pub(super) async fn run(
+    factory: SessionFactory,
+    path: PathBuf,
+    engine_owner: Option<(i32, u64)>,
+) -> Result<(), String> {
+    let (listener, mut owner) = bind(&path)?;
+    if let Some((pid, start)) = engine_owner {
+        // Clients that end an unresponsive daemon end the engine it serves too (worker-health
+        // item 8): a stuck engine owner would otherwise outlive it and block the next start.
+        writeln!(owner._lock, "engine {pid} {start}").map_err(|error| error.to_string())?;
+    }
     let shutdown = CancellationToken::new();
     let mut sessions = tokio::task::JoinSet::new();
     let mut failure = None;
@@ -151,6 +254,22 @@ pub(super) async fn run(factory: SessionFactory, path: PathBuf) -> Result<(), St
         super::runtime_session::stop_signal().await;
         signal_shutdown.cancel();
     });
+    let owner_exited = CancellationToken::new();
+    if let Some(engine_owner) = engine_owner {
+        watch_engine_owner(engine_owner, owner_exited.clone())?;
+    }
+    let exit_on_owner = {
+        let owner_exited = owner_exited.clone();
+        let shutdown = shutdown.clone();
+        let telemetry = factory.telemetry.clone();
+        tokio::spawn(async move {
+            owner_exited.cancelled().await;
+            telemetry
+                .event(mcu_telemetry::Level::Warn, "engine_owner_exited", None)
+                .emit();
+            shutdown.cancel();
+        })
+    };
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(64));
     let readers = std::sync::Arc::new(tokio::sync::Semaphore::new(128));
     loop {
@@ -173,6 +292,11 @@ pub(super) async fn run(factory: SessionFactory, path: PathBuf) -> Result<(), St
         }
     }
     shutdown.cancel();
+    // Accept nothing more: a client must not connect to a daemon that will never serve it, while
+    // its old sessions finish their cleanup.
+    drop(listener);
+    drop(owner);
+    exit_on_owner.abort();
     while let Some(result) = sessions.join_next().await {
         match result {
             Ok(Ok(())) => {}

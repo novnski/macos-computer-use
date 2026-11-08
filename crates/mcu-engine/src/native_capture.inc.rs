@@ -28,7 +28,6 @@ fn capture_with_implicit_guard(
     }
     let started = Instant::now();
     let app = resolve_target(&options.target)?;
-    let case35_diagnostic = case35_capture_diagnostic_enabled(app.bundle_id.as_deref(), control);
     if let Some(launched) = implicit_started {
         implicit_observe_require_visible(app.pid, launched, control)?;
     }
@@ -53,50 +52,18 @@ fn capture_with_implicit_guard(
             .max(0.001),
     )
     .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-    let (window, window_choice) = match capture_window_choosing(&root, app.pid, options.window_id, control) {
-        Ok(chosen) => chosen,
-        Err(error) => {
-            if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
-                case35_capture_diagnostic_store(serde_json::json!({
-                    "stage":if options.window_id.is_some() {"explicit_window_selection_unavailable"} else {"ax_selection_unavailable"},
-                    "ownerPid":app.pid, "requestedWindowId":options.window_id, "selectedAX":null,
-                }));
-            }
-            return Err(error);
-        }
-    };
+    let (window, window_choice) = capture_window_choosing(&root, app.pid, options.window_id, control)?;
     capture_checkpoint(control)?;
     let frame = capture_window_frame(&window, control)?;
-    let selection = Case35CaptureSelection {
-        enabled:case35_diagnostic, pid:app.pid, requested:options.window_id,
-        window:&window, frame, control,
-    };
     let (window_id, bounds) = match options.window_id {
-        Some(id) => match capture_window_bounds(app.pid, id) {
-            Ok(bounds) => (id, bounds),
-            Err(error) => {
-                if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
-                    selection.record(serde_json::json!({"stage":"explicit_cg_id_missing", "selectedCGWindowId":id}));
-                }
-                return Err(error);
-            }
-        },
+        Some(id) => (id, capture_window_bounds(app.pid, id)?),
         None => {
-            let candidates = match capture_candidates(app.pid) {
-                Ok(candidates) => candidates,
-                Err(error) => {
-                    if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
-                        selection.record(serde_json::json!({"stage":"cg_inventory_unavailable"}));
-                    }
-                    return Err(error);
-                }
-            };
+            let candidates = capture_candidates(app.pid)?;
             let mut matches = candidates
                 .iter()
                 .copied()
                 .filter(|(_, bounds)| capture_frame_matches(frame, *bounds))
                 .collect::<Vec<_>>();
-            let exact_count = matches.len();
             // Headless AX/Quartz origins may differ. Unique dimensions within this exact
             // owner's entire window list still identify the only eligible window.
             if matches.is_empty() {
@@ -107,15 +74,6 @@ fn capture_with_implicit_guard(
                     .collect();
             }
             if matches.len() != 1 {
-                if case35_diagnostic {
-                    let dimension_count = candidates.iter()
-                        .filter(|(_, bounds)| capture_dimensions_match(frame, *bounds)).count();
-                    selection.record(serde_json::json!({
-                        "stage":"cg_ax_frame_ambiguous", "exactMatches":exact_count,
-                        "dimensionMatches":dimension_count,
-                        "cgOwnerWindows":case35_cg_candidates_diagnostic(&candidates),
-                    }));
-                }
                 return Err(EngineError::WindowNotFound);
             }
             matches[0]
@@ -123,12 +81,6 @@ fn capture_with_implicit_guard(
     };
     // An approximate nearest window is insufficient authority to capture pixels.
     if !capture_dimensions_match(frame, bounds) {
-        if case35_diagnostic {
-            selection.record(serde_json::json!({
-                "stage":"cg_selected_dimensions_mismatch", "selectedCGWindowId":window_id,
-                "selectedCG":case35_cg_candidates_diagnostic(&[(window_id, bounds)]),
-            }));
-        }
         return Err(EngineError::WindowNotFound);
     }
     let before = capture_secure_regions(&window, control)?;
@@ -143,19 +95,7 @@ fn capture_with_implicit_guard(
         app.pid, target_key(&app), window_id, bounds, control, implicit_started,
     );
     capture_record_consent_outcome(&captured);
-    let mut raw = match captured {
-        Ok(raw) => raw,
-        Err(error) => {
-            if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
-                let mut detail = case35_capture_diagnostic_take().unwrap_or_else(|| serde_json::json!({
-                    "stage":"sck_window_not_found_unclassified", "selectedCGWindowId":window_id,
-                }));
-                detail["selectedCG"] = case35_cg_candidates_diagnostic(&[(window_id, bounds)]);
-                selection.record(detail);
-            }
-            return Err(error);
-        }
-    };
+    let mut raw = captured?;
     capture_checkpoint(control)?;
     let redacted_regions = capture_secure_regions(&window, control)?;
     let frame_changed = capture_window_frame(&window, control)? != frame;
@@ -188,18 +128,7 @@ fn capture_with_implicit_guard(
     }
     // AX providers may keep reporting the old frame during a real WindowServer resize.
     // Revalidate the independent owner-bound CG row at the final pixel release boundary.
-    let current_bounds = match capture_window_bounds(app.pid, window_id) {
-        Ok(value) => value,
-        Err(error) => {
-            if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
-                selection.record(serde_json::json!({
-                    "stage":"cg_post_capture_missing", "selectedCGWindowId":window_id,
-                    "selectedCG":case35_cg_candidates_diagnostic(&[(window_id, bounds)]),
-                }));
-            }
-            return Err(error);
-        }
-    };
+    let current_bounds = capture_window_bounds(app.pid, window_id)?;
     if (current_bounds.origin.x, current_bounds.origin.y, current_bounds.size.width, current_bounds.size.height)
         != (bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height) {
         return Err(EngineError::CapturePrivacyIncomplete(format!(

@@ -30,7 +30,12 @@ export async function scenario5(suiteContext: {
   );
   assert.equal(click.ok, true, JSON.stringify(click.error));
   assert.ok(click.data.screenshot?.error?.code, JSON.stringify(click.data));
-  assert.equal(click.data.observationId, null, JSON.stringify(click.data));
+  // No dead ID: the Rust result omits observationId where the Swift worker sent null.
+  assert.equal(
+    click.data.observationId ?? null,
+    null,
+    JSON.stringify(click.data),
+  );
   assert.equal(click.data.requiresObservation, true);
   return { screenshot: click.data.screenshot, message: click.data.message };
 }

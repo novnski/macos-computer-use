@@ -14,6 +14,15 @@ wait adapter supports exact element identifiers (appears/disappears, optional ex
 and refuses other legacy conditions. Combined reads explicitly report `atomic:false`. Window mutations require a preceding `getWindows`;
 combined move/resize stops if the move is unconfirmed. Explicit launch through
 `cua.computer.launch_app({app:"/absolute/Bundle.app"})` uses the engine launch plan.
+
+`cua.listApps` and `macos_list_apps` ask the engine for projected rows (`application_inventory`
+with `rows: {shape: "js" | "public", includeBackground}`), so a reply carries only the rows the
+caller returns. The engine projects from its complete inventory, so duplicate-bundle IDs are
+unchanged, and hidden background agents' paths no longer cross the engine socket. Rows still
+grow with installed apps, but a JS row is a fraction of a raw entry (no paths, pid, policy or
+flags). On the macOS 27 VM, with the benchmark apps installed, the raw inventory exceeded the
+32 KiB frame that `rust-engine-ipc` deliberately runs with; the frame bound is unchanged. The raw
+inventory without `rows` is unchanged for diagnostics probes; `rows` with a probe is refused.
 Coordinate/focused clicks, rich paste, automatic launch, force quit, Node APIs and the rest
 of the legacy app surface remain unsupported. This is not production `js` parity.
 

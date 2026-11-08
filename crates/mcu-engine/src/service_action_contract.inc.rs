@@ -289,8 +289,6 @@ impl LocalEngine {
                 }
                 Ok(())
             };
-            #[cfg(target_os = "macos")]
-            native::case35_capture_diagnostic_clear();
             let paired = checkpoint().and_then(|()| self.guarded_perceive(
                 PerceptionOptions {
                     observe: ObserveOptions::bounded(
@@ -311,8 +309,6 @@ impl LocalEngine {
                 },
                 control,
             ));
-            #[cfg(target_os = "macos")]
-            let mut case35_diagnostic = native::case35_capture_diagnostic_take();
             match paired {
                 Ok(pair) => {
                     let observation = pair.observation;
@@ -351,26 +347,14 @@ impl LocalEngine {
                         }
                         Err(error) => {
                             self.discard_perception_publication(&paired_id, created_capture_id.as_deref(), control);
-                            let mut failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
-                            #[cfg(target_os = "macos")]
-                            if matches!(&error, EngineError::WindowNotFound)
-                                && let Some(diagnostic) = native::case35_capture_diagnostic_finish(case35_diagnostic.take(), app.pid, app.bundle_id.as_deref(), control)
-                            {
-                                failure["case35CaptureDiagnostic"] = diagnostic;
-                            }
+                            let failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
                             data["screenshotError"] = failure.clone();
                             data["screenshot"] = serde_json::json!({"error":failure});
                         }
                     }
                 }
                 Err(error) => {
-                    let mut failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
-                    #[cfg(target_os = "macos")]
-                    if matches!(&error, EngineError::WindowNotFound)
-                        && let Some(diagnostic) = native::case35_capture_diagnostic_finish(case35_diagnostic.take(), app.pid, app.bundle_id.as_deref(), control)
-                    {
-                        failure["case35CaptureDiagnostic"] = diagnostic;
-                    }
+                    let failure = serde_json::json!({"code":error.code(),"message":error.to_string(),"replay":false});
                     data["screenshotError"] = failure.clone();
                     data["screenshot"] = serde_json::json!({"error":failure});
                 }

@@ -13,6 +13,7 @@ import {
   success,
   until,
 } from "./rust-ax-primitives-harness.js";
+import { setValueObligations } from "./rust-ax-primitives-set-value.js";
 
 type Geometry = {
   verticalKnob: number;
@@ -461,6 +462,8 @@ try {
     }).reply,
     "consent_denied",
   );
+  // Last: its Stop all and turn end must not disturb the earlier cases.
+  await setValueObligations(h, "ax-primitives-e2e");
 } catch (error) {
   failure = error;
 } finally {

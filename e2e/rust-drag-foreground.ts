@@ -21,6 +21,12 @@ import {
   privateEngineEnvironment,
 } from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
+import { cancelledActionSettled } from "./rust-pointer-foreground-holds.js";
+import {
+  foregroundBaselineReady,
+  readForegroundBaseline,
+  settledObservation,
+} from "./rust-pointer-foreground-support.js";
 import { signForTests } from "./sign.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -84,6 +90,9 @@ type UserState = {
   pid: number;
   active: boolean;
   keyWindow: string;
+  keyWindowId: number;
+  primaryWindowId: number;
+  secondaryWindowId: number;
   secondaryFullScreen: boolean;
   hardwarePointer: Point;
 };
@@ -106,6 +115,7 @@ type Observation = {
     identifier?: string;
     frame?: { x: number; y: number; width: number; height: number };
   }[];
+  windows?: { windowId?: number; bounds?: unknown; onScreen?: boolean }[];
 };
 type DragResult = {
   pointerRoute?: {
@@ -123,7 +133,11 @@ type DragResult = {
   };
   drag?: { dispatchedPoints: number; buttonReleased: boolean };
 };
-type OperatorStatus = { paused: boolean; foregroundPolicy?: { mode?: string } };
+type OperatorStatus = {
+  paused: boolean;
+  foregroundPolicy?: { mode?: string };
+  focusGuard?: { targets: { pid: number; inFlight?: number }[] };
+};
 const processEnv = () =>
   Object.fromEntries(
     Object.entries(process.env).filter(
@@ -332,7 +346,20 @@ try {
     return user;
   };
 
-  const deniedObservation = await observe();
+  // The fixture's full-screen flag need not mean the Space transition has ended. An observation
+  // taken mid-transition carries geometry that later changes, so wait on passive reads only.
+  await eventually(
+    () => readForegroundBaseline(socketPath, readUser),
+    foregroundBaselineReady,
+    "fixture and engine agree before the first drag observation",
+  );
+  const deniedObservation = await settledObservation(
+    artifact,
+    observe,
+    500,
+    10_000,
+    "rust.drag.pad",
+  );
   const denied = await drag(
     deniedObservation.observationId,
     path(deniedObservation),
@@ -415,13 +442,29 @@ try {
       );
       controller.abort();
       assert.match(await pending, /abort|cancel/i);
+      // The client stops waiting at once; the engine still finishes the cancelled drag's
+      // release and restoration under the input lock. Wait (passively) until it has.
+      await cancelledActionSettled(
+        async () =>
+          (await status()).focusGuard?.targets.find(
+            (row) => row.pid === targetFixture?.pid,
+          )?.inFlight ?? 0,
+        "cancelled drag finished restoring",
+      );
     } else {
       const pending = drag(observation.observationId, points);
       await eventually(
         readTarget,
         (state) => state.events.some((event) => event.kind === "drag_move"),
         "pause move",
-      );
+      ).catch(async (error: unknown) => {
+        // No input reached the fixture: report what the drag itself answered.
+        const answered = await Promise.race([
+          pending.then(resultText),
+          Bun.sleep(5_000).then(() => "no reply within 5 s"),
+        ]);
+        throw new Error(`${String(error)}; drag answered: ${answered}`);
+      });
       await command({ action: "pause" });
       const refused = await pending;
       assert.equal(refused.isError, true, resultText(refused));

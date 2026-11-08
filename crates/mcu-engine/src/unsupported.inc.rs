@@ -63,7 +63,7 @@ mod native {
         _control: &super::RequestControl,
         _checkpoint: impl Fn() -> Result<(), super::EngineError>,
         _launched: impl Fn(&super::RunningApplication),
-    ) -> Result<(super::RunningApplication, Option<serde_json::Value>), super::EngineError> {
+    ) -> Result<super::RunningApplication, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     pub(super) fn place_start_windows(

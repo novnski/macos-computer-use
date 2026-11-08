@@ -23,10 +23,7 @@ impl LocalEngine {
             .perception
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .visual
-            .get(visual_id)
-            .filter(|value| value.owner == control.session_id())
-            .cloned();
+            .visual_for_session(visual_id, control.session_id());
         let Some(authority) = authority else { return Err(EngineError::StaleObservation); };
         let capture_space = stored.capture_space;
         let Some((width, height)) = capture_space else {

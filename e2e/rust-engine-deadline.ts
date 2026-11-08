@@ -308,8 +308,16 @@ try {
   });
   await disconnectClient.connect(disconnectTransport);
   const disconnectObservation = await observe(disconnectClient);
+  // A terminating server cancels its in-flight call and may still write that call's terminal
+  // result before its transport closes. That result must be the engine's cancellation refusal,
+  // exactly as for host stop below; any other completed result is a failure.
   const pendingDisconnect = hold(disconnectClient, disconnectObservation).then(
-    () => "unexpected success",
+    (result) =>
+      result.isError === true &&
+      /cancelled_after_dispatch/.test(textOf(result)) &&
+      /do not replay/.test(textOf(result))
+        ? textOf(result)
+        : `unexpected success: ${JSON.stringify(result)}`,
     (error: unknown) => String(error),
   );
   await eventually(
@@ -333,6 +341,7 @@ try {
       ),
     ),
   ]);
+  assert.doesNotMatch(disconnectError, /^unexpected success/);
   assert.match(disconnectError, /cancel|close|abort|transport/i);
   assert.ok(
     Date.now() - disconnectStarted < 2_000,

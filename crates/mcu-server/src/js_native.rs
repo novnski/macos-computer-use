@@ -197,15 +197,23 @@ impl NativeJsBridge {
         let options = options(args)?;
         let _emit = options.emit;
         if !full {
-            let EngineResponse::ApplicationInventory(inventory) =
-                self.request(EngineRequest::ApplicationInventory { probe: None }, control)?
+            // The engine projects the rows, so a reply carries only what listApps returns.
+            let request = EngineRequest::ApplicationInventory {
+                probe: None,
+                rows: Some(mcu_engine::ApplicationRowsRequest {
+                    shape: mcu_engine::ApplicationRowShape::Js,
+                    include_background: options.include_background,
+                }),
+            };
+            let EngineResponse::ApplicationRows(mcu_engine::ApplicationRows::Js(rows)) =
+                self.request(request, control)?
             else {
                 return Err(JsError::new(
                     "runtime_failure",
                     "mismatched application inventory reply",
                 ));
             };
-            return Ok(json!(inventory.js_rows(options.include_background)));
+            return Ok(json!(rows));
         }
         // getState keeps its existing running-surface snapshot and does no installed-app scan.
         let (applications, capabilities) = {

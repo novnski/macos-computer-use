@@ -21,20 +21,27 @@ impl MigrationServer {
                 self.permissions_with_identity(false, cancellation).await?,
             )),
             "macos_list_apps" => {
+                let rows = mcu_engine::ApplicationRowsRequest {
+                    shape: mcu_engine::ApplicationRowShape::Public,
+                    include_background: args["includeBackground"] == true,
+                };
                 let response = self
                     .public_engine_request(
-                        EngineRequest::ApplicationInventory { probe: None },
+                        EngineRequest::ApplicationInventory {
+                            probe: None,
+                            rows: Some(rows),
+                        },
                         cancellation,
                     )
                     .await?;
-                let EngineResponse::ApplicationInventory(inventory) = response else {
+                let EngineResponse::ApplicationRows(mcu_engine::ApplicationRows::Public(apps)) =
+                    response
+                else {
                     return Err(PublicError::invalid(
                         "application inventory response was mismatched",
                     ));
                 };
-                Ok(success(
-                    json!({"apps":inventory.public_rows(args["includeBackground"] == true)}),
-                ))
+                Ok(success(json!({"apps":apps})))
             }
             "macos_activity" => {
                 let entries = self

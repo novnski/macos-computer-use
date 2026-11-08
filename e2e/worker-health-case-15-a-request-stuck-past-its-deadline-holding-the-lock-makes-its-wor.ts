@@ -9,8 +9,11 @@ export async function scenario15(suiteContext: {
   clickIncrement: typeof import("./worker-health.js").clickIncrement;
   two: Client;
   responsive: string;
+  connect: typeof import("./worker-health.js").connect;
+  clients: typeof import("./worker-health.js").clients;
 }) {
-  const { sleep, until, alive, clickIncrement, two, responsive } = suiteContext;
+  const { sleep, until, alive, clickIncrement, responsive, connect, clients } =
+    suiteContext;
 
   const native = new NativeWorker();
   const started = Date.now();
@@ -41,7 +44,11 @@ export async function scenario15(suiteContext: {
     // The watchdog, not the client: the daemon answered ping, so it lived on until 10 s
     // past its 4 s deadline.
     assert.ok(exitMs >= 13000 && exitMs < 25000, `exited after ${exitMs} ms`);
-    const click = await clickIncrement(two, responsive);
+    // A Rust MCP session never moves to another engine: the next worker acts for a client
+    // that connects after the old one exited.
+    const fresh = await connect("worker-health-after-exit");
+    clients.push(fresh);
+    const click = await clickIncrement(fresh, responsive);
     assert.equal(click.ok, true, JSON.stringify(click.error));
     return { exitMs };
   } finally {

@@ -135,8 +135,25 @@ pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
         )
     })
     .await
-    .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
+    let result = match result {
+        Ok(response) => response,
+        // The app-owned engine stopped (its socket is gone or refuses connections), so every
+        // session it owned ended with it and nothing is left to release.
+        Err(mcu_engine::EngineError::Transport(_))
+            if server
+                .remote_engine
+                .as_ref()
+                .is_some_and(mcu_engine::EngineSocketClient::engine_gone) =>
+        {
+            server
+                .telemetry
+                .event(mcu_telemetry::Level::Info, "session_engine_gone", None)
+                .emit();
+            return Ok(());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
     if !matches!(result, EngineResponse::SessionDisconnected) {
         return Err("engine returned mismatched session disconnect".into());
     }

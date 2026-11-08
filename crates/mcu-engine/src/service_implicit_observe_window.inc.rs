@@ -61,6 +61,7 @@ impl LocalEngine {
                 return Err(EngineError::ScreenRecordingConsentRequired);
             }
         }
+        let read_started = std::time::Instant::now();
         let implicit_started =
             match self.prepare_implicit_observation(&mut options, source, control)? {
                 ImplicitObservePreparation::Continue(started) => started,
@@ -118,7 +119,36 @@ impl LocalEngine {
             self.perceive_pair(options, control, before, implicit_started, source.is_some());
         // Before authority never outlives this transaction, even when capture/recognition fails.
         self.observation_store().retire(&before_id);
+        // A source-bound read (a batch's visual step) loses to any capture of the same window
+        // that completed while it ran: that capture is the newest, so these pixels are stale.
+        // Keep the winner's look, retire ours, and dispatch nothing from it.
+        if let (Some(_), Ok(perceived)) = (source, &result)
+            && self.lost_capture_race(perceived, read_started)
+        {
+            self.discard_perception_publication(
+                &perceived.observation.observation_id,
+                perceived.screenshot.as_ref().map(|image| image.capture_id.as_str()),
+                control,
+            );
+            return Err(EngineError::StaleObservation);
+        }
         result
+    }
+
+    fn lost_capture_race(&self, perceived: &PerceptionResult, started: std::time::Instant) -> bool {
+        let ours = perceived.observation.observation_id.as_str();
+        let capture = perceived.screenshot.as_ref().map(|image| image.capture_id.as_str());
+        let state = self.perception.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(own) = state.visual.get(ours) else {
+            return false;
+        };
+        state.visual.iter().any(|(id, other)| {
+            id != ours
+                && Some(id.as_str()) != capture
+                && other.capture.app.pid == own.capture.app.pid
+                && other.window.window_id == own.window.window_id
+                && other.created > started
+        })
     }
     fn prepare_implicit_observation(
         &self,

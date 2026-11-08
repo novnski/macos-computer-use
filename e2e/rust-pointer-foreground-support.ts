@@ -131,16 +131,22 @@ export function foregroundBaselineReady({
  * Returns the newest observation once the target and window geometry hold still for `settleMs`.
  * Passive reads only: nothing is sent. Its receipt holds counts, IDs and geometry, never titles.
  */
-export async function settledObservation(
+export async function settledObservation<
+  T extends {
+    elements: { identifier?: string; frame?: unknown }[];
+    windows?: Observation["windows"];
+  } = Observation,
+>(
   artifact: string,
-  observe: () => Promise<Observation>,
+  observe: () => Promise<T>,
   settleMs = 500,
   timeoutMs = 10_000,
-): Promise<Observation> {
-  const geometry = (observation: Observation) =>
+  identifier = "rust.pointer.target",
+): Promise<T> {
+  const geometry = (observation: T) =>
     JSON.stringify({
       target: observation.elements.find(
-        (element) => element.identifier === "rust.pointer.target",
+        (element) => element.identifier === identifier,
       )?.frame,
       windows: observation.windows?.map(({ windowId, bounds, onScreen }) => ({
         windowId,

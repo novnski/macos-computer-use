@@ -135,8 +135,7 @@ The Rust engine implements the same contract: lists in
 A process that has not finished launching is not enrolled or accepted until its executable matches,
 bounded by the launch deadline. The unknown outcome names the field that differed:
 `launched_identity_changed:executable`, `:running_process`, `:launched_before_dispatch` or
-`:enrolled_process`. In the verified VM the reply also carries `launchDiagnostic`, with the polls
-before the executable matched and the display fields that changed.
+`:enrolled_process`.
 
 ### Tools
 
