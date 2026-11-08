@@ -15,6 +15,15 @@ import { stageTestWorker } from "./test-worker.js";
 const root = resolve(import.meta.dir, "..");
 const dir = resolve(root, `artifacts/intervention-${Date.now()}`);
 await mkdir(dir, { recursive: true });
+// The Rust worker defaults to foreground mode Never, which would refuse activate_app before the
+// intervention check this suite asserts. Its isolated daemon gets a private Always policy.
+const foregroundPolicy = resolve(dir, "foreground-policy.json");
+await writeFile(
+  foregroundPolicy,
+  `${JSON.stringify({ mode: "always", idleSeconds: 30 })}\n`,
+  { mode: 0o600 },
+);
+process.env.MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE ??= foregroundPolicy;
 process.env.MACOS_COMPUTER_USE_APP_PATH = await stageTestWorker(root);
 // An isolated daemon on this run's private socket.
 process.env.MACOS_COMPUTER_USE_SOCKET_PATH = socketPath();

@@ -52,9 +52,12 @@ staged clean builds on one VM boot. It measures window still capture, not displa
 performance.
 
 The [recording slice](rust-recording.md) is bounded 1–5 fps sampled window MP4 without audio.
-Continuous/high-fps SCStream, physical display recording and session activity integration stay
-open. The [confirmation fixture](rust-capture-confirmation.md) proves passive protected-owner
+Above 5 fps a window recording now reads a continuous `SCStream` and keeps its timeline while the
+window is idle: 10 and 30 fps for 3 s produced 30/30 and 90/90 masked, decoded frames at exact
+slot times (session `2026-11-08T00-57-34-746Z`). Physical display recording and session activity
+integration stay open. The [confirmation fixture](rust-capture-confirmation.md) proves passive protected-owner
 handling only after its native gate; it does not certify fresh monthly OS prompts or a user's
 Allow/Deny choice. The strict display lane at `12-46-03-072Z` records one unrotated 2x display and
 blocks for missing two-output/mixed-density/quarter-turn topology. That physical matrix plus
-continuous/high-fps streaming and session-activity parity keep RM-025B open.
+session-activity parity keep RM-025B open; continuous window streaming has single-display VM
+evidence only.

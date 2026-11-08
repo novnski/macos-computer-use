@@ -120,8 +120,26 @@ impl RecordingRegistry {
             .filter(|entry| entry.owner == session)
             .all(|entry| entry.settled.load(std::sync::atomic::Ordering::Acquire))
     }
-    pub(crate) fn cancel_session(&self, session: &str) {
-        let _ = self.request_session_stop(session, "session_disconnected");
+    /// Cancel this session's recordings for a closed session. The first cause wins: a clean
+    /// disconnect is recorded before its owner process can exit, and a later owner exit (or the
+    /// asynchronous cleanup that follows either) never rewrites it.
+    pub(crate) fn cancel_session(&self, session: &str, reason: &'static str) {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .filter(|entry| entry.owner == session)
+            .cloned()
+            .collect::<Vec<_>>();
+        for entry in entries {
+            entry
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_or_insert(reason);
+            entry.control.cancel();
+        }
     }
     fn entry(&self, id: &str, control: &RequestControl) -> Result<Arc<Entry>, EngineError> {
         self.entries

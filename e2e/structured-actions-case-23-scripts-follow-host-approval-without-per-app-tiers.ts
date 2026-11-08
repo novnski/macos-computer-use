@@ -1,5 +1,4 @@
 import type { Client } from "@modelcontextprotocol/client";
-import { queryWorker } from "../src/native.js";
 import type { CallResult } from "./structured-actions.js";
 export async function scenario23(suiteContext: {
   appsViewOpenedAt: typeof import("./structured-actions.js").appsViewOpenedAt;
@@ -21,20 +20,11 @@ export async function scenario23(suiteContext: {
   consentPrompts: typeof import("./structured-actions.js").consentPrompts;
   workerPidB: typeof import("./structured-actions.js").workerPidB;
 }) {
-  const {
-    socketB,
-    sleep,
-    b,
-    check,
-    roles,
-    scripted,
-    scriptValue,
-    consentPrompts,
-  } = suiteContext;
+  const { b, check, roles, scripted, scriptValue, consentPrompts } =
+    suiteContext;
 
-  suiteContext.appsViewOpenedAt = Date.now() - 1000;
-  await queryWorker("consent_open_apps", socketB);
-  await sleep(300);
+  // The Rust product has no per-app rules view to open (`consent_open_apps` is retired): the MCP
+  // host owns approval, which macos_consent reports.
   const status = await b.call("macos_consent");
   check(
     "the host owns structured-action approval",

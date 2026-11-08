@@ -1,7 +1,9 @@
 # Rust whole-display still capture (RM-025B)
 
 `mcu_rust_display_screenshot {display_id, apps?}` returns one upright PNG of one active
-display. `apps` narrows capture to 1–50 exact app names, bundle identifiers or decimal PIDs.
+display. `apps` narrows capture to 1–50 exact app names, bundle identifiers or decimal PIDs;
+a name or bundle ID shared by several processes selects each of them (each still passes every
+eligibility check).
 With no filter, eligible regular apps are selected. This migration tool does not change the
 production Swift tool catalog. Whole-display implementation does not complete RM-025B.
 

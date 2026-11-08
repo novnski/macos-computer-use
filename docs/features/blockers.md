@@ -82,6 +82,11 @@ Protection
   processes' and protected blockers never do, nor a button a protected process draws inside
   the app's own sheet. Without `app`, only on-screen system
   security/permission UI is listed.
+- The report is `{target, blockers, blocked, checkedAt, windowNamesReadable, blockerScan?,
+  distractions?}`; `blocked` is true when any entry blocks the target. In the Rust product the
+  engine returns a passive observation of the target with its protected, Settings and foreign
+  blockers; the server classifies the target's own sheets and modal windows from it (the same
+  classifier `includeBlockers` uses) and never returns that observation.
 - Each blocker: `kind` (`app_sheet`, `app_alert`, `app_dialog`, `app_modal_window`,
   `system_security`, `system_permission`, `system_gatekeeper`, `system_alert`,
   `other_process_modal`), `ownerBundleId`, `ownerPid`, `windowId`, `title`, `message`
@@ -89,7 +94,42 @@ Protection
   `agentMayDismiss`, plus `scope`, `reason`, `style`, `protected`, `bounds`,
   `parentWindowId`, `defaultButton`, `cancelButton`, `hasSecureField`, `remoteService`.
 - `blocked_by_modal` errors carry `error.details.blockers`; `security_dialog_protected`
-  errors name the protected owner.
+  errors name the protected owner. In the Rust engine the check runs in the live
+  re-validation of every element action and in coordinate pointer preparation, before
+  dispatch: it reads only the target app's windows (`AXModal`, frames, `AXSheet` children)
+  within 400 ms. An element or point is refused when an app-modal window exists and it is in
+  another window, or when its window carries a sheet and it is outside that sheet. Unreadable
+  windows are skipped, so the gate refuses only on modality it read. The blocker list comes
+  from a passive blocker read on the refusal path only. When none of a blocker's button titles
+  cancels or closes it, the message adds the Escape route and, with `closeButton`, the
+  `closeButtonElementId` route.
+- Rust pointer preparation (coordinate and element clicks) walks the WindowServer list front
+  to back down to the target window. A protected window containing the point refuses the event
+  with `security_dialog_protected` and `details.owner`, or with `automation_prompt_pending`
+  when that window shows the Scripts helper's Automation prompt for the target (item 12).
+- Rust rows for protected processes carry only WindowServer metadata (`readable: false`, no
+  message or buttons; RM-024C2B1). A protected row that shows the Automation prompt for the
+  target adds `automationPrompt`; only its static text is matched. A sheet's own WindowServer
+  window supplies its `windowId`.
+- Rust classification (`blocker_summary.rs`) follows the legacy summary: message text and titled
+  buttons come from outside content views (lists, tables, outlines, scroll and web areas), and
+  text inputs are never read, so file names stay out of a blocker. A blocker scan records each
+  window's and sheet's `AXDefaultButton`/`AXCancelButton` titles (`defaultButton`,
+  `cancelButton`; an alert style needs a default button) and the process that draws a remote
+  view (`remoteService`, for example the open and save panel service).
+- A target that is System Settings (or a bundle in `MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS`)
+  has its sheets reported as protected `system_permission` rows, except a file chooser and its
+  Go to Folder sheet, matched by shape with the legacy allow-list and the permission-wording
+  veto. An element action inside the smallest protected sheet containing it is refused as
+  `security_dialog_protected`. Observing or acting on a protected owner that shows the Scripts
+  helper's Automation prompt is refused as `automation_prompt_pending`. `macos_blockers` also
+  reports possible distractions, as `macos_observe` does.
+- In Rust, when a blocker read is truncated, each blocker's `AXDefaultButton`, `AXCancelButton`
+  and titled buttons outside content views are read directly. This is bounded to four blockers,
+  150 reads each, depth 6 and 500 ms. Buttons missing from the read join the observation as the
+  blocker's children with their own IDs. An action on such a button that the bounded
+  revalidation walk does not reach is revalidated from its retained element. Every identity
+  field is compared as for any row, and the modal gate uses the stored ancestors.
 - Nothing here clicks, dismisses or answers system UI. Ask the user.
 
 ## Detection rules (verified on macOS 27.0.1, Apple M3 Max, two displays)

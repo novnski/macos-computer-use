@@ -290,11 +290,12 @@ export function plan(): Case[] {
         for (const modifier of modifiers)
           for (const action of actions) {
             // Measured: a ⌘-click on a Chrome link opens a tab and Chrome takes the foreground.
-            const raises =
+            const commandLink =
               app === "chromium" &&
               modifier === "command" &&
-              action === "link_click" &&
-              !foregroundTests
+              action === "link_click";
+            const raises =
+              commandLink && !foregroundTests
                 ? `⌘-click on a link activates Chrome (measured); ${foregroundSkipReason}`
                 : undefined;
             add({
@@ -304,6 +305,7 @@ export function plan(): Case[] {
               modifier,
               action,
               skip: skip ?? raises,
+              ...(commandLink ? { expectedRaise: true } : {}),
             });
           }
       add({

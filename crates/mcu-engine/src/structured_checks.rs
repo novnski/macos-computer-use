@@ -429,19 +429,25 @@ fn applescript(
                 .take_while(|token| token.offset < newline)
                 .take(40)
                 .collect::<Vec<_>>();
+            // A class word is a declared name only as a whole name or list item (`set file to`,
+            // `set {a, file} to`, `copy x to {process}`), not inside a record label such as
+            // `file type:` in `set {file type:t} to …`.
+            let named = |j: usize| {
+                declaration.get(j).is_some_and(|token| {
+                    token.kind == Kind::Word && classes.contains(&token.text.as_str())
+                }) && (j == 0 || ["my", "{", ",", "to"].contains(&declaration[j - 1].text.as_str()))
+                    && declaration
+                        .get(j + 1)
+                        .is_none_or(|next| ["to", ",", "}"].contains(&next.text.as_str()))
+            };
             let hit = match t.text.as_str() {
-                "set" => declaration
-                    .iter()
-                    .take_while(|token| token.text != "to")
-                    .any(|token| {
-                        token.kind == Kind::Word && classes.contains(&token.text.as_str())
-                    }),
-                "copy" => declaration
-                    .iter()
-                    .skip_while(|token| token.text != "to")
-                    .any(|token| {
-                        token.kind == Kind::Word && classes.contains(&token.text.as_str())
-                    }),
+                "set" => (0..declaration.len())
+                    .take_while(|&j| declaration[j].text != "to")
+                    .any(named),
+                "copy" => (0..declaration.len())
+                    .skip_while(|&j| declaration[j].text != "to")
+                    .skip(1)
+                    .any(named),
                 "property" => declaration
                     .first()
                     .is_some_and(|token| classes.contains(&token.text.as_str())),

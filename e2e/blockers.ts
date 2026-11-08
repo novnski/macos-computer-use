@@ -21,6 +21,7 @@ import {
   foregroundTests,
   frontmostApp,
 } from "./focus-guard.js";
+import { socketPath } from "./socket-dir.js";
 import { endFixtureProcesses, stageTestWorker } from "./test-worker.js";
 
 export const root = resolve(import.meta.dir, "..");
@@ -128,11 +129,17 @@ export async function connect(name: string, extra: Record<string, string>) {
 export const client = await connect("blockers-e2e", {
   MACOS_COMPUTER_USE_EXTRA_PROTECTED_BUNDLE_IDS: guardId,
 });
-export const plain = await connect("blockers-e2e-plain", {});
+// Rust clients on one socket share one engine, which keeps the first client's configuration.
+// Each differently configured client gets its own private engine socket, as each legacy client
+// had its own worker.
+export const plain = await connect("blockers-e2e-plain", {
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath("p.sock"),
+});
 // For this client the fixture counts as System Settings: its sheets are permission decisions,
 // except a file chooser and the sheets attached to it (docs/features/tool-loop.md, 11ab).
 export const settingsLike = await connect("blockers-e2e-settings", {
   MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS: fixtureId,
+  MACOS_COMPUTER_USE_SOCKET_PATH: socketPath("s.sock"),
 });
 
 export const steps: Record<string, unknown>[] = [];

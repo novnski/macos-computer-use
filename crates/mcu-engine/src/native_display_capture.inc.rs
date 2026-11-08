@@ -26,6 +26,9 @@ pub fn capture_display(
     let requested = display_requested_pids(options, control)?;
     let rows = display_capture_rows(display.frame, control)?;
     let mut apps: HashMap<i32, Option<RunningApplication>> = HashMap::new();
+    let mut never_capture_owners = HashSet::new();
+    let mut never_capture_windows = 0;
+    let mut not_requested = 0;
     let mut selected = Vec::new();
     for row in &rows {
         capture_checkpoint(control)?;
@@ -33,14 +36,21 @@ pub fn capture_display(
             .as_ref()
             .is_some_and(|pids| !pids.contains(&row.pid))
         {
+            not_requested += 1;
             continue;
         }
         if !apps.contains_key(&row.pid) {
             if apps.len() >= 50 {
                 return Err(display_capture_error("display owner count exceeds bound"));
             }
-            let app = resolve_target_candidate(&AppTarget::Pid { pid: row.pid })
-                .ok()
+            let candidate = resolve_target_candidate(&AppTarget::Pid { pid: row.pid }).ok();
+            if candidate
+                .as_ref()
+                .is_some_and(|app| capture_exclusion_reason(app).is_some())
+            {
+                never_capture_owners.insert(row.pid);
+            }
+            let app = candidate
                 .filter(display_app_eligible)
                 .filter(|app| require_operator(app).is_ok());
             apps.insert(row.pid, app);
@@ -50,8 +60,11 @@ pub fn capture_display(
                 return Err(display_capture_error("display window count exceeds bound"));
             }
             selected.push(row.clone());
+        } else if never_capture_owners.contains(&row.pid) {
+            never_capture_windows += 1;
         }
     }
+    let excluded_apps = apps.values().filter(|app| app.is_none()).count();
     let width = display.pixel_width as u32;
     let height = display.pixel_height as u32;
     let mut rgba = [40, 40, 44, 255].repeat(width as usize * height as usize);
@@ -175,6 +188,9 @@ pub fn capture_display(
         pixel_height: height,
         windows,
         excluded_windows: rows.len() - selected.len(),
+        excluded_apps,
+        excluded_never_capture: never_capture_windows,
+        not_requested,
         redactions: regions.len(),
         capture_engine: "screen_capture_kit_window_composite".into(),
         background: "#28282c".into(),

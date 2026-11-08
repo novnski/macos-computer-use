@@ -79,28 +79,40 @@ struct PresentedBlockerReport {
     window_names_readable: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     blocker_scan: Option<mcu_engine::BlockerScanStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    distractions: Vec<mcu_engine::Distraction>,
 }
 
-fn present_blocker_snapshot(mut snapshot: mcu_engine::BlockerSnapshot) -> CallToolResult {
-    let (mut blockers, blocker_scan) = if let Some(observation) = snapshot.observation.take() {
-        let mut blockers = mcu_engine::app_blockers(&observation);
-        let mut observation = PresentedObservation::from(observation);
-        blockers.append(&mut observation.native_blockers);
-        (blockers, observation.blocker_scan)
-    } else {
-        (snapshot.blockers, snapshot.blocker_scan)
-    };
+/// Classify the target's own sheets and modal windows from the snapshot's passive observation and
+/// add the engine's protected, Settings and foreign blockers. The observation itself is not
+/// returned, so button element IDs are dropped. Shared by `macos_blockers` and the probe tool.
+fn blocker_report(mut snapshot: mcu_engine::BlockerSnapshot) -> PresentedBlockerReport {
+    let (mut blockers, blocker_scan, distractions) =
+        if let Some(observation) = snapshot.observation.take() {
+            let mut blockers = mcu_engine::app_blockers(&observation);
+            let mut observation = PresentedObservation::from(observation);
+            blockers.append(&mut observation.native_blockers);
+            (blockers, observation.blocker_scan, observation.distractions)
+        } else {
+            (snapshot.blockers, snapshot.blocker_scan, Vec::new())
+        };
     for blocker in &mut blockers {
         blocker.button_element_ids.clear();
+        blocker.close_button_element_id = None;
     }
-    let report = PresentedBlockerReport {
+    PresentedBlockerReport {
         target: snapshot.target,
         blocked: blockers.iter().any(|blocker| blocker.blocks_target),
         blockers,
         checked_at: snapshot.checked_at,
         window_names_readable: snapshot.window_names_readable,
         blocker_scan,
-    };
+        distractions,
+    }
+}
+
+fn present_blocker_snapshot(snapshot: mcu_engine::BlockerSnapshot) -> CallToolResult {
+    let report = blocker_report(snapshot);
     let target_name = report
         .target
         .as_ref()
@@ -110,4 +122,9 @@ fn present_blocker_snapshot(mut snapshot: mcu_engine::BlockerSnapshot) -> CallTo
     let mut result = CallToolResult::success(vec![ContentBlock::text(text)]);
     result.structured_content = Some(structured);
     result
+}
+
+/// Production `macos_blockers` data: the same classified report as the probe tool.
+pub(crate) fn blocker_report_data(snapshot: mcu_engine::BlockerSnapshot) -> serde_json::Value {
+    serde_json::to_value(blocker_report(snapshot)).unwrap_or_else(|_| serde_json::json!({}))
 }

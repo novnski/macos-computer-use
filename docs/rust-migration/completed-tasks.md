@@ -8,6 +8,8 @@ tracker.
 The detailed evidence paths carried from the tracker on 2026-10-19 are in the
 [2026-10-19 completion evidence](completed-task-evidence-2026-10-19.md) companion.
 
+This file is full. Rows completed from 2026-11-07 onward continue in [part 2](completed-tasks-2.md).
+
 ## Completed tasks
 
 | ID | Status | Depends on | Completed work | Evidence / commit |

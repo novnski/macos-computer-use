@@ -13,7 +13,7 @@
             ));
         }
         let started = Instant::now();
-        let chord = key_chord(key)?;
+        let chord = key_chord(key, duration_ms > 0)?;
         let focused = state
             .elements
             .iter()
@@ -66,7 +66,8 @@
 
     struct KeyChord {
         modifiers: Vec<(u16, CGEventFlags)>,
-        code: u16,
+        /// None only for a held modifier-only chord such as `shift` (legacy heldKey parity).
+        code: Option<u16>,
     }
 
     struct PreparedKeyEvents {
@@ -111,7 +112,9 @@
         }
     }
 
-    fn key_chord(key: &str) -> Result<KeyChord, EngineError> {
+    /// A tap needs a final non-modifier key. A hold (`durationMs > 0`) may also be modifiers
+    /// only, which posts just their FlagsChanged down/up events, as the legacy worker's heldKey did.
+    fn key_chord(key: &str, hold: bool) -> Result<KeyChord, EngineError> {
         let normalized = key.trim().to_ascii_lowercase();
         let parts = normalized.split('+').collect::<Vec<_>>();
         if normalized.len() > 128
@@ -123,12 +126,15 @@
                 key.chars().take(64).collect(),
             ));
         }
-        let code = key_code(parts[parts.len() - 1]).ok_or_else(|| {
-            EngineError::UnsupportedKey(parts[parts.len() - 1].chars().take(64).collect())
-        })?;
-        let mut modifiers = Vec::with_capacity(parts.len().saturating_sub(1));
+        let last = parts[parts.len() - 1];
+        let (code, modifier_parts) = match key_code(last) {
+            Some(code) => (Some(code), &parts[..parts.len() - 1]),
+            None if hold && modifier_key(last).is_some() => (None, &parts[..]),
+            None => return Err(EngineError::UnsupportedKey(last.chars().take(64).collect())),
+        };
+        let mut modifiers = Vec::with_capacity(modifier_parts.len());
         let mut seen = HashSet::new();
-        for part in &parts[..parts.len() - 1] {
+        for part in modifier_parts {
             let modifier = modifier_key(part).ok_or_else(|| {
                 EngineError::UnsupportedKey(part.chars().take(64).collect())
             })?;
@@ -232,16 +238,17 @@
             event.set_type(CGEventType::FlagsChanged);
             down.push(event);
         }
-        let key_down = CGEvent::new_keyboard_event(source.clone(), chord.code, true)
-            .map_err(|()| EngineError::EventCreation)?;
-        key_down.set_flags(flags);
-        down.push(key_down);
-
         let mut up = Vec::with_capacity(chord.modifiers.len() + 1);
-        let key_up = CGEvent::new_keyboard_event(source.clone(), chord.code, false)
-            .map_err(|()| EngineError::EventCreation)?;
-        key_up.set_flags(flags);
-        up.push(key_up);
+        if let Some(code) = chord.code {
+            let key_down = CGEvent::new_keyboard_event(source.clone(), code, true)
+                .map_err(|()| EngineError::EventCreation)?;
+            key_down.set_flags(flags);
+            down.push(key_down);
+            let key_up = CGEvent::new_keyboard_event(source.clone(), code, false)
+                .map_err(|()| EngineError::EventCreation)?;
+            key_up.set_flags(flags);
+            up.push(key_up);
+        }
         for (code, flag) in chord.modifiers.iter().rev() {
             flags.remove(*flag);
             let event = CGEvent::new_keyboard_event(source.clone(), *code, false)

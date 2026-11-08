@@ -156,6 +156,13 @@ fn settings_sheet_blocker(
         layer: matched.map(|window| window.layer),
         readable: true,
         text_truncated: summary.truncated,
+        file_panel: false,
+        close_button: false,
+        close_button_element_id: None,
+        default_button: None,
+        cancel_button: None,
+        remote_service: None,
+        automation_prompt: None,
     })
 }
 

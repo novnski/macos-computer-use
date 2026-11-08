@@ -136,6 +136,13 @@ through `mcu_rust_permissions`: raw grants, visible/absent/indeterminate prompt 
 restart marker, and always-unverified user choice. The keep-alive behavior below belongs to the
 existing Swift worker; a Rust process restart does not claim that macOS preserved the user's answer.
 
+The Rust engine keeps the asking process differently: while a confirmation is unresolved (a
+refused capture, or the prompt seen on screen) it refuses `shutdown_if_idle` instead of deferring
+the exit. `macos_permissions.consentKeepAlive` reports `pending` from that same evidence,
+`windowSeconds: 300` (the passive observer's bound after a capture) and `exitDeferred: false`,
+so `e2e/test-worker.ts` `waitForConsentSettled()` works against it. `bundlePath` names the
+application bundle the engine runs from.
+
 `native/ConsentKeepAlive.swift` treats a confirmation as pending while the last
 ScreenCaptureKit outcome was a refusal and it happened less than 5 minutes ago, or while the
 confirmation is on screen (`screenCapture.confirmationShowing`).

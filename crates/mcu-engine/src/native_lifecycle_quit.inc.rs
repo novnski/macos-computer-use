@@ -136,6 +136,7 @@ pub(super) fn quit_application(
             // This report does not return observation authority for individual buttons.
             for blocker in &mut found {
                 blocker.button_element_ids.clear();
+                blocker.close_button_element_id = None;
             }
             if found.iter().any(|blocker| blocker.blocks_target) {
                 report["status"] = serde_json::json!("quit_blocked");

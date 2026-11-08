@@ -124,6 +124,10 @@ impl NativeUi {
             _ => "Computer Use Settings",
         };
         window.setTitle(&NSString::from_str(title));
+        // The legacy AX identifier keeps UI clients of the former Capture Privacy window working.
+        let identifier =
+            (self.page == Page::CapturePrivacy).then(|| NSString::from_str("consent-apps"));
+        window.setAccessibilityIdentifier(identifier.as_deref());
         window.setContentView(Some(&root));
     }
 }

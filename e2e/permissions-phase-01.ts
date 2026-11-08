@@ -83,21 +83,25 @@ export async function phase1(suiteContext: {
     evidence.screenAccessProbe,
   );
   // The operator's AutomationPrompt default (docs/features/tool-loop.md, section 11r), set the way
-  // an operator sets it, in the staged test worker's own defaults domain only. No script runs here,
-  // so nothing can prompt.
+  // an operator sets it, in the defaults domain the staged test worker reads. In the VM the Rust
+  // engine reads `<bundle id>.e2e` (or an explicit settings domain), never the user's real domain.
+  // No script runs here, so nothing can prompt.
   const workerId = spawnSync(
     "/usr/bin/defaults",
     ["read", resolve(app, "Contents/Info"), "CFBundleIdentifier"],
     { encoding: "utf8" },
   ).stdout.trim();
+  const settingsDomain =
+    (env as Record<string, string | undefined>)
+      .MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN ?? `${workerId}.e2e`;
   check(
     "macos_permissions reports the Automation prompt default (unset: never)",
     first.automationPrompt === "never",
-    { automationPrompt: first.automationPrompt, workerId },
+    { automationPrompt: first.automationPrompt, workerId, settingsDomain },
   );
   spawnSync("/usr/bin/defaults", [
     "write",
-    workerId,
+    settingsDomain,
     "AutomationPrompt",
     "allow",
   ]);
@@ -106,7 +110,11 @@ export async function phase1(suiteContext: {
     allowed = (await call()).automationPrompt;
     if (allowed !== "allow") await new Promise((r) => setTimeout(r, 100));
   }
-  spawnSync("/usr/bin/defaults", ["delete", workerId, "AutomationPrompt"]);
+  spawnSync("/usr/bin/defaults", [
+    "delete",
+    settingsDomain,
+    "AutomationPrompt",
+  ]);
   check(
     "an operator's AutomationPrompt allow is read from the worker's defaults",
     allowed === "allow",

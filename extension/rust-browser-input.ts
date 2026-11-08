@@ -254,6 +254,12 @@ export async function rustBrowserInput(
             : packet.key === "Enter"
               ? { text: "\r" }
               : {}),
+          // macOS Chrome runs ⌘A through its menu, which a synthetic key never reaches, so the
+          // editing command travels with the key. Clipboard shortcuts are deliberately not mapped:
+          // ⌘V would paste the user's clipboard without the clipboard API's authorization.
+          ...(packet.modifiers === 4 && packet.key.toLowerCase() === "a"
+            ? { commands: ["selectAll"] }
+            : {}),
         });
         if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
       } finally {

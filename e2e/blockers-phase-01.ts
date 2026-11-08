@@ -336,10 +336,14 @@ export async function phase1(suiteContext: {
       entry.reason === "covers_target_window",
     entry,
   );
+  // The Rust engine reads a protected process only through WindowServer metadata, never its AX
+  // controls (docs/rust-migration/observation-blockers.md, RM-024C2B1): the title comes from the
+  // window list, and the row says its contents were not read.
   check(
-    "protected stand-in: title and buttons read",
+    "protected stand-in: title from the window list, controls never AX-read",
     entry.title === "Guard Dialog" &&
-      ["Allow", "Deny"].every((item) => entry.buttons.includes(item)),
+      (entry as { readable?: boolean }).readable === false &&
+      entry.buttons.length === 0,
     entry,
   );
   const before = { fixture: await state(), guard: await guardState() };

@@ -118,3 +118,26 @@ fn structured_prompt_text(
         }
     }
 }
+
+/// The Scripts helper's Automation prompt drawn by this protected owner, whatever app it names.
+/// Read only when a request targeting the owner is already refused; static text only.
+pub(super) fn protected_owner_prompt(owner: &RunningApplication) -> Option<serde_json::Value> {
+    if !unsafe { AXIsProcessTrusted() } {
+        return None;
+    }
+    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(300));
+    budget.per_read = Duration::from_millis(100);
+    let root = AXUIElement::application(owner.pid);
+    let windows = budget.read_structural(&root, false, || root.windows())?;
+    for window in windows.iter() {
+        let mut seen = Vec::new();
+        let (mut helper, mut app) = (false, false);
+        structured_prompt_text(&window, "", 0, &mut budget, &mut seen, &mut helper, &mut app);
+        if helper {
+            return Some(
+                serde_json::json!({"helper":"macOS Computer Use Scripts","owner":{"pid":owner.pid,"name":owner.name,"bundleId":owner.bundle_id},"observed":"visible_protected_static_text"}),
+            );
+        }
+    }
+    None
+}

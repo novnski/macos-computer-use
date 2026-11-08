@@ -64,7 +64,7 @@ function installBrowserPageWaits(object,request,scope,helpers){
   };
   object.goto=(url,input)=>{if(typeof url!=='string')throw new TypeError('goto expects URL');return navigate('goto',url,input);};
   if(!scope.length){object.goBack=input=>navigate('back',undefined,input);object.goForward=input=>navigate('forward',undefined,input);object.reload=input=>navigate('reload',undefined,input);}
-  object.expectNavigation=async(action,input)=>{if(typeof action!=='function')throw new TypeError('expectNavigation requires action');const config=options(input,['timeout','timeoutMs','url','waitUntil']);const waiting=config.url?object.waitForURL(config.url,config):object.waitForNavigation(config);try{const [result]=await Promise.all([action(),waiting]);return result;}catch(error){void waiting.catch(()=>{});throw error;}};
+  object.expectNavigation=async(action,input)=>{if(typeof action!=='function')throw new TypeError('expectNavigation requires action');const config=options(input,['timeout','timeoutMs','url','waitUntil']);const {url,...rest}=config;const waiting=url?object.waitForURL(url,rest):object.waitForNavigation(config);try{const [result]=await Promise.all([action(),waiting]);return result;}catch(error){void waiting.catch(()=>{});throw error;}};
 }
 
 async function finishBrowserAction(request,result,helpers={}){

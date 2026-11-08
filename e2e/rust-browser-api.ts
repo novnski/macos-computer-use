@@ -21,7 +21,12 @@ import {
   browserCompatResponse,
   browserCompatScenarios,
 } from "./rust-browser-compat-scenarios.js";
+import {
+  retainedClosureScenarios,
+  retainedSurfaceGaps,
+} from "./rust-browser-retained-scenarios.js";
 import { verifyRustBrowserServices } from "./rust-browser-services";
+import { targetStopScenario } from "./rust-browser-target-stop.js";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { cellJson, resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
@@ -146,22 +151,23 @@ let failure: unknown;
 let originalClipboard: string | undefined;
 const evidence: unknown[] = [];
 const client = new Client({ name: "rust-browser-api-e2e", version: "1" });
+const serverEnv = {
+  ...processEnv(),
+  MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+  MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
+  // browserNativeBatchResize reads macos_permissions, which only the full profile lists.
+  MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
+  MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+  MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR: registry,
+  MACOS_COMPUTER_USE_DOWNLOAD_DIR: resolve(privateDir, "downloads"),
+  MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(privateDir, "artifacts"),
+  MACOS_COMPUTER_USE_ISOLATED_ROOT: resolve(privateDir, "isolated-profiles"),
+  MACOS_COMPUTER_USE_DIST_DIR: shippedExecutables,
+  MACOS_COMPUTER_USE_LOG_STDERR: "0",
+};
 const transport = new StdioClientTransport({
   command: resolve(root, "dist/mcu-server"),
-  env: {
-    ...processEnv(),
-    MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
-    MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
-    // browserNativeBatchResize reads macos_permissions, which only the full profile lists.
-    MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
-    MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-    MACOS_COMPUTER_USE_BROWSER_REGISTRY_DIR: registry,
-    MACOS_COMPUTER_USE_DOWNLOAD_DIR: resolve(privateDir, "downloads"),
-    MACOS_COMPUTER_USE_ARTIFACT_DIR: resolve(privateDir, "artifacts"),
-    MACOS_COMPUTER_USE_ISOLATED_ROOT: resolve(privateDir, "isolated-profiles"),
-    MACOS_COMPUTER_USE_DIST_DIR: shippedExecutables,
-    MACOS_COMPUTER_USE_LOG_STDERR: "0",
-  },
+  env: serverEnv,
   stderr: "pipe",
 });
 async function cell(code: string, error?: RegExp) {
@@ -194,6 +200,9 @@ try {
       `--load-extension=${extensionPath}`,
     ],
   });
+  // Playwright auto-dismisses dialogs on any tab with no listener.
+  for (const open of context.pages()) open.on("dialog", () => {});
+  context.on("page", (opened) => opened.on("dialog", () => {}));
   const worker =
     context.serviceWorkers()[0] ??
     (await context.waitForEvent("serviceworker"));
@@ -420,6 +429,26 @@ try {
     profile,
     evidence,
   });
+  // Retained-contract rows; Stop blocks every known session, so it is last.
+  const found: Record<string, unknown> = {};
+  const shared = { cell, rootUrl: url, findings: found };
+  await retainedSurfaceGaps({ ...shared, worker });
+  await retainedClosureScenarios({ ...shared, client, context });
+  await targetStopScenario({
+    client,
+    page,
+    rootUrl: url,
+    root,
+    chromePath,
+    operator,
+    serverEnv,
+    evidence,
+    findings: found,
+  });
+  await writeFile(
+    resolve(artifact, "retained-findings.json"),
+    JSON.stringify(found, null, 2),
+  );
 } catch (error) {
   failure = error;
 } finally {

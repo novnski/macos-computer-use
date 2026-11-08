@@ -43,7 +43,12 @@ export async function continuousRecordingEvidence(
     assert.notEqual(reply.isError, true, JSON.stringify(reply));
     return (reply.structuredContent as { data: Status }).data;
   }
-  const results: unknown[] = [];
+  const results: {
+    fps: number;
+    status: Status;
+    decoded: string;
+    framesChecked: number;
+  }[] = [];
   // Both rates must use a continuous native source; neither is the low-rate screenshot path.
   for (const fps of [10, 30]) {
     const startedAt = performance.now();

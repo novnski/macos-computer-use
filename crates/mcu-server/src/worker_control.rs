@@ -15,6 +15,21 @@ use tokio_util::sync::CancellationToken;
 
 pub(super) type Output = Arc<tokio::sync::Mutex<Box<dyn AsyncWrite + Unpin + Send>>>;
 const MAX_LINE: usize = 24 * 1024 * 1024;
+/// Only clipboard requests may use the 24 MiB line; every other method keeps the 1 MB line
+/// limit (docs/features/permissions.md, clipboard identity item 3).
+const MAX_OTHER_LINE: usize = 1_000_000;
+
+pub(super) fn line_limit(method: &str, bytes: &[u8]) -> PublicResult<()> {
+    let length = bytes.strip_suffix(b"\n").unwrap_or(bytes).len();
+    if length > MAX_OTHER_LINE && method != "clipboard" {
+        return Err(PublicError {
+            code: "invalid_request".into(),
+            message: "Expected one JSON object under 1 MB; only clipboard requests may be larger. Nothing was sent.".into(),
+            details: json!({"delivery":"not_delivered"}),
+        });
+    }
+    Ok(())
+}
 
 pub(super) async fn line<R: AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -123,6 +138,10 @@ pub(super) async fn serve<R: AsyncRead + Unpin, W: AsyncWrite + Unpin + Send + '
                 continue;
             }
         };
+        if let Err(error) = line_limit(&method, &bytes) {
+            write(&output, reply(id, Err(error))).await?;
+            continue;
+        }
         if ["ping", "health", "worker_health"].contains(&method.as_str()) {
             write(&output, reply(id, health(factory.engine.clone()).await)).await?;
             continue;
