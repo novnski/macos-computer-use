@@ -16,7 +16,7 @@ Blocked Sites redirect check as `goto`, and closes it if a redirect is refused. 
 `goto` is checked the same way. `selected()` binds the selected tab. User tabs
 can be inspected with `browser.user.openTabs()` and explicitly claimed with
 `claimTab(id)`. `history({from,to,queries,limit})` returns visits `{url,title,dateVisited}`
-(ISO 8601, newest first);
+(ISO 8601, newest first); `from`/`to` are epoch milliseconds and anything else is refused;
 `nameSession(name)` labels this task's tab groups. History requires the extension's
 `history` permission; reload the built extension after updating its manifest.
 

@@ -1,0 +1,179 @@
+# Chromium input: failure modes and route measurements
+
+Research record for [Chromium/Electron-safe background pointer input](chromium-input.md). The
+failure modes were written before the implementation (2026-10-16); the evidence and matrix are
+the measurements behind the adopted policy. Moved here unchanged on 2026-11-08 to keep
+`chromium-input.md` under the 20 KB staged-file limit.
+
+## Failure modes (listed before implementation)
+
+### Dropped or misrouted events
+1. Chromium receives the posted event in the browser process but never forwards it to
+   the renderer (no DOM `pointerdown`/`mousedown`/`click`), with no error from macOS.
+   The tool would report `dispatched` for a no-op.
+2. Only part of a click arrives (down without up, or up without down): a stuck
+   button state in the page, a half-started drag or text selection.
+3. Window-local location wrong (flipped Y, title-bar offset, Retina scale, second
+   display with negative origin): the click lands on another element.
+4. Event routed to the wrong window of the app (several Chrome windows, DevTools,
+   popups): `windowInfo` picks the first window when the point matches several.
+5. Double-click: Chromium uses `clickState`/timestamps; a missing or reset click count
+   produces two single clicks instead of `dblclick`.
+6. Scroll events are routed but Chromium ignores wheel events without phase
+   information or ignores them for background/occluded windows.
+7. Drag: `leftMouseDragged` without a matching hardware button state is ignored by
+   Chromium, or the drag ends at the wrong point.
+8. SkyLight symbol missing on another macOS release (private SPI): must fail with an
+   explicit error code, never fall back silently to a route already proven to drop
+   input for that app type.
+9. `SLEventPostToPid` and `CGEventPostToPid` may be the same function on some releases;
+   measuring "two routes" would then compare one route with itself. The capability
+   report must say whether they alias.
+
+### User-activation gate
+10. The DOM event arrives but `navigator.userActivation.isActive` is false, so
+    activation-gated behavior (popups, clipboard write, fullscreen, media play) is
+    refused by the page/browser even though the click "worked".
+11. The primer click itself has an effect: on a multi-display Mac (-1,-1) is a
+    visible point on a display above or left of the main display, possibly over a
+    window of the target app; on AppKit it may end editing, close a popover or start
+    a window drag. The primer point must be outside the union of all displays and
+    must not be sent to apps that do not need it.
+12. The primer satisfies the gate only for a short time window; a long hold or a slow
+    second click loses it.
+
+### ⌘ semantics
+13. ⌘ added to a background click changes the action: web links open in a new
+    background tab (`metaKey`), web and AppKit lists toggle/extend selection instead of
+    selecting one row, editors run go-to-definition, Finder toggles selection.
+    Nothing reports an error; the agent sees "dispatched".
+14. Removing ⌘ makes the background app activate, become key, or order its window to
+    the front: the user's foreground app changes (violates the background contract).
+15. A caller-requested modifier (`key: "cmd"`, `"shift"`) must keep its meaning; the
+    route must not drop or duplicate it (⌘ via both flags and a held key).
+16. ⌘ held state leaks: flags on the click but no matching `flagsChanged`, leaving
+    the app's modifier state inconsistent for later keys.
+
+### Right-click coercion
+17. A synthetic `rightMouseDown` arrives in the page as `button: 0` (left click), so a
+    "context menu" action follows a link or presses a button instead.
+18. A real context menu opens in a background app: a modal menu-tracking loop that the
+    user did not ask for and that blocks the target until dismissed.
+19. AX `AXShowMenu` is unavailable on web content, or opens Chrome's native menu
+    instead of firing the page's `contextmenu` handler.
+
+### Occluded, hidden or off-Space renderer
+20. Chromium marks a fully covered window occluded and its renderer hidden
+    (`visibilityState: hidden`); input may still be processed but rAF/paint stall, or
+    input is dropped until the window is visible again.
+21. Window on another Space (user in a full-screen app): AX bounds still report the
+    old geometry; event routing may need the window id from `CGWindowList` with
+    `optionAll`; the renderer is hidden.
+22. Minimized windows have no valid on-screen geometry: refuse rather than click.
+
+### Cursor and foreground disturbance
+23. The hardware pointer moves (a route that goes through the HID system/session tap
+    warps the cursor).
+24. The frontmost app changes during or after the action (activation by the click,
+    by the primer, by the synthetic key-focus event, or by Chrome raising itself).
+25. The target's window z-order changes (ordered front without app activation).
+26. The page sees `document.hasFocus()` flip, firing blur/focus handlers in the user's
+    foreground app or the target.
+27. Concurrent user input during the action: covered by the intervention monitor; the
+    new route must keep `checkAction()` before every non-release event.
+
+### Measurement validity
+28. Playwright's default Chromium flags (`--disable-backgrounding-occluded-windows`,
+    `--disable-renderer-backgrounding`, focus emulation) hide exactly the behavior we
+    measure. The fixture must launch Chrome for Testing directly with a fresh profile
+    and read results over a raw CDP `Runtime.evaluate` only (no input domains, no
+    emulation).
+29. A result read too early reports "not received" for an event still in flight; read
+    with a bounded wait and record the latency.
+30. A previous case's state (selection, focus, hash, open tab) leaks into the next
+    case; reset page state through CDP between cases.
+31. Driving the user's own Chrome (`com.google.Chrome`) by bundle ID: the target is
+    always addressed by the test browser's PID.
+
+## Evidence (macOS 27.0.1 26A434, Apple M3 Max, two displays; Chrome for Testing 153.0.8010.12)
+
+Only verified on this Mac. Nothing here has been run on macOS 14, 15 or 26.
+
+### SkyLight and CoreGraphics are one function here
+`dlsym` resolves `CGEventPostToPid` and `SLEventPostToPid` to the same address
+(0x197278a2c in this boot), and `CGEventSetWindowLocation` is likewise
+`SLEventSetWindowLocation`. The worker reports this as
+`macos_permissions.pointerInput.skylight.aliasesCGEventPostToPid: true`. So "pid vs
+SkyLight" cannot differ on 27.0.1. Cua's report (Chromium drops `postToPid`) either
+applies to releases where the two functions differ, or to events built without the
+fields this worker already sets (subtype 3, click state, window-under-pointer ids,
+window-local location).
+
+### Chromium needs the enhanced-interface flag for web AX
+Chrome for Testing 153 rejects `AXManualAccessibility` (`kAXErrorAttributeUnsupported`,
+-25205). Its `AXWebArea` appears about 2 s after `AXEnhancedUserInterface` is set, even
+though that call reports `kAXErrorNotImplemented` (-25208). Setting it again on every
+observation kept the web tree from ever appearing (each set seems to restart Chrome's
+delay), so the worker now requests it once per process, and only for apps detected as
+Chromium (`native/ChromiumAccessibility.swift`). Without this, AX element ids never
+reached web content in Chrome.
+
+### Matrix
+Artifacts:
+- `artifacts/chromium-input-2026-10-16T12-38-22-422Z`: first 18-row Chromium `pid` subset.
+- `artifacts/chromium-input-2026-10-16T12-39-51-644Z`: first full matrix. Its occluded and
+  other-Space rows were broken by real user input.
+- `artifacts/chromium-input-2026-10-16T12-48-32-668Z`: full matrix, 167 rows, 135 pass;
+  every failure is explained below.
+
+These three runs predate the no-activation rule. They placed targets with
+`macos_activate_app` on the test apps, and the other-Space column put a fixture window
+in full screen. The current suite no longer does either; see
+[Current suite](chromium-input.md#current-suite-e2echromium-inputts).
+
+Cells: `pass` means delivered, correct meaning, frontmost app, hardware pointer and
+target z-order unchanged, and the AppKit target not activated. `meta` means delivered
+with ⌘/`metaKey`, so the meaning is wrong. `+front` means the frontmost app also changed.
+
+| app | placement | route | ⌘ | button | link | list select | input focus | right | double | scroll | AXPress | AXShowMenu |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| chromium | foreground | pid / skylight / skylight_primer | none | pass | pass | pass | pass | pass | pass | | | |
+| chromium | foreground | ax / auto | auto | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| chromium | background | pid / skylight / skylight_primer | command (old default) | meta | meta+front | meta (toggles) | pass | meta | meta | | | |
+| chromium | background | pid / skylight / skylight_primer | none | pass | pass | pass | pass | pass | pass | | | |
+| chromium | background | ax / auto | auto | pass | pass | pass | pass | pass | pass | pass | pass | pass |
+| chromium | occluded (fully covered) | pid / skylight_primer / auto | none | pass | pass | pass | pass | pass | pass | pass | | |
+| chromium | other Space (renderer hidden) | pid / skylight_primer / auto | none | pass | pass | pass | pass | pass | pass | not applied | | |
+| appkit | foreground | pid / skylight / skylight_primer / auto | none | pass | pass | pass | | pass | pass | | pass | |
+| appkit | background | pid / skylight / skylight_primer | command (old default) | meta | meta (new tab) | meta (toggles) | | meta | meta | | | |
+| appkit | background | pid / skylight / skylight_primer / auto | none | pass | pass¹ | pass | | pass | pass | | pass | |
+
+¹ One `skylight/none/link_click` attempt saw the frontmost app change to pid 62200, a
+non-test app (the user), while the fixture itself was not activated. Every other
+front change in that run went to pid 62200 too, except the three ⌘ link rows.
+
+Findings:
+- **Delivery.** All three routes delivered every Chromium and AppKit pointer action,
+  in front, behind, fully covered and on another Space. No dropped events.
+- **User activation.** `navigator.userActivation.isActive` was true inside every
+  delivered Chromium handler, with or without the primer, so the primer is unnecessary.
+  It is also not harmless: the AppKit fixture's window received the primer down/up as
+  real mouse events at window-local (-1250, 1642).
+- **Right-click.** Synthetic right-clicks reached web content as `button: 2` with
+  `contextmenu` and `auxclick`. They were never coerced to left clicks. `AXShowMenu` on
+  web content fires a non-located `contextmenu` (button -1) without user activation.
+- **⌘ (the old background default).** ⌘ changed the meaning of every Chromium and AppKit
+  click: `metaKey` on all DOM events, list toggling instead of selecting, a new tab for
+  links, "open in new tab" for the AppKit link button. A ⌘-click on a Chrome link
+  also made Chrome the frontmost app in all three routes (pid 85150 → 85153, the browser).
+- **No ⌘ needed.** Without ⌘, background clicks did not activate either app. Their
+  windows stayed non-key (`document.hasFocus()` false, AppKit `isKeyWindow` false),
+  frontmost and hardware pointer were unchanged, and the target was not raised. The
+  per-PID key-focus event already sent for background delivery is enough.
+- **Occlusion.** A fully covering window from another app did not make Chrome report
+  `visibilityState: hidden` within 3 s, and all actions including scrolling worked.
+- **Another Space.** Clicks still worked with `visibilityState: hidden`, but Chromium
+  did not apply wheel scrolling (`scrollTop` stayed 0).
+- **Foreground right-click.** In front, Chrome recorded `contextmenu` but no
+  `mouseup`/`auxclick` for the right button. Behind, it recorded both. This was not
+  investigated further.
