@@ -190,8 +190,17 @@ try {
     ).text,
   );
   assert.equal(reset.value, "undefined");
-  assert.notEqual(reset.pid, firstData.pid);
-  assert.throws(() => process.kill(firstData.pid, 0), "old evaluator exited");
+  if (rustGateway) {
+    // The Rust evaluator runs inside the session's own mcu-server: reset starts a new evaluator
+    // generation in that live process (docs/features/rust-session-runtime.md). The legacy Node
+    // evaluator was a child process, whose exit the branch below proves.
+    assert.equal(firstData.pid, a.serverPid, "evaluator runs in the session");
+    assert.equal(reset.pid, a.serverPid, "reset keeps the session server");
+    process.kill(a.serverPid, 0);
+  } else {
+    assert.notEqual(reset.pid, firstData.pid);
+    assert.throws(() => process.kill(firstData.pid, 0), "old evaluator exited");
+  }
   const unknown = await js(randomUUID(), 'throw new Error("must not execute")');
   assert.equal(unknown.result.isError, true);
   assert.match(unknown.text, /session_not_found/);

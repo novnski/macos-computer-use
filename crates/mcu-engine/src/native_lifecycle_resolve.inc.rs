@@ -116,30 +116,38 @@ fn lifecycle_documents(
             "open must contain 1..20 paths or URLs".into(),
         ));
     }
-    raw.iter().map(|item| {
-        if item.is_empty() || item.len()>4_096 || item.contains('\0') {return Err(EngineError::InvalidInput("invalid open path".into()));}
-        if let Ok(url) = url::Url::parse(item) {
-            match url.scheme() {
-                "file"=>{
-                    let path=url.to_file_path().map_err(|_|EngineError::InvalidInput("invalid file URL".into()))?;
-                    if !path.exists() {return Err(EngineError::InvalidInput("open file does not exist".into()));}
-                    return Ok(path.to_string_lossy().into_owned());
-                }
-                "http"|"https"=>{
-                    if url.host_str().is_none() {return Err(EngineError::InvalidInput("web URL requires a host".into()));}
-                    let native_url: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = unsafe {objc2::msg_send![objc2::class!(NSURL),URLWithString:&*NSString::from_str(item)]};
-                    let native_url=native_url.ok_or_else(||EngineError::InvalidInput("invalid web URL".into()))?;
-                    let applications:Option<objc2::rc::Retained<objc2_foundation::NSArray<objc2::runtime::AnyObject>>> = unsafe {objc2::msg_send![&*NSWorkspace::sharedWorkspace(),URLsForApplicationsToOpenURL:&*native_url]};
-                    let supported=applications.is_some_and(|applications|applications.iter().filter_map(|app|lifecycle_url_path(&app)).any(|path|std::fs::canonicalize(path).ok().is_some_and(|path|path==Path::new(&launch.path))));
-                    if !supported {return Err(EngineError::InvalidInput("the target app is not registered to open web pages".into()));}
+    // Refusals name the entry, as native/Worker.swift documentURLs (docs/features/tool-loop.md 11f).
+    raw.iter().enumerate().map(|(index, item)| {
+        if item.is_empty() || item.len()>4_096 || item.contains('\0') {return Err(EngineError::InvalidInput(format!("open[{index}] is not a usable path or URL")));}
+        // A one-letter scheme is not a URL scheme (Swift requires more than one character).
+        let mut path=None;
+        if let Ok(url) = url::Url::parse(item) && url.scheme().len()>1 {
+            let scheme=url.scheme();
+            match scheme {
+                "x-apple.systempreferences"=>{
+                    let owner="com.apple.systempreferences";
+                    if launch.bundle_id!=owner {return Err(EngineError::InvalidInput(format!("open[{index}] is a {scheme}: link, which opens in {owner}; start that app with it")));}
                     return Ok(item.clone());
                 }
-                "x-apple.systempreferences" if launch.bundle_id=="com.apple.systempreferences"=>return Ok(item.clone()),
-                _=>return Err(EngineError::InvalidInput("open accepts existing files, browser web URLs and System Settings links".into())),
+                "http"|"https"=>{
+                    let refused=||EngineError::InvalidInput(format!("open[{index}] is a web page and {} does not open web pages; start a browser with it",launch.bundle_id));
+                    if url.host_str().is_none() {return Err(EngineError::InvalidInput(format!("open[{index}] is a web URL without a host")));}
+                    let native_url: Option<objc2::rc::Retained<objc2::runtime::AnyObject>> = unsafe {objc2::msg_send![objc2::class!(NSURL),URLWithString:&*NSString::from_str(item)]};
+                    let native_url=native_url.ok_or_else(refused)?;
+                    let applications:Option<objc2::rc::Retained<objc2_foundation::NSArray<objc2::runtime::AnyObject>>> = unsafe {objc2::msg_send![&*NSWorkspace::sharedWorkspace(),URLsForApplicationsToOpenURL:&*native_url]};
+                    let supported=applications.is_some_and(|applications|applications.iter().filter_map(|app|lifecycle_url_path(&app)).any(|path|std::fs::canonicalize(path).ok().is_some_and(|path|path==Path::new(&launch.path))));
+                    if !supported {return Err(refused());}
+                    return Ok(item.clone());
+                }
+                "file"=>path=Some(url.to_file_path().map_err(|_|EngineError::InvalidInput(format!("open[{index}] is not a local file URL")))?),
+                _=>return Err(EngineError::InvalidInput(format!("open[{index}] is a {scheme}: URL; open takes files (absolute or ~ paths, or file:// URLs), web pages for a browser, and System Settings' x-apple.systempreferences: links"))),
             }
         }
-        let path=if let Some(item)=item.strip_prefix("~/") {std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(item)} else {std::path::PathBuf::from(item)};
-        if !path.is_absolute() || !path.exists() {return Err(EngineError::InvalidInput("open requires an existing absolute or ~ path".into()));}
+        let path=path.unwrap_or_else(||if let Some(item)=item.strip_prefix("~/") {std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(item)} else {std::path::PathBuf::from(item)});
+        if !path.is_absolute() {return Err(EngineError::InvalidInput(format!("open[{index}] is a relative path ({item}); open takes absolute or ~ paths, or file:// URLs")));}
+        if !path.exists() {
+            return Err(EngineError::Remote{code:"file_not_found".into(),message:format!("open[{index}]: no file at {}. Nothing was opened.",path.display()),outcome:mcu_protocol::Outcome::Refused});
+        }
         Ok(path.to_string_lossy().into_owned())
     }).collect()
 }
