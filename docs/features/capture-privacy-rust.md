@@ -50,5 +50,12 @@ Failure modes, written before the implementation:
 6. **App policy.** The sheet belongs to the same process, so blocked, never-capture, protected and
    operator checks apply unchanged. Display captures that list a sheet's window now scan it too.
 
+Verification (session `2026-11-08T04-09-17-980Z`): `capture-privacy` case 14 attaches an in-process
+sheet holding a plain and a secure field and captures it by the sheet's window ID. The result has
+the sheet's window and bounds, one region from a complete scan, the field filled (also in a zoom)
+and the plain text visible. `blockers` case 06's save sheet now resolves to its sheet and refuses
+with `capture_privacy_incomplete`: its content is a remote view drawn by the open and save panel
+service (the blocker's `remoteService`), whose children answer `kAXErrorNoValue` to this app.
+
 
 See [capture privacy](capture-privacy.md) for the failure modes and interfaces this refines.
