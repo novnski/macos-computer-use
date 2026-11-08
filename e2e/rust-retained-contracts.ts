@@ -68,7 +68,9 @@ try {
     open: [resolve(lab.artifact, "missing-file-never-created.txt")],
     placement: "none",
   });
-  refused(invalid, "invalid_input");
+  // A missing absolute path is file_not_found; only a relative path is invalid_input
+  // (docs/features/tool-loop-failure-modes-2.md, tool-loop-verification.md 11f).
+  refused(invalid, "file_not_found");
   pass("all documents validate before launch");
   const started = data<Result>(
     await lab.call({
