@@ -53,8 +53,8 @@ fn capture_with_implicit_guard(
             .max(0.001),
     )
     .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-    let window = match capture_window(&root, app.pid, options.window_id, control) {
-        Ok(window) => window,
+    let (window, window_choice) = match capture_window_choosing(&root, app.pid, options.window_id, control) {
+        Ok(chosen) => chosen,
         Err(error) => {
             if case35_diagnostic && matches!(&error, EngineError::WindowNotFound) {
                 case35_capture_diagnostic_store(serde_json::json!({
@@ -230,6 +230,7 @@ fn capture_with_implicit_guard(
         png,
         elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
         source_time:Some(raw.source_time),
+        window_choice,
     })
 }
 

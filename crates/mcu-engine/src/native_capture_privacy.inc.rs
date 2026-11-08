@@ -116,18 +116,25 @@
     }
 
     fn capture_window(root: &AXUIElement, pid: i32, id: Option<u32>, control: &RequestControl) -> Result<AXUIElement, EngineError> {
+        capture_window_choosing(root, pid, id, control).map(|(window, _)| window)
+    }
+
+    /// The capture window and, without `id`, which rule chose it: `focused`, `main` or
+    /// `on_screen` (the only window). docs/features/tool-loop.md, "Screenshot window".
+    fn capture_window_choosing(root: &AXUIElement, pid: i32, id: Option<u32>, control: &RequestControl) -> Result<(AXUIElement, Option<&'static str>), EngineError> {
         let mut budget = capture_ax_budget(control);
         let Some(id) = id else {
-            let window = budget.read(root, || root.focused_window())
-                .or_else(|| budget.read(root, || root.main_window()))
+            let chosen = budget.read(root, || root.focused_window()).map(|window| (window, "focused"))
+                .or_else(|| budget.read(root, || root.main_window()).map(|window| (window, "main")))
                 .or_else(|| budget.read(root, || root.windows()).and_then(|windows| {
-                    (windows.len() == 1).then(|| windows.get(0).expect("one window").clone())
+                    (windows.len() == 1).then(|| (windows.get(0).expect("one window").clone(), "on_screen"))
                 }));
             capture_checkpoint(control)?;
             if budget.exhausted() || budget.timed_out() > 0 {
                 return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
             }
-            return capture_sheet_owner(window.ok_or(EngineError::WindowNotFound)?, pid, &mut budget, control);
+            let (window, choice) = chosen.ok_or(EngineError::WindowNotFound)?;
+            return capture_sheet_owner(window, pid, &mut budget, control).map(|window| (window, Some(choice)));
         };
         let bounds = capture_window_bounds(pid, id)?;
         let windows = budget.read(root, || root.windows()).ok_or(EngineError::WindowNotFound)?;
@@ -162,7 +169,7 @@
         }
         if reverse.len() != 1 || reverse[0].0 != id { return Err(EngineError::WindowNotFound); }
         capture_checkpoint(control)?;
-        Ok(matches[0].0.clone())
+        Ok((matches[0].0.clone(), None))
     }
 
     // macOS 27 answers kAXErrorFailure for the subrole of some plain controls, such as Calculator's

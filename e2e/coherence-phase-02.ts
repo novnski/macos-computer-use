@@ -93,22 +93,24 @@ export async function phase2(suiteContext: {
     "wrong_window",
   );
   // A tree cut by limit is cut at the same place in both reads: the paired read is returned,
-  // marked truncated, and the window is also scanned for secure fields
-  // (docs/features/tool-loop.md, section 5).
+  // marked truncated (docs/features/tool-loop.md, section 5). The Rust engine fills every image
+  // from complete window scans before and after its pixels, so a cut tree cannot miss a secure
+  // field; it reports source "scan", not the Swift "observation+scan" (capture-privacy-rust.md).
   const limited = await call("macos_observe", {
     app,
     includeScreenshot: true,
     limit: 1,
   });
   const limitedShot = limited.data.screenshot as
-    | { redaction?: { source?: string } }
+    | { redaction?: { source?: string; complete?: boolean } }
     | undefined;
   assert.equal(limited.data.truncated, true);
   assert.equal(
     limited.result.content.filter((item) => item.type === "image").length,
     1,
   );
-  assert.equal(limitedShot?.redaction?.source, "observation+scan");
+  assert.equal(limitedShot?.redaction?.source, "scan");
+  assert.equal(limitedShot?.redaction?.complete, true);
 
   await command("secondwindow");
   await until(fixtureState, (value) => value.secondaryWindow);
