@@ -6,7 +6,7 @@
 use crate::{ElementFrame, ObservedElement, RemoteOwner};
 use std::collections::HashMap;
 
-const CONTENT: &[&str] = &[
+pub(crate) const CONTENT: &[&str] = &[
     "AXScrollArea",
     "AXOutline",
     "AXTable",
@@ -20,8 +20,8 @@ const CONTENT: &[&str] = &[
     "AXMenu",
     "AXMenuBar",
 ];
-const INPUTS: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
-const WINDOW_CONTROLS: &[&str] = &[
+pub(crate) const INPUTS: &[&str] = &["AXTextField", "AXTextArea", "AXComboBox"];
+pub(crate) const WINDOW_CONTROLS: &[&str] = &[
     "AXCloseButton",
     "AXMinimizeButton",
     "AXZoomButton",
