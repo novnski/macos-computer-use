@@ -58,20 +58,3 @@ creates a real fullscreen escape window on a user display, captures an exact com
 window before/after, and requires a confirmed `space_switch_reverted` event plus equal
 physical-display Space IDs. It is excluded from the ordinary suite matrix. A private
 Agent Desk Space is excluded from user-Space baseline checks.
-
-## Frontmost app in a headless engine host
-
-NSWorkspace's frontmost application, running list and notifications change only while the main
-run loop runs in a common mode. The VM-only `--engine-host` sleeps its main thread, so they froze
-at first use: placement reported Terminal while a companion the test had activated was in front,
-and the Space guard captured no focus baseline (its frontmost app disagreed with the window
-server), so it never reverted a background app's Space escape.
-
-Running the main run loop in the engine host fixed both, but every foreground lease then failed
-`pointer_warp_failed` (session `2026-11-08T09-27-17-006Z`), so it was not kept. Instead,
-`native::applications()` takes the frontmost app from the window server's front process (the app
-receiving key events, which leases already trust), resolved by direct PID lookup with the same
-protected/worker filters, and adds it to the running list when Workspace's list lags. Placement,
-the Space guard baseline and system reads share it; the Space guard's restoration remains a real
-AX raise with a real read-back. Workspace notifications (wait conditions on app launch and
-termination) still do not arrive in the headless host.

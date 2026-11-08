@@ -154,10 +154,7 @@ pub(super) fn engine_owner(health: &serde_json::Value) -> Option<(i32, u64)> {
 /// it. When the engine's owner exits, `exited` is cancelled: the daemon stops serving and removes
 /// its socket, and the next client start launches a fresh daemon and worker.
 #[cfg(target_os = "macos")]
-pub(super) fn watch_engine_owner(
-    (pid, start): (i32, u64),
-    exited: CancellationToken,
-) -> Result<(), String> {
+fn watch_engine_owner((pid, start): (i32, u64), exited: CancellationToken) -> Result<(), String> {
     // SAFETY: kqueue takes no arguments and returns a new descriptor this function owns.
     let queue = unsafe { libc::kqueue() };
     if queue < 0 {
@@ -234,10 +231,7 @@ pub(super) fn watch_engine_owner(
 }
 
 #[cfg(not(target_os = "macos"))]
-pub(super) fn watch_engine_owner(
-    _owner: (i32, u64),
-    _exited: CancellationToken,
-) -> Result<(), String> {
+fn watch_engine_owner(_owner: (i32, u64), _exited: CancellationToken) -> Result<(), String> {
     Ok(())
 }
 
@@ -268,12 +262,8 @@ pub(super) async fn run(
         let owner_exited = owner_exited.clone();
         let shutdown = shutdown.clone();
         let telemetry = factory.telemetry.clone();
-        let remote = factory.remote_engine.clone();
         tokio::spawn(async move {
             owner_exited.cancelled().await;
-            if let Some(remote) = &remote {
-                remote.mark_owner_lost();
-            }
             telemetry
                 .event(mcu_telemetry::Level::Warn, "engine_owner_exited", None)
                 .emit();

@@ -65,16 +65,7 @@ export async function verifyDesktopSpaceGuard(
             event.kind === "space_switch_reverted" && event.restored === true,
         ),
     "Space guard reports an actual read-back restoration",
-  ).catch(async (error: unknown) => {
-    // Passive evidence only: what the guard, the window server and the fixture saw.
-    const evidence = {
-      guard: (await readGuard()).focusGuard,
-      probe: lab.probe().frontmost,
-      fixture: await lab.readState(),
-      companion: companion.pid,
-    };
-    throw new Error(`${String(error)}; ${JSON.stringify(evidence)}`);
-  });
+  );
   await eventually(
     async () => lab.probe().frontmost.pid,
     (pid) => pid === companion.pid,
