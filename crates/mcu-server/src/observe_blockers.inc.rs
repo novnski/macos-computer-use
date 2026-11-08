@@ -98,6 +98,7 @@ fn blocker_report(mut snapshot: mcu_engine::BlockerSnapshot) -> PresentedBlocker
         };
     for blocker in &mut blockers {
         blocker.button_element_ids.clear();
+        blocker.close_button_element_id = None;
     }
     PresentedBlockerReport {
         target: snapshot.target,

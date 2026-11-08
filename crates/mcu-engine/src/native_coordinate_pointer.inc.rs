@@ -67,6 +67,7 @@ fn prepare_coordinate_pointer(
     if !gate.is_empty() && gate.blocks_point((Some(expected.window_id), frame), point.x, point.y) {
         return Err(blocked_by_modal(&app));
     }
+    protected_cover(&app, expected.window_id, point.x, point.y)?;
 
     if set_window_location().is_none() {
         return Err(EngineError::WindowRoutingUnavailable);

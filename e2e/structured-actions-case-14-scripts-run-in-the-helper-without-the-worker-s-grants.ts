@@ -134,6 +134,8 @@ export async function scenario14(suiteContext: {
       timeoutMs: 5000,
       maxOutputBytes: 4096,
     }),
+    // The Rust helper accepts only an owner-only request file in an owner-only directory.
+    { mode: 0o600 },
   );
   execFileSync("open", ["-g", "-n", nested, "--args", "--request", probe]);
   const until = Date.now() + 10000;

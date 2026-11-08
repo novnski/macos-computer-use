@@ -148,6 +148,7 @@ fn blocked_by_modal(app: &RunningApplication) -> EngineError {
     blockers.retain(|blocker| blocker.blocks_target);
     for blocker in &mut blockers {
         blocker.button_element_ids.clear();
+        blocker.close_button_element_id = None;
     }
     let named = blockers.first().map_or_else(
         || "A modal window".to_string(),
@@ -162,12 +163,90 @@ fn blocked_by_modal(app: &RunningApplication) -> EngineError {
             text
         },
     );
+    // A dialog with no way out among its buttons gets the keyboard and close-button routes.
+    let closed = blockers
+        .iter()
+        .filter(|blocker| !blocker.buttons.iter().any(|title| modal_gate_dismisses(title)))
+        .collect::<Vec<_>>();
+    let way = if closed.is_empty() {
+        ""
+    } else if closed.iter().any(|blocker| blocker.close_button) {
+        " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\") dismisses most dialogs, and so does its window's close button (closeButtonElementId in macos_observe includeBlockers)."
+    } else {
+        " None of its buttons cancels or closes it: Escape (macos_press_key \"escape\" with this observationId, which this refusal left valid) dismisses most dialogs."
+    };
     EngineError::Structured {
         code: "blocked_by_modal".into(),
         message: format!(
-            "{named} blocks this window of {}. Act on the blocker itself (macos_blockers lists it) or ask the user; nothing was sent.",
+            "{named} blocks this window of {}. Act on the blocker itself (macos_blockers lists it) or ask the user; nothing was sent.{way}",
             app.name
         ),
         details: serde_json::json!({"blockers": blockers, "outcome": "refused", "replay": false}),
     }
+}
+
+/// A button label that cancels or closes a dialog ("Cancel", "Not Now", "Close Sheet").
+fn modal_gate_dismisses(title: &str) -> bool {
+    let label = title
+        .trim_matches(|c: char| " .…!".contains(c))
+        .to_lowercase();
+    [
+        "cancel", "close", "not now", "skip", "later", "maybe later", "remind me later",
+        "no thanks", "no, thanks", "dismiss", "done", "ok", "got it", "don't allow",
+        "don’t allow", "quit", "exit", "×", "x",
+    ]
+    .iter()
+    .any(|word| label == *word || label.starts_with(&format!("{word} ")))
+}
+
+/// A pointer event at a point where a protected window lies in front of the target window would
+/// land in security or permission UI: refuse it (docs/features/blockers.md, failure mode 12). A
+/// visible Automation prompt for this app is named as such. WindowServer order is front to back.
+fn protected_cover(app: &RunningApplication, target_window: u32, x: f64, y: f64) -> Result<(), EngineError> {
+    let own = i32::try_from(std::process::id()).unwrap_or(-1);
+    for window in blocker_screen_windows() {
+        if window.id == target_window {
+            return Ok(());
+        }
+        let bounds = window.bounds;
+        if window.pid == own
+            || window.pid == app.pid
+            || window.alpha <= 0.01
+            || bounds.width < 40.0
+            || bounds.height < 40.0
+            || !(x >= bounds.x && x <= bounds.x + bounds.width && y >= bounds.y && y <= bounds.y + bounds.height)
+        {
+            continue;
+        }
+        let Some(owner) = NSRunningApplication::runningApplicationWithProcessIdentifier(window.pid)
+            .as_deref()
+            .and_then(application)
+        else {
+            continue;
+        };
+        let Some(kind) = protected_kind(&owner) else {
+            continue;
+        };
+        if let Some(prompt) = structured_pending_prompt(app)
+            .filter(|prompt| prompt["owner"]["pid"].as_i64() == Some(i64::from(owner.pid)))
+        {
+            return Err(EngineError::Structured {
+                code: "automation_prompt_pending".into(),
+                message: format!(
+                    "macOS is asking the user whether macOS Computer Use Scripts may control {}. Its protected Automation prompt covers this point; ask the user to answer it. Nothing was sent.",
+                    app.name
+                ),
+                details: serde_json::json!({"automationPrompt": prompt, "outcome": "refused", "replay": false}),
+            });
+        }
+        return Err(EngineError::Structured {
+            code: "security_dialog_protected".into(),
+            message: format!(
+                "protected system UI ({kind}) covers this point of {}; nothing was read or sent. Ask the user.",
+                app.name
+            ),
+            details: serde_json::json!({"owner": {"pid": owner.pid, "name": owner.name, "bundleId": owner.bundle_id}, "kind": kind, "outcome": "refused", "replay": false}),
+        });
+    }
+    Ok(())
 }
