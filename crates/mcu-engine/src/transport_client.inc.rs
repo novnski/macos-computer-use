@@ -1,4 +1,18 @@
 impl EngineSocketClient {
+    /// The app-owned engine socket this client connects to.
+    pub fn socket_path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    /// True only when a fresh connection proves nothing serves this socket any more: the path
+    /// is gone or refuses connections. Any accepting listener, even another engine, is not gone.
+    pub fn engine_gone(&self) -> bool {
+        matches!(
+            std::os::unix::net::UnixStream::connect(&self.path).map_err(|error| error.kind()),
+            Err(std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)
+        )
+    }
+
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
             path: path.into(),

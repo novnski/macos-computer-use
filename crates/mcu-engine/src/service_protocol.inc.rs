@@ -74,6 +74,9 @@ pub enum EngineRequest {
     ApplicationInventory {
         #[serde(default)]
         probe: Option<ApplicationInventoryProbe>,
+        /// Present: reply with only these projected rows (`ApplicationRows`), never a probe.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rows: Option<ApplicationRowsRequest>,
     },
     BrowserPolicy {
         browser_pid: i32,
@@ -184,6 +187,7 @@ pub enum EngineResponse {
     WorkerPermissions(serde_json::Value),
     Applications(ApplicationSnapshot),
     ApplicationInventory(ApplicationInventory),
+    ApplicationRows(ApplicationRows),
     BrowserPolicy(BrowserPolicy),
     DesktopRead(serde_json::Value),
     DesktopAction(serde_json::Value),

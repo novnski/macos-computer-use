@@ -176,3 +176,31 @@ display even when Agent Desk is disabled. It is not an Agent Desk adoption reque
   the batch retires its own read, keeps the winner's look, and stops with `stale_observation`. AX element targets keep per-session look replacement,
   because dispatch revalidates them by identity. Covered by `batch` (visual source race, peer and
   same-owner variants).
+
+## Background coordinate input inside an attached sheet
+
+Failure modes, written before the implementation (W5, 2026-11-08):
+
+1. A point inside a sheet is posted to the parent window's number. AppKit hands a window-routed
+   event to the window it names; a parent with an attached sheet drops it, so the click reports
+   `dispatched` and nothing happens (`blockers` case 03: the sheet's button never answered).
+2. The redirect reaches the wrong window: another app's window, another window of this app, or a
+   sheet that already closed. Only an `AXSheet` child of the authorized AX window qualifies, and
+   only through an on-screen layer-0 CoreGraphics row owned by the same pid whose bounds match the
+   sheet's frame within 2 pt.
+3. The point is inside a sheet but its CoreGraphics row is missing, ambiguous or still sliding in.
+   Posting to the parent would be dropped again, so refuse with nothing sent
+   (`pointer_window_unavailable`) and observe again.
+4. The window-local location stays relative to the parent. It must be relative to the sheet.
+5. The sheet closes or moves between preparation and dispatch. The existing revalidation reruns
+   the same preparation and refuses `coordinate_window_changed` instead of posting to a window
+   number that no longer exists.
+6. A point outside every sheet, an unreadable child list, and foreground-lease delivery (the real
+   cursor, hit-tested by the WindowServer) keep their existing routing. The child read is bounded
+   by the window's 0.2 s messaging timeout. The `blocked_by_modal` gate still refuses a point in
+   the blocked parent outside the sheet.
+7. A focused element inside a sheet (keys with no element, such as ⌘⇧G in a file chooser) names
+   the sheet, or no window for a remote panel view, so focused-target validation found no observed
+   window and refused `pointer_window_unavailable`. Its owner is the AX window the sheet is
+   attached to, accepted only through an `AXSheet` ancestor and then revalidated like any observed
+   window. Without a sheet ancestor the refusal is unchanged.

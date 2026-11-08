@@ -44,8 +44,8 @@ pub use action_contract::{ActionContractOptions, CommonActionOptions};
 pub use app_inventory::{
     ApplicationInventory, ApplicationInventoryActivationPolicy, ApplicationInventoryDecision,
     ApplicationInventoryDiagnostic, ApplicationInventoryEntry, ApplicationInventoryExceptionPhase,
-    ApplicationInventoryKind, ApplicationInventoryProbe, ApplicationListItem,
-    JsApplicationListItem,
+    ApplicationInventoryKind, ApplicationInventoryProbe, ApplicationListItem, ApplicationRowShape,
+    ApplicationRows, ApplicationRowsRequest, JsApplicationListItem,
 };
 pub use app_lifecycle::{QuitAppOptions, StartAppOptions};
 pub use lifecycle::{LifecycleRequest, LifecycleStatus};
@@ -332,6 +332,7 @@ mod native {
     include!("native_drag.inc.rs");
     include!("native_drag_effect.inc.rs");
     include!("native_actions.inc.rs");
+    include!("native_action_windows.inc.rs");
     include!("native_batch_resize.inc.rs");
     include!("native_ax_precision_common.inc.rs");
     include!("native_slider.inc.rs");

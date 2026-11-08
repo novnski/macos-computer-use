@@ -23,7 +23,7 @@ inside the Rust server.
 | Normal stdio + `MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER=1` | Public MCP server; requires the real app-owned `MACOS_COMPUTER_USE_ENGINE_SOCKET`. |
 | `MACOS_COMPUTER_USE_MIGRATION_PROBE=1` | Explicit migration catalog with `mcu_rust_*` names. May use a supplied app socket; embedding is allowed only in this explicit mode. Mutually exclusive with connected mode. |
 | `mcu-server --worker-stdio` / `--stdio` | Production NativeWorker JSON line protocol over the app-owned engine. No embedded fallback. |
-| `mcu-server --daemon ABSOLUTE_SOCKET` | Same JSON protocol for same-user Unix-socket clients. Private directory/socket, persistent advisory lock, bounded connections and independent session ownership. |
+| `mcu-server --daemon ABSOLUTE_SOCKET` | Same JSON protocol for same-user Unix-socket clients. Private directory/socket, persistent advisory lock, bounded connections and independent session ownership. Sessions never move to another engine: when the app process that answered the daemon's startup health exits (kqueue `NOTE_EXIT`, PID and start time checked), the daemon removes its socket and exits, so the next client start launches a fresh daemon and worker. Its lock file adds `engine <pid> <start>` for that owner; a client that ends an unresponsive daemon ends that exact process too (uid and start time checked). |
 
 `MACOS_COMPUTER_USE_TOOL_PROFILE` retains the exact core (18), full (42) and js-only (3)
 profiles. Unknown profiles fail. Worker method adaptation can use the full implementation even

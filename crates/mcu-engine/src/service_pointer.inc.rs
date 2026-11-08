@@ -268,7 +268,18 @@ impl LocalEngine {
                     active_lease.as_ref(),
                 )
             },
-        )?;
+        )
+        .map_err(|error| {
+            // A drag targets the observed window containing its path. Verified private VM only:
+            // name the refusal's first gate, as click/move/scroll already do.
+            let window = stored
+                .elements
+                .iter()
+                .find(|row| row.role.as_deref() == Some("AXWindow"))
+                .map(|row| row.id.clone())
+                .unwrap_or_default();
+            native::pointer_refusal_diagnostic(error, &stored, &window)
+        })?;
         let mut result = {
             let active_lease = lease.borrow();
             self.settled_action_successor(&stored, result, control, active_lease.as_ref())?

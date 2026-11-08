@@ -227,13 +227,18 @@ try {
   };
   const routeEvents = (state: FixtureState) =>
     state.events.filter((event) => event.kind === "window_event");
-  const callMove = (observation: Observation, elementId: string) =>
+  const callMove = (
+    observation: Observation,
+    elementId: string,
+    pointerRoute?: string,
+  ) =>
     client.callTool(
       {
         name: "mcu_rust_move",
         arguments: {
           observation_id: observation.observationId,
           element_id: elementId,
+          ...(pointerRoute ? { pointer_route: pointerRoute } : {}),
         },
       },
       { timeout: 30_000 },
@@ -256,15 +261,25 @@ try {
     );
 
   const pointerBefore = (await readState()).hardwarePointer;
+  // AppKit hover machinery follows the real cursor, so a background move on the automatic route
+  // refuses before anything is sent (native-actions-experiment.md, Hover). An explicit route
+  // still sends window-routed mouseMoved events for views that handle them, as this fixture does.
+  await clear();
+  const autoObservation = await observe();
+  const autoMove = await callMove(autoObservation, target(autoObservation).id);
+  const autoMoveText = resultText(autoMove);
+  assert.equal(autoMove.isError, true, autoMoveText);
+  assert.match(autoMoveText, /hover_requires_foreground/);
+  assert.deepEqual(routeEvents(await readState()), []);
   const moveObservation = await observe();
   const moveTarget = target(moveObservation);
-  const moved = await callMove(moveObservation, moveTarget.id);
+  const moved = await callMove(moveObservation, moveTarget.id, "pid");
   const movedText = resultText(moved);
   assert.equal(moved.isError, false, movedText);
   const moveResult = JSON.parse(movedText) as PointerResult;
   assert.equal(moveResult.action, "CGEventPointerMove");
   assert.equal(moveResult.pointerRoute?.route, "pid");
-  assert.equal(moveResult.pointerRoute?.requestedRoute, "auto");
+  assert.equal(moveResult.pointerRoute?.requestedRoute, "pid");
   assert.equal(moveResult.pointerRoute?.hardwarePointerMoved, false);
   const movedState = await eventually(
     readState,
@@ -298,7 +313,7 @@ try {
       arguments: {
         observation_id: pidObservation.observationId,
         element_id: pidTarget.id,
-        duration_ms: 10_001,
+        duration_ms: 120_001,
       },
     },
     { timeout: 30_000 },

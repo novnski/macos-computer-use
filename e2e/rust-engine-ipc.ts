@@ -1,5 +1,5 @@
 // App-owned Rust engine transport E2E. One mcu-app host serves two independent MCP server
-// processes; cross-server observation invalidation proves there is only one engine store.
+// processes; owner-bound authority and engine spans from both servers prove there is one engine store.
 import assert from "node:assert/strict";
 import {
   type ChildProcessWithoutNullStreams,
@@ -306,13 +306,17 @@ try {
   assert.equal(observationB.app.pid, fixture.pid);
   assert.notEqual(observationA.observationId, observationB.observationId);
 
-  const stale = await press(clientA, observationA);
-  staleRefusal = stale.content.find((item) => item.type === "text")?.text ?? "";
-  assert.equal(stale.isError, true, staleRefusal);
+  // Observation authority is owner-bound in the one app-owned store (rust-publication-authority.md):
+  // a session can never act through another session's observation, and another session's newer
+  // look of the same app never retires this session's look.
+  const foreign = await press(clientA, observationB);
+  staleRefusal =
+    foreign.content.find((item) => item.type === "text")?.text ?? "";
+  assert.equal(foreign.isError, true, staleRefusal);
   assert.match(staleRefusal, /stale_observation/);
   assert.equal((await readState()).count, 0);
 
-  const pressed = await press(clientB, observationB);
+  const pressed = await press(clientA, observationA);
   pressResult =
     pressed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(pressed.isError, false, pressResult);
@@ -389,20 +393,62 @@ const mcpTraceIds = new Set(
     .map((event) => event.traceId)
     .filter((value): value is string => Boolean(value)),
 );
+// Snapshot readiness and per-connection session registration and cleanup are host-internal
+// operations with their own root traces (runtime_session.rs), not children of an MCP tool span.
+const internalOperations = new Set([
+  "engine.snapshot",
+  "engine.session_connected",
+  "engine.session_disconnected",
+]);
 const mcpEngineSpans = appEngineSpans.filter(
-  (event) =>
-    event.fields?.operation !== "engine.snapshot" &&
-    event.fields?.operation !== "engine.session_disconnected",
+  (event) => !internalOperations.has(event.fields?.operation ?? ""),
 );
-// Four direct observe/press calls plus JavaScript applications and observation reads.
-assert.equal(mcpEngineSpans.length, 6, JSON.stringify(mcpEngineSpans));
+const operationCount = (operation: string) =>
+  mcpEngineSpans.filter((event) => event.fields?.operation === operation)
+    .length;
+// Two direct observes plus JS native.observe, the cross-session and the accepted press, JS listApps and
+// getState's permission read. The only other MCP children are publication commits.
+assert.deepEqual(
+  {
+    observe: operationCount("engine.observe"),
+    press: operationCount("engine.press"),
+    inventory: operationCount("engine.application_inventory"),
+    permissions: operationCount("engine.worker_permissions"),
+    other: mcpEngineSpans.filter(
+      (event) =>
+        ![
+          "engine.observe",
+          "engine.press",
+          "engine.application_inventory",
+          "engine.worker_permissions",
+          "engine.observation_published",
+        ].includes(event.fields?.operation ?? ""),
+    ).length,
+  },
+  { observe: 3, press: 2, inventory: 1, permissions: 1, other: 0 },
+  JSON.stringify(mcpEngineSpans),
+);
 assert.ok(
-  // Snapshot readiness and per-connection SessionDisconnected cleanup are host-internal
-  // operations, not children of an MCP tool span.
   mcpEngineSpans.every(
     (event) => event.traceId && mcpTraceIds.has(event.traceId),
   ),
   "trace ids cross the server/app boundary",
+);
+// A publication commit belongs to the MCP call that returned its observation.
+const callTraces = new Set(
+  mcpEngineSpans
+    .filter(
+      (event) => event.fields?.operation !== "engine.observation_published",
+    )
+    .map((event) => event.traceId),
+);
+assert.ok(
+  mcpEngineSpans
+    .filter(
+      (event) => event.fields?.operation === "engine.observation_published",
+    )
+    .every((event) => callTraces.has(event.traceId)),
+  JSON.stringify(mcpEngineSpans),
 );
 await writeFile(
   resolve(artifact, "result.json"),
