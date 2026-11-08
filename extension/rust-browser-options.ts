@@ -88,7 +88,7 @@ export function validateRustBrowserParams(
     info: [],
     mark: ["mode"],
     close: [],
-    goto: ["url", "frame"],
+    goto: ["url", "frame", "initial"],
     reload: [],
     back: [],
     forward: [],

@@ -11,9 +11,12 @@ var tab = await browser.tabs.get("ID_FROM_LIST");
 
 `cua.browsers.list/get/getDefault/getForUrl` provides collection access.
 `getForUrl` requires an exact, unique existing tab URL. `browser.tabs.new()`
-creates a background blank tab; `selected()` binds the selected tab. User tabs
+creates a background blank tab; with `{url}` it then navigates that tab under the same
+Blocked Sites redirect check as `goto`, and closes it if a redirect is refused. Frame-scoped
+`goto` is checked the same way. `selected()` binds the selected tab. User tabs
 can be inspected with `browser.user.openTabs()` and explicitly claimed with
-`claimTab(id)`. `history({from,to,queries,limit})` returns timestamped visits;
+`claimTab(id)`. `history({from,to,queries,limit})` returns visits `{url,title,dateVisited}`
+(ISO 8601, newest first);
 `nameSession(name)` labels this task's tab groups. History requires the extension's
 `history` permission; reload the built extension after updating its manifest.
 

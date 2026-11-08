@@ -9,6 +9,7 @@
 // a tab already on the site stays usable; back or forward into a blocked entry; a link click; a
 // redirect leaving a usable tab; an isolated browser skipping the rules. Lifecycle: rules needing a
 // restart, removal not applying, malformed rules or a lost engine failing open, no recovery.
+// Redirects in a frame-scoped goto and in a new tab: see rust-blocked-sites-redirects.ts.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -21,6 +22,10 @@ import { productAppPath } from "../scripts/product-entrypoints.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import { policyLifecycleScenarios } from "./rust-blocked-sites-lifecycle.js";
+import {
+  redirectFixture,
+  redirectScenarios,
+} from "./rust-blocked-sites-redirects.js";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import { cellJson, resultText } from "./rust-js-connection.js";
 import { socketPath } from "./socket-dir.js";
@@ -115,6 +120,8 @@ const server = Bun.serve({
         status: 302,
         headers: { location: `http://blocked.test:${server.port}/landed` },
       });
+    const redirect = redirectFixture(path, server.port);
+    if (redirect) return redirect;
     return new Response(
       `<!doctype html><title>Blocked sites fixture</title><h1>Fixture</h1><a id="to-blocked" href="http://blocked.test:${server.port}/from-link">Blocked destination</a>`,
       { headers: { "content-type": "text/html" } },
@@ -399,6 +406,18 @@ try {
     "the redirect to a blocked site sent nothing",
   );
   findings.redirect = { tab: await tabUrl(redirectId) };
+
+  await redirectScenarios({
+    context,
+    cell,
+    settle,
+    hits,
+    hitsFor,
+    at,
+    port,
+    tabCount,
+    findings,
+  });
   assertRustOnly("after refusals");
 
   // An isolated browser takes its rules from the same engine.

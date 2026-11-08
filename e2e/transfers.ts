@@ -105,6 +105,15 @@ export const uploadRows: {
   files: { name: string; size: number; sha256: string }[];
 }[] = [];
 export const requests = new Map<string, number>();
+// `/held` sends one chunk, then waits for the suite to release it (or for the client to leave), so
+// a download is provably still in flight while another owner acts on the same tab.
+let releaseHeld: (() => void) | undefined;
+export const held = {
+  release: () => {
+    releaseHeld?.();
+    releaseHeld = undefined;
+  },
+};
 export const recordRequest = (key: string) =>
   requests.set(key, (requests.get(key) ?? 0) + 1);
 export const server = createServer(async (request, response) => {
@@ -147,6 +156,7 @@ export const server = createServer(async (request, response) => {
     [
       "/file",
       "/slow",
+      "/held",
       "/partial",
       "/oversize",
       "/hung",
@@ -197,6 +207,15 @@ export const server = createServer(async (request, response) => {
       setTimeout(() => response.destroy(), 100);
       return;
     }
+    if (url.pathname === "/held") {
+      response.write(bytes.subarray(0, 32768));
+      await new Promise<void>((done) => {
+        releaseHeld = done;
+        response.on("close", done);
+      });
+      if (!response.destroyed) response.end(bytes.subarray(32768));
+      return;
+    }
     if (url.pathname === "/slow") {
       let offset = 0;
       const timer = setInterval(() => {
@@ -222,7 +241,7 @@ export const server = createServer(async (request, response) => {
   );
   response.end(`<!doctype html><title>Transfer fixture ${tab}</title><h1>Transfer fixture ${tab}</h1>
   <form id="uploads"><input type="file" id="files" name="files" multiple aria-label="Files"><button type="button" onclick="files.click()">Choose files</button><button>Upload files</button></form><output id="uploaded">Ready</output>
-  <a href="/file">Download file</a> <a href="/redirect">Download redirect</a> <a href="/slow">Download slow</a> <a href="/partial">Download partial</a> <a href="/oversize">Download oversized</a> <a href="/hung">Download hung</a>
+  <a href="/file">Download file</a> <a href="/redirect">Download redirect</a> <a href="/slow">Download slow</a> <a href="/held">Download held</a> <a href="/partial">Download partial</a> <a href="/oversize">Download oversized</a> <a href="/hung">Download hung</a>
   <form method="POST" action="/post"><input type="hidden" name="token" value="${tab}"><button>Download POST</button></form>
   <button onclick="downloadBlob(false)">Download Blob</button><button onclick="downloadBlob(true)">Download detached Blob</button>
   <a href="/plain" download="attribute name.txt">Download attribute</a><a href="/unsafe">Download unsafe name</a>
@@ -380,6 +399,7 @@ try {
     blobBytes,
   });
   await phase2({
+    held,
     download,
     a,
     b,

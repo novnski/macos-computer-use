@@ -19,9 +19,11 @@ export const retainedSuiteCoverage = [
       "frame and element handles",
       "task lifetime and retained references",
     ],
-    pending: [
-      "Retained locator/method/array/frame/tab closures across returned cells and ended tasks need an exact production assertion map",
-    ],
+    // e2e/rust-browser-retained-scenarios.ts retainedClosureScenarios: saved locator, bound method,
+    // array element, frame, page and tab reused by a later cell (+6 clicks); a timer after a
+    // returned or failed cell, a late request handler and a timer outliving js_reset deliver no
+    // input, and every call they make is background_work_refused.
+    pending: [],
   },
   {
     legacy: "browser-features",
@@ -44,9 +46,60 @@ export const retainedSuiteCoverage = [
       "dialogs",
       "clipboard and downloads",
     ],
-    pending: [
-      "Complete scenario-by-scenario mapping of the retained browser surface suite",
-    ],
+    // Every e2e/surfaces.ts scenario and the production assertion that replaces it.
+    scenarios: {
+      "getBrowser by id, getTab by URL":
+        "rust-browser-api getBrowser/tabs.get; surface cua.getTab({url}), getDefault",
+      "tabs.list and user.openTabs":
+        "surface listPage, user.openTabs, claimTab",
+      "nameSession titles the tab group":
+        "retained gaps: tab-group title read from the extension",
+      "locator fill and click":
+        "rust-browser-api getByLabel fill, getByRole click, page readback",
+      "tab.url and tab.title": "retained gaps: tab.url()/tab.title()",
+      "evaluate document.title": "parity evaluate cells",
+      "unawaited call keeps the cell open":
+        "retained gaps: unawaited waitForTimeout(220) cell >= 200 ms",
+      "action issued before a throw completes":
+        "retained gaps: unawaited dblclick then throw, doubled === 1",
+      "caught vs unobserved locator timeout":
+        "retained gaps: caught passes, unobserved fails locator_not_found",
+      "timer click after return refused":
+        "retainedClosureScenarios timer after return, no input",
+      "console listener text": "compat page.on('console')",
+      "dev.logs filter, levels, limit 0": "surface dev.logs cell",
+      "visible DOM includes a frame":
+        "retained gaps: get_visible_dom lists the child frame's button",
+      "dom_cua click, cmd+A and type":
+        "surface coordinate click, cmd+A, type (dom_cua shares the keypress binding)",
+      "dom_cua id stale after a new read": "parity dom_cua stale cell",
+      "elementInfo and elementScreenshot":
+        "surface elementInfo/elementScreenshot cell",
+      "waitForLoadState {state,timeoutMs}":
+        "retained gaps: waitForLoadState({state,timeoutMs})",
+      "coordinate media download": "retained gaps: cua.downloadMedia({x,y})",
+      "prompt dialog pending and answered":
+        "surface dialog cells: dialog_pending, accept text, dismiss",
+      "capabilities list, unknown refused":
+        "surface capability docs; retained gaps: unknown refused",
+      "cdp readEvents cursor and filters":
+        "retained gaps: readEvents afterSequence + methods",
+      "viewport capability set and reset": "surface viewport capability cell",
+      "history with from and queries":
+        "surface history queries; retained gaps: from (epoch ms) honored",
+      "clipboard text round trip":
+        "rust-browser-api clipboard writeText/readText with pbpaste readback",
+      "rich clipboard and invalid PNG":
+        "services rich text/html; retained gaps: PNG item read back, invalid PNG refused",
+      "clipboard served by the native owner":
+        "services: clipboard bytes handled by the app engine (no legacy worker identity)",
+      "tabs.new() without URL": "retained gaps: about:blank tab, then closed",
+      screenshot:
+        "rust-browser-api getScreenshot with password redaction pixel",
+      "front page visibilityState":
+        "legacy harness precondition (Playwright page in front), not a product contract",
+    },
+    pending: [],
   },
   {
     legacy: "target-stop",
@@ -56,9 +109,10 @@ export const retainedSuiteCoverage = [
       "surviving unrelated session",
       "retained browser handle invalidation",
     ],
-    pending: [
-      "Per-app Stop cancels only its owned browser operations while the unrelated session remains usable",
-    ],
+    // e2e/rust-browser-target-stop.ts: stop_target for the browser bundle ends owner A's in-flight
+    // loop with no later click, refuses owner B, leaves a native Finder session usable, and lets
+    // a session started after Stop use the browser while the stopped owners stay blocked.
+    pending: [],
   },
   {
     legacy: "setup-ui-preview",

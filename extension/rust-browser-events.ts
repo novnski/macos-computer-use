@@ -137,9 +137,10 @@ export async function disposeBrowserActions(filter: {
     }
 }
 /**
- * Runs a top-level navigation with every request checked against the policy, so a server redirect
- * to a blocked site fails before its request leaves. A tab that already has a route is checked by
- * that route. Any refused URL becomes site_blocked_by_user rather than a bare navigation failure.
+ * Runs a navigation with every request checked against the policy, so a server redirect to a
+ * blocked site fails before its request leaves. A tab that already has a route is checked by that
+ * route. Any refused URL becomes site_blocked_by_user rather than a bare navigation failure. With
+ * `session` (an out-of-process frame), that frame's own target is intercepted as well as the tab's.
  */
 export async function withNavigationPolicy<T>(
   tabId: number,
@@ -147,6 +148,7 @@ export async function withNavigationPolicy<T>(
   send: Send,
   checkUrl: (url: string) => void,
   navigate: () => Promise<T>,
+  session?: string,
 ): Promise<T> {
   if ([...routes.values()].some((route) => route.tabId === tabId))
     return navigate();
@@ -159,13 +161,18 @@ export async function withNavigationPolicy<T>(
       throw error;
     }
   };
-  const result = await withBrowserFetchPolicy(
-    tabId,
-    context,
-    send,
-    guarded,
-    navigate,
-  );
+  const tab = () =>
+    withBrowserFetchPolicy(tabId, context, send, guarded, navigate);
+  const result = session
+    ? await withBrowserFetchPolicy(
+        tabId,
+        context,
+        (method, data = {}) => context.send(tabId, method, data, session),
+        guarded,
+        tab,
+        session,
+      )
+    : await tab();
   if (refused) throw refused;
   return result;
 }

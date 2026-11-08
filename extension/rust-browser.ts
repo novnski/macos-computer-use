@@ -10,6 +10,7 @@ import {
   rustLocatorOperation,
 } from "./rust-browser-dom";
 import { collectRustDownload } from "./rust-browser-download";
+import { downloadArmBusy } from "./rust-browser-download-events";
 import {
   disposeRustHandles,
   rustBrowserEvaluate,
@@ -19,7 +20,6 @@ import {
   browserActionEvent,
   disposeBrowserActions,
   rustBrowserEvents,
-  withNavigationPolicy,
 } from "./rust-browser-events";
 import { recordRustBrowserAction } from "./rust-browser-feedback";
 import { disposeRustFileChoosers } from "./rust-browser-files";
@@ -30,6 +30,7 @@ import {
   pollBrowserJob,
   startBrowserJob,
 } from "./rust-browser-jobs";
+import { rustBrowserNavigation } from "./rust-browser-navigation";
 import { validateRustBrowserParams } from "./rust-browser-options";
 import {
   allowedUrl,
@@ -202,8 +203,12 @@ export async function rustBrowserOperation(
       checkUrl(params.url);
       context.active();
       dispatched = true;
+      // Chrome would start a URL here before any request interception exists, so a redirect to a
+      // blocked site would leave. The tab opens blank; the caller navigates it through `goto`
+      // with `initial`, which runs under the same redirect policy as every other navigation.
+      const blank = params.url === "about:blank";
       const tab = await chrome.tabs.create({
-        url: params.url,
+        url: "about:blank",
         active: params.visible === true,
       });
       try {
@@ -222,7 +227,10 @@ export async function rustBrowserOperation(
             ? params.sessionName
             : undefined,
         );
-      return { ok: true, data: { tab } };
+      return {
+        ok: true,
+        data: { tab, ...(blank ? {} : { navigate: params.url }) },
+      };
     }
     const tabId = params.tabId;
     if (
@@ -281,6 +289,12 @@ export async function rustBrowserOperation(
       await chrome.tabs.remove(tabId);
       return { ok: true, data: { delivery: "delivered_unverified" } };
     }
+    // Another owner's in-flight download must refuse now, not after its navigation finishes.
+    if (
+      operation === "download_arm" &&
+      downloadArmBusy(tabId, context.connected)
+    )
+      throw new Refusal("download_busy");
     await context.attach(tab);
     await check();
     if (
@@ -301,72 +315,21 @@ export async function rustBrowserOperation(
       await check();
       return context.send(tabId, method, data);
     };
-    if (operation === "goto") {
-      if (typeof params.url !== "string" || params.url.length > 16384)
-        throw new Refusal("invalid_input");
-      checkUrl(params.url);
-      await check();
-      dispatched = true;
-      const scoped =
-        Array.isArray(params.frame) && params.frame.length
-          ? await rustDocumentRuntime(
-              runtimeParams,
-              tabId,
-              context,
-              send,
-              checkUrl,
-              [...policy, ...currentRules],
-            )
-          : undefined;
-      const navigate = () =>
-        (scoped?.send ?? send)("Page.navigate", {
-          url: params.url,
-          ...(scoped ? { frameId: scoped.frame.id } : {}),
-        });
-      const result = scoped
-        ? await navigate()
-        : await withNavigationPolicy(tabId, context, send, checkUrl, navigate);
-      if (result.errorText) throw new Error("navigation failed");
-      return {
-        ok: true,
-        data: {
-          delivery: "delivered_unverified",
-          requiresObservation: true,
-          loaderId: result.loaderId ?? null,
-        },
-      };
-    }
-    if (operation === "reload") {
-      dispatched = true;
-      await withNavigationPolicy(tabId, context, send, checkUrl, () =>
-        send("Page.reload"),
-      );
-      return {
-        ok: true,
-        data: { delivery: "delivered_unverified", requiresObservation: true },
-      };
-    }
-    if (operation === "back" || operation === "forward") {
-      const history = (await send("Page.getNavigationHistory")) as {
-        currentIndex: number;
-        entries: { id: number; url: string }[];
-      };
-      const entry =
-        history.entries[history.currentIndex + (operation === "back" ? -1 : 1)];
-      if (!entry) throw new Refusal("history_entry_unavailable");
-      checkUrl(entry.url);
-      await check();
-      dispatched = true;
-      await withNavigationPolicy(tabId, context, send, checkUrl, () =>
-        context.send(tabId, "Page.navigateToHistoryEntry", {
-          entryId: entry.id,
-        }),
-      );
-      return {
-        ok: true,
-        data: { delivery: "delivered_unverified", requiresObservation: true },
-      };
-    }
+    const navigation = await rustBrowserNavigation(
+      operation,
+      params,
+      runtimeParams,
+      tabId,
+      context,
+      send,
+      check,
+      checkUrl,
+      [...policy, ...currentRules],
+      () => {
+        dispatched = true;
+      },
+    );
+    if (navigation) return navigation;
     if (
       operation === "dialog" ||
       operation === "resolve_dialog" ||
