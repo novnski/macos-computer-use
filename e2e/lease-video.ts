@@ -316,6 +316,20 @@ export function workerCommand(pid: number) {
   }
 }
 
+/**
+ * Only ever signal this run's isolated daemon. The Rust `mcu worker-daemon SOCKET` keeps the
+ * private socket on `mcu-server --daemon SOCKET`; the PID that permissions reports is the staged
+ * test worker app, which never takes the socket argument. Both identities are required.
+ */
+export function isolatedDaemon(pid: number) {
+  const servesSocket = execFileSync("ps", ["-axo", "command="], {
+    encoding: "utf8",
+  })
+    .split("\n")
+    .some((line) => line.includes("--daemon") && line.includes(socket));
+  return servesSocket && workerCommand(pid).includes(workerApp);
+}
+
 export const pids = { user: 0, target: 0 };
 export const focusBefore = frontmostApp();
 /** True when a test app took the foreground; a user switching apps is only recorded. */
@@ -504,6 +518,7 @@ try {
     menuHelper,
     permissions,
     workerCommand,
+    isolatedDaemon,
     socket,
   });
 } catch (error) {
@@ -533,7 +548,7 @@ try {
   check("the suite kept the user's foreground", !focusChanged("end of suite"));
   const daemon = await permissions().catch(() => undefined);
   await client.close().catch(() => {});
-  if (daemon?.pid && workerCommand(Number(daemon.pid)).includes(socket)) {
+  if (daemon?.pid && isolatedDaemon(Number(daemon.pid))) {
     try {
       process.kill(Number(daemon.pid), "SIGTERM");
     } catch {}
