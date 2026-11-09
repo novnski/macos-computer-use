@@ -177,4 +177,5 @@ Sixteen tools still carry 46 KB of descriptions. Trimming those is a separate pa
   `2026-11-09T23-32-18-807Z`. Passed: `vm-workflow`, `native`, `perception`,
   `rust-publication-authority`, `rust-distribution-package`, `rust-action-settle`, `rust-js`.
   Failed: `rust-native-batch-transport` ("the engine must cut the terminal short; the peer
-  took 70053 bytes"), see the comparison run on `main` recorded with the commit.
+  took 70053 bytes"). It fails the same way on unmodified `main` (`8c7114af`, session
+  `2026-11-09T23-46-24-093Z`, 70047 bytes), so it predates this pass and is still open.
