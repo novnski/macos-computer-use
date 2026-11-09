@@ -136,7 +136,8 @@ export function packageHarness(
     const transport = new StdioClientTransport({
       command: executable,
       args: [mode],
-      env: productEnv(),
+      // js is parked: the packaged default no longer lists it, the full profile still does.
+      env: { ...productEnv(), MACOS_COMPUTER_USE_TOOL_PROFILE: "full" },
       cwd: work,
       stderr: "pipe",
     });

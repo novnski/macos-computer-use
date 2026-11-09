@@ -3,9 +3,9 @@
 use rmcp::model::Tool;
 use serde_json::Value;
 
+/// The published default. The JS runtime and every other tool outside this list are parked
+/// (docs/CUT-LIST-DRAFT.md): they stay reachable under `full` for their own suites only.
 pub const CORE: &[&str] = &[
-    "js",
-    "js_reset",
     "turn_ended",
     "macos_list_apps",
     "macos_start_app",

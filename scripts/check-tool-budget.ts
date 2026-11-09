@@ -302,7 +302,7 @@ for (const result of results) {
 if (productRuntime() === "rust") {
   for (const result of results) {
     const expected =
-      result.profile === "full" ? 41 : result.profile === "js-only" ? 3 : 18;
+      result.profile === "full" ? 41 : result.profile === "js-only" ? 3 : 16;
     if (
       result.names.length !== expected ||
       result.names.some((name) => name.startsWith("mcu_rust_"))

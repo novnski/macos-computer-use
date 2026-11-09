@@ -19,6 +19,8 @@ export async function verifyRustGateway(
   const directory = gatewayDir("rust-runtime");
   const env: Record<string, string> = {
     ...processEnv(),
+    // js is parked: the default profile no longer publishes it.
+    MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
     MACOS_COMPUTER_USE_GATEWAY_DIR: directory,
     MACOS_COMPUTER_USE_GATEWAY_RUNTIME: "rust",
     MACOS_COMPUTER_USE_RUST_SERVER: resolve(root, "dist/mcu-server"),

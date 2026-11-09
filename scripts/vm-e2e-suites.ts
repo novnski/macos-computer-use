@@ -222,9 +222,61 @@ export const performanceSuites = new Set([
   "rust-capture-perf",
   "rust-capture-perf-contract",
 ]);
+// Suites for parked features (docs/CUT-LIST-DRAFT.md, decided 2026-11-10). They stay runnable
+// by name, but they are not part of the ordinary release matrix and get no new work before 1.0.
+export const parkedSuites = new Set([
+  // JS runtime
+  "rust-js",
+  "rust-js-images",
+  "rust-js-app",
+  "rust-presentation",
+  "rust-js-native-cancel",
+  "runtime",
+  "cancellation",
+  "documentation",
+  // Browser stack
+  "rust-browser-extension",
+  "rust-browser-transport",
+  "rust-browser-api",
+  "rust-browser-resource-lifecycle",
+  "rust-blocked-sites",
+  "transfers",
+  // OCR and marks
+  "ocr",
+  "marks",
+  "marks-electron",
+  // Binary capture artifacts (still disabled in production)
+  "rust-capture-artifacts-followthrough",
+  "rust-capture-artifacts",
+  "rust-cli-capture-artifacts",
+  // Recording
+  "recording-idle-duration",
+  "lease-video",
+  "rust-recording",
+  // Workflows and teach
+  "workflows",
+  "rust-workflows",
+  "rust-saved-workflows",
+  "teach",
+  // Scripts and shortcuts
+  "structured-actions",
+  "rust-structured-actions",
+  // Parked read and window tools
+  "system-ui",
+  "topology",
+  "activity",
+  "rust-set-value",
+  "rust-select-text",
+  "rust-quit-protected",
+  // Benchmark harness
+  "eval-spend",
+  "workflow-benchmark",
+  "benchmark-iteration",
+]);
 export function ordinarySuites() {
   return Object.keys(allSuites).filter(
     (name) =>
+      !parkedSuites.has(name) &&
       !explicitSuites.has(name) &&
       !legacyBaselineSuites.has(name) &&
       !productionAliases.has(name),

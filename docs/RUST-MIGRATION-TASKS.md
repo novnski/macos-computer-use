@@ -19,6 +19,8 @@ silently reopened: add a follow-up task or change the status with a written reas
 and publication require their own authorization. E2E suites run only in the SSD-backed macOS 27
 Tart VM.
 
+**Scope (2026-11-10):** compact 1.0. Parked and deleted work: [cut list](CUT-LIST-DRAFT.md).
+
 ## Completion round (2026-11-09)
 
 Stopped at the user's request on `codex/finish-waves-2026-11-09`, based on `b1fdd8df`.

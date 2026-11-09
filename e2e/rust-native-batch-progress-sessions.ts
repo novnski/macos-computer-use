@@ -38,6 +38,8 @@ export async function congestedOutput(input: {
   const transport = new ValvedStdio(resolve(input.root, "dist/mcu-server"), {
     ...processEnv(),
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
+    // js is parked: the default profile no longer publishes it.
+    MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: input.proxyPath,
     MACOS_COMPUTER_USE_LOG_STDERR: "0",

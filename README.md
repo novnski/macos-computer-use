@@ -149,9 +149,10 @@ bundle for development. Internal raw-worker and migration-probe transports are
 verification surfaces, not the agent setup command.
 
 `MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (the default
-observe/find/action/capture/menu/wait/batch and JavaScript set), `full` (the complete
-public catalog) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything else stays reachable through
-`js` (the `cua` API). An unknown value stops the server; `bun run check` keeps each profile
+observe/find/action/capture/menu/wait/batch set, 16 tools), `full` (the complete
+public catalog) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything outside `core`,
+including the JavaScript runtime and the browser API, is parked: `full` exists for its
+suites, not as a supported setup. An unknown value stops the server; `bun run check` keeps each profile
 within its budget. Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
 the gateway (Executor) get images as private files with a path instead of inline base64.
@@ -159,7 +160,7 @@ the gateway (Executor) get images as private files with a path instead of inline
 `MACOS_COMPUTER_USE_IMAGE_OUTPUT` (`auto`, `inline`, `file`) override that choice. See
 [perception budget](docs/features/perception-budget.md).
 
-The `js` and `js_reset` tools expose persistent `cua` bindings. Start with
+Under `full` or `js-only`, the `js` and `js_reset` tools expose persistent `cua` bindings. Start with
 `await cua.getState()` or `var app = await cua.getApp("TextEdit")` and read the
 returned API documentation. Native and browser tools also expose direct calls.
 Images are returned as MCP image content; `nodeRepl.emitImage` accepts bytes,

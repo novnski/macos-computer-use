@@ -13,12 +13,13 @@ to configure a client, use `mcu install-client CLIENT` (`--gateway` when needed)
 `mcu setup` opens permission controls; only the user grants access. `js` embeds
 QuickJS with documented utilities, not the full Node ABI or native addons.
 
-Tools: by default the server publishes a lean core set (`js`, `macos_observe`, `macos_find`,
+Tools: by default the server publishes a lean core set (`macos_observe`, `macos_find`,
 `macos_click`, `macos_type_text`, `macos_press_key`, `macos_scroll`, `macos_drag`,
 `macos_menu`, `macos_wait`, `macos_batch`, `macos_screenshot`, `macos_zoom`, app listing,
-launch and `macos_activate_app`). Everything else named below is reachable through `js` (the
-`cua` method in parentheses) or as a direct tool when the user sets
-`MACOS_COMPUTER_USE_TOOL_PROFILE=full`.
+launch, `macos_activate_app` and `turn_ended`). Everything else named below, including `js`
+and the browser API, is parked: it is not published by default and exists as a direct tool
+only when the user sets `MACOS_COMPUTER_USE_TOOL_PROFILE=full`. Do not plan around a parked
+tool unless `tools/list` shows it.
 
 ## 1. Route the task before touching the UI
 
