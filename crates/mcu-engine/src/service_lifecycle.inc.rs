@@ -1,8 +1,70 @@
+const LAUNCH_WAIT_TTL: Duration = Duration::from_secs(120);
+
+struct LaunchWaitBaseline {
+    identity: system::AppIdentity,
+    fresh: bool,
+    window_ids: Vec<u32>,
+}
+
+struct LaunchWaitSlot {
+    token: Uuid,
+    created: Instant,
+    baseline: Option<LaunchWaitBaseline>,
+}
+
 impl LocalEngine {
+    fn reserve_launch_wait(
+        slots: &mut HashMap<String, LaunchWaitSlot>,
+        session: &str,
+    ) -> Option<Uuid> {
+        slots.retain(|_, slot| slot.created.elapsed() < LAUNCH_WAIT_TTL);
+        if slots.len() >= 1024 && !slots.contains_key(session) {
+            return None;
+        }
+        let token = Uuid::new_v4();
+        slots.insert(
+            session.to_owned(),
+            LaunchWaitSlot {
+                token,
+                created: Instant::now(),
+                baseline: None,
+            },
+        );
+        Some(token)
+    }
+
+    fn forget_launch_wait(&self, session: &str) {
+        self.launch_waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session);
+    }
+
+    fn take_launch_wait(
+        &self,
+        session: &str,
+        app: &RunningApplication,
+    ) -> Option<LaunchWaitBaseline> {
+        let mut slots = self
+            .launch_waits
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = slots.get(session)?;
+        if slot.baseline.as_ref()?.identity.app.pid != app.pid {
+            return None;
+        }
+        let slot = slots.remove(session)?;
+        if slot.created.elapsed() >= LAUNCH_WAIT_TTL {
+            return None;
+        }
+        slot.baseline
+    }
+
     fn start_app(
         &self,
         options: StartAppOptions,
         control: &RequestControl,
+        launch_wait: Option<Uuid>,
     ) -> Result<serde_json::Value, EngineError> {
         self.operator.require_allowed(control.session_id(), None)?;
         if options
@@ -19,6 +81,7 @@ impl LocalEngine {
             ));
         }
         if options.on_agent_desk {
+            crate::desktop::require_agent_desk_release()?;
             let status = self.lifecycle_desktop_request(
                 serde_json::json!({"method":"agent_desk","action":"status"}),
                 control,
@@ -36,7 +99,7 @@ impl LocalEngine {
             .map(|previous| self.interventions.begin(previous.pid));
         let intervention = read.map(|read| self.interventions.finish(read, true));
         let focus = Mutex::new(None);
-        let app = native::start_application(
+        let identity = native::start_application(
             &plan,
             control,
             || {
@@ -58,6 +121,26 @@ impl LocalEngine {
                     ));
             },
         )?;
+        if let (Some(token), Some(window_ids)) = (launch_wait, plan.wait_window_ids)
+            && control.check_after_dispatch().is_ok()
+        {
+            let mut slots = self
+                .launch_waits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(slot) = slots
+                .get_mut(control.session_id())
+                .filter(|slot| slot.token == token)
+            {
+                slot.created = Instant::now();
+                slot.baseline = Some(LaunchWaitBaseline {
+                    identity: identity.clone(),
+                    fresh: plan.running.is_none(),
+                    window_ids,
+                });
+            }
+        }
+        let app = &identity.app;
         let mut result = serde_json::json!({"status":"dispatched","app":{"pid":app.pid,"bundleId":app.bundle_id,"name":app.name,"path":plan.launch.path,"isFrontmost":app.active,"isRunning":true},"requiresObservation":true});
         if !plan.documents.is_empty() {
             result["opened"] = serde_json::json!(plan.documents);
@@ -75,7 +158,7 @@ impl LocalEngine {
             result["placement"] = serde_json::json!({"policy":"none"});
         } else {
             result["placement"] = self.start_placement(
-                &app,
+                app,
                 plan.baseline_window_ids,
                 plan.running.is_none(),
                 control,
@@ -92,7 +175,7 @@ impl LocalEngine {
         let request = serde_json::from_value(request).map_err(|error| {
             EngineError::InvalidInput(format!("desktop surface unavailable: {error}"))
         })?;
-        let response = serde_json::to_value(self.dispatch_request(request, control)?)
+        let response = serde_json::to_value(self.dispatch_request(request, control, None)?)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
         response
             .get("data")

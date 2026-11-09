@@ -3,6 +3,9 @@ pub(super) fn perception_validate_retained(
     control: &RequestControl,
 ) -> Result<(), EngineError> {
     capture_checkpoint(control)?;
+    if capture.source_identity.as_ref().is_none_or(|identity| crate::process_owner_identity(capture.app.pid).ok().as_ref() != Some(identity)) {
+        return Err(super::perception::error("capture_target_unavailable", "Captured process identity changed"));
+    }
     let app = resolve_target(&AppTarget::Pid {
         pid: capture.app.pid,
     })?;
@@ -23,7 +26,8 @@ pub(super) fn perception_validate_capture(
     let root = AXUIElement::application(capture.app.pid);
     root.set_messaging_timeout(0.2)
         .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-    let window = capture_window(&root, capture.app.pid, Some(capture.window_id), control)?;
+    let window = capture_window(&root, capture.app.pid, Some(capture.window_id), control)
+        .map_err(|error| capture_window_error(error, "retained_ax_revalidation", capture.app.pid, Some(capture.window_id)))?;
     if capture_window_frame(&window, control)? != capture.frame
         || capture_secure_regions(&window, control)? != capture.redacted_regions
     {

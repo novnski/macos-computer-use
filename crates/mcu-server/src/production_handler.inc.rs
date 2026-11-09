@@ -229,7 +229,13 @@ impl ServerHandler for MigrationServer {
             else if result.is_error == Some(true) {
                 report.and_then(|value| serde_json::from_value::<Outcome>(value["error"]["details"]["outcome"].clone()).ok()).unwrap_or(Outcome::Error)
             } else { Outcome::Success };
-        let selection = production_publication::pending(&tool_name, &result, &publication);
+        let selection = production_publication::pending(&tool_name, &result, &publication, &self.result_shape);
+        let mut image_families = match &selection {
+            production_publication::Selection::Pending(pending) => pending.family(),
+            production_publication::Selection::Undelivered(ids) => ids.clone(),
+            production_publication::Selection::None => Vec::new(),
+        };
+        image_families.extend(publications.iter().map(|item| item.observation_id.clone()));
         let (mut shaped, delivery) = self.result_shape.apply(&name, &tool_name, result);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         let undelivered = match selection {
@@ -285,7 +291,13 @@ impl ServerHandler for MigrationServer {
                 production_publication::publication_unconfirmed(&mut shaped, notice_reserved);
             }
         }
-        span.finish(outcome, error_code);
+        let late_image_failure = self.result_shape.redact_unavailable_images(&mut shaped, &delivery);
+        if late_image_failure {
+            image_families.sort(); image_families.dedup();
+            let _ = self.engine_caller().revoke_authority(image_families, Vec::new(), trace.child()).await;
+            production_publication::publication_unconfirmed(&mut shaped, notice_reserved);
+        }
+        span.finish(if late_image_failure { Outcome::Error } else { outcome }, if late_image_failure { Some(SafeLabel::from_static("image_output_failed")) } else { error_code });
         if let Some(reservation)=progress_reservation.take(){reservation.handoff(context.ct.is_cancelled());}
         Ok(shaped.into())
     }

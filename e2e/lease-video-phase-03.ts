@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { foregroundTests } from "./focus-guard.js";
+import { type Recording, recordingFileVerifier } from "./lease-video-media.js";
 export async function phase3(suiteContext: {
   sections: typeof import("./lease-video.js").sections;
   steps: typeof import("./lease-video.js").steps;
@@ -13,13 +14,17 @@ export async function phase3(suiteContext: {
   probe: typeof import("./lease-video.js").probe;
   check: typeof import("./lease-video.js").check;
   pids: typeof import("./lease-video.js").pids;
+  state: typeof import("./lease-video.js").state;
+  observeTarget: typeof import("./lease-video.js").observeTarget;
   targetWindow: typeof import("./lease-video.js").targetWindow;
   recordings: typeof import("./lease-video.js").recordings;
   until: typeof import("./lease-video.js").until;
   dir: typeof import("./lease-video.js").dir;
   skipped: typeof import("./lease-video.js").skipped;
   menuHelper: typeof import("./lease-video.js").menuHelper;
+  operatorMenuHelper: typeof import("./lease-video.js").operatorMenuHelper;
   permissions: typeof import("./lease-video.js").permissions;
+  reconnectAfterEngineExit: typeof import("./lease-video.js").reconnectAfterEngineExit;
   workerCommand: typeof import("./lease-video.js").workerCommand;
   isolatedDaemon: typeof import("./lease-video.js").isolatedDaemon;
   socket: typeof import("./lease-video.js").socket;
@@ -32,11 +37,15 @@ export async function phase3(suiteContext: {
     probe,
     check,
     pids,
+    state,
+    observeTarget,
     recordings,
     until,
     dir,
     skipped,
     menuHelper,
+    operatorMenuHelper,
+    reconnectAfterEngineExit,
     permissions,
     isolatedDaemon,
   } = suiteContext;
@@ -52,45 +61,32 @@ export async function phase3(suiteContext: {
   } else {
     const record = (args: Record<string, unknown>) =>
       call("macos_record", args);
-    type Recording = {
-      recordingId: string;
-      state: string;
-      path: string;
-      finalPath: string;
-      stopReason?: string;
-      engine: string;
-      bytes: number;
-      error?: unknown;
-    };
-    const verifyFile = (
-      label: string,
-      recording: Recording | undefined,
-      seconds: [number, number],
-    ) => {
-      // Rust recording states: starting, recording, finishing, completed, cancelled, failed.
-      const finished = recording?.state === "completed";
-      const file = recording?.path ?? "";
-      const media = finished && existsSync(file) ? probe(file) : undefined;
-      check(
-        `${label}: finished as .mp4 without a partial file`,
-        finished &&
-          file.endsWith(".mp4") &&
-          !file.endsWith(".partial.mp4") &&
-          !existsSync(file.replace(/\.mp4$/, ".partial.mp4")),
-        recording,
+    const recordingTasks = async () => {
+      const feedback = await call("macos_feedback");
+      assert.equal(feedback.ok, true, JSON.stringify(feedback.error));
+      const targets = feedback.data.targets as
+        | { session: string; appPid?: number; operation?: string }[]
+        | undefined;
+      assert.ok(Array.isArray(targets), "feedback exposes operator tasks");
+      assert.ok(targets.length <= 260, "operator task snapshot stays bounded");
+      assert.equal(
+        feedback.data.activeSessions,
+        new Set(targets.map((task) => task.session)).size,
+        "recordings do not inflate the distinct active session count",
       );
-      check(
-        `${label}: playable mp4 with the expected duration`,
-        Boolean(
-          media?.playable &&
-            media.readerStatus === "completed" &&
-            media.durationSeconds >= seconds[0] &&
-            media.durationSeconds <= seconds[1],
-        ),
-        media,
+      return targets.filter(
+        (task) => task.operation === "recording" && task.appPid === pids.target,
       );
-      return media;
     };
+    const assertRecordingTasks = async (count: number, label: string) => {
+      const tasks = await until(
+        recordingTasks,
+        (rows) => rows.length === count,
+        label,
+      );
+      check(label, tasks.length === count, tasks);
+    };
+    const verifyFile = recordingFileVerifier(check, probe);
     // SCRecordingOutput exists from macOS 15; before that the worker refuses it by design.
     const osMajor = Number(
       execFileSync("sw_vers", ["-productVersion"], { encoding: "utf8" }).split(
@@ -148,6 +144,10 @@ export async function phase3(suiteContext: {
         started.ok && recording?.state === "recording",
         started.error ?? recording,
       );
+      await assertRecordingTasks(
+        1,
+        `${engine}: recording has an operator task`,
+      );
       const status = await record({ action: "status" });
       const live = (status.data.recordings as Recording[] | undefined)?.find(
         (row) => row.recordingId === recording?.recordingId,
@@ -193,6 +193,60 @@ export async function phase3(suiteContext: {
         media,
       );
     }
+    // Two simultaneous recordings in one session have independent operator lifetimes.
+    await call("turn_ended");
+    const pair = [];
+    for (let index = 0; index < 2; index++) {
+      const started = await record({
+        action: "start",
+        app: String(pids.target),
+        windowId: suiteContext.targetWindow,
+        directory: recordings,
+        fps: 2,
+      });
+      assert.equal(started.ok, true, JSON.stringify(started.error));
+      const row = started.data.recording as Recording;
+      assert.equal(row.state, "recording");
+      pair.push(row);
+    }
+    await assertRecordingTasks(
+      2,
+      "two recordings in one session have two operator tasks",
+    );
+    const [firstRecording, secondRecording] = pair;
+    assert.ok(firstRecording && secondRecording);
+    const actionText = "recording-operator-task";
+    const typed = await call("macos_type_text", {
+      observationId: (await observeTarget()).observationId,
+      text: actionText,
+    });
+    assert.equal(typed.ok, true, JSON.stringify(typed.error));
+    await until(
+      () => state("target"),
+      (value) => value.richText.includes(actionText),
+      "fixture received the concurrent session action",
+    );
+    await assertRecordingTasks(
+      2,
+      "an action in the same session preserves both recording tasks",
+    );
+    await record({ action: "stop", recordingId: firstRecording.recordingId });
+    await assertRecordingTasks(
+      1,
+      "stopping one recording preserves the other operator task",
+    );
+    await record({ action: "stop", recordingId: secondRecording.recordingId });
+    await assertRecordingTasks(
+      0,
+      "stopping both recordings removes their operator tasks",
+    );
+    const afterPair = await call("macos_feedback");
+    const remainingTasks = afterPair.data.targets as { operation: string }[];
+    check(
+      "recording completion preserves the session's ordinary action task",
+      remainingTasks.some((task) => task.operation !== "recording"),
+      remainingTasks,
+    );
     // Duration bound.
     // Without windowId: the app's one window is chosen.
     const bounded = await record({
@@ -219,6 +273,10 @@ export async function phase3(suiteContext: {
       boundedDone,
     );
     verifyFile("max_duration", boundedDone, [1.2, 2.3]);
+    await assertRecordingTasks(
+      0,
+      "duration completion removes its recording task",
+    );
     // turn_ended, default directory (artifacts/recordings under the server's working directory).
     const turn = await record({ action: "start", app: String(pids.target) });
     const turnId = (turn.data.recording as Recording | undefined)?.recordingId;
@@ -238,6 +296,12 @@ export async function phase3(suiteContext: {
       turnDone?.path,
     );
     verifyFile("turn_ended", turnDone, [1.0, 3.0]);
+    await assertRecordingTasks(0, "turn end removes its recording task");
+    await Bun.sleep(500);
+    await assertRecordingTasks(
+      0,
+      "late recording callbacks do not restore a turn-ended task",
+    );
     // Per-app Stop from the menu-bar item, pressed through Accessibility like a user: opening
     // the menu-bar menu can disturb a full-screen app, so it is a foreground step.
     if (!foregroundTests) skipped("per-app Stop stops the recording");
@@ -252,22 +316,33 @@ export async function phase3(suiteContext: {
         ?.recordingId;
       const appStopStarted = Date.now();
       await Bun.sleep(1500);
+      const operatorPid = String((await permissions()).pid);
+      const menuSnapshot = resolve(dir, "per-app-stop-menu.png");
+      const menuBefore = spawnSync(
+        operatorMenuHelper,
+        [operatorPid, "dump", menuSnapshot],
+        { encoding: "utf8" },
+      );
+      steps.push({
+        perAppStopMenuBefore: JSON.parse(menuBefore.stdout || "{}"),
+        screenshot: menuSnapshot,
+      });
       const menu = spawnSync(
-        menuHelper,
+        operatorMenuHelper,
         [
-          "menu",
-          String((await permissions()).pid),
+          operatorPid,
+          "press-sub",
           "Lease Video Target",
           "Stop using Lease Video Target",
         ],
         { encoding: "utf8" },
       );
       const menuResult = JSON.parse(menu.stdout || "{}");
-      if (menuResult.ok !== true)
-        blocked("per-app Stop stops the recording", {
-          menu: menuResult,
-          note: "the test process needs Accessibility to press the menu",
-        });
+      steps.push({ perAppStopMenu: menuResult });
+      if (menuResult.trusted === false)
+        blocked("per-app Stop stops the recording", menuResult);
+      else if (menuResult.pressed !== true)
+        check("per-app Stop stops the recording", false, menuResult);
       else {
         const appStopDone = await until(
           async () =>
@@ -284,6 +359,15 @@ export async function phase3(suiteContext: {
           "per-app Stop stops the recording",
           appStopDone?.stopReason === "app_stopped_by_user",
           appStopDone,
+        );
+        await assertRecordingTasks(
+          0,
+          "per-app Stop removes the recording task",
+        );
+        await Bun.sleep(500);
+        await assertRecordingTasks(
+          0,
+          "late recording callbacks do not restore a stopped task",
         );
         // The file lasts from start to the Stop, which opening the menu delays on a slow Mac.
         verifyFile("per-app Stop", appStopDone, [
@@ -336,7 +420,39 @@ export async function phase3(suiteContext: {
       ),
       exitMedia,
     );
-    // Operator Stop (a fresh daemon starts on the next call); the menu is a foreground step.
+    // The old session is deliberately bound to its exited engine. Probe only a passive read.
+    let oldSessionRefused = false;
+    try {
+      const oldSession = await call("macos_permissions");
+      oldSessionRefused =
+        !oldSession.ok && oldSession.error?.code === "engine_transport_failed";
+      steps.push({ oldSessionAfterEngineExit: oldSession });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      oldSessionRefused =
+        /not connected|connection closed|session has ended/i.test(message);
+      steps.push({ oldSessionAfterEngineExit: { closed: message } });
+    }
+    assert.ok(
+      oldSessionRefused,
+      "the exited engine's old session refuses further work",
+    );
+    await reconnectAfterEngineExit();
+    const freshObservation = await observeTarget();
+    assert.equal(typeof freshObservation.observationId, "string");
+    const freshWindows = freshObservation.windows as { windowId: number }[];
+    assert.equal(
+      freshWindows.length,
+      1,
+      "fresh session observes the single target window",
+    );
+    assert.ok(freshWindows[0]);
+    suiteContext.targetWindow = freshWindows[0].windowId;
+    steps.push({
+      newSessionObservation: freshObservation.observationId,
+      windowId: suiteContext.targetWindow,
+    });
+    // Operator Stop on the fresh engine; the menu is a foreground step.
     const operator = await record({
       action: "start",
       app: String(pids.target),

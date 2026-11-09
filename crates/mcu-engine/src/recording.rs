@@ -63,6 +63,8 @@ struct Entry {
     owner: String,
     status: Mutex<RecordingStatus>,
     stop: Mutex<Option<&'static str>>,
+    /// Explicit operator Stop permits cleanup of already validated frames, never more capture.
+    operator_stop: std::sync::atomic::AtomicBool,
     control: RequestControl,
     settled: std::sync::atomic::AtomicBool,
 }
@@ -99,12 +101,77 @@ fn control_interruption(error: &EngineError) -> bool {
             | EngineError::TimeoutAfterDispatch
     )
 }
+#[cfg(target_os = "macos")]
+fn operator_stop_interruption(error: &EngineError) -> bool {
+    control_interruption(error)
+        || matches!(
+            error,
+            EngineError::OperatorPaused | EngineError::AppStoppedByUser
+        )
+}
 impl RecordingRegistry {
     pub fn new() -> Self {
         #[cfg(target_os = "macos")]
         let _ = files::recover();
         Self {
             entries: Mutex::new(HashMap::new()),
+        }
+    }
+    /// Latch operator termination before native cancellation. A later Stop cannot reauthorize
+    /// an earlier Pause, caller cancellation, or already installed stop cause.
+    pub(crate) fn mark_operator_stop(&self, command: &crate::OperatorCommand) {
+        let (target, reason, explicit_stop) = match command {
+            crate::OperatorCommand::Pause => (None, "operator_paused", false),
+            crate::OperatorCommand::StopAll => (None, "operator_stop", true),
+            crate::OperatorCommand::StopTarget { key, .. } => {
+                (Some(key.as_str()), "app_stopped_by_user", true)
+            }
+            _ => return,
+        };
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        for entry in entries {
+            if entry.settled.load(std::sync::atomic::Ordering::Acquire) {
+                continue;
+            }
+            let status = entry
+                .status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if !matches!(
+                status.state.as_str(),
+                "starting" | "recording" | "finishing"
+            ) {
+                continue;
+            }
+            if let Some(target) = target {
+                #[cfg(target_os = "macos")]
+                let key = crate::native::target_key(&status.app);
+                #[cfg(not(target_os = "macos"))]
+                let key = status.app.bundle_id;
+                if key.as_deref() != Some(target) {
+                    continue;
+                }
+            }
+            let mut stop = entry
+                .stop
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if stop.is_some() || !entry.control.cancel_if_live() {
+                continue;
+            }
+            *stop = Some(reason);
+            // Store while holding the cause lock. A writer woken by cancellation must pass
+            // that lock before finalization, so it cannot observe a new cause without its flag.
+            entry
+                .operator_stop
+                .store(explicit_stop, std::sync::atomic::Ordering::Release);
         }
     }
     pub(crate) fn has_active(&self) -> bool {
@@ -114,6 +181,50 @@ impl RecordingRegistry {
                 .any(|entry| !entry.settled.load(std::sync::atomic::Ordering::Acquire)),
             Err(_) => true,
         }
+    }
+    /// Copy live recording presence without retaining any registry or writer lock in the UI.
+    /// Completion/cancellation are authoritative here, so history updates cannot resurrect a task.
+    pub(crate) fn operator_snapshot(&self) -> Vec<(String, RecordingStatus)> {
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut recordings = Vec::new();
+        for entry in entries {
+            if entry.settled.load(std::sync::atomic::Ordering::Acquire)
+                || entry.control.check_live_before_dispatch().is_err()
+                || entry
+                    .stop
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_some()
+            {
+                continue;
+            }
+            let status = entry
+                .status
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            if matches!(
+                status.state.as_str(),
+                "starting" | "recording" | "finishing"
+            ) {
+                recordings.push((entry.owner.clone(), status));
+            }
+        }
+        recordings.sort_by(|left, right| {
+            left.1
+                .started_at
+                .cmp(&right.1.started_at)
+                .then_with(|| left.1.recording_id.cmp(&right.1.recording_id))
+        });
+        // The admission limit is four active recordings across the whole engine.
+        recordings.truncate(4);
+        recordings
     }
     pub(crate) fn session_cleanup_ready(&self, session: &str) -> bool {
         self.entries
@@ -335,5 +446,8 @@ mod files;
 #[cfg(target_os = "macos")]
 #[path = "recording_native.rs"]
 mod native;
+#[cfg(target_os = "macos")]
+#[path = "recording_test_barrier.rs"]
+mod test_barrier;
 #[cfg(target_os = "macos")]
 include!("recording_session.inc.rs");

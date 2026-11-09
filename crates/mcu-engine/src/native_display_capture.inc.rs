@@ -74,6 +74,7 @@ pub fn capture_display(
     for row in selected.iter().rev() {
         capture_checkpoint(control)?;
         let app = apps[&row.pid].as_ref().expect("selected owner");
+        let source_identity = crate::process_owner_identity(app.pid)?;
         require_operator(app)?;
         let fresh = resolve_target(&AppTarget::Pid { pid: row.pid })?;
         if !display_same_app(app, &fresh) || !display_app_eligible(&fresh) {
@@ -117,7 +118,11 @@ pub fn capture_display(
         )?;
         compose_display_window(&mut rgba, &display, row, &raw, control)?;
         let translated = display_translate_regions(&regions, ax_frame, row.frame);
+        if crate::process_owner_identity(app.pid)? != source_identity {
+            return Err(display_capture_error("selected process identity changed"));
+        }
         windows.push(super::DisplayCaptureWindow {
+            source_identity: Some(source_identity),
             window_id: row.id,
             app: app.clone(),
             frame: row.frame,
@@ -183,6 +188,7 @@ pub fn capture_display(
     };
     windows.reverse();
     Ok(super::DisplayCapture {
+        artifact: None,
         display,
         pixel_width: width,
         pixel_height: height,

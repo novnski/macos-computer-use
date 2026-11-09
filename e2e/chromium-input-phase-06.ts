@@ -46,11 +46,10 @@ export async function phase6(suiteContext: {
       continue;
     }
     let row = await runOnce(c);
-    // Physical user activity during a case (pointer moved, another app brought to the front, or
-    // input in a controlled app reported by the intervention monitor) makes that attempt
-    // inconclusive: record it and run the case once more from a fresh observation. A clean
-    // failure is never retried, and a test app taking the foreground is a failure.
+    // Retry interference only when input was never attempted or explicitly refused with no effect.
     const interfered =
+      (row.inputAttempted !== true ||
+        (row.refusedBeforeInput === true && row.received === false)) &&
       row.pass !== true &&
       row.frontTakenByTest !== true &&
       (row.pointerMoved === "user-moved" ||
@@ -64,7 +63,7 @@ export async function phase6(suiteContext: {
       row = { ...(await runOnce(c)), retriedAfterInterference: true };
     }
     rows.push(row);
-    // A row that raised a test app already failed (or is a measured raise). Restore the user's
+    // A row that raised a test app already failed. Restore the user's
     // app so the next background row starts from a real background placement instead of failing
     // its precondition: on 2026-11-07 one ⌘-link row left Chrome in front and every later
     // background row, including all seven adopted-policy rows, never ran.
@@ -118,16 +117,15 @@ export async function phase6(suiteContext: {
     0,
     `adopted policy failed: ${failedAsserted.map((row) => row.key).join(", ")}`,
   );
-  // A measured raise (a ⌘-click on a Chrome link, run only with foreground tests) is recorded,
-  // not asserted; without foreground tests that row is skipped. Every other raise fails.
-  records.push({
-    measuredRaises: rows
-      .filter((row) => row.frontTakenByTest === true && row.expectedRaise)
-      .map((row) => row.key),
-  });
-  const raised = rows.filter(
-    (row) => row.frontTakenByTest === true && row.expectedRaise !== true,
+  const refused = rows.filter((row) => row.expectedRefusal && !row.skipped);
+  assert.ok(
+    refused.every((row) => row.refusalVerified === true && row.pass === true),
+    `unsupported background Command-click contract failed: ${refused
+      .filter((row) => row.refusalVerified !== true || row.pass !== true)
+      .map((row) => row.key)
+      .join(", ")}`,
   );
+  const raised = rows.filter((row) => row.frontTakenByTest === true);
   assert.ok(
     raised.length === 0,
     `a pointer action brought a test app to the front: ${raised

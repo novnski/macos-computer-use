@@ -7,7 +7,7 @@ use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
     atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::thread::JoinHandle;
@@ -70,7 +70,66 @@ pub struct EngineSocketClient {
     path: PathBuf,
     timeout: Duration,
     max_frame_bytes: usize,
+    owner: Arc<EngineOwnerBinding>,
 }
+
+/// Session destination reported by Health. The socket peer may be a relay.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EngineOwner {
+    pid: i32,
+    process_start: u64,
+    instance_id: Uuid,
+}
+
+impl EngineOwner {
+    fn from_health(health: &crate::WorkerHealth) -> Option<Self> {
+        Some(Self {
+            pid: i32::try_from(health.pid).ok().filter(|pid| *pid > 0)?,
+            process_start: (health.process_start > 0).then_some(health.process_start)?,
+            instance_id: Uuid::parse_str(&health.instance_id).ok()?,
+        })
+    }
+}
+
+// Bind within a required field so a legacy receiver rejects the frame instead of ignoring
+// an unknown optional field. Unbound callers retain the legacy scalar representation.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+enum EngineTarget<T> {
+    Bound {
+        id: T,
+        #[serde(rename = "expectedOwner")]
+        expected_owner: EngineOwner,
+    },
+    Unbound(T),
+}
+
+impl<T> EngineTarget<T> {
+    fn new(id: T, expected_owner: Option<EngineOwner>) -> Self {
+        match expected_owner {
+            Some(expected_owner) => Self::Bound { id, expected_owner },
+            None => Self::Unbound(id),
+        }
+    }
+
+    fn into_parts(self) -> (T, Option<EngineOwner>) {
+        match self {
+            Self::Bound { id, expected_owner } => (id, Some(expected_owner)),
+            Self::Unbound(id) => (id, None),
+        }
+    }
+}
+
+#[derive(Default)]
+struct EngineOwnerBinding {
+    capture_artifacts: OnceLock<bool>,
+    capture_artifact_output: AtomicBool,
+    expected: OnceLock<EngineOwner>,
+    lost: AtomicBool,
+}
+
+const ENGINE_OWNER_MISMATCH: &str = "engine_owner_mismatch";
 
 // Cancellation frames use a separate connection, which can be refused when the host's
 include!("transport_cancellation.inc.rs");
@@ -111,6 +170,7 @@ impl EngineSocketHost {
         let identity = file_identity(&path)?;
         engine.health.bind_endpoint(&path)?;
         engine.session_socket_bound(&path);
+        let owner = EngineOwner::from_health(&engine.worker_health());
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
         let active = Arc::new(AtomicUsize::new(0));
@@ -152,6 +212,7 @@ impl EngineSocketHost {
                                         frame_limit,
                                         request_controls,
                                         request_pending_cancels,
+                                        owner,
                                     );
                                     request_active.fetch_sub(1, Ordering::AcqRel);
                                 })

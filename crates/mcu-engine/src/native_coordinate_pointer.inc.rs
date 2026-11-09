@@ -5,6 +5,7 @@ fn prepare_coordinate_pointer(
     requested: PointerRouteRequest,
     delivery: KeyDelivery,
 ) -> Result<PreparedPointerTarget, EngineError> {
+    state.require_coordinate_authority()?;
     if !permissions().accessibility {
         return Err(EngineError::AccessibilityNotAllowed);
     }
@@ -29,23 +30,52 @@ fn prepare_coordinate_pointer(
     if windows.len() > 64 {
         return Err(EngineError::PointerWindowUnavailable);
     }
+    let mut candidates = windows.iter().map(|window| window.clone()).collect::<Vec<_>>();
+    let inventory_count = candidates.len();
+    if candidates.is_empty() && !expected.on_screen && !authority.require_visible {
+        // AXWindows can be empty in another Space. As in exact capture selection, only a
+        // live focused/main window with the exact native number may enter this fallback.
+        for result in [root.focused_window(), root.main_window()] {
+            let window = match result {
+                Ok(window) => window,
+                Err(error) if is_absent_ax_attribute(&error) => continue,
+                Err(_) => return Err(EngineError::PointerWindowUnavailable),
+            };
+            if !context_owner(&window, app.pid) {
+                continue;
+            }
+            window.set_messaging_timeout(0.2).map_err(|_| EngineError::PointerWindowUnavailable)?;
+            if topology_window_id(&window) == Some(expected.window_id)
+                && !candidates.iter().any(|candidate| unsafe {
+                    CFEqual(candidate.as_CFTypeRef(), window.as_CFTypeRef()) != 0
+                })
+            { candidates.push(window); }
+        }
+    }
     let mut matching = Vec::new();
-    for window in windows.iter() {
+    for window in &candidates {
         window
             .set_messaging_timeout(0.2)
             .map_err(|_| EngineError::PointerWindowUnavailable)?;
-        if topology_window_id(&window).is_some_and(|id| id != expected.window_id) {
+        let native_id = topology_window_id(window);
+        if (inventory_count == 0 && native_id != Some(expected.window_id))
+            || native_id.is_some_and(|id| id != expected.window_id)
+        {
             continue;
         }
         let Ok((window_frame, window_bounds)) =
-            pointer_validate_window(state, &window, expected, authority.require_visible)
+            pointer_validate_window(state, window, expected, authority.require_visible)
         else {
             continue;
         };
         matching.push((window.clone(), window_frame, window_bounds));
     }
     if matching.len() != 1 {
-        return Err(EngineError::ElementChanged);
+        let prior = POINTER_REFUSAL_GATE.with(|slot| slot.take()).unwrap_or_default();
+        return Err(pointer_element_changed(format!(
+            "gate=coordinate_window_match;inventory={inventory_count};candidates={};matches={};off_space={};detail={prior}",
+            candidates.len(), matching.len(), !expected.on_screen
+        )));
     }
     let (window, window_frame, window_bounds) = matching.remove(0);
     if authority.point_is_ax {

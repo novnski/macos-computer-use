@@ -95,6 +95,34 @@ impl OperatorState {
         Ok(())
     }
 
+    /// Only the final no-replace recording link may bypass a recorded explicit Stop.
+    /// Native identity/privacy/permission checks run before this short critical section.
+    pub(crate) fn with_recording_publication(
+        &self,
+        session_id: &str,
+        target_key: Option<&str>,
+        explicit_stop: bool,
+        commit: impl FnOnce() -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.paused && !(explicit_stop && state.stopped_all) {
+            return Err(EngineError::OperatorPaused);
+        }
+        if !explicit_stop
+            && target_key.is_some_and(|key| {
+                state
+                    .stopped
+                    .get(key)
+                    .is_some_and(|target| target.sessions.contains(session_id))
+            })
+        {
+            return Err(EngineError::AppStoppedByUser);
+        }
+        commit()
+    }
     pub(crate) fn apply(&self, command: OperatorCommand) {
         let mut state = self
             .state

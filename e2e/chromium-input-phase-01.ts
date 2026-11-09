@@ -9,6 +9,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
 import type { Rect } from "./chromium-input.js";
 import {
+  readChromeIdentity,
+  readGuestIdentity,
+} from "./chromium-input-runtime-evidence.js";
+import {
   assertUserFocusKept,
   foregroundTests,
   launchInBackground,
@@ -108,7 +112,10 @@ export async function phase1(suiteContext: {
     .filter((screen) => foregroundTests || !inside(screen, placement.pointer))
     .filter((screen) => screen.width >= 1360 && screen.height >= 840)
     .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  const runtimeIdentity = readGuestIdentity(placement.screens.length);
   records.push({
+    runtimeIdentity,
+    machine: `macOS ${runtimeIdentity.macOSVersion} (${runtimeIdentity.macOSBuild}), ${runtimeIdentity.architecture}, ${runtimeIdentity.appKitScreenCount} AppKit screen(s)`,
     screens: placement.screens,
     pointer: placement.pointer,
     stage,
@@ -200,6 +207,21 @@ export async function phase1(suiteContext: {
     );
     suiteContext.chromePid = chrome.pid;
     assert.ok(suiteContext.browserCdp, "Chrome DevTools connection");
+    const liveChrome = await suiteContext.browserCdp.send<{
+      product: string;
+      revision: string;
+    }>("Browser.getVersion");
+    assert.equal(
+      liveChrome.product,
+      version.Browser,
+      "Chrome runtime version readbacks agree",
+    );
+    const chromeIdentity = readChromeIdentity(
+      chromeApp,
+      chrome.pid,
+      liveChrome,
+    );
+    records.push({ chromeIdentity });
     suiteFront.afterChromeProcess = assertUserFocusKept(
       originalFront,
       "Chrome for Testing process launch",

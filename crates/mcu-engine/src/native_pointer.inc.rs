@@ -218,6 +218,23 @@
         }
         let (held_down,held_up,held_flags)=prepare_click_modifiers(state,options.delivery)?;
         prepared.modifiers|=held_flags;
+        if !foreground
+            && matches!(prepared.plan.app_kind, PointerAppKind::Chromium)
+            && (matches!(state.background_modifier, super::BackgroundModifier::Command)
+                || prepared.modifiers.contains(CGEventFlags::CGEventFlagCommand))
+        {
+            // Chromium can activate its existing window after a trusted gesture opens
+            // an inactive tab. PID-local posting does not control that window action.
+            return Err(EngineError::Structured {
+                code: "chromium_command_click_requires_foreground".into(),
+                message: "Chromium can raise its window after a Command-click. Nothing was sent. Use an explicitly authorized foreground lease with key cmd for the click. To open a known URL directly in a background tab, use browser.tabs.new({url, visible: false}) on a connected browser.".into(),
+                details: serde_json::json!({
+                    "outcome": "refused",
+                    "replay": false,
+                    "requiredForeground": "lease",
+                }),
+            });
+        }
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .map_err(|()| EngineError::EventCreation)?;
         let mut pairs = (!foreground)

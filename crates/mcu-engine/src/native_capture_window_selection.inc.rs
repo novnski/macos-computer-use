@@ -21,32 +21,89 @@
             let (window, choice) = chosen.ok_or(EngineError::WindowNotFound)?;
             return capture_sheet_owner(window, pid, &mut budget, control).map(|window| (window, Some(choice)));
         };
-        let bounds = capture_window_bounds(pid, id)?;
-        let windows = budget.read(root, || root.windows()).ok_or(EngineError::WindowNotFound)?;
+        let bounds = capture_window_bounds(pid, id)
+            .map_err(|error| capture_window_error(error, "ax_selection_quartz_bounds", pid, Some(id)))?;
+        let mut windows = match budget.read_result(root, || root.windows()) {
+            Some(Ok(rows)) => rows.iter().map(|window| window.clone()).collect::<Vec<_>>(),
+            Some(Err(error)) => {
+                return Err(capture_scan_incomplete("window inventory unreadable", Some(&error), 0, 0));
+            }
+            None => {
+                return Err(capture_scan_incomplete("window inventory deadline", None, 0, 0));
+            }
+        };
+        let fallback_inventory = windows.is_empty();
+        if fallback_inventory {
+            // Observation also uses focused/main when AXWindows is empty. Capture admits a
+            // fallback only with an exact native window number, never just matching bounds.
+            for window in [
+                budget.read(root, || root.focused_window()),
+                budget.read(root, || root.main_window()),
+            ].into_iter().flatten() {
+                if !context_owner(&window, pid) { continue; }
+                let window = capture_sheet_owner(window, pid, &mut budget, control)?;
+                let native_id = budget.read(&window, || {
+                    Ok::<_, accessibility::Error>(topology_window_id(&window))
+                }).flatten();
+                if native_id.is_some() && !windows.iter().any(|existing| unsafe {
+                    CFEqual(existing.as_CFTypeRef(), window.as_CFTypeRef()) != 0
+                }) { windows.push(window); }
+            }
+        }
         if windows.len() > 6_000 {
             return Err(EngineError::CapturePrivacyIncomplete("window count exceeds scan bound".into()));
         }
         let mut window_frames = Vec::new();
-        for window in windows.iter() {
+        let mut exact_frames = Vec::new();
+        let mut unidentified_frames = Vec::new();
+        for window in &windows {
             capture_checkpoint(control)?;
-            let value = frame_budgeted(&window, &mut budget)
+            if !context_owner(window, pid) { return Err(EngineError::WindowNotFound); }
+            let native_id = budget.read(window, || {
+                Ok::<_, accessibility::Error>(topology_window_id(window))
+            }).flatten();
+            let value = frame_budgeted(window, &mut budget)
                 .ok_or_else(|| EngineError::CapturePrivacyIncomplete("window geometry unreadable".into()))?;
             window_frames.push((window.clone(), value));
+            if native_id == Some(id) { exact_frames.push((window.clone(), value)); }
+            else if native_id.is_none() && !fallback_inventory {
+                // Preserve the existing legacy-inventory mapping for providers with no number.
+                unidentified_frames.push((window.clone(), value));
+            }
         }
-        if budget.exhausted() {
+        if budget.exhausted() || budget.timed_out() > 0 {
             return Err(EngineError::CapturePrivacyIncomplete("window selection deadline".into()));
         }
-        if let Some(window) = capture_window_by_frame(&window_frames, bounds, pid, id)? {
+        if exact_frames.len() > 1 { return Err(EngineError::WindowNotFound); }
+        if let Some((window, frame)) = exact_frames.first() {
+            // The native window number plus the verified CG owner identifies this exact
+            // privacy root. Same-frame siblings cannot make a different window borrow it.
+            // Keep dimensional agreement and every later geometry/privacy release gate.
+            if !capture_dimensions_match(*frame, bounds) {
+                return Err(EngineError::CapturePrivacyIncomplete("exact AX/Quartz window dimensions differ".into()));
+            }
+            capture_checkpoint(control)?;
+            return Ok((window.clone(), None));
+        }
+        // Providers without a native ID retain the pre-existing unique-geometry contract.
+        // A known contradictory native ID is never included in this fallback.
+        if let Some(window) = capture_window_by_frame(&unidentified_frames, bounds, pid, id)? {
             capture_checkpoint(control)?;
             return Ok((window, None));
         }
+        let exact_count = exact_frames.len();
+        let unidentified_count = unidentified_frames.len();
         // Not an AX window: an attached sheet is its own Quartz window. Its own subtree is then
         // the secure-field scan root, so the scan covers exactly the pixels captured.
         let elements = window_frames.into_iter().map(|(window, _)| window).collect::<Vec<_>>();
         let checkpoint = || capture_checkpoint(control);
         let sheet = capture_sheet_window(&elements, pid, id, &mut budget, &checkpoint)?;
         capture_checkpoint(control)?;
-        sheet.map(|(sheet, _, _)| (sheet, None)).ok_or(EngineError::WindowNotFound)
+        sheet.map(|(sheet, _, _)| (sheet, None)).ok_or_else(|| EngineError::Structured {
+            code: "window_not_found".into(),
+            message: "No exact AX window or sheet matched the requested capture window".into(),
+            details: serde_json::json!({"captureStage":"ax_window_selection","selectionStage":"no_exact_window_or_sheet","pid":pid,"windowId":id,"axWindowCount":windows.len(),"exactIdCount":exact_count,"unidentifiedWindowCount":unidentified_count,"fallbackInventory":fallback_inventory,"outcome":"refused","replay":false}),
+        })
     }
 
     fn capture_window_by_frame(window_frames: &[(AXUIElement, ElementFrame)], bounds: CGRect, pid: i32, id: u32)

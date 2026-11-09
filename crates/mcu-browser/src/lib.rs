@@ -18,6 +18,8 @@ mod gif;
 mod hash;
 pub mod host;
 mod image;
+mod image_provenance;
+pub use image_provenance::BrowserImageProvenance;
 mod inventory;
 mod isolated;
 mod isolated_cleanup;

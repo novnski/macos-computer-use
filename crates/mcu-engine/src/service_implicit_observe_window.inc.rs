@@ -104,6 +104,7 @@ impl LocalEngine {
         if !options.include_screenshot && options.text.is_none() && options.marks.is_none() {
             let ax_quality = Some(ax_quality::report(&before, None));
             return Ok(PerceptionResult {
+                search: None,
                 ax_quality,
                 observation: before,
                 screenshot: None,
@@ -180,6 +181,7 @@ impl LocalEngine {
             #[cfg(not(target_os = "macos"))]
             let _ = started;
             return Ok(ImplicitObservePreparation::Skipped(Box::new(PerceptionResult {
+                search: None,
                 ax_quality: Some(ax_quality::report(&observation, None)),
                 observation,
                 screenshot: None,

@@ -1,3 +1,5 @@
+include!("service_perception_pair_support.inc.rs");
+
 // The macOS paired read: capture, prepare, read again, validate, publish
 // (docs/features/rust-paired-coherence.md).
 impl LocalEngine {
@@ -97,7 +99,7 @@ impl LocalEngine {
             };
             // A long Vision run does not extend the authority of the pre-capture tree. Require a
             // fresh passive tree after all image processing, and bind only that returned authority.
-            let after = if source_bound {
+            let mut after = if source_bound {
                 self.guarded_refresh_observe_exact(
                     options.observe.clone().passive_only(),
                     &before.observation_id,
@@ -106,6 +108,10 @@ impl LocalEngine {
             } else {
                 self.guarded_observe(options.observe.clone().passive_only(), control)?
             };
+            self.apply_suffix_pair_guard(&mut before, &mut after, PrefixPairGuard {
+                options: &options, control, monitor: &monitor, capture: &capture,
+                generation, source_bound,
+            })?;
             let verdict = perception_pair_verdict(&before, &after, &monitor);
             let PairVerdict::Differs { opening } = verdict else {
                 break (capture, created, captured_at, width, height, ocr, marks, crop, prepared, after, verdict);
@@ -157,6 +163,7 @@ impl LocalEngine {
                     self.observation_store().retire(&before.observation_id);
                 }
                 return Ok(PerceptionResult {
+                    search: None,
                     ax_quality: Some(ax_quality::report(&after, None)),
                     observation: after,
                     screenshot: None,
@@ -218,6 +225,7 @@ impl LocalEngine {
             let standalone_capture =
                 options.capture_authority && options.text.is_none() && options.marks.is_none();
             let retained = Retained {
+                authority_mode: after.authority_mode,
                 capture: capture.clone(),
                 id: if standalone_capture && returned_image {
                     after_id.clone()
@@ -351,6 +359,10 @@ impl LocalEngine {
             state.visual.insert(
                 after_id.clone(),
                 VisualAuthority {
+                    authority_mode: after.authority_mode,
+                    authority_identities: if after.authority_mode == ObservationAuthorityMode::RetainedElementsOnly {
+                        after.elements.iter().map(|row| (row.id.clone(), row.identity_hash)).collect()
+                    } else { Vec::new() },
                     owner: control.session_id().into(),
                     created: now,
                     generation,
@@ -391,19 +403,9 @@ impl LocalEngine {
             if let Some(started) = implicit_started {
                 native::implicit_observe_require_visible(capture.app.pid, started, control)?;
             }
-            let mut coherence = serde_json::json!({
-                "mode": if matches!(verdict, PairVerdict::Layout(_)) { "validated_layout" } else { "validated_before_after" },
-                "windowId": capture.window_id,
-                "stateHash": perception_state_hash(&after),
-                "startedAt": started_at,
-                "finishedAt": chrono::Utc::now().to_rfc3339(),
-                "notificationRegistrations": monitor.registrations(),
-                "notificationsDuringCapture": monitor.generation(),
-            });
-            if let PairVerdict::Layout(changed) = &verdict {
-                coherence["volatile"] = serde_json::json!(changed);
-            }
+            let coherence = pair_coherence_metadata(&capture, &after, &verdict, &monitor, &started_at);
             Ok(PerceptionResult {
+                search: None,
                 ax_quality,
                 observation: after,
                 screenshot,

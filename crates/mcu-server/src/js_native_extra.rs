@@ -46,7 +46,30 @@ impl NativeJsBridge {
         control: &JsCallContext,
     ) -> Result<Value, JsError> {
         let pair = super::js_native::result_observation_pair(&data);
-        let extracted = super::production_images::extract_js(&mut data)?;
+        let extracted = if super::production_images::contains_artifacts(&data) {
+            super::production_images::extract_with(
+                &mut data,
+                4,
+                16 * 1024 * 1024,
+                &mut |artifact, metadata| {
+                    super::production_shape::resolve_descriptor_image(
+                        self.caller.engine.clone(),
+                        &self.caller.session_id,
+                        artifact,
+                        metadata,
+                        control.trace.child(),
+                        mcu_engine::RequestControl::with_timeout_for_session(
+                            control
+                                .deadline
+                                .saturating_duration_since(std::time::Instant::now()),
+                            self.caller.session_id.clone(),
+                        ),
+                    )
+                },
+            )?
+        } else {
+            super::production_images::extract_js(&mut data)?
+        };
         if let Some((_, Some(capture))) = &pair
             && !extracted
                 .iter()
@@ -115,7 +138,8 @@ impl NativeJsBridge {
         let token = args["nativeImageHandle"]
             .as_str()
             .ok_or_else(|| JsError::new("invalid_input", "native image handle is required"))?;
-        self.images
+        let image = self
+            .images
             .lock()
             .expect("JS images")
             .entries
@@ -127,7 +151,10 @@ impl NativeJsBridge {
                     "stale_image",
                     "native image is expired or belongs to another generation",
                 )
-            })
+            })?;
+        image.validate()?;
+        control.check()?;
+        Ok(image)
     }
     fn extra_request(
         &self,
@@ -248,13 +275,17 @@ impl NativeJsBridge {
                         "capture this app before reading a pixel",
                     )
                 })?;
-            if image.image.mime_type != "image/png" {
+            let image = image.image.clone();
+            drop(images);
+            image.validate()?;
+            control.check()?;
+            if image.mime_type != "image/png" {
                 return Err(JsError::new(
                     "png_required",
                     "capture PNG before reading a pixel",
                 ));
             }
-            let pixel = mcu_js::png_pixel(&image.image.bytes, x, y)?;
+            let pixel = mcu_js::png_pixel(&image.bytes, x, y)?;
             return Ok(json!({"r":pixel[0],"g":pixel[1],"b":pixel[2],"a":pixel[3]}));
         }
         let (mut engine_method, operation, authority) = match method {
@@ -395,82 +426,41 @@ impl NativeJsBridge {
             )
             .with_details(data));
         }
+        // Preserve completed Teach steps if reading its final optional capture fails.
+        if method == "native.teach" && data.get("screenshot").is_some() {
+            let mut report = json!({});
+            for key in [
+                "status",
+                "completed",
+                "total",
+                "exitedAtStep",
+                "steps",
+                "state",
+                "captureError",
+            ] {
+                if let Some(value) = data.get(key) {
+                    report[key] = value.clone();
+                }
+            }
+            super::production_images::strip_image_payloads(&mut report);
+            return self
+                .prepare_result_images(data, control, true)
+                .map_err(|mut error| {
+                    let mut details = error
+                        .details
+                        .take()
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({}));
+                    details["teach"] = report;
+                    details["replay"] = json!(false);
+                    details["requiresObservation"] = json!(true);
+                    error.details = Some(details);
+                    error
+                });
+        }
         // Bytes travel only through the binary capture channel, never a huge JSON number array.
         self.prepare_result_images(data, control, operation.is_some())
     }
-
-    pub(super) fn perception_capture(
-        &self,
-        args: Value,
-        control: &JsCallContext,
-    ) -> Result<JsImage, JsError> {
-        let (method, request) = if let Some(args) = args.get("nativePerceive") {
-            ("perceive", args.clone())
-        } else {
-            ("zoom", args["nativeZoom"].clone())
-        };
-        let app = request["observe"]["target"].to_string();
-        let response = self.extra_request(method, request, control, None)?;
-        let (image, mut metadata, pair) = match response {
-            EngineResponse::Perception(result) => {
-                let observation = result.observation.observation_id.clone();
-                let screenshot = result.screenshot.ok_or_else(|| {
-                    JsError::new("capture_unavailable", "paired capture returned no image")
-                })?;
-                let capture = screenshot.capture_id.clone();
-                let metadata =
-                    json!({"observation":result.observation,"ocr":result.ocr,"marks":result.marks});
-                (screenshot, metadata, Some((observation, capture)))
-            }
-            EngineResponse::Image(image) => (image, json!({}), None),
-            _ => {
-                return Err(JsError::new(
-                    "runtime_failure",
-                    "mismatched native image reply",
-                ));
-            }
-        };
-        let mut image_metadata = serde_json::to_value(&image)
-            .map_err(|_| JsError::new("runtime_failure", "cannot encode image metadata"))?;
-        image_metadata.as_object_mut().unwrap().remove("data");
-        metadata
-            .as_object_mut()
-            .unwrap()
-            .extend(image_metadata.as_object().unwrap().clone());
-        let mime_type = match image.mime_type.as_str() {
-            "image/png" => "image/png",
-            "image/jpeg" => "image/jpeg",
-            _ => {
-                return Err(JsError::new(
-                    "invalid_image",
-                    "unsupported native image MIME type",
-                ));
-            }
-        };
-        let handle = uuid::Uuid::new_v4().to_string();
-        metadata["imageHandle"] = json!(&handle);
-        let image = JsImage {
-            bytes: image.data,
-            mime_type,
-            metadata,
-        };
-        // Retain at most four bounded images. App identity and generation both scope pixels.
-        let mut cache = self.images.lock().expect("JS images");
-        cache.admit_generation(control)?;
-        let images = &mut cache.entries;
-        images.retain(|image| image.app != app);
-        if images.len() >= 4 {
-            images.remove(0);
-        }
-        images.push(StoredImage {
-            app,
-            handle,
-            generation: control.generation,
-            image: image.clone(),
-            authority_pair: pair.map(|(observation, capture)| (observation, Some(capture))),
-        });
-        drop(cache);
-        control.check()?;
-        Ok(image)
-    }
 }
+
+include!("js_native_perception_capture.inc.rs");

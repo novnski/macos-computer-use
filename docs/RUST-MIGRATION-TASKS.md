@@ -1,9 +1,8 @@
 # Rust migration task tracker
 
-Updated: 2026-11-08. Work happens on task branches that merge into `main`; all of them share one VM, `mcu-macos-27`. This is the canonical resume point for the Rust
-migration governed by [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence details live in
-[`docs/rust-migration/`](rust-migration/); this file owns active/pending work and ordering. Completed
-rows are append-only in the [completion ledger](rust-migration/completed-tasks.md).
+Updated: 2026-11-09. Task branches share `mcu-macos-27`. This tracker owns active work and ordering
+under [RUST-MIGRATION.md](RUST-MIGRATION.md). Evidence lives in [docs/rust-migration/](rust-migration/).
+Completed rows are append-only in the [completion ledger](rust-migration/completed-tasks.md).
 
 ## Status contract
 
@@ -20,7 +19,17 @@ silently reopened: add a follow-up task or change the status with a written reas
 and publication require their own authorization. E2E suites run only in the SSD-backed macOS 27
 Tart VM.
 
-## Current state (2026-11-08)
+## Completion round (2026-11-09)
+
+Stopped at the user's request on `codex/finish-waves-2026-11-09`, based on `b1fdd8df`.
+Candidate `8b81dcb2c5669ae2`: 11 passed, 5 failed of 16; export verified, VM stopped.
+[Remaining work and frozen drafts](rust-migration/remaining-2026-11-09.md) is the resume point;
+[earlier evidence](rust-migration/integration-2026-11-09.md) preserves prior failures and decisions.
+C3, the rebuilt baseline, main C2/CLI, marks and real launch-wait expiry have focused passes.
+Agent Desk is excluded. Covered Chromium left-click refusal is approved but not yet integrated.
+C2 production, retirement, full acceptance, performance and release remain open. Paid spend is $0.
+
+## Prior verified state (2026-11-08)
 
 **Scope.** macOS 27 on Apple Silicon only, with one VM, `mcu-macos-27` (user decision, 2026-11-06; see
 [the VM guide](features/reusable-vm.md)). Follow the [execution plan](SIMPLICITY-FIRST-EXECUTION-PLAN.md)
@@ -124,13 +133,14 @@ See [the checkpoint history](RUST-MIGRATION-HISTORY.md).
 
 ## Next task order
 
-1. Fix the failing suites in the current-state table, starting with the product items: engine-loss
-   exit (reimplement #32 without the socket-peer check), `macos_activate_app` bringing windows forward,
-   off-Space capture eligibility, and background Electron typing.
-2. Finish the test-side items: the `perception-fingerprint` fixture mode, `coherence` phase 3, and the
-   source of `rust-distribution`'s leftover notification window. Then rerun the full matrix on `main`.
-3. Initialize the spend ledger before any paid run. The Xcode exclusion is confirmed.
-4. Start the rest of Wave 2: C2 capture artifacts and C3 native search projection.
-5. Complete remaining features: `RM-025`, `RM-044`, `RM-045`, `RM-050`–`RM-052`, `RM-060`–`RM-063`.
-6. Cut over and retire: `RM-080`–`RM-083`, `RM-012`, `RM-014`. Then performance and benchmarks:
-   `RM-072`, `RM-084`, `RM-085`.
+1. Resume the stopped checkpoint's five failures and approved Chromium restriction using the
+   remaining-work note. Complete real Executor acceptance; preserve failed receipts.
+2. Activate C2 after its private gates pass, then run the complete in-scope ordinary matrix on
+   the activated source. C3 and the reconstructed baseline have focused acceptance.
+3. Retire replaced runtime paths only after that matrix, preserving the verified baseline and
+   independent test adapters. Complete the remaining capability and setup acceptance.
+4. Commit the final reviewed source, build once, run its full matrix, and verify the actual signed
+   package's install/upgrade/rollback behavior on the same macOS 27 VM.
+5. Finish source-bound performance and paired Anthropic benchmarks. The new ledger has $25 allocated
+   within the user's $200 ceiling; historical spend is unknown. Keep the confirmed Xcode exclusion,
+   reconcile every request, and leave the VM stopped. No remote publication is authorized.

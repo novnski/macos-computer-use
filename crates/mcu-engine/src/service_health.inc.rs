@@ -16,8 +16,11 @@ impl LocalEngine {
         operation: Diagnostic,
         control: &RequestControl,
     ) -> Result<DiagnosticReply, EngineError> {
-        self.health.require_diagnostic()?;
+        if !matches!(&operation, Diagnostic::CaptureArtifacts { .. }) {
+            self.health.require_diagnostic()?;
+        }
         match operation {
+            Diagnostic::CaptureArtifacts { command } => self.capture_artifact_diagnostic(command, control).map(DiagnosticReply::CaptureArtifacts),
             Diagnostic::Nonfinite { .. } => Ok(DiagnosticReply::Nonfinite {
                 value: Some(f64::INFINITY),
                 values: vec![Some(f64::NAN), Some(1.5)],

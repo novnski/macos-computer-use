@@ -184,8 +184,8 @@ final class Delegate: NSObject, NSApplicationDelegate {
         }
         if CommandLine.arguments.contains("--ambiguous-overlap") {
             // Both windows are owned by this app and have identical Quartz bounds, but only
-            // the first is exposed through AXWindows. Neither explicit ID can safely use its
-            // privacy scan as authority for pixels without an injective ownership mapping.
+            // the first is exposed through AXWindows. Its native window number identifies
+            // its privacy root. The unexposed sibling must never borrow that scan.
             let sibling = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
             sibling.title = "Unscanned overlapping sibling"
             sibling.isReleasedWhenClosed = false

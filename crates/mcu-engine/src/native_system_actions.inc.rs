@@ -226,7 +226,9 @@ pub(super) fn system_action(
             if matches!(action, SystemAction::Quit) {
                 native.terminate();
             } else {
-                native.activateWithOptions(NSApplicationActivationOptions::empty());
+                // The exact running app receives one request to order all its windows forward.
+                // Opening its bundle would also send a reopen event or start a replacement.
+                native.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
             }
             let deadline = Instant::now() + Duration::from_secs(2);
             let mut stable_since = None;

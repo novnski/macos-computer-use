@@ -7,7 +7,6 @@ impl LocalEngine {
         options: ActionContractOptions,
         control: &RequestControl,
     ) -> Result<serde_json::Value, EngineError> {
-        use base64::Engine as _;
         options.options.validate()?;
         if matches!(*options.request, EngineRequest::ActionContract(_))
             || !is_native_mutation(&options.request)
@@ -148,7 +147,7 @@ impl LocalEngine {
                 .as_ref()
                 .map(|stored| (self.interventions.clone(), stored.intervention.clone())),
         );
-        let response = self.dispatch_request(*options.request, control)?;
+        let response = self.dispatch_request(*options.request, control, None)?;
         let mut capture_fence = self.capture_contract_fence(stored.as_ref(), &response);
         let response = serde_json::to_value(response)
             .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
@@ -291,6 +290,7 @@ impl LocalEngine {
             };
             let paired = checkpoint().and_then(|()| self.guarded_perceive(
                 PerceptionOptions {
+                    search: None,
                     observe: ObserveOptions::bounded(
                         AppTarget::Pid { pid: app.pid },
                         stored.as_ref().map_or(120, |stored| stored.options.limit),
@@ -318,18 +318,9 @@ impl LocalEngine {
                         let shot = pair.screenshot.ok_or_else(|| perception::error(
                             "capture_failed", "The paired capture returned no image"))?;
                         created_capture_id = Some(shot.capture_id.clone());
-                        let encoded = base64::engine::general_purpose::STANDARD.encode(&shot.data);
-                        let width = shot.pixel_width;
-                        let height = shot.pixel_height;
-                        let frame = shot.bounds;
-                        let mut image = serde_json::to_value(&shot)
-                            .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-                        image["data"] = serde_json::json!(encoded);
-                        image["width"] = serde_json::json!(width);
-                        image["height"] = serde_json::json!(height);
-                        image["frame"] = serde_json::json!(frame);
                         checkpoint()?;
                         self.validate_action_capture_pair(&paired_id, &shot, dispatched, control)?;
+                        let image = self.capture_image_value(shot, true, true, dispatched, control)?;
                         checkpoint()?;
                         Ok(image)
                     })();

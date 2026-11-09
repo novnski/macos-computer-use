@@ -147,7 +147,7 @@ candidate. Targets are gates, not aspirations:
 - incremental product build after one crate edit: under 10 seconds;
 - direct MCP process ready for initialization: p95 under 50 ms;
 - warm gateway proxy overhead excluding the called tool: p95 under 2 ms;
-- no more than one persistent product process for a direct session;
+- one shared app plus one persistent MCP process per direct client, with extra helpers reported;
 - no Node or Bun process in a fully migrated episode;
 - bounded telemetry overhead: p95 under 0.25 ms per emitted event and no action-path disk I/O;
 - headed idle CPU and wakeups are flat with no requested work, and the GPUI display link parks;

@@ -6,11 +6,25 @@ pub const IMAGE_BYTES_LIMIT: usize = 16 * 1024 * 1024;
 const IMAGE_TOTAL_LIMIT: usize = 64 * 1024 * 1024;
 const DECODE_LIMIT: usize = 256 * 1024 * 1024;
 
+pub trait JsImageProvenance: Send + Sync {
+    fn validate(&self) -> Result<(), JsError>;
+}
+
 #[derive(Clone)]
 pub struct JsImage {
-    pub bytes: Vec<u8>,
+    pub bytes: std::sync::Arc<[u8]>,
+    pub provenance: Option<std::sync::Arc<dyn JsImageProvenance>>,
     pub mime_type: &'static str,
     pub metadata: serde_json::Value,
+}
+
+impl JsImage {
+    pub fn validate(&self) -> Result<(), JsError> {
+        if let Some(provenance) = &self.provenance {
+            provenance.validate()?;
+        }
+        Ok(())
+    }
 }
 
 impl std::fmt::Debug for JsImage {
@@ -347,6 +361,7 @@ impl Output {
     }
 
     pub fn image(&mut self, image: JsImage) -> Result<usize, JsError> {
+        image.validate()?;
         if self.images >= 4
             || self.image_bytes.saturating_add(image.bytes.len()) > IMAGE_TOTAL_LIMIT
         {

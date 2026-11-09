@@ -118,14 +118,60 @@ impl LocalEngine {
             .retained_activity = Some(rows);
     }
     pub fn operator_activity_tasks(&self) -> Vec<ActivityTask> {
-        self.presentation
+        let mut tasks = self
+            .presentation
             .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tasks
             .values()
             .cloned()
-            .collect()
+            .collect::<Vec<_>>();
+        if std::env::var("MACOS_COMPUTER_USE_ACTIVITY").as_deref() == Ok("off") {
+            return tasks;
+        }
+        // Read the registry after releasing the presentation lock: writer callbacks acquire
+        // status before presentation. Keeping these locks separate avoids an inverted order.
+        let recordings = self.recordings.operator_snapshot();
+        let operator = self.operator.overview();
+        let mut recording_tasks = Vec::new();
+        if !operator.paused && !operator.stopped_all {
+            for (session, status) in recordings {
+                let key = presentation_app_key(&status.app);
+                if operator.stopped_targets.iter().any(|target| {
+                    key.as_ref() == Some(&target.key) && target.sessions.contains(&session)
+                }) {
+                    continue;
+                }
+                let started_ms = chrono::DateTime::parse_from_rfc3339(&status.started_at)
+                    .map(|date| date.timestamp_millis().max(0) as u64)
+                    .unwrap_or_default();
+                recording_tasks.push(ActivityTask {
+                    session,
+                    client: "MCP client".into(),
+                    started_ms,
+                    last_request_ms: started_ms,
+                    in_flight: 1,
+                    app_pid: Some(status.app.pid),
+                    app_name: Some(
+                        status
+                            .app
+                            .name
+                            .chars()
+                            .filter(|c| !c.is_control())
+                            .take(120)
+                            .collect(),
+                    ),
+                    target_key: key,
+                    display_requested: false,
+                    operation: "recording".into(),
+                });
+            }
+        }
+        // The session task map retains its 256-row bound. Recording admission is separately
+        // capped at four, so the combined view is at most 260 without hiding another task.
+        tasks.extend(recording_tasks);
+        tasks
     }
     pub fn subscribe_activity(&self) -> Receiver<()> {
         self.presentation.subscribe()

@@ -38,3 +38,24 @@ sessions, child executable readback, closing one session while the other continu
 backend mismatch refusal with sessions preserved. Its Node and legacy-server paths are
 deliberately nonexistent. The suite also checks that the Rust daemon records no compatibility
 fallback. These scenarios are written but not yet run for the current candidate.
+
+## Connected MCP engine loss
+
+The connected stdio server used by `mcu mcp` binds its session to the app-owned engine's
+Health PID, process start time and instance ID before registration. Its receiver must advertise
+support for owner binding. A forwarding socket may belong to a relay. The engine checks the
+bound identity on each call and cancellation before it admits work or changes cancellation
+state. Bound frames use a structured value in a required wire field, so older engines refuse
+them before dispatch. Unbound callers still send and receive the original wire envelopes.
+
+If the owner exits, a pending engine call can report an unknown outcome once delivery began.
+An idle server can report `engine_transport_failed` on the next engine call. A receiver that
+finds a different owner refuses before dispatch. The MCP server drains expected replies before
+closing its service. The old session cannot register or disconnect on a replacement engine.
+Start a fresh client session and observe before deciding how to proceed after an unknown outcome.
+
+The guest-only `rust-engine-loss` suite records process and native-fixture evidence for a
+verified in-flight call during an owner crash, an idle call after same-path replacement, and
+a transparent relay switching between live owners. It also checks that a host without the
+binding advertisement is refused before registration. The publication and native batch fault
+proxies continue forwarding the engine wire frames.

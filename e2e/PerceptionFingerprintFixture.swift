@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 // A real AX string whose public 4,000-character prefix never changes. When armed, the first
-// getter returns suffix A and switches the backing value to suffix B before returning.
+// getter changes the backing suffix before returning. It stays armed through capture retries.
 let statePath = CommandLine.arguments.dropFirst().first(where: { !$0.hasPrefix("-") }) ?? ""
 if statePath.isEmpty { exit(2) }
 
@@ -75,17 +75,15 @@ final class LongValueView: NSView {
         let returned = prefix + suffix
         reads += 1
         if armed {
-            firstSuffix = suffix
-            suffix = "B"
+            if switches == 0 { firstSuffix = suffix }
             switches += 1
-            armed = false
+            suffix = "revision-\(switches)"
             needsDisplay = true
         }
         if groupArmed {
             retiredGroups.append(group)
             group = makeGroup()
             groupSwitches += 1
-            groupArmed = false
         }
         owner?.valueRead()
         owner?.writeState()
@@ -105,6 +103,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
     let anchor = ChurnAnchor(.button, frame: NSRect(x: 230, y: 35, width: 60, height: 32))
     var homeOrigin = NSPoint.zero
     var churnMode = ""
+    var churnRepeating = false
     var churnFires = 0
     var churnReads = 0
     var clicks = 0
@@ -126,6 +125,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         value.needsDisplay = true
         window.setFrameOrigin(homeOrigin)
         churnMode = ""
+        churnRepeating = false
         churnFires = 0
         churnReads = 0
         for _ in 0..<seed { anchor.add(outerGroup()) }
@@ -136,7 +136,7 @@ final class Fixture: NSObject, NSApplicationDelegate {
         churnReads += 1
         guard !churnMode.isEmpty else { return }
         let mode = churnMode
-        churnMode = ""
+        if !churnRepeating { churnMode = "" }
         churnFires += 1
         switch mode {
         case "gain-group": anchor.add(outerGroup())
@@ -156,20 +156,25 @@ final class Fixture: NSObject, NSApplicationDelegate {
             anchor.add(ChurnNode(.group, frame: NSRect(x: 70, y: 4, width: 40, height: 24)))
         case "remove":
             anchor.churnChildren.first?.removeFromSuperview()
-            anchor.churnChildren.removeAll()
+            if churnRepeating {
+                if !anchor.churnChildren.isEmpty { anchor.churnChildren.removeFirst() }
+            } else {
+                anchor.churnChildren.removeAll()
+            }
         case "anchor-label":
-            anchor.churnLabel = churnMarker
+            anchor.churnLabel = churnRepeating ? "\(churnMarker)-\(churnFires)" : churnMarker
             anchor.add(outerGroup())
         case "gain-with-value":
             anchor.add(outerGroup())
-            value.suffix = "B"
+            value.suffix = churnRepeating ? "churn-\(churnFires)" : "B"
             value.needsDisplay = true
         case "reorder":
             anchor.churnChildren.reverse()
             anchor.add(outerGroup())
         case "gain-with-geometry":
             anchor.add(outerGroup())
-            window.setFrameOrigin(NSPoint(x: homeOrigin.x + 13, y: homeOrigin.y - 9))
+            let revision = churnRepeating ? CGFloat(churnFires) : 1
+            window.setFrameOrigin(NSPoint(x: homeOrigin.x + 13 * revision, y: homeOrigin.y - 9 * revision))
         default: break
         }
     }
@@ -215,6 +220,12 @@ final class Fixture: NSObject, NSApplicationDelegate {
                 self.value.reads = 0
                 self.value.switches = 0
                 self.writeState()
+            case "disarm":
+                self.value.armed = false
+                self.writeState()
+            case "disarm-group":
+                self.value.groupArmed = false
+                self.writeState()
             case "arm-group":
                 self.value.groupArmed = true
                 self.value.groupSwitches = 0
@@ -226,7 +237,18 @@ final class Fixture: NSObject, NSApplicationDelegate {
             case let text where text.hasPrefix("churn-seed:"):
                 self.resetChurn(seed: Int(text.dropFirst("churn-seed:".count)) ?? 0)
                 self.writeState()
+            case "churn-disarm":
+                self.churnMode = ""
+                self.churnRepeating = false
+                self.writeState()
+            case let text where text.hasPrefix("churn-repeat:"):
+                self.churnMode = String(text.dropFirst("churn-repeat:".count))
+                self.churnRepeating = true
+                self.churnFires = 0
+                self.churnReads = 0
+                self.writeState()
             case let text where text.hasPrefix("churn:"):
+                self.churnRepeating = false
                 self.churnMode = String(text.dropFirst("churn:".count))
                 self.churnFires = 0
                 self.churnReads = 0
@@ -243,7 +265,8 @@ final class Fixture: NSObject, NSApplicationDelegate {
             "switches": value.switches, "groupArmed": value.groupArmed,
             "groupSwitches": value.groupSwitches, "prefixLength": value.prefix.count,
             "firstSuffix": value.firstSuffix, "currentSuffix": value.suffix, "clicks": clicks,
-            "churnMode": churnMode, "churnFires": churnFires, "churnReads": churnReads,
+            "churnMode": churnMode, "churnRepeating": churnRepeating,
+            "churnFires": churnFires, "churnReads": churnReads,
             "churnChildren": anchor.churnChildren.count,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]) {

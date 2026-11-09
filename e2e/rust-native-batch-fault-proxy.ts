@@ -166,7 +166,7 @@ export async function batchFaultProxy(
       if (end < 0) return;
       let value: {
         op?: string;
-        id?: string;
+        id?: string | { id: string };
         progress?: boolean;
         request?: { method?: string };
       };
@@ -176,18 +176,19 @@ export async function batchFaultProxy(
         fail();
         return;
       }
+      const id = typeof value.id === "object" ? value.id.id : value.id;
       if (
         value.op === "cancel" &&
         (mode === "block-cancel" || mode === "hold-action-terminal")
       ) {
         receipt.blockedCancels++;
-        if (value.id) receipt.blockedCancelIds.push(value.id);
+        if (id) receipt.blockedCancelIds.push(id);
         client.destroy();
         return;
       }
       parsed = true;
       batch = value.op === "call" && value.request?.method === "native_batch";
-      requestId = value.id;
+      requestId = id;
       const heldAction =
         mode === "hold-action-terminal" &&
         value.op === "call" &&

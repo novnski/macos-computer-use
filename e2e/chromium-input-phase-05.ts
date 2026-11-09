@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import type { AppType, Case, Element, Observation } from "./chromium-input.js";
+import type { createWindowOrderProbe } from "./chromium-input-window-order.js";
+
+type WindowOrderProbe = ReturnType<typeof createWindowOrderProbe>;
+type OrderSample = Awaited<ReturnType<WindowOrderProbe>>;
 export async function phase5(suiteContext: {
   key: typeof import("./chromium-input.js").key;
+  windowOrder: WindowOrderProbe;
   establish: (
     c: Case,
   ) => Promise<{ visibility: string } | { visibility?: undefined }>;
@@ -16,100 +21,7 @@ export async function phase5(suiteContext: {
     c: Case,
     observation: Observation,
     element: Element,
-  ) => Promise<{
-    ok: boolean;
-    data: Record<string, unknown>;
-    error: { code: string; message: string } | undefined;
-    content: (
-      | {
-          type: "text";
-          text: string;
-          annotations?:
-            | {
-                audience?: ("user" | "assistant")[] | undefined;
-                priority?: number | undefined;
-                lastModified?: string | undefined;
-              }
-            | undefined;
-          _meta?: { [x: string]: unknown } | undefined;
-        }
-      | {
-          type: "image";
-          data: string;
-          mimeType: string;
-          annotations?:
-            | {
-                audience?: ("user" | "assistant")[] | undefined;
-                priority?: number | undefined;
-                lastModified?: string | undefined;
-              }
-            | undefined;
-          _meta?: { [x: string]: unknown } | undefined;
-        }
-      | {
-          type: "audio";
-          data: string;
-          mimeType: string;
-          annotations?:
-            | {
-                audience?: ("user" | "assistant")[] | undefined;
-                priority?: number | undefined;
-                lastModified?: string | undefined;
-              }
-            | undefined;
-          _meta?: { [x: string]: unknown } | undefined;
-        }
-      | {
-          uri: string;
-          name: string;
-          type: "resource_link";
-          description?: string | undefined;
-          mimeType?: string | undefined;
-          size?: number | undefined;
-          annotations?:
-            | {
-                audience?: ("user" | "assistant")[] | undefined;
-                priority?: number | undefined;
-                lastModified?: string | undefined;
-              }
-            | undefined;
-          _meta?: { [x: string]: unknown } | undefined;
-          icons?:
-            | {
-                src: string;
-                mimeType?: string | undefined;
-                sizes?: string[] | undefined;
-                theme?: "light" | "dark" | undefined;
-              }[]
-            | undefined;
-          title?: string | undefined;
-        }
-      | {
-          type: "resource";
-          resource:
-            | {
-                uri: string;
-                text: string;
-                mimeType?: string | undefined;
-                _meta?: { [x: string]: unknown } | undefined;
-              }
-            | {
-                uri: string;
-                blob: string;
-                mimeType?: string | undefined;
-                _meta?: { [x: string]: unknown } | undefined;
-              };
-          annotations?:
-            | {
-                audience?: ("user" | "assistant")[] | undefined;
-                priority?: number | undefined;
-                lastModified?: string | undefined;
-              }
-            | undefined;
-          _meta?: { [x: string]: unknown } | undefined;
-        }
-    )[];
-  }>;
+  ) => ReturnType<typeof import("./chromium-input.js").call>;
   effect: (c: Case) => Promise<{
     received: boolean;
     meaningOk: boolean;
@@ -138,6 +50,7 @@ export async function phase5(suiteContext: {
 }) {
   const {
     key,
+    windowOrder,
     establish,
     reset,
     labels,
@@ -168,7 +81,36 @@ export async function phase5(suiteContext: {
       Object.assign(row, await establish(c));
       await reset(c);
       const label = (c.app === "chromium" ? labels : appkitLabels)[c.action];
-      const observation = await observeApp(c.app);
+      let observation = await observeApp(c.app);
+      if (c.foregroundLease) {
+        const focusedEditor = (value: Observation) => {
+          const editor = locate(value, labels.input_focus, "input_focus");
+          return editor?.role === "AXTextField" && editor.focused === true;
+        };
+        if (!focusedEditor(observation)) {
+          await eventually(
+            async () => {
+              observation = await observeApp(c.app);
+              return observation;
+            },
+            focusedEditor,
+            3000,
+          );
+        }
+        row.foregroundFocusRows = observation.elements
+          .filter((item) => item.focused === true)
+          .map((item) => ({
+            role: item.role,
+            hasBounds: item.bounds !== undefined,
+            hasTitle: Boolean(item.title),
+            hasDescription: Boolean(item.description),
+            hasIdentifier: Boolean(item.identifier),
+          }));
+        assert.ok(
+          focusedEditor(observation),
+          "fixture editor has exact observed AX focus before held Command",
+        );
+      }
       const element = locate(observation, label, c.action);
       assert.ok(element, `${label} not found in ${c.app} observation`);
       row.element = { role: element.role, bounds: element.bounds };
@@ -181,27 +123,99 @@ export async function phase5(suiteContext: {
         row.skipped = "element does not expose AXShowMenu";
         return row;
       }
+      const observedWindow = observation.windows[0];
+      row.windowId = observedWindow.windowId;
+      const orderEvidence: unknown[] = [];
+      const occluded = c.placement === "occluded";
+      if (c.placement !== "foreground") row.windowOrderEvidence = orderEvidence;
+      const sampleBefore = async (
+        phase: string,
+        window: typeof observedWindow,
+      ) => {
+        const sample = await windowOrder(
+          phase,
+          window,
+          orderEvidence,
+          occluded ? "place" : undefined,
+        );
+        if (occluded) {
+          assert.ok(
+            sample.qualification?.qualified,
+            "actual cover is above and contains the observed Chrome window before input",
+          );
+          const front = Number((await must("macos_permissions")).frontmostPid);
+          assert.ok(
+            front > 0 && !testPids().includes(front),
+            "cover setup preserves a background target",
+          );
+        }
+        return sample;
+      };
+      const sampleAfter = async (
+        phase: string,
+        window: typeof observedWindow,
+        baseline: OrderSample,
+      ) => {
+        const sample = await windowOrder(
+          phase,
+          window,
+          orderEvidence,
+          occluded ? "verify" : undefined,
+        );
+        const passed = overtaken(baseline.order, sample.order, window.windowId);
+        return {
+          cursorWindowId: sample.cursorWindowId,
+          zOrderRaised:
+            passed === "unknown"
+              ? "unknown"
+              : passed.length > 0
+                ? passed
+                : false,
+          coverPreserved:
+            !occluded ||
+            (sample.qualification?.qualified === true &&
+              sample.qualification.coverWindowId ===
+                baseline.qualification?.coverWindowId),
+        };
+      };
+      const orderBefore =
+        c.placement === "foreground"
+          ? undefined
+          : await sampleBefore("before", observedWindow);
       const before = await must("macos_permissions");
-      // The CG window id from the observation (NSWindow.windowNumber did not match CGWindowList).
-      const windowId = observation.windows[0].windowId;
-      const orderBefore = (await target.state()).zOrder;
-      row.windowId = windowId;
       const activationsBefore = (await target.state()).activations;
       const actStarted = Date.now();
+      row.inputAttempted = true;
       const result = await perform(c, observation, element);
       row.dispatch = result.ok ? "dispatched" : result.error?.code;
+      row.refusedBeforeInput =
+        !result.ok &&
+        result.error?.details?.outcome === "refused" &&
+        result.error.details.replay === false;
       if (c.action === "scroll") row.scrollRoute = result.data?.scroll;
       if (!result.ok) row.error = result.error;
       row.pointer = result.data.pointer;
       if (result.data.selection) row.selectionRoute = result.data.selection;
       if (result.data.warning) row.warning = result.data.warning;
       Object.assign(row, await effect(c));
+      if (occluded && orderBefore) {
+        Object.assign(
+          row,
+          await sampleAfter("after", observedWindow, orderBefore),
+        );
+      }
       // Failure inventory (docs/features/chromium-input.md, "Scroll direction"): a wheel inverted
       // by natural scrolling on one Mac and not another, per axis; a wrong-way scroll reported as
       // moved; scrolling moves the real pointer or changes focus. Each direction starts
       // mid-document with a fresh observation, an independent position readback and the sign of
       // every wheel delta the target received.
-      if (c.action === "scroll" && row.meaningOk === true) {
+      if (
+        c.action === "scroll" &&
+        result.ok &&
+        row.meaningOk === true &&
+        (!occluded ||
+          (row.coverPreserved === true && row.zOrderRaised === false))
+      ) {
         const directions: unknown[] = [];
         row.scrollDirections = directions;
         for (const [direction, axis, sign] of [
@@ -214,6 +228,10 @@ export async function phase5(suiteContext: {
           const scrollTarget = locate(fresh, label, c.action);
           assert.ok(scrollTarget?.bounds);
           const bounds = scrollTarget.bounds;
+          const directionWindow = fresh.windows[0];
+          const directionBefore = occluded
+            ? await sampleBefore(`${direction} before`, directionWindow)
+            : undefined;
           const dispatch = await call("macos_scroll", {
             observationId: fresh.observationId,
             x: bounds.x + bounds.width / 2,
@@ -221,6 +239,13 @@ export async function phase5(suiteContext: {
             direction,
             amount: 300,
           });
+          if (!dispatch.ok && directionBefore) {
+            await sampleAfter(
+              `${direction} after failed dispatch`,
+              directionWindow,
+              directionBefore,
+            );
+          }
           assert.ok(dispatch.ok, JSON.stringify(dispatch.error));
           const moved = await eventually(
             () => scrollerPosition(c.app),
@@ -231,6 +256,13 @@ export async function phase5(suiteContext: {
           await Bun.sleep(400);
           const settled = await scrollerPosition(c.app);
           const wheel = await wheelTowardEnd(c.app);
+          const directionOrder = directionBefore
+            ? await sampleAfter(
+                `${direction} after`,
+                directionWindow,
+                directionBefore,
+              )
+            : undefined;
           directions.push({
             direction,
             before: scrollStart[axis],
@@ -238,7 +270,16 @@ export async function phase5(suiteContext: {
             scroll: dispatch.data?.scroll,
             wheel: wheel.slice(0, 4),
             wheelEvents: wheel.length,
+            windowOrder: directionOrder,
           });
+          if (
+            directionOrder &&
+            (!directionOrder.coverPreserved ||
+              directionOrder.zOrderRaised !== false)
+          ) {
+            Object.assign(row, directionOrder);
+            break;
+          }
           assert.ok(
             moved !== undefined &&
               (settled[axis] - scrollStart[axis]) * sign > 0,
@@ -275,32 +316,125 @@ export async function phase5(suiteContext: {
           JSON.stringify(after.hardwarePointer);
       if (c.app === "appkit")
         row.targetActivated = targetAfter.activations > activationsBefore;
-      if (c.placement !== "foreground") {
-        // The worker intentionally moves its transparent cursor panel above each target. On
-        // macOS 14 it is a layer-0 window, so comparing it as a user window falsely reports a raise.
-        // Exclude only the exact panel ID reported by this worker; every other window still counts.
-        const cursorWindowId = Number(
-          (await must("macos_feedback")).cursorWindowId,
+      if (!occluded && orderBefore) {
+        Object.assign(
+          row,
+          await sampleAfter("after", observedWindow, orderBefore),
         );
-        row.cursorWindowId = cursorWindowId;
-        const passed = overtaken(
-          orderBefore.filter((id) => id !== cursorWindowId),
-          targetAfter.zOrder.filter((id) => id !== cursorWindowId),
-          windowId,
-        );
-        row.zOrderRaised =
-          passed === "unknown" ? "unknown" : passed.length > 0 ? passed : false;
       }
-      row.pass =
-        result.ok &&
-        row.received === true &&
-        row.meaningOk === true &&
+      const commandBackground =
+        c.app === "chromium" &&
+        c.placement !== "foreground" &&
+        c.modifier === "command";
+      const backgroundPreserved =
         row.frontChanged === false &&
-        row.pointerMoved !== true &&
+        (commandBackground
+          ? row.pointerMoved === false
+          : row.pointerMoved !== true) &&
         row.targetActivated !== true &&
-        (row.zOrderRaised === false ||
-          row.zOrderRaised === "unknown" ||
-          row.zOrderRaised === undefined);
+        (!occluded || row.coverPreserved === true) &&
+        (commandBackground || occluded
+          ? row.zOrderRaised === false
+          : row.zOrderRaised === false ||
+            row.zOrderRaised === "unknown" ||
+            row.zOrderRaised === undefined);
+      if (c.expectedRefusal) {
+        const detail = row.detail as {
+          log?: string[];
+          tabs?: number;
+          hash?: string;
+          selection?: string[];
+          active?: string;
+        };
+        row.refusalVerified =
+          !result.ok &&
+          result.error?.code === c.expectedRefusal &&
+          result.error.details?.outcome === "refused" &&
+          result.error.details?.replay === false &&
+          result.error.details?.requiredForeground === "lease" &&
+          row.received === false &&
+          detail.log?.length === 0 &&
+          detail.tabs === 1 &&
+          detail.hash === "" &&
+          detail.active === "" &&
+          JSON.stringify(detail.selection) === '["o1"]';
+        row.pass = row.refusalVerified === true && backgroundPreserved;
+      } else {
+        row.pass =
+          result.ok &&
+          row.received === true &&
+          row.meaningOk === true &&
+          backgroundPreserved;
+      }
+      if (c.expectedRefusal && c.action === "link_click" && row.pass === true) {
+        const safeCase: Case = {
+          ...c,
+          route: "auto",
+          modifier: "none",
+          target: undefined,
+          expectedRefusal: undefined,
+        };
+        // Reuse this exact observation. No observe/reset/coordinate refresh occurs
+        // between the refused Command request and the supported unmodified click.
+        assert.ok(orderBefore, "background order baseline for authority reuse");
+        row.refusedBeforeInput = false;
+        const safe = await perform(safeCase, observation, element);
+        const safeEffect = await effect(safeCase);
+        const verifiedOnce =
+          safe.ok && safeEffect.received && safeEffect.meaningOk;
+        const reuse: Record<string, unknown> = {
+          observationId: observation.observationId,
+          safeRoute: safeCase.route,
+          safeModifier: safeCase.modifier,
+          safeError: safe.error,
+          verifiedOnce,
+          safeEffect,
+        };
+        row.authorityReuse = reuse;
+        // A stale-authority probe is permitted only after the preceding edit has
+        // independently verified its exact effect. An uncertain outcome stops here.
+        if (verifiedOnce) {
+          const spent = await perform(safeCase, observation, element);
+          const afterSpent = await effect(safeCase);
+          const safeDetail = safeEffect.detail as {
+            log: string[];
+            tabs: number;
+            tabUrls: string[];
+          };
+          const spentDetail = afterSpent.detail as typeof safeDetail;
+          reuse.spentError = spent.error;
+          reuse.spentRefused =
+            !spent.ok && spent.error?.code === "stale_observation";
+          reuse.effectUnchanged =
+            JSON.stringify(spentDetail.log) ===
+              JSON.stringify(safeDetail.log) &&
+            spentDetail.tabs === safeDetail.tabs &&
+            JSON.stringify([...spentDetail.tabUrls].sort()) ===
+              JSON.stringify([...safeDetail.tabUrls].sort());
+        }
+        const reuseAfter = await must("macos_permissions");
+        const reuseOrder = await sampleAfter(
+          "after authority reuse",
+          observedWindow,
+          orderBefore,
+        );
+        row.frontmostAfter = reuseAfter.frontmostPid;
+        row.frontChanged = before.frontmostPid !== reuseAfter.frontmostPid;
+        row.frontTakenByTest =
+          row.frontChanged === true &&
+          testPids().includes(Number(reuseAfter.frontmostPid));
+        row.pointerMoved =
+          JSON.stringify(before.hardwarePointer) !==
+          JSON.stringify(reuseAfter.hardwarePointer);
+        Object.assign(row, reuseOrder);
+        row.pass =
+          verifiedOnce &&
+          reuse.spentRefused === true &&
+          reuse.effectUnchanged === true &&
+          row.frontChanged === false &&
+          row.pointerMoved === false &&
+          row.zOrderRaised === false;
+      }
     } catch (error) {
       row.pass = false;
       row.harnessError = error instanceof Error ? error.message : String(error);

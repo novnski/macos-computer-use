@@ -272,7 +272,10 @@ fn inventory_verify_live(control: &RequestControl, entries: &mut [super::Applica
         }
     }
     control.check_before_dispatch()?;
-    let front = inventory_appkit_workspace(0, false)?.front;
+    let front = match super::focus::window_server_frontmost_pid() {
+        Some(pid) => Some(pid),
+        None => inventory_appkit_workspace(0, false)?.front,
+    };
     for entry in entries.iter_mut() { entry.is_frontmost = entry.is_running && Some(entry.pid) == front; }
     Ok(())
 }

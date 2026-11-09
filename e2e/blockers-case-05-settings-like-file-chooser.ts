@@ -281,15 +281,42 @@ export async function scenario5(suiteContext: {
         .slice(0, 60),
     },
   );
+  type FocusedTextRow = (typeof tree)[number] & {
+    focused?: boolean;
+    value?: string;
+    remoteOwner?: { pid: number; bundleId?: string };
+  };
+  const typingObservation = await observe();
+  const focusedBefore = (typingObservation.elements as FocusedTextRow[]).filter(
+    (row) =>
+      row.focused === true &&
+      ["AXTextField", "AXTextArea", "AXComboBox"].includes(row.role),
+  );
   const typed = await call(
     "macos_type_text",
-    { observationId: (await observe()).observationId, text: "/tmp" },
+    { observationId: typingObservation.observationId, text: "/tmp" },
     settingsLike,
   );
   check(
     "Settings-like chooser: typing into the Go to Folder sheet is not refused",
     typed.ok,
-    typed.error,
+    { error: typed.error, focusedBefore, goToBlocker },
+  );
+  // Read after this one attempt even on outcome unknown. Never replay text into
+  // a chooser whose prior attempt may already have modified the destination.
+  const afterTyping = await observe();
+  const focusedAfter = (afterTyping.elements as FocusedTextRow[]).filter(
+    (row) => row.focused === true,
+  );
+  check(
+    "Settings-like chooser: the same focused Go to Folder editor contains the exact path",
+    focusedBefore.some((before) =>
+      focusedAfter.some(
+        (after) =>
+          after.elementId === before.elementId && after.value === "/tmp",
+      ),
+    ),
+    { focusedBefore, focusedAfter, typing: typed.data },
   );
   for (let i = 0; i < 2; i++)
     await call(

@@ -12,7 +12,7 @@ pub(super) fn start_application(
     control: &RequestControl,
     checkpoint: impl Fn() -> Result<(), EngineError>,
     launched: impl Fn(&RunningApplication),
-) -> Result<RunningApplication, EngineError> {
+) -> Result<AppIdentity, EngineError> {
     use std::process::{Command, Stdio};
     control.check_before_dispatch()?;
     if system_launch_identity(&plan.launch.path)? != plan.launch {
@@ -123,7 +123,7 @@ pub(super) fn start_application(
                 if finished && native.isFinishedLaunching() {
                     system_revalidate_handle(&identity, &native)
                         .map_err(|error| EngineError::SystemOutcomeUnknown(error.code().into()))?;
-                    return Ok(app);
+                    return Ok(identity);
                 }
             }
         } else if enrolled.is_some() {

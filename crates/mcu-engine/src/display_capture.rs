@@ -15,6 +15,8 @@ pub struct DisplayCaptureOptions {
 pub struct DisplayCaptureWindow {
     pub window_id: u32,
     pub app: RunningApplication,
+    #[serde(skip)]
+    pub(crate) source_identity: Option<crate::ProcessOwnerIdentity>,
     pub frame: ElementFrame,
     pub redacted_regions: Vec<ElementFrame>,
 }
@@ -40,6 +42,9 @@ pub struct DisplayCapture {
     pub capture_engine: String,
     pub background: String,
     pub confirmation: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub png: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<crate::CaptureArtifact>,
     pub elapsed_ms: f64,
 }

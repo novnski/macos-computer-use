@@ -2,6 +2,7 @@
 #[serde(rename_all = "snake_case", tag = "method")]
 pub enum EngineRequest {
     Health,
+    CaptureArtifact(crate::CaptureArtifactOperation),
     Diagnostic(Diagnostic),
     Feedback,
     RequestPermissions,
@@ -152,6 +153,7 @@ pub enum EngineRequest {
 #[serde(rename_all = "snake_case", tag = "method", content = "data")]
 pub enum EngineResponse {
     Health(WorkerHealth),
+    CaptureArtifact(crate::CaptureArtifactResult),
     Diagnostic(DiagnosticReply),
     Feedback(serde_json::Value),
     RequestPermissions(serde_json::Value),

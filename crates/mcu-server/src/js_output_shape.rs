@@ -1,5 +1,4 @@
 //! One final text ceiling, including documentation and error/delivery notices.
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_js::{ExplicitObservation, JsOutput, ObservationExposure, TEXT_LIMIT};
 use rmcp::model::ContentBlock;
 use std::collections::HashSet;
@@ -29,6 +28,7 @@ pub(super) struct PublicationInputs {
     pub notice_reserved: bool,
     pub generation: u64,
     pub reset_cancellation: Option<tokio_util::sync::CancellationToken>,
+    pub image_failure_notice: Option<String>,
 }
 
 fn clip(text: &mut String, bytes: usize) -> usize {
@@ -46,14 +46,43 @@ pub(super) fn content(
     mut prefix: Vec<String>,
     mut suffix: Vec<String>,
     publication: PublicationInputs,
-) -> (Vec<ContentBlock>, Vec<JsPublication>) {
+    shape: &super::production_shape::ResultShape,
+    client: &str,
+) -> (Vec<ContentBlock>, Vec<JsPublication>, bool) {
     let PublicationInputs {
         observations,
         notice_reserved,
         generation,
         reset_cancellation,
+        image_failure_notice,
     } = publication;
     let mut retained = vec![None; output.len()];
+    let mut image_failed = false;
+    let mut prepared_images = std::collections::HashMap::new();
+    for (index, item) in output.iter().enumerate() {
+        if let JsOutput::Image(image) = item {
+            match shape.binary_image(client, image, usize::MAX) {
+                Ok(block) => {
+                    prepared_images.insert(index, block);
+                }
+                Err(error) => {
+                    image_failed = true;
+                    let detail: String = error.message.chars().take(240).collect();
+                    suffix.push(format!(
+                        "{}: {detail}; preserve action outcomes and do not replay",
+                        error.code
+                    ));
+                }
+            }
+        }
+    }
+    if image_failed && let Some(notice) = image_failure_notice {
+        suffix.push(notice);
+    }
+    const LATE_IMAGE_FAILURE: &str = "image_output_failed: image receipt expired before delivery; preserve action outcomes and do not replay";
+    let late_image_budget = prepared_images
+        .len()
+        .saturating_mul(LATE_IMAGE_FAILURE.len());
     let protected: HashSet<_> = protected_indices.into_iter().collect();
     // Error and attempted-action delivery guidance is reserved before all cell output.
     let mut available = TEXT_LIMIT.saturating_sub(if notice_reserved {
@@ -78,6 +107,7 @@ pub(super) fn content(
             JsOutput::Image(_) => {}
         }
     }
+    available = available.saturating_sub(late_image_budget);
     let shortened = diagnostics
         .saturating_add(ordinary)
         .saturating_add(documentation)
@@ -87,7 +117,7 @@ pub(super) fn content(
     } else {
         0
     };
-    available -= short_bytes;
+    available = available.saturating_sub(short_bytes);
     let docs_withheld = documentation > available.saturating_sub(diagnostics);
     let doc_note_bytes = if docs_withheld {
         DOC_LIMIT.len().min(available)
@@ -114,12 +144,16 @@ pub(super) fn content(
         .collect::<Vec<_>>();
     for (index, item) in output.into_iter().enumerate() {
         match item {
-            JsOutput::Image(image) => {
-                retained[index] = Some(result.len());
-                result.push(ContentBlock::image(
-                    STANDARD.encode(image.bytes),
-                    image.mime_type,
-                ));
+            JsOutput::Image(_) => {
+                if let Some(block) = prepared_images.remove(&index) {
+                    if shape.bind_image_source(&block, result.len()).is_ok() {
+                        retained[index] = Some(result.len());
+                        result.push(block);
+                    } else {
+                        image_failed = true;
+                        result.push(ContentBlock::text(LATE_IMAGE_FAILURE));
+                    }
+                }
             }
             JsOutput::Documentation { text, .. } => {
                 if admitted.contains(&index) {
@@ -181,5 +215,5 @@ pub(super) fn content(
             })
         })
         .collect();
-    (result, publications)
+    (result, publications, image_failed)
 }

@@ -159,6 +159,7 @@ let fixture: BackgroundApp | undefined;
 let pending: Socket | undefined;
 let failure: string | undefined;
 try {
+  await capture.baseline();
   assert.ok(
     previous,
     `MACOS_COMPUTER_USE_RUST_PREVIOUS_APP must name a different-build-ID Rust app signed with the same certificate; build receipt: ${JSON.stringify(upgradeInputs ?? null)}`,
@@ -522,12 +523,15 @@ try {
 } finally {
   pending?.destroy();
   // Leave no alert and no installed worker behind, even after a failure.
-  failure ??= await capture.leaveNothingBehind(
-    captureChecks ? 3000 : 500,
-    existsSync(destination)
-      ? () => mcu(["uninstall", "--destination", destination], 0, sourceCli)
-      : undefined,
-  );
+  const cleanupFailure = await capture
+    .leaveNothingBehind(
+      captureChecks ? 3000 : 500,
+      existsSync(destination)
+        ? () => mcu(["uninstall", "--destination", destination], 0, sourceCli)
+        : undefined,
+    )
+    .catch((error) => `Cleanup failed: ${String(error)}`);
+  failure ??= cleanupFailure;
   fixture?.kill();
   await fixture?.exited;
   await cp(
@@ -538,6 +542,7 @@ try {
   // Only the alert this suite answered may appear.
   const unexplained = unexplainedPrompts(observations.prompts, capture.alerts);
   if (
+    !observations.started ||
     unexplained.length ||
     observations.setupWindows.length ||
     observations.frontmost.length
@@ -550,7 +555,7 @@ try {
   );
   await writeFile(
     resolve(artifact, "result.json"),
-    `${JSON.stringify({ ok: !failure, suite: "rust-distribution", candidate, previous, upgradeInputs, destination, privateDir, captureChecks, checks, alerts: capture.alerts, failure, transcript, repeat: "bun run build; MACOS_COMPUTER_USE_E2E_VM=1 bun e2e/rust-distribution.ts" }, null, 2)}\n`,
+    `${JSON.stringify({ ok: !failure, suite: "rust-distribution", candidate, previous, upgradeInputs, destination, privateDir, captureChecks, checks, alerts: capture.alerts, failure, cleanupFailure, transcript, repeat: "bun run build; MACOS_COMPUTER_USE_E2E_VM=1 bun e2e/rust-distribution.ts" }, null, 2)}\n`,
   );
 }
 if (failure) throw new Error(failure);

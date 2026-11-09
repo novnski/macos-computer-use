@@ -75,10 +75,12 @@
         target: &AppTarget,
     ) -> Result<RunningApplication, EngineError> {
         match target {
-            AppTarget::Frontmost => NSWorkspace::sharedWorkspace()
-                .frontmostApplication()
-                .as_deref()
-                .and_then(application)
+            AppTarget::Frontmost => super::focus::frontmost_pid()
+                .and_then(|pid| {
+                    system_native_application(pid)
+                        .as_deref()
+                        .and_then(application)
+                })
                 .ok_or(EngineError::ApplicationNotFound),
             AppTarget::Pid { pid } => {
                 NSRunningApplication::runningApplicationWithProcessIdentifier(*pid)

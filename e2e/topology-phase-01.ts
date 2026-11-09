@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { assertUserFocusKept } from "./focus-guard.js";
 import { assertPrivateForegroundPolicy } from "./foreground-policy-file.js";
-import type { FixtureState, Rect, WindowJSON } from "./topology.js";
+import type { FixtureState, Rect, Snapshot, WindowJSON } from "./topology.js";
 export async function phase1(suiteContext: {
   call: typeof import("./topology.js").call;
   workerPid: typeof import("./topology.js").workerPid;
@@ -60,6 +60,8 @@ export async function phase1(suiteContext: {
     isFrontmost: boolean;
   }[];
   suiteContext.restoreApp = apps.find((item) => item.isFrontmost)?.bundleId;
+  let frontWindowIds: number[] = [];
+  let beforeActivation: ReturnType<typeof snapshot> | undefined;
   // Launched without activation; the companion exists only to be made frontmost.
   if (foreground) {
     assertPrivateForegroundPolicy(permissions);
@@ -67,7 +69,12 @@ export async function phase1(suiteContext: {
     suiteContext.frontPid = (
       await until(
         () => state(frontStatePath),
-        (v) => v.pid > 0 && v.windows?.[0]?.windowNumber > 0,
+        (v) =>
+          v.pid > 0 &&
+          v.windows?.length === 2 &&
+          v.windows.every(
+            (window) => window.windowNumber > 0 && window.visible,
+          ),
         "front fixture started",
       )
     ).pid;
@@ -88,11 +95,68 @@ export async function phase1(suiteContext: {
   ).pid;
   const app = String(suiteContext.fixturePid);
   if (foreground) {
-    await call("macos_activate_app", { app: String(suiteContext.frontPid) });
+    frontWindowIds = (await state(frontStatePath)).windows.map(
+      (window) => window.windowNumber,
+    );
+    const fixtureIds = (await fixtureState()).windows.map(
+      (window) => window.windowNumber,
+    );
+    const expectedWindowIds = [...frontWindowIds, ...fixtureIds];
+    const before: Snapshot = await until(
+      async () => snapshot(),
+      (value) =>
+        expectedWindowIds.every((id) => value.onScreenWindowOrder.includes(id)),
+      "both fixture apps publish every window to the window server",
+    );
+    beforeActivation = before;
+    const order = before.onScreenWindowOrder;
+    check(
+      "a companion window starts behind a topology fixture window",
+      before.frontmostPid !== suiteContext.frontPid &&
+        [...frontWindowIds, ...fixtureIds].every((id) => order.includes(id)) &&
+        frontWindowIds.some((id) =>
+          fixtureIds.some((other) => order.indexOf(id) > order.indexOf(other)),
+        ),
+      { order, frontWindowIds, fixtureIds, frontmostPid: before.frontmostPid },
+    );
+    const activation = await call("macos_activate_app", {
+      app: String(suiteContext.frontPid),
+    });
+    check(
+      "explicit activation is confirmed",
+      activation.confirmed === true,
+      activation,
+    );
     await until(
       () => call("macos_permissions"),
       (v) => v.frontmostPid === suiteContext.frontPid,
       "front fixture is frontmost",
+    );
+    await until(
+      () => state(frontStatePath),
+      (v) => v.active && v.windows[0]?.windowNumber === frontWindowIds[0],
+      "the same front fixture became active",
+    );
+    const currentApps = (await call("macos_list_apps")).apps as {
+      pid: number;
+      isFrontmost: boolean;
+    }[];
+    const frontmostApps = currentApps.filter((item) => item.isFrontmost);
+    check(
+      "the live app inventory names only the activated companion as frontmost",
+      frontmostApps.length === 1 &&
+        frontmostApps[0]?.pid === suiteContext.frontPid,
+      frontmostApps,
+    );
+    const frontmostWindow = await call("macos_window", {
+      app: "frontmost",
+      operation: "get",
+    });
+    check(
+      "frontmost resolves to the same companion",
+      (frontmostWindow.app as { pid?: number } | undefined)?.pid ===
+        suiteContext.frontPid,
+      frontmostWindow.app,
     );
   }
   // The app that must stay frontmost through every window operation.
@@ -218,8 +282,50 @@ export async function phase1(suiteContext: {
   };
   if (foreground) {
     const front = await state(frontStatePath);
+    assert.ok(beforeActivation);
+    assert.deepEqual(oracle.pointer, beforeActivation.pointer);
+    for (const id of frontWindowIds) {
+      const before: Snapshot["windows"][number] | undefined =
+        beforeActivation.windows.find((window) => window.windowId === id);
+      const after = oracle.windows.find((window) => window.windowId === id);
+      assert.ok(before && after);
+      assert.deepEqual(after.bounds, before.bounds);
+    }
     const frontRow = layoutWindows.find(
       (item) => item.windowId === front.windows[0].windowNumber,
+    );
+    const expectedWindows = [
+      ...frontWindowIds,
+      ...initial.windows.map((window) => window.windowNumber),
+    ];
+    const windowServerOrder = oracle.onScreenWindowOrder.filter((id) =>
+      expectedWindows.includes(id),
+    );
+    const layoutOrder = layoutWindows
+      .filter(
+        (row) => expectedWindows.includes(row.windowId) && row.zIndex != null,
+      )
+      .sort((left, right) => (left.zIndex ?? 0) - (right.zIndex ?? 0))
+      .map((row) => row.windowId);
+    check(
+      "both original front fixture windows are above every topology fixture window",
+      oracle.frontmostPid === suiteContext.frontPid &&
+        front.windows.length === frontWindowIds.length &&
+        front.windows.every(
+          (window, index) => window.windowNumber === frontWindowIds[index],
+        ) &&
+        windowServerOrder.length === expectedWindows.length &&
+        windowServerOrder
+          .slice(0, frontWindowIds.length)
+          .every((id) => frontWindowIds.includes(id)) &&
+        layoutOrder.length === windowServerOrder.length &&
+        layoutOrder.every((id, index) => id === windowServerOrder[index]),
+      {
+        expectedWindows,
+        windowServerOrder,
+        layoutOrder,
+        frontmostPid: oracle.frontmostPid,
+      },
     );
     check(
       "front fixture window is above every topology fixture window",
@@ -239,12 +345,14 @@ export async function phase1(suiteContext: {
         })),
       },
     );
+    const keyWindows = front.windows.filter((window) => window.key);
     check(
       "user frontmost app and focused window",
       user.frontmostApp.pid === suiteContext.frontPid &&
-        user.focusedWindow?.windowId === front.windows[0].windowNumber &&
+        keyWindows.length === 1 &&
+        user.focusedWindow?.windowId === keyWindows[0]?.windowNumber &&
         user.focusedWindow?.source === "accessibility",
-      user,
+      { user, keyWindows },
     );
   } else {
     // The user's own app: its focused window, when it has one, is one of its listed windows.

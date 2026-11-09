@@ -69,7 +69,13 @@ impl LocalEngine {
         value["paused"] = json!(operator.paused);
         value["stoppedAll"] = json!(operator.stopped_all);
         value["stoppedTargets"] = json!(operator.stopped_targets);
-        value["activeSessions"] = json!(tasks.len());
+        value["activeSessions"] = json!(
+            tasks
+                .iter()
+                .map(|task| task.session.as_str())
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        );
         // This session's intervention acknowledgements; empty after turn_ended.
         value["interventionMonitors"] = json!(self.interventions.session_monitors(session));
         value["activeApps"] = json!(

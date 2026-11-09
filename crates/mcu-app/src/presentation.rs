@@ -63,10 +63,15 @@ pub fn install(cx: &mut App, engine: LocalEngine) {
                                 if !current() || !allowed() { return; }
                                 if let (Some(pid), Some(bounds)) = (row.app_pid, row.window_bounds) {
                                     journal.note_thumbnail_attempt(row.started_ms);
-                                    match engine.operator_activity_thumbnail(pid,bounds) {
-                                        Ok(bytes) if current() && allowed() => {
-                                            let error=journal.save_thumbnail(&row.id,&bytes).err();
-                                            journal.note_thumbnail_result(row.started_ms,error.as_ref().map(|_|"thumbnail_store_failed"));
+                                    match engine.operator_activity_preview(pid,bounds) {
+                                        Ok(preview) if current() && allowed() => {
+                                            match engine.operator_validate_activity_preview(&preview) {
+                                                Ok(()) => {
+                                                    let error = journal.save_thumbnail_checked(&row.id, preview.bytes(), || engine.operator_validate_activity_preview(&preview).map_err(|error|error.to_string())).err();
+                                                    journal.note_thumbnail_result(row.started_ms, error.as_ref().map(|_|"thumbnail_store_failed"));
+                                                }
+                                                Err(error) => journal.note_thumbnail_result(row.started_ms, Some(error.code())),
+                                            }
                                         }
                                         Ok(_) => journal.note_thumbnail_result(row.started_ms,Some("thumbnail_no_longer_allowed")),
                                         Err(error) => journal.note_thumbnail_result(row.started_ms,Some(error.code())),

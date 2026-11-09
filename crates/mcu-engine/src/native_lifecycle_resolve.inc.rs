@@ -152,6 +152,29 @@ fn lifecycle_documents(
     }).collect()
 }
 
+// A launch-relative wait needs only authoritative owner and window numbers. Do not discard
+// an ID just because that window's geometry or AX surface is unavailable at this instant.
+fn launch_wait_window_ids(pid: i32) -> Option<Vec<u32>> {
+    let windows = create_window_list(kCGWindowListExcludeDesktopElements, kCGNullWindowID)
+        .and_then(create_description_from_array)?;
+    if windows.len() > 4096 {
+        return None;
+    }
+    let owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
+    let number = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
+    let mut ids = Vec::new();
+    for row in windows.iter() {
+        if dictionary_number(&row, &owner)? == i64::from(pid) {
+            let id = u32::try_from(dictionary_number(&row, &number)?).ok()?;
+            if id == 0 {
+                return None;
+            }
+            ids.push(id);
+        }
+    }
+    Some(ids)
+}
+
 pub(super) fn prepare_start(
     options: &super::StartAppOptions,
     control: &RequestControl,
@@ -201,11 +224,17 @@ pub(super) fn prepare_start(
     } else {
         Vec::new()
     };
+    let wait_window_ids = if running.is_some() {
+        launch_wait_window_ids(app.pid)
+    } else {
+        Some(Vec::new())
+    };
     Ok(super::app_lifecycle::StartPlan {
         launch,
         running,
         app,
         documents,
         baseline_window_ids,
+        wait_window_ids,
     })
 }

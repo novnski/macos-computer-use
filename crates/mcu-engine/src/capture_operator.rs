@@ -323,6 +323,7 @@ impl LocalEngine {
         let _request = self.capture_admission.enter()?;
         #[cfg(target_os = "macos")]
         {
+            let _policy_write = self.capture_artifacts.begin_policy_change();
             crate::native::operator_set_capture_excluded(key, excluded)?;
             // Privacy changes discard every retained frame immediately, even for disconnected
             // sessions. Native capture rechecks the synchronized preference at publication.
@@ -347,7 +348,7 @@ impl LocalEngine {
             .prepare_restart(|| self.lifecycle_idle())
     }
     #[cfg(target_os = "macos")]
-    fn operator_capture_target_allowed(
+    pub(crate) fn operator_capture_target_allowed(
         &self,
         app: &crate::RunningApplication,
     ) -> Result<(), EngineError> {
@@ -381,6 +382,14 @@ impl LocalEngine {
         pid: i32,
         bounds: crate::ElementFrame,
     ) -> Result<Vec<u8>, EngineError> {
+        self.operator_activity_preview(pid, bounds)
+            .map(crate::ActivityPreview::into_bytes)
+    }
+    pub fn operator_activity_preview(
+        &self,
+        pid: i32,
+        bounds: crate::ElementFrame,
+    ) -> Result<crate::ActivityPreview, EngineError> {
         let _request = self.capture_admission.enter()?;
         #[cfg(target_os = "macos")]
         {
@@ -389,6 +398,7 @@ impl LocalEngine {
                 std::time::Duration::from_secs(8),
                 "operator-activity-thumbnail",
             );
+            let policy = self.operator_preview_policy()?;
             let app = crate::native::resolve_target(&crate::AppTarget::Pid { pid })?;
             let window = crate::native::perception_window_for_bounds(pid, bounds)?;
             self.operator_capture_target_allowed(&app)?;
@@ -427,7 +437,13 @@ impl LocalEngine {
             )?;
             self.operator_capture_target_allowed(&capture.app)?;
             crate::native::perception_validate_capture(&capture, &control)?;
-            Ok(encoded.data)
+            let preview = crate::ActivityPreview::new(
+                encoded.data,
+                crate::CaptureSourceBinding::window(&capture)?,
+                policy,
+            );
+            self.operator_validate_activity_preview(&preview)?;
+            Ok(preview)
         }
         #[cfg(not(target_os = "macos"))]
         {

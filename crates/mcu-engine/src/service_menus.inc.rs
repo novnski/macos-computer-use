@@ -200,6 +200,7 @@ impl LocalEngine {
             10,
             result,
             SuccessorRead {
+                authority_source: None,
                 before: None,
                 settle_cap: Duration::ZERO,
                 control,

@@ -141,7 +141,7 @@ export function registerNativeActionTools(
     "macos_move",
     {
       title: "Hover without clicking",
-      description: `${actionDescription} Moves the app's idea of the pointer to an element or point (hover: tool tips, hover menus, highlights) with per-process mouse-moved events; the real pointer never moves and nothing is clicked. Waits durationMs (default 1000) and reports app windows that appeared (help tags with their text). Background apps honour hover only where views track an inactive pointer (web content; not AppKit controls that track only in the key window): verify, or use foreground: "lease" if the policy allows. Hover lingers until another move. Refused with hover_window_not_visible for windows on another Space or minimized.`,
+      description: `${actionDescription} Moves the app's idea of the pointer to an element or point (hover: tool tips, hover menus, highlights) with per-process mouse-moved events; the real pointer never moves and nothing is clicked. Waits durationMs (default 1000) and reports app windows that appeared (help tags with their text). Background apps honour hover only where views track an inactive pointer (web content; not AppKit controls that track only in the key window): verify, or use foreground: "lease" if the policy allows. Hover lingers until another move. Off-Space hover requires an allowed foreground lease and confirmed visibility. Non-lease visibility failures return hover_window_not_visible. Minimized windows refuse.`,
       inputSchema: z
         .object({
           observationId,

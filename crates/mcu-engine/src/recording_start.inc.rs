@@ -127,6 +127,7 @@ pub(crate) fn start(
         owner: control.session_id().into(),
         status: Mutex::new(status),
         stop: Mutex::new(None),
+        operator_stop: std::sync::atomic::AtomicBool::new(false),
         control: control.detached_for_session(),
         settled: std::sync::atomic::AtomicBool::new(false),
     });

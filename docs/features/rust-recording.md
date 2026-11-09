@@ -60,11 +60,12 @@ Review regression inventory (written before the fix):
   remains completed and is never reclassified as an unstarted/cancelled operation.
 - Pause/Stop All/Target can arrive while native publication validation is reading authority.
   Operator authority must be checked again after native validation immediately before commit.
-- VM E2E may synchronize only through shipped status, filesystem results, native-fixture receipts
-  and process lifetime. No recording product checkpoints, frame mutation or alternate test build
-  may manufacture an internal race. If those observations cannot identify the phase reliably,
-  record the race as unproven. Retain independent final-file stat/decode/partial-absence evidence
-  for every successful stop attempt, including a cancellation/deadline attempt.
+- VM E2E normally synchronizes through shipped status, filesystem results, native-fixture receipts
+  and process lifetime. The guarded private cancellation-order diagnostic below is the sole
+  recording-worker scheduling exception. It may delay processing but cannot fabricate a frame,
+  result or policy decision. Other unobservable internal races remain unproven. Retain independent
+  final-file stat/decode/partial-absence evidence for every successful stop attempt, including a
+  cancellation/deadline attempt.
 - In particular, admitted-stop cancellation/deadline after publication has committed must preserve
   the known terminal result. A normal repeated stop after completion does not prove that race.
 
@@ -231,3 +232,12 @@ Public API reference: Apple's
 defines frame timestamps relative to `startSession(atSourceTime:)`. This compatibility API is
 deprecated in the macOS 27 SDK in favor of pixel-buffer receivers; it remains the public API
 used for compatibility with the existing supported macOS deployment range.
+
+## Private cancellation-order diagnostic
+
+The first-cause E2E may arm a VM-private EngineHost barrier after a validated encoded frame and
+before its next cancellation check. It is bound to the verified private socket directory and exact
+session/recording identity, holds no engine locks, and fails after five seconds. Normal product
+instances ignore the opt-in. The barrier delays scheduling only; native frames, operator commands,
+terminal outcomes and privacy checks remain the real implementation. Other unforced races remain
+explicitly unproven.

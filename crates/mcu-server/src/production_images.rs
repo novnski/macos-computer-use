@@ -4,6 +4,9 @@ use mcu_js::{JsError, JsImage};
 use serde_json::{Value, json};
 
 pub fn extract(data: &mut Value) -> Result<Vec<JsImage>, JsError> {
+    if contains_artifacts(data) {
+        return Ok(Vec::new());
+    }
     extract_bounded(data, 50, 64 * 1024 * 1024)
 }
 pub fn extract_js(data: &mut Value) -> Result<Vec<JsImage>, JsError> {
@@ -24,8 +27,88 @@ fn extract_bounded(
         object.insert("scroll".into(), scroll);
     }
     let mut images = Vec::new();
-    visit(data, &mut images, 0, max_images, max_bytes)?;
+    visit(data, &mut images, 0, max_images, max_bytes, &mut |_, _| {
+        Err(JsError::new(
+            "invalid_image",
+            "artifact reader context is required",
+        ))
+    })?;
     Ok(images)
+}
+
+pub fn extract_with(
+    data: &mut Value,
+    max_images: usize,
+    max_bytes: usize,
+    resolve: &mut dyn FnMut(mcu_engine::CaptureArtifact, Value) -> Result<JsImage, JsError>,
+) -> Result<Vec<JsImage>, JsError> {
+    if let Some(object) = data.as_object_mut() {
+        object.remove("__mcuNewElementIds");
+    }
+    if let Some(object) = data.as_object_mut()
+        && let Some(scroll) = object.remove("axScroll").filter(|value| !value.is_null())
+    {
+        object.insert("scroll".into(), scroll);
+    }
+    let mut images = Vec::new();
+    let outcome = visit(data, &mut images, 0, max_images, max_bytes, resolve);
+    if let Err(error) = outcome {
+        strip_image_payloads(data);
+        return Err(error);
+    }
+    Ok(images)
+}
+
+pub fn contains_artifacts(data: &Value) -> bool {
+    contains_at(data, 0)
+}
+fn contains_at(data: &Value, depth: usize) -> bool {
+    if depth > 64 {
+        return true;
+    }
+    data.get("screenshot")
+        .and_then(|image| image.get("artifact"))
+        .is_some_and(|value| !value.is_null())
+        || data
+            .get("steps")
+            .and_then(Value::as_array)
+            .is_some_and(|steps| steps.iter().any(|step| contains_at(step, depth + 1)))
+        || ["capture", "finalCapture"].into_iter().any(|key| {
+            data.get(key)
+                .is_some_and(|value| contains_at(value, depth + 1))
+        })
+}
+
+pub fn strip_image_payloads(data: &mut Value) {
+    strip_at(data, 0);
+}
+fn strip_at(data: &mut Value, depth: usize) {
+    if depth > 64 {
+        *data = json!({"imageOutputError":"nested image depth exceeded"});
+        return;
+    }
+    if let Some(image) = data.get_mut("screenshot").and_then(Value::as_object_mut) {
+        for key in [
+            "artifact",
+            "data",
+            "png",
+            "imageHandle",
+            "imageIndex",
+            "contentIndex",
+        ] {
+            image.remove(key);
+        }
+    }
+    if let Some(steps) = data.get_mut("steps").and_then(Value::as_array_mut) {
+        for step in steps {
+            strip_at(step, depth + 1);
+        }
+    }
+    for key in ["capture", "finalCapture"] {
+        if let Some(value) = data.get_mut(key) {
+            strip_at(value, depth + 1);
+        }
+    }
 }
 
 fn visit(
@@ -34,6 +117,7 @@ fn visit(
     depth: usize,
     max_images: usize,
     max_bytes: usize,
+    resolve: &mut dyn FnMut(mcu_engine::CaptureArtifact, Value) -> Result<JsImage, JsError>,
 ) -> Result<(), JsError> {
     if depth > 64 {
         return Err(JsError::new(
@@ -42,35 +126,76 @@ fn visit(
         ));
     }
     if let Some(image) = data.get_mut("screenshot").and_then(Value::as_object_mut) {
+        let artifact = image.remove("artifact").filter(|value| !value.is_null());
         let encoded = image.remove("data");
         let raw = image.remove("png");
-        let bytes = match encoded.or(raw) {
-            Some(Value::String(encoded)) => STANDARD
-                .decode(encoded)
-                .map_err(|_| JsError::new("invalid_image", "invalid encoded action screenshot"))?,
-            Some(Value::Array(bytes)) => bytes
+        let mut resolved = if let Some(artifact) = artifact {
+            let has_body = [&encoded, &raw]
                 .into_iter()
-                .map(|value| {
-                    value
-                        .as_u64()
-                        .and_then(|value| u8::try_from(value).ok())
-                        .ok_or_else(|| {
-                            JsError::new("invalid_image", "invalid action screenshot bytes")
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?,
-            Some(Value::Null) | None => Vec::new(),
-            _ => {
+                .flatten()
+                .any(|value| match value {
+                    Value::String(value) => !value.is_empty(),
+                    Value::Array(value) => !value.is_empty(),
+                    Value::Null => false,
+                    _ => true,
+                });
+            if has_body {
                 return Err(JsError::new(
                     "invalid_image",
-                    "invalid action screenshot payload",
+                    "capture artifact and inline body are mutually exclusive",
                 ));
             }
+            let artifact = serde_json::from_value(artifact).map_err(|_| {
+                JsError::new("invalid_image", "malformed capture artifact descriptor")
+            })?;
+            let mut metadata = Value::Object(image.clone());
+            for key in ["imageIndex", "contentIndex", "imageHandle"] {
+                metadata.as_object_mut().unwrap().remove(key);
+            }
+            Some(resolve(artifact, metadata)?)
+        } else {
+            let bytes = match encoded.or(raw) {
+                Some(Value::String(encoded)) => STANDARD.decode(encoded).map_err(|_| {
+                    JsError::new("invalid_image", "invalid encoded action screenshot")
+                })?,
+                Some(Value::Array(bytes)) => bytes
+                    .into_iter()
+                    .map(|value| {
+                        value
+                            .as_u64()
+                            .and_then(|value| u8::try_from(value).ok())
+                            .ok_or_else(|| {
+                                JsError::new("invalid_image", "invalid action screenshot bytes")
+                            })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+                Some(Value::Null) | None => Vec::new(),
+                _ => {
+                    return Err(JsError::new(
+                        "invalid_image",
+                        "invalid action screenshot payload",
+                    ));
+                }
+            };
+            if bytes.is_empty() {
+                None
+            } else {
+                let (_, _, mime) = mcu_js::image_dimensions(&bytes)?;
+                Some(JsImage {
+                    bytes: bytes.into(),
+                    mime_type: mime,
+                    metadata: Value::Object(image.clone()),
+                    provenance: None,
+                })
+            }
         };
-        if !bytes.is_empty() {
-            let (width, height, mime) = mcu_js::image_dimensions(&bytes)?;
+        if let Some(mut resolved) = resolved.take() {
             if images.len() >= max_images
-                || images.iter().map(|image| image.bytes.len()).sum::<usize>() + bytes.len()
+                || images
+                    .iter()
+                    .map(|image| image.bytes.len())
+                    .sum::<usize>()
+                    .saturating_add(resolved.bytes.len())
                     > max_bytes
             {
                 return Err(JsError::new(
@@ -80,27 +205,32 @@ fn visit(
                     ),
                 ));
             }
+            let (width, height, mime) = mcu_js::image_dimensions(&resolved.bytes)?;
             image.insert("mimeType".into(), json!(mime));
             image.insert("pixelWidth".into(), json!(width));
             image.insert("pixelHeight".into(), json!(height));
             image.insert("imageIndex".into(), json!(images.len()));
-            images.push(JsImage {
-                bytes,
-                mime_type: mime,
-                metadata: Value::Object(image.clone()),
-            });
+            resolved.metadata = Value::Object(image.clone());
+            images.push(resolved);
         }
     }
     if let Some(steps) = data.get_mut("steps").and_then(Value::as_array_mut) {
         for step in steps {
-            visit(step, images, depth + 1, max_images, max_bytes)?;
+            visit(step, images, depth + 1, max_images, max_bytes, resolve)?;
         }
     }
     if let Some(capture) = data.get_mut("capture") {
-        visit(capture, images, depth + 1, max_images, max_bytes)?;
+        visit(capture, images, depth + 1, max_images, max_bytes, resolve)?;
     }
     if let Some(final_capture) = data.get_mut("finalCapture") {
-        visit(final_capture, images, depth + 1, max_images, max_bytes)?;
+        visit(
+            final_capture,
+            images,
+            depth + 1,
+            max_images,
+            max_bytes,
+            resolve,
+        )?;
     }
     Ok(())
 }

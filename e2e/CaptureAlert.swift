@@ -1,7 +1,7 @@
 // Test-only, VM-only. Answers the macOS Screen Recording alert raised for one named app the way the
 // user who started that capture would: it presses the alert's Allow button and nothing else. The
 // distribution suite runs it from the guest's Terminal session, which holds Accessibility.
-//   capture-alert <app name> <wait ms>
+//   capture-alert <JSON app names> <wait ms> [inspect]
 // Prints one JSON object with every text and button title of each matching alert as evidence.
 import AppKit
 import ApplicationServices
@@ -64,9 +64,14 @@ func notificationWindows() -> [Alert] {
   }
   return found
 }
-/// Alerts whose text names the app. Other alerts are never pressed.
-func alerts(naming needle: String) -> [Alert] {
-  notificationWindows().filter { $0.texts.contains(where: { $0.lowercased().contains(needle) }) }
+/// Only the exact ScreenCaptureKit consent wording for the suite's known bundle names.
+/// A matching app name in a different notification is not sufficient authority to press it.
+func alerts(naming names: [String]) -> [Alert] {
+  notificationWindows().filter { alert in
+    names.contains { name in
+      alert.texts.contains("“\(name)” is requesting to bypass the system private window picker and directly access your screen and audio.")
+    }
+  }
 }
 func now() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
 var report: [String: Any] = ["startedAt": now(), "trusted": AXIsProcessTrusted()]
@@ -78,17 +83,24 @@ func finish(_ outcome: String, _ status: Int32) -> Never {
   exit(status)
 }
 let arguments = CommandLine.arguments
-guard arguments.count == 3, let wait = Int(arguments[2]), wait >= 0 else {
-  finish("usage", 64)
-}
-let needle = arguments[1].lowercased()
+guard (3...4).contains(arguments.count), let wait = Int(arguments[2]), wait >= 0,
+  let namesData = arguments[1].data(using: .utf8),
+  let names = try? JSONDecoder().decode([String].self, from: namesData), !names.isEmpty,
+  names.allSatisfy({ !$0.isEmpty }), arguments.count == 3 || arguments[3] == "inspect"
+else { finish("usage", 64) }
 // Without Accessibility every scan is empty, which must never read as "no alert".
 guard AXIsProcessTrusted() else { finish("untrusted", 3) }
+if arguments.count == 4 {
+  report["others"] = notificationWindows().prefix(16).map {
+    ["pid": Int($0.pid), "texts": $0.texts.map { String($0.prefix(500)) }, "buttons": $0.buttons.map(\.0)]
+  }
+  finish("observed", 0)
+}
 let deadline = Date().addingTimeInterval(Double(wait) / 1000)
-var seen = alerts(naming: needle)
+var seen = alerts(naming: names)
 while seen.isEmpty && Date() < deadline {
   usleep(200_000)
-  seen = alerts(naming: needle)
+  seen = alerts(naming: names)
 }
 guard !seen.isEmpty else {
   // Evidence for a wording this helper does not recognize: whatever else the agent shows.
@@ -108,7 +120,6 @@ for _ in 0..<4 {
   ]
   guard
     let allow = alert.buttons.first(where: { $0.0 == "Allow" })
-      ?? alert.buttons.first(where: { $0.0.hasPrefix("Allow") })
   else {
     answers.append(row)
     report["answers"] = answers
@@ -122,7 +133,7 @@ for _ in 0..<4 {
   let settle = Date().addingTimeInterval(10)
   repeat {
     usleep(200_000)
-    seen = alerts(naming: needle)
+    seen = alerts(naming: names)
   } while seen.count >= before && Date() < settle
   if result != .success || seen.count >= before { break }
 }

@@ -9,7 +9,6 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type BrowserContext, chromium } from "playwright-core";
 import { productAppPath } from "../scripts/product-entrypoints.js";
-import { pngPixel } from "../src/png-pixel.js";
 import { chromeForTesting, nativeHostManifest } from "./browser-harness.js";
 import { browserNativeBatchResize } from "./browser-native-batch-resize.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
@@ -21,6 +20,10 @@ import {
   browserCompatResponse,
   browserCompatScenarios,
 } from "./rust-browser-compat-scenarios.js";
+import {
+  verifyBrowserImageOutput,
+  verifyBrowserScreenshotRedaction,
+} from "./rust-browser-image-output.js";
 import {
   retainedClosureScenarios,
   retainedSurfaceGaps,
@@ -258,24 +261,8 @@ try {
     await page.locator("input[type=password]").inputValue(),
     "private-password-canary",
   );
-  const captured = await cell("await tab.getScreenshot();");
-  const image = captured.content.find((item) => item.type === "image");
-  assert(image);
-  const png = Buffer.from(image.data, "base64");
-  await writeFile(resolve(artifact, "redacted-browser.png"), png);
-  const secretBox = await page.locator("input[type=password]").boundingBox();
-  assert(secretBox);
-  const ratio = await page.evaluate(() => devicePixelRatio);
-  const masked = pngPixel(
-    png,
-    Math.round((secretBox.x + 5) * ratio),
-    Math.round((secretBox.y + 5) * ratio),
-  );
-  assert.deepEqual(
-    [masked.r, masked.g, masked.b, masked.a],
-    [0, 0, 0, 255],
-    "password box is opaque, not just bullet-masked",
-  );
+  await verifyBrowserImageOutput(root, serverEnv, url, artifact, context);
+  await verifyBrowserScreenshotRedaction(cell, page, artifact);
   await cell(
     "await tab.playwright.getByRole('button',{name:'Increment',exact:true}).click();",
   );

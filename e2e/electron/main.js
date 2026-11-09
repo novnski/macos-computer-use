@@ -86,6 +86,25 @@ app.whenReady().then(() => {
       contextIsolation: true,
     },
   });
+  let canvasLayout = [];
+  function publish() {
+    state.window = window.getBounds();
+    state.content = window.getContentBounds();
+    state.focused = window.isFocused();
+    // The renderer reports content-local geometry. Reproject it after native window moves,
+    // which do not trigger the renderer's resize or layout handlers.
+    state.canvasControls = canvasLayout.map((control) => ({
+      key: control.key,
+      text: control.text,
+      rect: {
+        x: state.content.x + control.x,
+        y: state.content.y + control.y,
+        width: control.width,
+        height: control.height,
+      },
+    }));
+    write();
+  }
   window.loadFile(path.join(__dirname, "index.html"));
   window.once("ready-to-show", () => {
     window.setIgnoreMouseEvents(true);
@@ -94,8 +113,7 @@ app.whenReady().then(() => {
     else window.blur();
     state.ready = true;
     state.revealed = false;
-    state.focused = window.isFocused();
-    write();
+    publish();
   });
   setTimeout(() => app.quit(), 15 * 60 * 1000);
   ipcMain.on("fixture", (_event, message) => {
@@ -111,20 +129,8 @@ app.whenReady().then(() => {
     if (message.type === "fake") state.fakeClicks.push(message.target);
     if (message.type === "fakeVisible") state.fakeVisible = message.value;
     if (message.type === "visibility") state.visibility = message.value;
-    if (message.type === "layout") {
-      const content = window.getContentBounds();
-      state.canvasControls = message.controls.map((control) => ({
-        key: control.key,
-        text: control.text,
-        rect: {
-          x: content.x + control.x,
-          y: content.y + control.y,
-          width: control.width,
-          height: control.height,
-        },
-      }));
-    }
-    write();
+    if (message.type === "layout") canvasLayout = message.controls;
+    publish();
   });
   setInterval(() => {
     if (statePath) {
@@ -143,10 +149,7 @@ app.whenReady().then(() => {
         }
       } catch {}
     }
-    state.window = window.getBounds();
-    state.content = window.getContentBounds();
-    state.focused = window.isFocused();
-    write();
+    publish();
   }, 100);
 });
 app.on("window-all-closed", () => app.quit());

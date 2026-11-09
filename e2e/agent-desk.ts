@@ -127,6 +127,8 @@ export const note = (name: string, status: string, detail?: unknown) => {
 
 // Fixture apps: one binary in two bundles, plus its read-only probe mode.
 await mkdir(fixtureDir, { recursive: true });
+const fixtureMain = resolve(fixtureDir, "main.swift");
+await copyFile(resolve(root, "e2e/AgentDeskFixture.swift"), fixtureMain);
 execFileSync(
   "xcrun",
   [
@@ -135,7 +137,8 @@ execFileSync(
     "5",
     "-framework",
     "AppKit",
-    "e2e/AgentDeskFixture.swift",
+    fixtureMain,
+    "e2e/AgentDeskGeometry.swift",
     "-o",
     binary,
   ],
@@ -222,6 +225,8 @@ export const env = Object.fromEntries(
     ...process.env,
     MACOS_COMPUTER_USE_SOCKET_PATH: socket,
     MACOS_COMPUTER_USE_APP_PATH: workerApp,
+    // The replacement must recover this run's journal, even when other engines are active.
+    MACOS_COMPUTER_USE_DESKTOP_STATE_DIR: resolve(dir, "desktop-state"),
   }).filter(
     (entry): entry is [string, string] =>
       entry[1] !== undefined && entry[0] !== "MACOS_COMPUTER_USE_WORKER_MODE",

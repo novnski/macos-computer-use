@@ -130,11 +130,12 @@ pub(crate) fn probe_owner_health(
         trace: Box::new(TraceContext::root()),
         timeout_ms: 5_000,
         deadline_monotonic_ns: None,
-        session_id: "worker-health-recovery".into(),
+        session_id: EngineTarget::Unbound("worker-health-recovery".into()),
         input_wait_ms: 0,
         activity_client: Some("Worker health recovery".into()),
         activity_summary: None,
         progress: false,
+        capture_artifact_v1: false,
         request: Box::new(EngineRequest::Health),
     };
     if write_json_line(&mut stream, &message).is_err() || stream.set_nonblocking(true).is_err() {

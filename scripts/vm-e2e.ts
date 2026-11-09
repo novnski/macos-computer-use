@@ -22,6 +22,7 @@ import {
   rest,
   root,
   shared,
+  stagedPerformanceEnvironment,
   start,
   status,
   sync,
@@ -31,7 +32,10 @@ import {
 } from "./vm-e2e-host.js";
 import { allSuites, ordinarySuites } from "./vm-e2e-suites.js";
 import { approveCapture, pinDisplay } from "./vm-e2e-swift.js";
-import { boundedSuiteCommand } from "./vm-suite-timeout.js";
+import {
+  marksAwareSuiteLine,
+  marksSupervisorGrace,
+} from "./vm-marks-foreground.js";
 import { resetTerminalWindows } from "./vm-terminal-session.js";
 import { timed, timedSync, vmPhases } from "./vm-timing.js";
 
@@ -57,10 +61,11 @@ while [[ -n "$frontier" ]]; do
 done
 extras=$(ps -axo pid=,command= | awk -v self=$$ '$1 != self && (index($0, "/Library/Caches/macos-computer-use/vm-helpers/") || index($0, "/macos-computer-use/build/") || index($0, "/macos-computer-use/artifacts/") || index($0, "/macos-computer-use/test-worker/") || index($0, "/macos-computer-use/dist/server.js") || index($0, "/macos-computer-use/dist/gateway.js")) { print $1 }')
 targets="$all $extras"
+${marksSupervisorGrace}
 for pid in \${(z)targets}; do
   kill -TERM "$pid" 2>/dev/null || true
 done
-sleep 1
+sleep "$mcu_marks_grace"
 for pid in \${(z)targets}; do
   kill -0 "$pid" 2>/dev/null && kill -KILL "$pid" 2>/dev/null || true
 done
@@ -81,6 +86,9 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
       "#!/bin/zsh",
       tools,
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      ...Object.entries(stagedPerformanceEnvironment).map(
+        ([key, value]) => `export ${key}='${value.replaceAll("'", "'\\''")}'`,
+      ),
       `export MACOS_COMPUTER_USE_E2E_RUNTIME=${productRuntime()}`,
       ...body,
       `touch "${shared}/out/${stamp}/DONE"`,
@@ -193,6 +201,9 @@ async function run(selected: string[]) {
       `cd ${guestRepo}`,
       "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
       "export MACOS_COMPUTER_USE_E2E_VM=1",
+      ...(process.env.MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS === "1"
+        ? ["export MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS=1"]
+        : []),
       ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL === "1"
         ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL=1"]
         : []),
@@ -211,12 +222,8 @@ async function run(selected: string[]) {
       `bun run install:browser > ${logs}/install-browser.log 2>&1`,
       `approve=$(bun scripts/vm-guest-helper.ts approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
       `display=$(bun scripts/vm-guest-helper.ts display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
-      ...names.map(
-        (name) =>
-          // Terminal stands in for the user's app: macOS 14 leaves no app in front once a
-          // suite's fixture quits, and suites check that the user's app keeps the foreground.
-          // Each suite is bounded, so one that hangs cannot stop the run before its export.
-          `open -a Terminal; sleep 1; start=$(date +%s); ${boundedSuiteCommand(name, allSuites[name], rustForegroundSuites && (name === "native-actions" || name === "system-ui" || name === "agent-desk-guard") ? `MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE="$mcu_fg_dir/${name}.json" ` : "")} > ${logs}/${name}.log 2>&1; echo "${name} $? $(( $(date +%s) - start ))" >> ${logs}/exits.txt`,
+      ...names.map((name) =>
+        marksAwareSuiteLine(name, allSuites[name], logs, rustForegroundSuites),
       ),
       ...(rustForegroundSuites
         ? [
@@ -479,7 +486,7 @@ async function prepare() {
     throw new Error("Run bun run build on the host first");
   await checkArtifactCapacity(out); // Capacity failure must happen before boot or guest mutation.
   await timed("boot", () => start(false));
-  timedSync("sync", sync);
+  await timed("sync", sync);
   guest(
     `${tools}; cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
   );

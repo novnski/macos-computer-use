@@ -113,7 +113,9 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<(), EngineError> {
         let live = store.get_for_pixel(&source.id, control.session_id())?;
-        if live.authority_family != source.expected.authority_family
+        if live.authority_mode != source.expected.authority_mode
+            || live.elements != source.expected.elements
+            || live.authority_family != source.expected.authority_family
             || live.authority_kind != source.expected.authority_kind
             || live.created != source.expected.created
             || live.freshness_generation != source.expected.freshness_generation

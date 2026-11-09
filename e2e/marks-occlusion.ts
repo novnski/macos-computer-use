@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { launchInBackground } from "./focus-guard.js";
@@ -16,10 +15,8 @@ import {
   placed,
   popupApp,
   readJSON,
-  state,
   stopFixture,
   until,
-  unverified,
 } from "./marks-runtime.js";
 export async function runOcclusion({
   electronPid,
@@ -154,43 +151,4 @@ export async function runOcclusion({
   );
   electronSummary.occluded = { ...occluded, findings: occludedFindings };
   await stopFixture(cover, popupApp);
-  if (state.vmDesk) {
-    const moved = await call("macos_agent_desk", {
-      action: "move",
-      app: electronPid,
-    });
-    const deskMarks = await observeMarks(electronPid);
-    const button = deskMarks.observation.marks?.items.find(
-      (mark) => mark.label === "Increment",
-    );
-    const beforeDesk = (await readElectron()).counter;
-    assert.ok(button, "Electron Increment mark on the Agent Desk");
-    await call("macos_click", {
-      observationId: deskMarks.observation.observationId,
-      markId: button.id,
-    });
-    const afterDesk = await until(
-      readElectron,
-      (value) => value.counter === beforeDesk + 1,
-      4000,
-    );
-    check(
-      "electron on Agent Desk: captures and mark clicks reach the app",
-      !!deskMarks.image && !!afterDesk,
-      { moved: moved.data, before: beforeDesk, after: afterDesk?.counter },
-    );
-    electronSummary.agentDesk = {
-      moved: moved.data,
-      marks: deskMarks.observation.marks?.count,
-      before: beforeDesk,
-      after: afterDesk?.counter,
-    };
-    await call("macos_agent_desk", { action: "release", app: electronPid });
-  } else {
-    unverified.push({
-      step: "electron on the Agent Desk",
-      reason:
-        "Virtual-display attachment is exercised only in explicit VM foreground runs; it can rearrange a physical user's windows.",
-    });
-  }
 }

@@ -16,6 +16,7 @@ import {
   StdioClientTransport,
 } from "@modelcontextprotocol/client/stdio";
 import { toolProfiles } from "../e2e/fixtures/public-tool-profiles.js";
+import { publicReleaseCatalog } from "../e2e/public-release-catalog.js";
 import { productExecutable, productRuntime } from "./product-entrypoints.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -109,6 +110,10 @@ async function measure(profile?: string): Promise<Measured> {
 }
 
 const profiles = Object.keys(toolProfiles);
+const releasedNames =
+  productRuntime() === "rust"
+    ? (await publicReleaseCatalog(root)).map((tool) => String(tool.name))
+    : undefined;
 const results = await Promise.all([
   measure(),
   ...profiles.map((profile) => measure(profile)),
@@ -276,9 +281,11 @@ for (const result of results) {
         .join(", ")}`,
     );
   const declared =
-    result.profile === "default"
-      ? toolProfiles.core
-      : toolProfiles[result.profile as keyof typeof toolProfiles];
+    result.profile === "full" && releasedNames
+      ? releasedNames
+      : result.profile === "default"
+        ? toolProfiles.core
+        : toolProfiles[result.profile as keyof typeof toolProfiles];
   if (declared) {
     const expected = [...declared].sort();
     if (JSON.stringify(expected) !== JSON.stringify(result.names))
@@ -295,7 +302,7 @@ for (const result of results) {
 if (productRuntime() === "rust") {
   for (const result of results) {
     const expected =
-      result.profile === "full" ? 42 : result.profile === "js-only" ? 3 : 18;
+      result.profile === "full" ? 41 : result.profile === "js-only" ? 3 : 18;
     if (
       result.names.length !== expected ||
       result.names.some((name) => name.startsWith("mcu_rust_"))

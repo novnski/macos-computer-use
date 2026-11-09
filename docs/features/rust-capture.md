@@ -10,7 +10,10 @@ ID must belong to the resolved app and map unambiguously to one of its AX window
 the focused/main AX window (or the app's sole window) must match exactly one owned Quartz window. Matching uses geometry;
 when headless AX and Quartz origins differ, dimensions must identify exactly one candidate in the
 owner's entire window list. No nearest-window fallback authorizes pixels. Windows on other Spaces
-remain eligible.
+remain eligible. Capture selection enumerates the full WindowServer ID list and then resolves
+its descriptions, using the same public CoreGraphics path as observation. ScreenCaptureKit also
+requests off-screen windows. Explicit-ID ownership, unique AX matching, geometry revalidation and
+secure-field scans still apply before any pixels are returned.
 An explicit ID also requires the reverse AX-to-Quartz mapping to be unique: an unexposed
 sibling with the same geometry cannot borrow another AX window's privacy scan.
 
@@ -152,3 +155,28 @@ The public Rust artifact reports p50 75.3 ms, p95 172.3 ms and 702 maximum metad
 20 native samples. It labels that result `measured_only`; no alternating baseline, rotated/physical
 multi-display, whole-display or video/session pass is claimed. This completes `RM-025A`, not the
 parent `RM-025` task.
+
+## Capture stabilization candidate (2026-11-09)
+
+Failed JavaScript captures clear the binding's retained image metadata and mark image authority
+invalid even when the binding has never captured successfully. Coordinate input checks this state
+before a hidden tree refresh, returning `screenshot_required`. An explicit tree read restores element
+input only. A successful new capture restores coordinate input. `coherence` phase 3 covers both
+previous-image and first-capture failures, zero returned images, later element input and recovery.
+Its first-capture cases also cover coordinate-to-coordinate and element-to-coordinate drags.
+After a successful capture, malformed coordinate lengths and nonfinite endpoints must still be
+refused without changing fixture clicks or text.
+
+`perception-fingerprint` keeps changing its private suffix on every value getter until explicitly
+disarmed, while preserving the public 4,000-character prefix. Its two refusal rounds use
+`macos_screenshot`, whose required-image contract must return `observation_changed` after retries.
+A plain `macos_observe` may instead return a fresh text-only successor with `screenshotSkipped`.
+The fixture records switch/read counts and requires no image, no stale click and no action-gate
+acknowledgement from a failed pair. These candidate checks still require the central macOS 27 VM
+run. No runtime acceptance is established by the source changes.
+
+Truncated-tree pairing remains strict. The native walker defers children after the first 150 and
+rotates each completed batch into preorder. At the 500-row limit, boundary churn can change the
+published sequence. A stable-prefix follow-up must trim the already-retained observation and its
+capture alias before publishing, and omit OCR/mark targets derived from discarded rows. Comparing
+sets or shortening only the serialized tree would retain authority over unseen controls.

@@ -288,6 +288,7 @@ impl NativeJsBridge {
 impl JsBridge for NativeJsBridge {
     fn image_delivered(&self, handle: &str, control: &JsCallContext) -> Result<(), JsError> {
         control.check()?;
+        self.result_image(&json!({"nativeImageHandle":handle}), control)?;
         let pair = {
             let mut images = self.images.lock().expect("JS images");
             let image = images
@@ -352,23 +353,16 @@ impl JsBridge for NativeJsBridge {
                 "mismatched native capture reply",
             ));
         };
-        let (width, height) = mcu_js::png_dimensions(&capture.png)?;
-        if width != capture.pixel_width || height != capture.pixel_height {
-            return Err(JsError::new(
-                "invalid_image",
-                "capture geometry does not match its PNG",
-            ));
-        }
-        control.check()?;
-        Ok(JsImage {
-            bytes: capture.png,
-            mime_type: "image/png",
-            metadata: json!({
-                "windowId": capture.window_id, "pixelWidth": width, "pixelHeight": height,
-                "frame": capture.frame, "redactions": capture.redactions,
-                "captureEngine": capture.capture_engine, "coordinateInput": false,
-            }),
-        })
+        super::production_shape::resolve_capture_image(
+            self.caller.engine.clone(),
+            &self.caller.session_id,
+            capture,
+            control.trace.child(),
+            mcu_engine::RequestControl::with_timeout_for_session(
+                control.deadline.saturating_duration_since(Instant::now()),
+                self.caller.session_id.clone(),
+            ),
+        )
     }
 
     fn call(&self, method: &str, args: Value, control: &JsCallContext) -> Result<Value, JsError> {

@@ -24,7 +24,7 @@ import { phase1 } from "./lease-video-phase-01.js";
 import { phase2 } from "./lease-video-phase-02.js";
 import { phase3 } from "./lease-video-phase-03.js";
 import { signForTests } from "./sign.js";
-import { socketPath } from "./socket-dir.js";
+import { cleanupSocketDirectory, socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 export const root = resolve(import.meta.dir, "..");
@@ -89,6 +89,12 @@ run(
   "xcrun",
   ["swiftc", "e2e/ExternalInput.swift", "-o", injector],
   "external input",
+);
+export const operatorMenuHelper = resolve(dir, "operator-menu");
+run(
+  "xcrun",
+  ["swiftc", "e2e/RustOperatorMenu.swift", "-o", operatorMenuHelper],
+  "Rust operator menu helper",
 );
 export const menuHelper = resolve(dir, "menu");
 run("xcrun", ["swiftc", "e2e/SetupAX.swift", "-o", menuHelper], "menu helper");
@@ -177,19 +183,34 @@ export function probe(file: string) {
   };
 }
 
-export const client = new Client({ name: "lease-video-e2e", version: "0.1.0" });
-await client.connect(
-  new StdioClientTransport({
-    ...productLaunch(root, "mcp", {
-      ...process.env,
-      MACOS_COMPUTER_USE_APP_PATH: workerApp,
-      MACOS_COMPUTER_USE_SOCKET_PATH: socket,
-      MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
-    } as Record<string, string>),
-    cwd: dir,
-    stderr: "pipe",
-  }),
-);
+async function connectClient() {
+  const connection = new Client({ name: "lease-video-e2e", version: "0.1.0" });
+  try {
+    await connection.connect(
+      new StdioClientTransport({
+        ...productLaunch(root, "mcp", {
+          ...process.env,
+          MACOS_COMPUTER_USE_APP_PATH: workerApp,
+          MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+          MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+        } as Record<string, string>),
+        cwd: dir,
+        stderr: "pipe",
+      }),
+    );
+    return connection;
+  } catch (error) {
+    await connection.close().catch(() => {});
+    throw error;
+  }
+}
+export let client = await connectClient();
+/** Call only after this suite observed its old isolated engine exit. No action is replayed. */
+export async function reconnectAfterEngineExit() {
+  await client.close().catch(() => {});
+  client = await connectClient();
+}
+
 export type Result = {
   ok: boolean;
   data: Record<string, unknown>;
@@ -240,7 +261,7 @@ export async function observeTarget() {
     if (intervention?.requiresRequery === false) break;
     await Bun.sleep(800);
   }
-  return data as { observationId: string };
+  return data as { observationId: string; windows: { windowId: number }[] };
 }
 export async function userRestored(label: string, before: FixtureState) {
   const after = await until(
@@ -316,18 +337,27 @@ export function workerCommand(pid: number) {
   }
 }
 
-/**
- * Only ever signal this run's isolated daemon. The Rust `mcu worker-daemon SOCKET` keeps the
- * private socket on `mcu-server --daemon SOCKET`; the PID that permissions reports is the staged
- * test worker app, which never takes the socket argument. Both identities are required.
- */
+/** Only signal the staged worker PID that actually holds this run's private engine socket. */
 export function isolatedDaemon(pid: number) {
-  const servesSocket = execFileSync("ps", ["-axo", "command="], {
-    encoding: "utf8",
-  })
-    .split("\n")
-    .some((line) => line.includes("--daemon") && line.includes(socket));
-  return servesSocket && workerCommand(pid).includes(workerApp);
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  const executable = resolve(
+    workerApp,
+    "Contents/MacOS/macos-computer-use-worker",
+  );
+  const command = workerCommand(pid).trim();
+  if (command !== executable && !command.startsWith(`${executable} `))
+    return false;
+  const descriptors = spawnSync(
+    "/usr/sbin/lsof",
+    ["-n", "-a", "-p", String(pid), "-U", "-Fn"],
+    { encoding: "utf8" },
+  );
+  return (
+    descriptors.status === 0 &&
+    descriptors.stdout
+      .split("\n")
+      .some((line) => line.split(" type=")[0] === `n${socket}.engine`)
+  );
 }
 
 export const pids = { user: 0, target: 0 };
@@ -513,6 +543,8 @@ try {
     probe,
     check,
     pids,
+    state,
+    observeTarget,
     get targetWindow() {
       return targetWindow;
     },
@@ -524,6 +556,8 @@ try {
     dir,
     skipped,
     menuHelper,
+    operatorMenuHelper,
+    reconnectAfterEngineExit,
     permissions,
     workerCommand,
     isolatedDaemon,
@@ -556,22 +590,21 @@ try {
   check("the suite kept the user's foreground", !focusChanged("end of suite"));
   const daemon = await permissions().catch(() => undefined);
   await client.close().catch(() => {});
-  if (daemon?.pid && isolatedDaemon(Number(daemon.pid))) {
-    try {
-      process.kill(Number(daemon.pid), "SIGTERM");
-    } catch {}
-  }
+  const cleanup = cleanupSocketDirectory({
+    socket: `${socket}.engine`,
+    identity: daemon,
+  });
   const counts = {
     passed: checks.filter((row) => row.status === "passed").length,
     failed: checks.filter((row) => row.status === "failed").length,
     blocked: checks.filter((row) => row.status === "blocked").length,
     skipped: checks.filter((row) => row.status === "skipped").length,
   };
-  const passed = !fatal && counts.failed === 0;
+  const passed = !fatal && counts.failed === 0 && cleanup.outcome === "passed";
   await writeFile(
     resolve(dir, "result.json"),
     JSON.stringify(
-      { passed, counts, fatal, worker: workerApp, checks, steps },
+      { passed, counts, fatal, cleanup, worker: workerApp, checks, steps },
       null,
       2,
     ),

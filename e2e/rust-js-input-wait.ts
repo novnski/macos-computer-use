@@ -5,7 +5,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { eventually } from "./rust-action-settle-helpers.js";
 import { resultText } from "./rust-js-connection.js";
 
-async function holdInput() {
+export async function holdInput() {
   const child = spawn(
     "/usr/bin/python3",
     [

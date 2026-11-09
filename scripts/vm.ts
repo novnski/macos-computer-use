@@ -33,13 +33,20 @@ import {
   vmState,
 } from "./vm-policy.js";
 
-const root = workflowRoot();
 const sessionStarted = performance.now();
 let [action = "help", version = "27", ...suites] = process.argv.slice(2);
 if (version.startsWith("--")) {
   suites.unshift(version);
   version = "27";
 }
+const benchmarkApiKey =
+  action === "bench" &&
+  !suites.includes("--no-agent") &&
+  !suites.includes("--plan")
+    ? process.env.ANTHROPIC_API_KEY
+    : undefined;
+process.env.ANTHROPIC_API_KEY = "";
+const root = workflowRoot();
 let plan: (ReturnType<typeof verificationPlan> & { vm: string }) | undefined;
 if (action === "verify") {
   const args = process.argv.slice(3);
@@ -171,7 +178,12 @@ if (action === "help" || action === "--help") {
   };
   process.on("SIGINT", signal);
   process.on("SIGTERM", signal);
-  async function step(name: string, args: string[], cleanup = false) {
+  async function step(
+    name: string,
+    args: string[],
+    cleanup = false,
+    modelApiKey?: string,
+  ) {
     if (interrupted && !cleanup) throw new Error("Session interrupted");
     const log = resolve(directory, `${name}.log`);
     const started = Date.now();
@@ -179,7 +191,13 @@ if (action === "help" || action === "--help") {
     const output = openSync(log, "w");
     const child = Bun.spawn(args, {
       cwd: root,
-      env: process.env,
+      env: {
+        ...process.env,
+        ANTHROPIC_API_KEY: modelApiKey ?? "",
+        ...(name === "build"
+          ? { MCU_PRODUCT_BUILD_PHASE_DIRECTORY: directory }
+          : {}),
+      },
       stdout: output,
       stderr: output,
       // Bound stalled build, suite and cleanup processes; guest shell cleanup runs on SIGTERM.
@@ -280,12 +298,15 @@ if (action === "help" || action === "--help") {
           "lab",
           "reset",
           "osworld",
+          ...(benchmark.baselineRoot
+            ? ["--baseline-root", benchmark.baselineRoot]
+            : []),
         ]);
         benchmarkResult = await runBenchmarkBatch(
           root,
           directory,
           benchmark,
-          step,
+          (name, args) => step(name, args, false, benchmarkApiKey),
         );
         if (!benchmarkResult.complete)
           throw new Error(

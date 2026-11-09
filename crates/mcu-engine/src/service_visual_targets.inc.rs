@@ -204,7 +204,7 @@ impl LocalEngine {
                     && value.created.elapsed() < Duration::from_secs(60)
             })
             .cloned();
-        if let Some(authority) = authority {
+        if let Some(mut authority) = authority {
             if authority.capture.app.pid != stored.app.pid
                 || authority.capture.app.bundle_id != stored.app.bundle_id
             {
@@ -212,6 +212,25 @@ impl LocalEngine {
             }
             #[cfg(target_os = "macos")]
             native::perception_validate_capture(&authority.capture, control)?;
+            {
+                let mut store = self.observation_store();
+                let destination = store.active.get_mut(to).ok_or(EngineError::StaleObservation)?;
+                if destination.owner_session != control.session_id() || destination.created != stored.created {
+                    return Err(EngineError::StaleObservation);
+                }
+                if authority.authority_mode == ObservationAuthorityMode::RetainedElementsOnly {
+                    if destination.authority_mode != ObservationAuthorityMode::RetainedElementsOnly {
+                        return Err(EngineError::StaleObservation);
+                    }
+                    destination.restrict_to_identities(&authority.authority_identities)?;
+                }
+                if destination.authority_mode == ObservationAuthorityMode::RetainedElementsOnly {
+                    authority.authority_mode = destination.authority_mode;
+                    authority.authority_identities = destination.identities();
+                    authority.targets.clear();
+                    authority.intents.clear();
+                }
+            }
             self.perception
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -228,6 +247,7 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<Option<([f64; 2], ObservedWindow)>, EngineError> {
         let stored = self.observation_store().get_for_pixel(observation_id, control.session_id())?;
+        stored.require_coordinate_authority()?;
         if stored.authority_kind == ObservationAuthorityKind::Observation {
             return Ok(None);
         }

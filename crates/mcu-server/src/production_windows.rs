@@ -53,6 +53,44 @@ pub fn read_withheld(state: &Value) -> PublicError {
     }
 }
 
+/// Preserve internal engine codes and expose the exact public window refusal.
+pub fn action_error(mut error: PublicError) -> PublicError {
+    if error.code == "unsupported_action" && error.details["windowCapability"] == "resize" {
+        error.code = "window_not_resizable".into();
+        return error;
+    }
+    let (code, message) = match (error.code.as_str(), error.details["windowRefusal"].as_str()) {
+        ("invalid_input", Some("frame_offscreen")) => (
+            "frame_offscreen",
+            "The requested frame would leave too little of the window visible. Nothing was sent.",
+        ),
+        ("invalid_input", Some("display_not_found")) => (
+            "display_not_found",
+            "The requested display is unavailable. Nothing was sent.",
+        ),
+        ("unsupported_action", Some("window_minimized")) => (
+            "window_minimized",
+            "The target window is minimized. Nothing was sent.",
+        ),
+        ("unsupported_action", Some("window_full_screen")) => (
+            "window_full_screen",
+            "The target window is in full screen. Nothing was sent.",
+        ),
+        ("unsupported_action", Some("full_screen_unsupported")) => (
+            "full_screen_unsupported",
+            "The target window does not support full screen through Accessibility. Nothing was sent.",
+        ),
+        ("unsupported_action", Some("space_switch_not_allowed")) => (
+            "space_switch_not_allowed",
+            "The operation would switch Spaces without authorization. Nothing was sent.",
+        ),
+        _ => return error,
+    };
+    error.code = code.into();
+    error.message = message.into();
+    error
+}
+
 pub fn window(value: &mut Value) {
     if value.get("id").is_none() {
         return;

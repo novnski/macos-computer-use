@@ -15,6 +15,9 @@ pub struct ResultShape {
     count: AtomicU64,
     pub resources: super::production_resources::ResultLinks,
     notice_given: AtomicBool,
+    inline_encodes: AtomicU64,
+    legacy_decodes: AtomicU64,
+    materialized: std::sync::Mutex<std::collections::HashMap<String, ImageMaterialization>>,
 }
 
 // One original content block can become two blocks (a text/resource pair or an image/error
@@ -25,6 +28,8 @@ struct ContentSegment {
     original_text: bool,
     original_image: bool,
     split_text: bool,
+    witness: Option<ImageWitness>,
+    provenance: Option<std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
 }
 
 enum TextAccess {
@@ -33,10 +38,13 @@ enum TextAccess {
     File { path: PathBuf, bytes: u64 },
 }
 
-/// Per-call delivery witness; it contains positions only and retains no result data.
+/// Per-call source positions and private provenance, without retaining encoded image bytes.
 pub(super) struct ShapeDelivery {
     text_sources: Vec<(usize, TextAccess)>,
     pub image_positions: Vec<usize>,
+    image_witnesses: std::collections::HashMap<usize, ImageWitness>,
+    image_provenance:
+        std::collections::HashMap<usize, std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
     pub source_positions: Vec<usize>,
 }
 
@@ -79,6 +87,9 @@ impl ResultShape {
             count: AtomicU64::new(0),
             resources: super::production_resources::ResultLinks::from_env()?,
             notice_given: AtomicBool::new(false),
+            inline_encodes: AtomicU64::new(0),
+            legacy_decodes: AtomicU64::new(0),
+            materialized: Default::default(),
         })
     }
 
@@ -166,76 +177,6 @@ impl ResultShape {
         self.images == "file" || self.images == "auto" && gateway && !inline
     }
 
-    fn save(&self, data: &str, mime: &str) -> Result<serde_json::Value, String> {
-        let bytes = STANDARD.decode(data).map_err(|_| "invalid base64 image")?;
-        if bytes.len() > 32 * 1024 * 1024 {
-            return Err("image exceeds byte budget".into());
-        }
-        let extension = match mime {
-            "image/png" => "png",
-            "image/jpeg" => "jpg",
-            "image/gif" => "gif",
-            "image/webp" => "webp",
-            _ => return Err("unsupported image type".into()),
-        };
-        let path = self.private_file(&bytes, extension)?;
-        let mut image =
-            json!({"path":path,"mimeType":mime,"bytes":bytes.len(),"expiresInSeconds":1800});
-        if let Ok((width, height, _)) = mcu_js::image_dimensions(&bytes) {
-            image["width"] = json!(width);
-            image["height"] = json!(height);
-        }
-        Ok(json!({"imageFile": image}))
-    }
-
-    fn private_file(&self, bytes: &[u8], extension: &str) -> Result<PathBuf, String> {
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder
-            .create(&self.directory)
-            .map_err(|error| error.to_string())?;
-        // UUID owner directories must be real directories, never another session's symlink.
-        if !std::fs::symlink_metadata(&self.directory)
-            .map_err(|error| error.to_string())?
-            .is_dir()
-        {
-            return Err("image owner directory is not a directory".into());
-        }
-        let path = self.directory.join(format!(
-            "image-{}.{}",
-            self.count.fetch_add(1, Ordering::Relaxed),
-            extension
-        ));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&path).map_err(|error| error.to_string())?;
-        file.write_all(bytes).map_err(|error| error.to_string())?;
-        if let Ok(entries) = std::fs::read_dir(&self.directory) {
-            for entry in entries.flatten() {
-                if entry
-                    .metadata()
-                    .ok()
-                    .and_then(|metadata| metadata.modified().ok())
-                    .and_then(|at| at.elapsed().ok())
-                    .is_some_and(|age| age > std::time::Duration::from_secs(1800))
-                {
-                    let _ = std::fs::remove_file(entry.path());
-                }
-            }
-        }
-        Ok(path)
-    }
-
     pub(super) fn apply(
         &self,
         name: &str,
@@ -245,16 +186,43 @@ impl ResultShape {
         self.label(tool_name, &mut result);
         let file_images = self.file_images(name);
         let mut segments = Vec::with_capacity(result.content.len());
+        let mut materialization_failed = false;
         for (source, item) in result.content.into_iter().enumerate() {
-            let value = serde_json::to_value(&item).unwrap_or_default();
-            let original_text = value["type"] == "text";
-            let original_image = value["type"] == "image";
-            let blocks = if original_image && file_images {
-                match self.save(
-                    value["data"].as_str().unwrap_or(""),
-                    value["mimeType"].as_str().unwrap_or(""),
-                ) {
-                    Ok(file) => vec![ContentBlock::text(file.to_string())],
+            let original_image =
+                matches!(&item, ContentBlock::Image(_)) || receipt_token(&item).is_some();
+            let (item, mut witness, provenance) = match self.materialization(item, source) {
+                Ok((item, witness, provenance)) => (item, witness, provenance),
+                Err(error) => {
+                    materialization_failed = true;
+                    (
+                        ContentBlock::text(format!(
+                            "image_output_failed: {error}; preserve action outcomes and do not replay"
+                        )),
+                        None,
+                        None,
+                    )
+                }
+            };
+            let original_text = matches!(&item, ContentBlock::Text(_)) && !original_image;
+            let encoded = match &item {
+                ContentBlock::Image(image) if file_images => Some((&image.data, &image.mime_type)),
+                _ => None,
+            };
+            let blocks = if let Some((data, mime)) = encoded {
+                match self.save(data, mime) {
+                    Ok(saved) => match self.witness(&saved, source) {
+                        Ok(receipt) => {
+                            witness = Some(receipt);
+                            vec![ContentBlock::text(saved.public.to_string())]
+                        }
+                        Err(error) => {
+                            saved.file.remove_unpublished();
+                            vec![
+                                item,
+                                ContentBlock::text(json!({"imageFileError":error}).to_string()),
+                            ]
+                        }
+                    },
                     Err(error) => vec![
                         item,
                         ContentBlock::text(json!({"imageFileError":error}).to_string()),
@@ -269,6 +237,8 @@ impl ResultShape {
                 original_text,
                 original_image,
                 split_text: false,
+                witness,
+                provenance,
             });
         }
 
@@ -314,6 +284,25 @@ impl ResultShape {
         {
             super::production_images::content_indices(data, &positions);
         }
+        let image_provenance = segments
+            .iter()
+            .filter(|segment| segment.original_image)
+            .enumerate()
+            .filter_map(|(ordinal, segment)| {
+                segment
+                    .provenance
+                    .clone()
+                    .map(|provenance| (ordinal, provenance))
+            })
+            .collect();
+        let image_witnesses = segments
+            .iter()
+            .filter(|segment| segment.original_image)
+            .enumerate()
+            .filter_map(|(ordinal, segment)| {
+                segment.witness.clone().map(|witness| (ordinal, witness))
+            })
+            .collect();
         let mut text_sources = Vec::new();
         let mut content = Vec::new();
         for segment in segments {
@@ -335,6 +324,9 @@ impl ResultShape {
             }
         }
         result.content = content;
+        if materialization_failed {
+            result.is_error = Some(true);
+        }
         if self.single_form(name) {
             result.structured_content = None;
         }
@@ -345,6 +337,8 @@ impl ResultShape {
             ShapeDelivery {
                 text_sources,
                 image_positions: positions,
+                image_witnesses,
+                image_provenance,
                 source_positions,
             },
         )
@@ -395,11 +389,6 @@ impl ResultShape {
             Ok((pointer, resource, access)) => (vec![ContentBlock::text(format!("{head}\n…[{} of {} characters shown. The whole text is {pointer}; or narrow the request instead: filter \"interactive\", macos_find, windowId or a lower limit.]", head.encode_utf16().count(), text.encode_utf16().count())), resource], access),
             Err(error) => (vec![item, ContentBlock::text(json!({"resultLinkError":format!("The large result could not be stored ({error}); it is returned inline.")}).to_string())], TextAccess::Inline),
         }
-    }
-
-    fn save_text(&self, text: &str) -> Result<serde_json::Value, String> {
-        let path = self.private_file(text.as_bytes(), "txt")?;
-        Ok(json!({"path":path,"bytes":text.len(),"expiresInSeconds":1800}))
     }
 }
 
@@ -461,3 +450,13 @@ fn notice_first(data: &mut serde_json::Map<String, serde_json::Value>) {
     data.insert("dataNotice".into(), notice);
     data.extend(rest.into_iter().filter(|(key, _)| key != "dataNotice"));
 }
+
+include!("production_binary_image.inc.rs");
+
+include!("production_image_witness.inc.rs");
+
+include!("production_binary_output.inc.rs");
+
+include!("production_shape_files.inc.rs");
+
+include!("production_image_discard.inc.rs");

@@ -30,7 +30,7 @@ mod utilities;
 mod utility_fs;
 use isolate::Isolate;
 pub use media::{image_dimensions, png_pixel};
-pub use output::{IMAGE_BYTES_LIMIT, JsImage, JsOutput, png_dimensions};
+pub use output::{IMAGE_BYTES_LIMIT, JsImage, JsImageProvenance, JsOutput, png_dimensions};
 
 pub const TEXT_LIMIT: usize = 24 * 1024;
 pub const CODE_LIMIT: usize = 256 * 1024;

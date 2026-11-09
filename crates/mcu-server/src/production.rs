@@ -47,7 +47,7 @@ pub fn success(mut data: Value) -> CallToolResult {
         Ok(images) => {
             for image in images {
                 result.content.push(ContentBlock::image(
-                    base64::engine::general_purpose::STANDARD.encode(image.bytes),
+                    base64::engine::general_purpose::STANDARD.encode(image.bytes.as_ref()),
                     image.mime_type,
                 ));
             }
@@ -266,6 +266,7 @@ impl MigrationServer {
                 )
                 .await;
         }
+        let image_cancellation = cancellation.clone();
         let result = match name {
             "js_reset" => {
                 self.javascript.reset();
@@ -284,6 +285,9 @@ impl MigrationServer {
                 Err(error) => error.result(),
             },
         };
+        let result = self
+            .prepare_artifact_result(name, result, image_cancellation)
+            .await;
         (result, vec![], false)
     }
 

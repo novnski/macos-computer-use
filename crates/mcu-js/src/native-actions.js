@@ -22,7 +22,7 @@ function nativeCellSuccessor(context){
 
 // App mutations share the engine's observation, policy and no-replay boundary.
 function nativeActionBindings(call,encode,capture,emitImage,write,context){
-  const {options,clone}=context,finite=Number.isFinite,round=Math.round,max=Math.max;
+  const {options,clone}=context,isArray=Array.isArray,finite=Number.isFinite,round=Math.round,max=Math.max;
   const common=["summary","expect","settleMs","effect","includeScreenshot","foreground","leaseIdleMs","leaseTimeoutMs","waitForInputMs"];
   const clickOptions=[...common,"mouseButton","clickCount","durationMs","key","pointerRoute","backgroundModifier"];
   const delivery=config=>{if(config.foreground!==undefined&&config.foreground!=="lease")throw new TypeError("foreground must be lease");return config.foreground==="lease"?"foreground_lease":"background";};
@@ -70,7 +70,7 @@ function nativeActionBindings(call,encode,capture,emitImage,write,context){
   const apply=context.apply,successor=nativeCellSuccessor(context);
   for(const key of context.keys(app)){
     if(["getLastLease","waitFor","record"].includes(key))continue;
-    const original=app[key];app[key]=async(...args)=>{let result;const trusted=context.pristine();try{const visualHint=key==="click"||key==="hover"||key==="scroll"||key==="contextMenu"?args[0]:undefined;context.refresh(visualHint,successor.take(trusted));result=await apply(original,app,args);const emitted=context.deliverImages(result);if(emitted.count>0)context.finish(result,true);else if(context.screenshotFailure(result)){context.invalidateImage();context.requireRead({});}else if(trusted&&context.pristine())successor.adopt(result);if(trusted&&context.pristine())emitted.commit();return result;}catch(error){if(result!==undefined){context.outputFailed(result);error=context.outputFailure(error,result);}context.requireRead(error);throw error;}};
+    const original=app[key];app[key]=async(...args)=>{let result;const trusted=context.pristine();try{let visualHint=key==="click"||key==="hover"||key==="scroll"||key==="contextMenu"?args[0]:undefined;if(key==="drag")context.requireCoordinateAuthority();if(key==="drag")visualHint=isArray(args[0])?args[0]:args[1];context.refresh(visualHint,successor.take(trusted));result=await apply(original,app,args);const emitted=context.deliverImages(result);if(emitted.count>0)context.finish(result,true);else if(context.screenshotFailure(result)){context.invalidateImage();context.requireRead({});}else if(trusted&&context.pristine())successor.adopt(result);if(trusted&&context.pristine())emitted.commit();return result;}catch(error){if(result!==undefined){context.outputFailed(result);error=context.outputFailure(error,result);}context.requireRead(error);throw error;}};
   }
   return app;
 }

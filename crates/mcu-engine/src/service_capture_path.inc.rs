@@ -15,6 +15,7 @@ impl LocalEngine {
         control: &RequestControl,
     ) -> Result<Option<Vec<PointerPoint>>, EngineError> {
         let stored = self.observation_store().get_for_pixel(observation_id, control.session_id())?;
+        stored.require_coordinate_authority()?;
         if stored.authority_kind == ObservationAuthorityKind::Observation {
             return Ok(None);
         }

@@ -4,6 +4,7 @@ include!("service_observation_refresh.inc.rs");
 include!("service_observation_timing.inc.rs");
 include!("service_observation_consume.inc.rs");
 struct SuccessorRead<'a> {
+    authority_source: Option<&'a StoredObservation>,
     before: Option<&'a [ObservedElement]>,
     settle_cap: Duration,
     control: &'a RequestControl,
@@ -40,6 +41,7 @@ impl LocalEngine {
             stored.options.max_depth,
             result,
             SuccessorRead {
+                authority_source: Some(stored),
                 before: Some(&stored.elements),
                 settle_cap: Duration::ZERO,
                 control,
@@ -65,6 +67,7 @@ impl LocalEngine {
             stored.options.max_depth,
             result,
             SuccessorRead {
+                authority_source: Some(stored),
                 before: Some(&stored.elements),
                 settle_cap: Duration::from_millis(1_300),
                 control,
@@ -127,12 +130,14 @@ impl LocalEngine {
         read: SuccessorRead<'_>,
     ) -> Result<ActionResult, EngineError> {
         let SuccessorRead {
+            authority_source,
             before,
             settle_cap,
             control,
             intervention,
             lease,
         } = read;
+        if let Some(source) = authority_source { result.authority_mode = source.authority_mode; }
         let freshness_generation = self.structured.generation();
         let settle_cap = action_contract::settle_cap(settle_cap);
         let mut next_options = ObserveOptions::bounded(
@@ -199,7 +204,7 @@ impl LocalEngine {
                 };
             timing.note_read(read_started.elapsed());
             match native_read {
-                Ok((observation, structurally_complete)) => {
+                Ok((mut observation, structurally_complete)) => {
                     self.successor_checkpoint(control, app, intervention, lease)?;
                     let deadline_exceeded = Instant::now() >= deadline;
                     if observation.truncated_by_time
@@ -229,6 +234,12 @@ impl LocalEngine {
                             continue;
                         }
                         post_read_error = Some("successor_read_incomplete".to_string());
+                        break None;
+                    }
+                    if let Some(source) = authority_source
+                        && let Err(error) = source.inherit_observation_scope(&mut observation)
+                    {
+                        post_read_error = Some(error.code().to_string());
                         break None;
                     }
                     complete_reads = complete_reads.saturating_add(1);
@@ -392,9 +403,10 @@ impl LocalEngine {
         match native::observe(&options, observation_id, ttl, Some(control)) {
             Ok(mut observation) => {
                 observation.intervention = self.interventions.finish(intervention_read, true);
-                self.attach_distractions(control.session_id(), &mut observation);
+                self.attach_distractions(control, &mut observation);
                 if let Some(source) = &source {
                     self.check_refresh_source(source, control)?;
+                    source.expected.inherit_observation_scope(&mut observation)?;
                 }
                 let mut store = self.observation_store();
                 if let Some(source) = &source {

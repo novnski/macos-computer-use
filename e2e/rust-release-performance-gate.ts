@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { allSuites, explicitSuites } from "../scripts/vm-e2e-suites.js";
+import { ordinarySuites } from "../scripts/vm-e2e-suites.js";
 import {
   digest,
   type Gate,
@@ -333,8 +333,7 @@ export async function externalReceipts(
         sample.kind === "one_crate_edit" &&
         crate.startsWith("mcu-") &&
         sample.profile === "dev" &&
-        typeof sample.architecture === "string" &&
-        sample.architecture.length > 0 &&
+        sample.architecture === "arm64" &&
         sample.clean === false &&
         sample.exitCode === 0 &&
         typeof sample.wallMs === "number" &&
@@ -385,7 +384,8 @@ export async function externalReceipts(
       packaging.profile === "release" &&
       Array.isArray(packaging.command) &&
       Array.isArray(packaging.architectures) &&
-      packaging.architectures.length > 0 &&
+      packaging.architectures.length === 1 &&
+      packaging.architectures[0] === "arm64" &&
       typeof packaging.wallMs === "number" &&
       Number.isFinite(packaging.wallMs) &&
       packaging.wallMs >= 0;
@@ -403,12 +403,13 @@ export async function externalReceipts(
     const releases = receipt.releaseBuilds as
       | Record<string, unknown>[]
       | undefined;
-    let releaseValid = Array.isArray(releases) && releases.length >= 2;
+    let releaseValid = Array.isArray(releases) && releases.length >= 1;
     if (releases)
       for (const release of releases) {
         const log = object(release.log);
         releaseValid &&=
           release.profile === "release" &&
+          release.architecture === "arm64" &&
           release.sourceState === "clean_committed" &&
           typeof release.cacheState === "string" &&
           typeof release.architecture === "string" &&
@@ -422,7 +423,7 @@ export async function externalReceipts(
       name: "release_architecture_build_records",
       status: releaseValid ? "passed" : "blocked",
       requirement:
-        "Both architecture release build clocks/source/cache state recorded; not incremental latency",
+        "macOS 27 arm64 release build clocks/source/cache state recorded; not incremental latency",
       actual: releases ?? null,
     });
     await json(resolve(artifact, "bound-build-receipt.json"), receipt);
@@ -444,12 +445,7 @@ export async function externalReceipts(
       receipt.suiteRegistrySha256,
       (await digest(resolve(root, "scripts/vm-e2e-suites.ts"))).sha256,
     );
-    const expected = Object.keys(allSuites)
-      .filter(
-        (name) =>
-          !explicitSuites.has(name) && name !== "rust-release-performance",
-      )
-      .sort();
+    const expected = ordinarySuites().sort();
     const suites = receipt.suites as {
       name: string;
       outcome: string;

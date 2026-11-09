@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
 import { captureWindow as capture } from "./rust-capture-client.js";
+import { verifyExactWindowCapture } from "./rust-capture-exact-window.js";
 import { buildCaptureFixture } from "./rust-capture-fixture.js";
 import {
   assertPrivateCapturePixels,
@@ -288,19 +289,14 @@ try {
     "e2e/CapturePrivacyFixture.swift",
     ["--ambiguous-overlap"],
   );
-  assert.ok(overlap.windowId > 0 && overlap.overlappingWindowId > 0);
-  assert.equal(overlap.accessibleWindowCount, 1);
-  for (const windowId of [overlap.windowId, overlap.overlappingWindowId]) {
-    refusal(
-      await capture(connection, String(overlap.process.pid), windowId),
-      windowNotFound,
-    );
-  }
-  privacyRegressions.ambiguousWindowMapping = {
-    windowIds: [overlap.windowId, overlap.overlappingWindowId],
-    accessibleWindowCount: overlap.accessibleWindowCount,
-    outcome: "refused_without_pixels",
-  };
+  privacyRegressions.ambiguousWindowMapping = await verifyExactWindowCapture({
+    connection,
+    overlap,
+    probe,
+    privateDirectory,
+    artifact,
+    refusal,
+  });
   const slowFrame = await fixture(
     "Rust Capture Slow Geometry",
     "dev.novnski.macos-computer-use.slow-frame.capture-granted",

@@ -1,3 +1,5 @@
+include!("native_foreign_distraction_summary.inc.rs");
+
 pub(super) fn on_screen_window_ids() -> HashSet<u32> {
     create_window_list(
         kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements,
@@ -11,6 +13,7 @@ pub(super) fn foreign_window_distractions(
     target_pid: i32,
     baseline: &HashSet<u32>,
     flagged: &HashSet<u32>,
+    control: &RequestControl,
 ) -> (Vec<Distraction>, Vec<u32>) {
     let windows = blocker_screen_windows();
     let current = windows.iter().map(|window| window.id).collect::<HashSet<_>>();
@@ -22,6 +25,11 @@ pub(super) fn foreign_window_distractions(
         .as_deref()
         .and_then(application)
         .map_or_else(|| "the target app".to_string(), |app| app.name);
+    let deadline = (Instant::now() + Duration::from_millis(600))
+        .min(control.deadline.unwrap_or(Instant::now() + Duration::from_millis(600)));
+    let mut budget = NativeAxReadBudget::successor(deadline);
+    budget.per_read = Duration::from_millis(60);
+    let mut remaining_nodes = 400;
     let mut found = Vec::new();
     let mut newly_flagged = Vec::new();
     for window in &windows {
@@ -54,6 +62,18 @@ pub(super) fn foreign_window_distractions(
         let overlaps_target = target_windows
             .iter()
             .any(|target| intersects(target.bounds, window.bounds));
+        let summary = foreign_distraction_summary(
+            window, &owner, &windows, &mut budget, &mut remaining_nodes, control,
+        );
+        let text = summary.as_ref().map(|value| value.texts.join("\n")).unwrap_or_default();
+        let buttons = summary.as_ref().map(|value| value.buttons.clone()).unwrap_or_default();
+        let claim = summary.as_ref().and_then(|_| {
+            if owner.bundle_id.as_deref().is_some_and(|bundle| bundle.starts_with("com.apple.")) {
+                None
+            } else {
+                super::distractions::system_claim(&format!("{}\n{text}", window.title))
+            }
+        });
         found.push(Distraction {
             kind: "foreign_window".to_string(),
             owner_name: owner.name.clone(),
@@ -62,11 +82,11 @@ pub(super) fn foreign_window_distractions(
             window_id: Some(window.id),
             element_id: None,
             title: window.title.chars().take(200).collect(),
-            text: String::new(),
-            buttons: Vec::new(),
+            text: text.chars().take(300).collect(),
+            buttons,
             button_element_ids: Vec::new(),
             bounds: window.bounds,
-            system_lookalike: false,
+            system_lookalike: claim.is_some(),
             appeared_after_last_action: appeared,
             flagged_earlier: flagged_earlier.then_some(true),
             overlaps_target,

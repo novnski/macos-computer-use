@@ -59,6 +59,8 @@ export type BackgroundApp = {
   pid: number;
   kill(): void;
   exited: Promise<void>;
+  /** Releases the exit watcher without signaling the app or reporting a false exit. */
+  stopWatching?(): void;
 };
 
 function alive(pid: number) {
@@ -105,5 +107,6 @@ export async function launchInBackground(
       if (alive(known)) process.kill(known, "SIGTERM");
     },
     exited,
+    stopWatching: () => clearInterval(timer),
   };
 }

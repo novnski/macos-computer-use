@@ -1,5 +1,6 @@
 impl LocalEngine {
     fn stop_start_placements(&self, session: &str) {
+        self.forget_launch_wait(session);
         let mut watches = self
             .launch_placements
             .lock()

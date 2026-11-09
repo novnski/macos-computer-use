@@ -10,8 +10,8 @@
 - Gateway and upstream durations come from different requests, include a tool's native work twice,
   or subtract a separately measured estimate. A missing/dropped trace is counted as zero overhead.
 - A fresh gateway daemon/session is called warm, or fixture/profiler/model work enters product cost.
-- The one-persistent-process contract is reinterpreted to hide the shared app, per-session server,
-  gateway daemon, worker helper or an external Node/Bun child. Runner Bun is miscounted as product.
+- The approved one-shared-app plus one-MCP-per-client accounting hides an extra gateway daemon,
+  worker helper or external Node/Bun child. Runner Bun is miscounted as product.
 - RSS is presented as physical footprint; allocator/Metal/IOSurface residency is omitted, summed
   twice, or guessed from a single opaque total. A PID is reused between resource samples.
 - Startup settling, requested UI work or another VM changes the idle comparison. Low CPU is
@@ -28,8 +28,8 @@
 
 The owning requirements remain [Performance gates](../RUST-MIGRATION.md#performance-gates):
 incremental product build after one crate edit <10 s; direct MCP readiness p95 <50 ms; warm gateway
-overhead excluding the called tool p95 <2 ms; at most one persistent product process for a direct
-session; no Node/Bun in product; producer event p95 <0.25 ms and no action-path disk I/O; flat headed
+overhead excluding the called tool p95 <2 ms; one shared app plus one persistent MCP process per
+direct client; no Node/Bun in product; producer event p95 <0.25 ms and no action-path disk I/O; flat headed
 idle CPU/wakeups with parked display link; physical footprint plus allocator/graphics attribution;
 no schema/token/native regression. Limits are strict, with no configurable noise allowance.
 
@@ -49,18 +49,21 @@ verified bytes. Historical receipts establish provenance only. The legacy baseli
 identity may remain explicitly unverified; that does not invalidate its exact byte identity, and
 does not make it a verified d8fe build. The prepared guest Node executable is separately hashed.
 
-The app/server split currently conflicts with the literal one-process direct-session requirement.
-The gate must report total and per-client topology and retain that failed requirement until an
-explicit owning decision changes it. A shared app is not silently excluded.
+The accepted process-count amendment is one shared app plus one MCP process per direct client.
+The gate reports the shared fixed cost, per-client topology and all extra lazy helpers and gateway
+processes. Both the app and the client remain part of the physical-footprint ledger.
 
 `proc_pid_rusage(RUSAGE_INFO_V4)` supplies physical footprint, lifetime maximum footprint, CPU time,
 package idle wakeups and interrupt wakeups via the existing `CapturePerfProbe.swift`. `vmmap -summary`
 and `sample` supply allocator/graphics/thread evidence in private artifacts. RSS is supplemental.
 Missing attribution is blocked, not zero. Sampling tools and runner processes remain separate.
 
-Current product probes do not prove GPUI frame/display-link parking or action-thread telemetry I/O.
-Those checks stay blocked even if CPU and wakeup rates look low. The telemetry burst producer probe
-can independently prove its <250 µs emission bound when its exact source/binary provenance is supplied.
+The display-link proof can establish that no GPUI rendering window/link is constructed using exact
+app and pinned GPUI source. A window-creating path instead requires runtime link/frame evidence.
+Low CPU and wakeup rates alone prove neither case. Normal telemetry emission requires a reviewed,
+build-bound producer/writer call path; lifecycle and panic terminal writes remain explicit.
+The telemetry burst probe independently measures its <250 µs emission bound when exact source and
+binary provenance is supplied.
 No source edit/build is performed by this runtime gate; incremental-build and complete-regression
 acceptance require separately bound receipts from the integration owner.
 
@@ -70,3 +73,25 @@ The integration owner runs the suite in the existing reusable VM after the final
 No paid models, network benchmark service, host app, permission mutation or VM provisioning is used.
 The implementation will expose its exact staging manifest, commands, statistics, gate states and
 cleanup receipts in `artifacts/rust-release-performance-<run>/result.json` and `report.md`.
+
+## Rebuilt baseline and staging
+
+`bun scripts/rebuild-legacy-baseline.ts --worktree ABS --output ABS --evidence ABS` reconstructs
+c7bb87d2 in a new detached source worktree. It preserves the exact source archive and original and
+derived builder bytes. The derived builder omits only the unrelated Rust migration candidates.
+No application is installed or launched. The output is labeled rebuilt and never claimed to be
+recovered original bytes. Keep the external source archive, reconstruction receipt and runtime
+archive with their manifest hashes before retiring current legacy source/builders.
+
+Use the existing `--prepare --candidate-app --baseline-root --out --telemetry-probe
+--probe-source-commit` options to bind performance provenance to the final clean signed candidate.
+The VM stager forwards the selected baseline and proof to fixed guest directories, validates
+receipt artifacts, and exports their guest paths. Then run `bun run vm run 27 native
+rust-release-performance`. The workflow stops the same macOS 27 guest afterward.
+
+A paid or no-agent benchmark chooses a rebuilt baseline explicitly with
+`bun run vm bench 27 --baseline-root ABS --suite macarena --max-usd 5 --approved`.
+Omit `--baseline-root` to select the current signed Rust candidate. Both roles share the existing
+durable ledger and its current aggregate $25 allocation. Run identity binds the runtime, exact
+package hashes and guest Node bytes where applicable; a resume cannot switch them. Add
+`--no-agent done --limit 1` for setup/grader smoke with no model calls.

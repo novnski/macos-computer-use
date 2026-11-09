@@ -90,7 +90,7 @@ fn activate_window_server(pid: i32) -> bool {
         && (unsafe { set_front(&raw mut serial, 0, 0x200) }) == 0
 }
 
-pub(crate) fn frontmost_pid() -> Option<i32> {
+pub(crate) fn window_server_frontmost_pid() -> Option<i32> {
     let functions = FRONT_FUNCTIONS.get_or_init(|| {
         // SAFETY: names are static C strings; successful symbols have the Process Manager/window
         // server signatures used by AppKit-era callers.
@@ -120,7 +120,13 @@ pub(crate) fn frontmost_pid() -> Option<i32> {
             return Some(pid);
         }
     }
-    NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier())
+    None
+}
+
+pub(crate) fn frontmost_pid() -> Option<i32> {
+    window_server_frontmost_pid().or_else(|| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier())
+    })
 }

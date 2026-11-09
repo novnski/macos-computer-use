@@ -220,52 +220,7 @@ fn system_displays() -> Result<Vec<SystemDisplay>, EngineError> {
         .collect())
 }
 
-fn system_window_list(
-    root: &AXUIElement,
-    budget: &mut NativeAxReadBudget,
-) -> Option<(Vec<AXUIElement>, bool)> {
-    let key = CFString::from_static_string("AXWindows");
-    let count = budget.read_structural(root, true, || {
-        let mut count = 0;
-        let error = unsafe {
-            accessibility_sys::AXUIElementGetAttributeValueCount(
-                root.as_concrete_TypeRef(),
-                key.as_concrete_TypeRef(),
-                &raw mut count,
-            )
-        };
-        if error == 0 {
-            Ok(count)
-        } else {
-            Err(accessibility::Error::Ax(error))
-        }
-    })?;
-    if count <= 0 {
-        return Some((Vec::new(), false));
-    }
-    let values = budget.read_structural(root, false, || {
-        let mut values = std::ptr::null();
-        let error = unsafe {
-            accessibility_sys::AXUIElementCopyAttributeValues(
-                root.as_concrete_TypeRef(),
-                key.as_concrete_TypeRef(),
-                0,
-                count.min(64),
-                &raw mut values,
-            )
-        };
-        if error == 0 && !values.is_null() {
-            Ok(unsafe { CFArray::<AXUIElement>::wrap_under_create_rule(values) })
-        } else {
-            Err(accessibility::Error::Ax(error))
-        }
-    })?;
-    let complete = count == values.len();
-    Some((
-        values.iter().map(|value| (*value).clone()).collect(),
-        count > 64 || !complete,
-    ))
-}
+include!("native_system_window_roots.inc.rs");
 
 fn system_windows(
     pid: i32,
@@ -296,12 +251,15 @@ fn system_windows_inner(
             .min(Duration::from_secs(3));
     let mut budget = NativeAxReadBudget::successor(deadline);
     let root = AXUIElement::application(pid);
-    let (elements, mut truncated) = system_window_list(&root, &mut budget)
+    let (mut elements, mut truncated) = system_window_list(&root, &mut budget)
         .ok_or_else(|| EngineError::AccessibilityRead("window_list_incomplete".to_string()))?;
+    let supplemental_start = elements.len();
+    let supplemental_ids =
+        supplement_system_window_roots(&root, &mut elements, &mut budget, &mut truncated, control)?;
     let mut window_read_gap = truncated.then_some("window_list_partial");
-    let mut windows = Vec::new();
+    let mut windows: Vec<SystemWindow> = Vec::new();
     let mut retained = Vec::new();
-    for element in elements {
+    for (index, element) in elements.into_iter().enumerate() {
         control.check_before_dispatch()?;
         if budget.exhausted() {
             truncated = true;
@@ -369,9 +327,28 @@ fn system_windows_inner(
                 )))
             })
             .unwrap_or(false);
+        let supplemental_id = index
+            .checked_sub(supplemental_start)
+            .and_then(|index| supplemental_ids.get(index));
+        let window_id = if supplemental_id.is_some() {
+            control.check_before_dispatch()?;
+            supplemental_system_window_id(&element, &mut budget)
+        } else {
+            topology_window_id(&element)
+        };
+        if let Some(expected) = supplemental_id {
+            if window_id != Some(*expected) {
+                truncated = true;
+                window_read_gap.get_or_insert("supplemental_window_changed");
+                continue;
+            }
+            if windows.iter().any(|row| row.window_id == window_id) {
+                continue;
+            }
+        }
         windows.push(SystemWindow {
             id: stable_element_id(pid, &element),
-            window_id: topology_window_id(&element),
+            window_id,
             title: title.chars().take(1000).collect(),
             title_fingerprint,
             match_strategy: "unmatched".into(),

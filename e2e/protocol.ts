@@ -8,7 +8,10 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { productLaunch } from "../scripts/product-entrypoints.js";
+import {
+  productLaunch,
+  productRuntime,
+} from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import {
   assertUserFocusKept,
@@ -196,9 +199,12 @@ try {
 
   await step("tool annotations match the reviewed table", async () => {
     const { tools } = await claude.listTools();
+    const publishedExpected = { ...expected };
+    if (productRuntime(env) === "rust")
+      delete publishedExpected.macos_agent_desk;
     const wrong: unknown[] = [];
     for (const tool of tools) {
-      const want = expected[tool.name];
+      const want = publishedExpected[tool.name];
       const a = tool.annotations ?? {};
       const got = [
         a.readOnlyHint,
@@ -209,7 +215,7 @@ try {
       if (!want || got.some((value, index) => value !== want[index]))
         wrong.push({ tool: tool.name, got, want });
     }
-    const missing = Object.keys(expected).filter(
+    const missing = Object.keys(publishedExpected).filter(
       (name) => !tools.some((tool) => tool.name === name),
     );
     check("every tool has the reviewed hints", wrong.length === 0, wrong);

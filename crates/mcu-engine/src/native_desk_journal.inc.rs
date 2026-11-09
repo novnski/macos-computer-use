@@ -166,7 +166,7 @@ impl DesktopOwner {
     }
     fn recover_desk(&mut self) {
         use std::io::Read;
-        if self.acquire_desk_journal().is_err() {
+        if !crate::AGENT_DESK_RELEASE_AVAILABLE || self.acquire_desk_journal().is_err() {
             return;
         }
         if !desk_journal_path().exists() {
@@ -212,8 +212,14 @@ impl DesktopOwner {
         }
         let control = RequestControl::with_timeout(Duration::from_secs(5))
             .with_input_wait(Duration::from_secs(3));
-        let Ok(_lock) = super::action_lock::ActionLock::acquire_controlled(&control) else {
-            return;
+        let _lock = match super::action_lock::ActionLock::acquire_controlled(&control) {
+            Ok(lock) => lock,
+            Err(error) => {
+                self.desk.last_recovery = Some(
+                    json!({"completed":false,"reason":error.code(),"pending":self.desk.recovery_pending.len()}),
+                );
+                return;
+            }
         };
         let mut pending = Vec::new();
         let mut results = Vec::new();
@@ -226,13 +232,16 @@ impl DesktopOwner {
                 pending.push(entry);
                 continue;
             }
-            let Some(app) = applications().ok().and_then(|snapshot| {
-                snapshot
-                    .running
-                    .into_iter()
-                    .find(|app| app.pid == entry.pid)
-            }) else {
-                results.push(json!({"windowId":entry.window_id,"dropped":"process_exited"}));
+            let Some(app) = system_native_application(entry.pid)
+                .as_deref()
+                .and_then(application)
+            else {
+                // A stale AppKit lookup alone does not establish that a process exited.
+                if process_missing(entry.pid) {
+                    results.push(json!({"windowId":entry.window_id,"dropped":"process_exited"}));
+                } else {
+                    pending.push(entry);
+                }
                 continue;
             };
             let Ok(identity) = desktop_process_identity(&app) else {

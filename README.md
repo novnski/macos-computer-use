@@ -215,8 +215,7 @@ Background control works while you keep using other apps, including a full-scree
 app on its own Space: windows on other Spaces can be observed, captured and clicked.
 Background input can still raise a target window above the user's window while the user's
 app remains frontmost; the focus guard does not guarantee window stacking order.
-Use Agent Desk when separation from the user's display is required
-([audit evidence](docs/AUDIT-2026-10-17.md)). Observations cover the app's windows; pass `includeMenuBar`
+Agent Desk is excluded from this release. Observations cover the app's windows; pass `includeMenuBar`
 to `macos_observe` when menus are needed. Background typing and plain paste
 insert at the focused field through Accessibility, which also reaches Chromium and
 Electron inputs. Keys that nothing can handle in a background app are refused with

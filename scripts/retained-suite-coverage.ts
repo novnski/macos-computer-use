@@ -142,6 +142,7 @@ export const retainedSuiteCoverage = [
 export const legacyBaselineSuites = new Set(
   retainedSuiteCoverage.map((row) => `legacy-baseline-${row.legacy}`),
 );
+legacyBaselineSuites.add("legacy-baseline-verification");
 export const productionAliases: Set<string> = new Set(
   retainedSuiteCoverage.map((row) => row.legacy),
 );
@@ -150,10 +151,12 @@ export const acceptedReleaseScope = {
     "Local development-signed Rust bundle; public notarization is excluded",
   displays:
     "VM coverage; physical rotation and mixed-density hardware matrix are excluded",
+  agentDesk:
+    "Excluded from this release. Ordinary coverage retains the unsupported/no-side-effects contract.",
   javascript:
     "Documented and exercised APIs; arbitrary native Node addons are excluded",
   universal:
-    "Prebuilt universal bundle; Rosetta absence is a blocked prerequisite",
+    "macOS 27 Apple Silicon only; universal/Intel compatibility is excluded and available only by explicit suite selection",
 } as const;
 
 export function suiteSurface(name: string, runtime: string) {

@@ -75,7 +75,9 @@ impl LocalEngine {
                 .register_session_birth(control.session_id(), || {
                     state.register(control.session_id(), &owner)
                 })
-        })
+        })?;
+        self.capture_artifacts.register(control.session_id());
+        Ok(())
     }
     fn session_owner_ended(
         &self,
@@ -96,6 +98,7 @@ impl LocalEngine {
             control.cancel();
         }
         for session in sessions {
+            self.capture_artifacts.close(&session, verified);
             self.session_cleanup_changed(&session);
         }
         self.refresh_presentation();
@@ -167,6 +170,7 @@ impl LocalEngine {
                 .get(session)
                 .is_some_and(|lease| lease.owner_exited)
         });
+        self.capture_artifacts.close(session, owner_exited);
         self.recordings.cancel_session(
             session,
             if owner_exited {

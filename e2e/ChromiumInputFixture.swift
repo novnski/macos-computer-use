@@ -36,6 +36,7 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
     var links: [[String: Any]] = []
     var previous = ""
     var activations = 0
+    var windowOrderProbe: (token: String, targetId: Int)?
     let rows = ["Row 1", "Row 2", "Row 3", "Row 4", "Row 5"]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -122,6 +123,10 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
                 case "frame": if let rect = frame(Array(parts.dropFirst())) { window.setFrame(rect, display: true) }
                 // Cover another window: in front of its level without activating this app.
                 case "cover": if let rect = frame(Array(parts.dropFirst())) { window.setFrame(rect, display: true); window.orderFrontRegardless() }
+                case "order-probe":
+                    if parts.count == 3, let targetId = Int(parts[2]) {
+                        windowOrderProbe = (parts[1], targetId)
+                    }
                 case "hide": window.orderOut(nil)
                 case "show": window.orderFront(nil)
                 case "select":
@@ -144,15 +149,27 @@ final class Fixture: NSObject, NSApplicationDelegate, NSTableViewDataSource, NST
         // so the test can detect a target window raised without activation.
         let screens = NSScreen.screens.map { ["x": $0.frame.minX, "y": height - $0.frame.maxY, "width": $0.frame.width, "height": $0.frame.height] }
         // CGWindowList spans every display; NSWindow.windowNumbers omitted this window on the secondary one.
-        let order = ((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
-            .filter { ($0[kCGWindowLayer as String] as? Int) == 0 }.compactMap { $0[kCGWindowNumber as String] as? Int }.prefix(120)
+        let windowRows = ((CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]) ?? [])
+            .filter { ($0[kCGWindowLayer as String] as? Int) == 0 && $0[kCGWindowNumber as String] is Int }.prefix(120)
+        let order = windowRows.compactMap { $0[kCGWindowNumber as String] as? Int }
         let pointer = NSEvent.mouseLocation
-        let state: [String: Any] = ["pid": Int(getpid()), "frontmost": NSApp.isActive, "keyWindow": window.isKeyWindow,
+        var state: [String: Any] = ["pid": Int(getpid()), "frontmost": NSApp.isActive, "keyWindow": window.isKeyWindow,
             "pointer": ["x": pointer.x, "y": height - pointer.y],
             "windowNumber": window.windowNumber, "visible": window.isVisible, "activations": activations, "screens": screens, "zOrder": Array(order),
             "frame": ["x": frame.minX, "y": height - frame.maxY, "width": frame.width, "height": frame.height],
             "selection": Array(table.selectedRowIndexes), "presses": presses, "links": links, "mouse": mouseEvents,
             "scroll": ["x": scroller.contentView.bounds.origin.x, "y": scroller.contentView.bounds.origin.y], "wheel": wheelEvents]
+        if let probe = windowOrderProbe {
+            let windows: [[String: Any]] = windowRows.compactMap { row in
+                guard let id = row[kCGWindowNumber as String] as? Int,
+                      let pid = row[kCGWindowOwnerPID as String] as? Int,
+                      id == probe.targetId || pid == Int(getpid()),
+                      let bounds = row[kCGWindowBounds as String] as? [String: Any]
+                else { return nil }
+                return ["id": id, "pid": pid, "bounds": bounds]
+            }
+            state["windowOrderProbe"] = ["token": probe.token, "windows": windows]
+        }
         if let bytes = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]), let text = String(data: bytes, encoding: .utf8), text != previous {
             try? bytes.write(to: URL(fileURLWithPath: statePath), options: .atomic)
             previous = text

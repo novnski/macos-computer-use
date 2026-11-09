@@ -1,4 +1,10 @@
 export type Rect = { x: number; y: number; width: number; height: number };
+export type WindowBounds = {
+  X: number;
+  Y: number;
+  Width: number;
+  Height: number;
+};
 export type FixtureState = {
   pid: number;
   frontmost: boolean;
@@ -15,6 +21,10 @@ export type FixtureState = {
   windowNumber: number;
   screens: Rect[];
   zOrder: number[];
+  windowOrderProbe?: {
+    token: string;
+    windows: { id: number; pid: number; bounds: WindowBounds }[];
+  };
   pointer: { x: number; y: number };
 };
 export function alive(pid: number) {
@@ -51,7 +61,7 @@ document.getElementById("list").addEventListener("click", (e) => {
   paint();
 });
 const scroller = document.getElementById("scroller");
-window.__state = () => ({ log: log.slice(), selection: selection.slice(), hash: location.hash, active: document.activeElement ? document.activeElement.id : "", scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft, vis: document.visibilityState, focus: document.hasFocus() });
+window.__state = () => ({ log: log.slice(), selection: selection.slice(), hash: location.hash, href: location.href, active: document.activeElement ? document.activeElement.id : "", scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft, vis: document.visibilityState, focus: document.hasFocus() });
 window.__reset = () => { log.length = 0; selection = ["o1"]; paint(); if (location.hash) location.hash = ""; scroller.scrollTop = 0; scroller.scrollLeft = 0; if (document.activeElement) document.activeElement.blur(); return true; };
 paint();
 </script></body></html>`;
@@ -63,6 +73,8 @@ export type Element = {
   description: string;
   actions: string[];
   bounds?: Rect;
+  focused?: boolean;
+  identifier?: string;
 };
 export type Observation = {
   observationId: string;
@@ -70,7 +82,7 @@ export type Observation = {
   windows: {
     windowId: number;
     onScreen?: boolean;
-    bounds: { X: number; Y: number; Width: number; Height: number };
+    bounds: WindowBounds;
   }[];
 };
 export async function eventually<T>(
@@ -109,11 +121,36 @@ export type Case = {
   action: Action;
   asserted: boolean;
   skip?: string;
-  /** Measured to raise its app (docs/features/chromium-input.md); runs only with foreground tests. */
-  expectedRaise?: boolean;
+  expectedRefusal?: "chromium_command_click_requires_foreground";
+  foregroundLease?: boolean;
+  target?: "element";
 };
+export function chromiumCommandLinkCases(
+  placement: Exclude<Placement, "occluded">,
+  skip?: string,
+): Omit<Case, "asserted">[] {
+  const request = {
+    app: "chromium",
+    placement,
+    route: "auto",
+    modifier: "command",
+    action: "link_click",
+    skip,
+  } as const;
+  if (placement === "foreground")
+    return [{ ...request, foregroundLease: true }];
+  return ([undefined, "element"] as const).map((target) => ({
+    ...request,
+    target,
+    expectedRefusal: "chromium_command_click_requires_foreground",
+  }));
+}
 export const key = (
-  c: Pick<Case, "app" | "placement" | "route" | "modifier" | "action">,
-) => `${c.app}/${c.placement}/${c.route}/${c.modifier}/${c.action}`;
+  c: Pick<
+    Case,
+    "app" | "placement" | "route" | "modifier" | "action" | "target"
+  >,
+) =>
+  `${c.app}/${c.placement}/${c.route}/${c.modifier}/${c.action}${c.target ? `/${c.target}` : ""}`;
 export const measurementSkip =
   "measurement row (app in front, not asserted); MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX=1 runs it";

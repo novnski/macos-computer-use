@@ -67,16 +67,15 @@ impl ResultShape {
         delivery: &ShapeDelivery,
         ordinal: usize,
     ) -> bool {
+        if delivery.image_provenance.get(&ordinal).is_some_and(|provenance| provenance.validate().is_err()) { return false; }
         let Some(&position) = delivery.image_positions.get(ordinal) else {
             return false;
         };
         let Some(block) = result.content.get(position) else {
             return false;
         };
+        if let ContentBlock::Image(image) = block { return !image.data.is_empty(); }
         let value = serde_json::to_value(block).unwrap_or_default();
-        if value["type"] == "image" {
-            return value["data"].as_str().is_some_and(|data| !data.is_empty());
-        }
         let Some(file) = value["text"]
             .as_str()
             .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
@@ -89,7 +88,26 @@ impl ResultShape {
         let Some(bytes) = file["imageFile"]["bytes"].as_u64() else {
             return false;
         };
-        self.owned_file_available(&PathBuf::from(path), bytes)
+        delivery.image_witnesses.get(&ordinal).is_some_and(|witness| {
+            witness.file.path == std::path::Path::new(path) && witness.public["bytes"].as_u64() == Some(bytes)
+                && file["imageFile"] == witness.public && witness.valid()
+        })
+    }
+
+    /// Pre-handoff only. Completed public files keep their advertised lifetime.
+    pub(super) fn redact_unavailable_images(&self, result: &mut CallToolResult, delivery: &ShapeDelivery) -> bool {
+        let mut failed = false;
+        for (ordinal, position) in delivery.image_positions.iter().copied().enumerate() {
+            if !self.image_available(result, delivery, ordinal) {
+                if let Some(witness) = delivery.image_witnesses.get(&ordinal) { witness.file.remove_unpublished(); }
+                if let Some(block) = result.content.get_mut(position) {
+                    *block = ContentBlock::text("image_output_failed: the verified image is no longer available; preserve action outcomes and do not replay");
+                }
+                failed = true;
+            }
+        }
+        if failed { result.is_error = Some(true); }
+        failed
     }
 
     /// Verify a JS sidecar's absolute pre-shape content index survived shaping.

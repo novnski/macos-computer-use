@@ -7,10 +7,15 @@ fn run(
     owner: Owner,
     first: crate::ScreenCapture,
 ) -> Result<(), EngineError> {
-    if owner.exited() || entry.stop.lock().unwrap().is_some() {
+    let initial_stop = *entry.stop.lock().unwrap();
+    if owner.exited() || initial_stop.is_some() {
         let mut status = entry.status.lock().unwrap();
         status.state = "cancelled".into();
-        status.stop_reason = Some("owner_or_start_cancelled".into());
+        status.stop_reason = Some(if owner.exited() {
+            "owner_exited"
+        } else {
+            initial_stop.unwrap()
+        }.into());
         return Ok(());
     }
     let _policy_pin = crate::native::policy_recording_pin(&entry.owner);
@@ -42,6 +47,7 @@ fn run(
     let mut slots = 0;
     let mut previous_redactions = 0;
     let reason = 'recording: loop {
+        test_barrier::wait(entry, slots)?;
         if let Some(reason) = *entry.stop.lock().unwrap() {
             break reason;
         }
@@ -70,6 +76,10 @@ fn run(
         let capture = match captured {
             Ok(value) => value,
             Err(error) => {
+                if entry.operator_stop.load(std::sync::atomic::Ordering::Acquire)
+                    && operator_stop_interruption(&error) {
+                    continue;
+                }
                 if !control_interruption(&error) {
                     return Err(error);
                 }
@@ -110,7 +120,11 @@ fn run(
             if entry.stop.lock().unwrap().is_some() || owner.exited() {
                 break;
             }
-            engine.require_operator(&record_control, &app)?;
+            if let Err(error) = engine.require_operator(&record_control, &app) {
+                if entry.operator_stop.load(std::sync::atomic::Ordering::Acquire)
+                    && operator_stop_interruption(&error) { break; }
+                return Err(error);
+            }
             if let Err(error) = writer.repeat_last(slots, &record_control) {
                 if control_interruption(&error) {
                     if entry.stop.lock().unwrap().is_some() {
@@ -181,6 +195,9 @@ fn run(
             );
         }
     };
+    if reason == "operator_paused" {
+        return Err(EngineError::OperatorPaused);
+    }
     {
         let mut status = entry.status.lock().unwrap();
         status.state = "finishing".into();
@@ -201,7 +218,7 @@ fn run(
             "No privacy-validated frame reached the encoder",
         ));
     }
-    if stream.is_some() {
+    if stream.is_some() && !entry.operator_stop.load(std::sync::atomic::Ordering::Acquire) {
         let elapsed_ms = (started.elapsed().as_millis() as u64)
             .min(entry.status.lock().unwrap().max_duration_ms);
         let target_slots = (elapsed_ms * u64::from(options.fps))
@@ -209,16 +226,25 @@ fn run(
             .max(slots);
         let hold_control =
             RequestControl::with_timeout_for_session(Duration::from_secs(3), entry.owner.clone());
-        engine.require_operator(&hold_control, &app)?;
-        crate::native::recording_publication_allowed(&app, &hold_control)?;
-        while slots < target_slots {
+        let padded = (|| -> Result<(), EngineError> {
             engine.require_operator(&hold_control, &app)?;
-            writer.repeat_last(slots, &hold_control)?;
-            slots += 1;
-            let mut status = entry.status.lock().unwrap();
-            status.frames = slots;
-            status.redacted_frames += u64::from(previous_redactions > 0);
-            status.duration_seconds = slots as f64 / f64::from(options.fps);
+            crate::native::recording_publication_allowed(&app, &hold_control)?;
+            while slots < target_slots {
+                if entry.operator_stop.load(std::sync::atomic::Ordering::Acquire) { break; }
+                engine.require_operator(&hold_control, &app)?;
+                writer.repeat_last(slots, &hold_control)?;
+                slots += 1;
+                let mut status = entry.status.lock().unwrap();
+                status.frames = slots;
+                status.redacted_frames += u64::from(previous_redactions > 0);
+                status.duration_seconds = slots as f64 / f64::from(options.fps);
+            }
+            Ok(())
+        })();
+        if let Err(error) = padded
+            && !(entry.operator_stop.load(std::sync::atomic::Ordering::Acquire)
+                && operator_stop_interruption(&error)) {
+            return Err(error);
         }
     }
     writer.finish(slots)?;
@@ -248,7 +274,11 @@ fn run(
     // Finalized frames were already privacy masked. Refresh only publication authority here.
     let publish_control =
         RequestControl::with_timeout_for_session(Duration::from_secs(2), entry.owner.clone());
-    engine.require_operator(&publish_control, &app)?;
+    let target_key = crate::native::target_key(&app);
+    engine.operator.with_recording_publication(
+        &entry.owner, target_key.as_deref(),
+        entry.operator_stop.load(std::sync::atomic::Ordering::Acquire), || Ok(()),
+    )?;
     crate::native::recording_publication_allowed(&app, &publish_control)?;
     if owner.exited() {
         let mut status = entry.status.lock().unwrap();
@@ -258,9 +288,11 @@ fn run(
     }
     // Native validation can block while an operator changes Pause/Stop All/Target authority.
     // Observe that authority again at the final publication boundary under the stop fence.
-    engine.require_operator(&publish_control, &app)?;
     publish_control.check_after_dispatch()?;
-    output.commit()?;
+    engine.operator.with_recording_publication(
+        &entry.owner, target_key.as_deref(),
+        entry.operator_stop.load(std::sync::atomic::Ordering::Acquire), || output.commit(),
+    )?;
     let mut status = entry.status.lock().unwrap();
     status.bytes = bytes;
     status.state = "completed".into();

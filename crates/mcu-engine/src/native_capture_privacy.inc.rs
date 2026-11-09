@@ -1,3 +1,13 @@
+    // Fixed, content-free diagnostics distinguish otherwise identical refusal stages.
+    fn capture_window_error(error: EngineError, stage: &'static str, pid: i32, window_id: Option<u32>) -> EngineError {
+        if !matches!(error, EngineError::WindowNotFound) { return error; }
+        EngineError::Structured {
+            code: "window_not_found".into(),
+            message: format!("no exact target window matched the capture request; captureStage={stage}"),
+            details: serde_json::json!({"captureStage":stage,"pid":pid,"windowId":window_id,"outcome":"error","replay":false}),
+        }
+    }
+
     include!("native_implicit_observe_window.inc.rs");
     include!("native_capture_window_selection.inc.rs");
 
@@ -63,9 +73,12 @@
     }
 
     fn capture_candidates(pid: i32) -> Result<Vec<(u32, CGRect)>, EngineError> {
-        let rows = copy_window_info(kCGWindowListExcludeDesktopElements, kCGNullWindowID)
+        // Use the same full WindowServer ID enumeration as observed_windows, so capture
+        // eligibility does not depend on a different window-list snapshot path.
+        // This remains an exact PID/ID lookup and does not activate or move the target.
+        let list = create_window_list(kCGWindowListExcludeDesktopElements, kCGNullWindowID)
             .ok_or(EngineError::WindowNotFound)?;
-        let rows: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_get_rule(rows.as_concrete_TypeRef()) };
+        let rows = create_description_from_array(list).ok_or(EngineError::WindowNotFound)?;
         let owner = unsafe { CFString::wrap_under_get_rule(kCGWindowOwnerPID) };
         let number = unsafe { CFString::wrap_under_get_rule(kCGWindowNumber) };
         let layer = unsafe { CFString::wrap_under_get_rule(kCGWindowLayer) };

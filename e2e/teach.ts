@@ -6,6 +6,7 @@
 // Repeat: bun run build && "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" bun e2e/teach.ts
 import assert from "node:assert/strict";
 import { assertUserFocusKept, frontmostApp } from "./focus-guard.js";
+import { teachCaptureOutput } from "./teach-capture-output.js";
 import { fixtureBundle, type Json, setup } from "./workflow-harness.js";
 
 const h = await setup("teach");
@@ -94,6 +95,12 @@ const run = async (name: string, body: () => Promise<unknown>) => {
 };
 
 try {
+  if (process.env.MACOS_COMPUTER_USE_E2E_RUNTIME !== "legacy-baseline") {
+    await run(
+      "Teach captured output uses negotiated bytes and preserves one Save effect",
+      () => teachCaptureOutput({ h, workerPid, panelAt, noPanels }),
+    );
+  }
   await run(
     "teach batch: element and region anchors, Next and Exit by external click",
     async () => {

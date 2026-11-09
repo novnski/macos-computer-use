@@ -2,9 +2,10 @@ import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Rect } from "./agent-desk.js";
+import type { Probe, Rect } from "./agent-desk.js";
 import type { AgentDeskContext } from "./agent-desk-context.js";
 import { crashRecovery } from "./agent-desk-crash-recovery.js";
+import { verifyEmptyDeskCycle } from "./agent-desk-empty-cycle.js";
 import { pointerReport } from "./agent-desk-pointer.js";
 export async function phase2(suiteContext: AgentDeskContext) {
   const {
@@ -40,6 +41,22 @@ export async function phase2(suiteContext: AgentDeskContext) {
     lockHolders,
   } = suiteContext;
 
+  const persistStage = async (stage: string, snapshot: Probe = probe()) => {
+    await writeFile(
+      resolve(dir, `stage-${stage}.json`),
+      JSON.stringify(
+        {
+          stage,
+          observedAt: new Date().toISOString(),
+          monotonicMs: performance.now(),
+          probe: snapshot,
+        },
+        null,
+        2,
+      ),
+    );
+  };
+
   if (mode === "guard") await guardMode();
   else {
     const before = await desk("status");
@@ -57,6 +74,9 @@ export async function phase2(suiteContext: AgentDeskContext) {
         deskDisplays(probe()).length === 0,
     );
 
+    if (mode === "normal")
+      await verifyEmptyDeskCycle(suiteContext, persistStage);
+
     const startFront = probe().frontmost;
     suiteContext.restoreApp = startFront.bundleId || undefined;
     execFileSync("/usr/bin/open", ["-g", "-n", fixtures.windows.path]);
@@ -73,6 +93,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
       (r) => r.ok,
     );
     const baseline = probe();
+    await persistStage("before-enable", baseline);
     const originalFrame = windowById(baseline, wNumber)?.bounds;
     steps.push({ baseline: { displays: baseline.displays, originalFrame } });
 
@@ -107,6 +128,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
     };
     const deskBounds = display.bounds;
     const attached = probe();
+    await persistStage("after-enable", attached);
     check(
       "desk is listed by CGGetOnlineDisplayList",
       attached.displays.some((d) => d.id === display.displayId) &&
@@ -169,7 +191,9 @@ export async function phase2(suiteContext: AgentDeskContext) {
       () => fixtureState(fixtures.windows.id),
       (s) => s?.windows[0]?.screen === display.displayId,
     );
-    const deskFrame = windowById(probe(), wNumber)?.bounds;
+    const afterMove = probe();
+    await persistStage("after-target-move", afterMove);
+    const deskFrame = windowById(afterMove, wNumber)?.bounds;
     check(
       "moved window is on the desk (CGWindowList and NSWindow.screen)",
       onDesk.ok && !!deskFrame && inside(deskFrame, deskBounds),
@@ -427,7 +451,9 @@ export async function phase2(suiteContext: AgentDeskContext) {
       );
       await pointerReport(suiteContext, baseline.pointer, deskBounds);
 
+      await persistStage("before-release");
       const released = await desk("release", { app: fixtures.windows.id });
+      await persistStage("after-release-response");
       collect(released);
       const afterRelease = (
         await eventually(
@@ -442,6 +468,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
           2000,
         )
       ).value;
+      await persistStage("after-target-return", afterRelease);
       check(
         "released window is back at its original frame",
         same(windowById(afterRelease, wNumber)?.bounds, originalFrame),
@@ -461,7 +488,9 @@ export async function phase2(suiteContext: AgentDeskContext) {
         },
       );
 
+      await persistStage("before-disable");
       const disabled = await desk("disable");
+      await persistStage("after-disable-response");
       collect(disabled);
       check(
         "disable removed the desk",
@@ -477,6 +506,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
           2000,
         )
       ).value;
+      await persistStage("after-disable-target-return", afterDisable);
       check(
         "launched app's window restored to where it opened",
         !!activatorOriginal &&
@@ -498,6 +528,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
       (p) => deskDisplays(p).length === 0,
       5000,
     );
+    await persistStage("display-offline", final.value);
     check("no virtual display remains (CGGetOnlineDisplayList)", final.ok, {
       displays: final.value.displays,
     });
@@ -514,6 +545,7 @@ export async function phase2(suiteContext: AgentDeskContext) {
     // Apps re-lay out overlays asynchronously after a display change; let them settle.
     await sleep(1500);
     const cycleProbe = probe();
+    await persistStage("after-cycle-settle", cycleProbe);
     const cycleMoves = moved(baseline, cycleProbe, fixturePids);
     const cycleResized = resizedInPlace(baseline, cycleProbe, fixturePids);
     if (cycleResized.length)

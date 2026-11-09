@@ -37,7 +37,7 @@ export function boundedSuiteCommand(
 }
 
 // Every live descendant, including ones that left the group; the root is excluded.
-function descendants(root: number) {
+export function descendants(root: number) {
   const table = spawnSync("/bin/ps", ["-axo", "pid=,ppid="], {
     encoding: "utf8",
   });

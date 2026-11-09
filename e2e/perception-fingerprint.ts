@@ -153,10 +153,12 @@ try {
   await writeFile(`${statePath}.cmd.tmp`, "arm");
   await rename(`${statePath}.cmd.tmp`, `${statePath}.cmd`);
   await until((value) => value.armed && value.reads === 0, "fixture arm");
+  // The screenshot tool requires a coherent pair. macos_observe may legitimately publish a
+  // text-only successor after exhausting its retry budget, which is a different contract.
   const changed = await client.callTool(
     {
-      name: "macos_observe",
-      arguments: { app: bundleId, includeScreenshot: true, format: "json" },
+      name: "macos_screenshot",
+      arguments: { app: bundleId },
     },
     { timeout: 60_000 },
   );
@@ -169,9 +171,14 @@ try {
   };
   assert.equal(changedState.prefixLength, 4_000);
   assert.equal(changedState.firstSuffix, "A");
-  assert.equal(changedState.currentSuffix, "B");
-  assert.equal(changedState.switches, 1);
-  assert.ok(changedState.reads >= 2);
+  assert.equal(
+    changedState.armed,
+    true,
+    "mutation stays armed through retries",
+  );
+  assert.equal(changedState.currentSuffix, `revision-${changedState.switches}`);
+  assert.ok(changedState.switches >= 2, "every paired read changes the suffix");
+  assert.equal(changedState.reads, changedState.switches);
   assert.equal(changed.isError, true);
   assert.equal(changedError?.code, "observation_changed");
   assert.match(changedError?.message ?? "", /value_fingerprint_changed=true/);
@@ -195,6 +202,10 @@ try {
   assert.equal(stale.isError, true);
   assert.equal(error(stale)?.code, "stale_observation");
   assert.equal(finalState.clicks, 0);
+
+  await writeFile(`${statePath}.cmd.tmp`, "disarm");
+  await rename(`${statePath}.cmd.tmp`, `${statePath}.cmd`);
+  await until((value) => !value.armed, "disarm after failed pair");
 
   // Separate round: a real window mutation gates this already-enrolled session. The same
   // deterministic before/after fingerprint mismatch must not acknowledge an unseen look.
@@ -235,16 +246,16 @@ try {
   );
   const failedPair = await client.callTool(
     {
-      name: "macos_observe",
-      arguments: { app: bundleId, includeScreenshot: true, format: "json" },
+      name: "macos_screenshot",
+      arguments: { app: bundleId },
     },
     { timeout: 60_000 },
   );
   const failedState = await state();
-  assert.equal(
-    failedState.switches,
-    1,
-    "native fixture changed between paired reads",
+  assert.ok(failedState.armed, "second mutation remains armed through retries");
+  assert.ok(
+    failedState.switches >= 2,
+    "native fixture changed on every paired read",
   );
   assert.equal(failedPair.isError, true);
   assert.equal(error(failedPair)?.code, "observation_changed");
@@ -263,6 +274,9 @@ try {
     0,
     "failed pairing did not authorize the menu",
   );
+  await writeFile(`${statePath}.cmd.tmp`, "disarm");
+  await rename(`${statePath}.cmd.tmp`, `${statePath}.cmd`);
+  await until((value) => !value.armed, "disarm before recovery");
   const recovery = await client.callTool({
     name: "macos_observe",
     arguments: { app: bundleId, format: "json" },

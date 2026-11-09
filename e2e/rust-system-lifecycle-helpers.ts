@@ -63,8 +63,10 @@ export async function eventually<T>(
   read: () => Promise<T>,
   test: (value: T) => boolean,
   label: string,
+  timeoutMs = 8_000,
 ): Promise<T> {
-  const deadline = Date.now() + 8_000;
+  assert(Number.isSafeInteger(timeoutMs) && timeoutMs > 0);
+  const deadline = Date.now() + timeoutMs;
   let value = await read();
   while (!test(value) && Date.now() < deadline) {
     await Bun.sleep(25);
@@ -105,7 +107,9 @@ export async function setup(
   } catch (error) {
     let cleanupFailure: unknown;
     try {
-      await cleanup?.run("setup-failure");
+      // LaunchServices may have started the probe before returning an error.
+      // Recover only this run's preflighted executable scope, even without its receipt.
+      await cleanup?.run("setup-failure", artifact);
     } catch (failure) {
       cleanupFailure = failure;
     }

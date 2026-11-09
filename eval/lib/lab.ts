@@ -1,4 +1,12 @@
-import { type Build, guestProductFiles } from "./product.js";
+import {
+  benchmarkTeardown,
+  configureGuestRuntime,
+  verifyGuestConfiguration,
+  verifyLiveBenchmarkOwners,
+  verifyStagedBenchmarkProduct,
+} from "./lab-product.js";
+import { legacySshCommand } from "./legacy-baseline.js";
+import type { Build } from "./product.js";
 
 export type { Build } from "./product.js";
 
@@ -235,6 +243,7 @@ export async function labReboot(root: string, lab: Lab): Promise<void> {
  */
 export const softResetScript = [
   "pkill -f '/mcu/macOS Computer Use Worker.app/Contents/MacOS/[m]cu-server' 2>/dev/null",
+  "pkill -f '/Users/admin/mcu/legacy/dist/[s]erver.js' 2>/dev/null",
   "pkill -x macos-computer-use-worker 2>/dev/null",
   "pkill -x UserNotificationCenter 2>/dev/null",
   "pkill -x 'System Settings' 2>/dev/null",
@@ -292,6 +301,7 @@ export async function labSync(
     (command, timeoutMs) => labSsh(lab, command, timeoutMs ?? 600000),
     (from, to) => rsyncTo(lab, from, to),
     log,
+    build,
   );
   await rsyncTo(
     lab,
@@ -314,7 +324,11 @@ export async function labSync(
   await labSsh(lab, noLockScript, 30000);
   // The previous build's server and worker must not answer for the new one.
   await labSsh(lab, softResetScript, 60000);
-  await guestReady(labGuest(lab, "sync").mcp, 60000);
+  await guestReady(labGuest(lab, "sync", build).mcp, 60000, "", () =>
+    verifyLiveBenchmarkOwners(guestRoot, build, (command, timeout) =>
+      labSsh(lab, command, timeout),
+    ),
+  );
   const record = { ...build, syncedAt: new Date().toISOString(), lab: lab.vm };
   await labSsh(
     lab,
@@ -386,7 +400,7 @@ export async function labBuild(lab: Lab): Promise<Partial<Build>> {
   }
 }
 
-function labGuest(lab: Lab, id: string): Guest {
+function labGuest(lab: Lab, id: string, build?: Build): Guest {
   const root = labDefaults.guestRoot;
   const app = `${root}/macOS Computer Use Worker.app`;
   return {
@@ -407,43 +421,15 @@ function labGuest(lab: Lab, id: string): Guest {
       args: [
         "-T",
         ...sshArgs(lab),
-        `env MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE=${quote(`${root}/foreground-policy.json`)} MACOS_COMPUTER_USE_E2E_RUNTIME=rust MACOS_COMPUTER_USE_MIGRATION_PROBE=0 MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER=1 MACOS_COMPUTER_USE_APP_PATH=${quote(app)} ${quote(`${app}/Contents/MacOS/mcu`)} mcp`,
+        build?.runtime === "legacy-baseline"
+          ? legacySshCommand(root)
+          : `env MACOS_COMPUTER_USE_TOOL_PROFILE=core MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE=${quote(`${root}/foreground-policy.json`)} MACOS_COMPUTER_USE_E2E_RUNTIME=rust MACOS_COMPUTER_USE_MIGRATION_PROBE=0 MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER=1 MACOS_COMPUTER_USE_APP_PATH=${quote(app)} ${quote(`${app}/Contents/MacOS/mcu`)} mcp`,
       ],
     },
     dispose: async () => {},
   };
 }
 
-async function verifyGuestProduct(lab: Lab, expected: Build) {
-  const files = guestProductFiles(labDefaults.guestRoot);
-  const checked = await labSsh(
-    lab,
-    files
-      .map(
-        (path) =>
-          `test -f ${quote(path)} && /usr/bin/shasum -a 256 ${quote(path)}`,
-      )
-      .join(" && "),
-    30000,
-  );
-  const hashes = checked.stdout
-    .trim()
-    .split("\n")
-    .map((line) => line.split(/\s+/)[0]);
-  if (
-    checked.code !== 0 ||
-    hashes.join(",") !==
-      [
-        expected.serverTree,
-        expected.workerBuildId,
-        expected.cliBuildId,
-        expected.manifestSha256,
-      ].join(",")
-  )
-    throw new Error(
-      "Guest signed Rust product differs from the approved host build; synchronize before any paid call",
-    );
-}
 /** Runs every episode in one long-lived lab VM, one after another. */
 export class LabProvider implements Provider {
   readonly name = "lab" as const;
@@ -466,12 +452,13 @@ export class LabProvider implements Provider {
     const held = await labBuild(this.lab);
     const matches =
       !this.expected ||
-      (held.runtime === "rust" &&
+      (held.runtime === this.expected.runtime &&
         held.version === 2 &&
         held.cliBuildId === this.expected.cliBuildId &&
         held.manifestSha256 === this.expected.manifestSha256 &&
         held.serverTree === this.expected.serverTree &&
-        held.workerBuildId === this.expected.workerBuildId);
+        held.workerBuildId === this.expected.workerBuildId &&
+        (this.expected.runtime !== "legacy-baseline" || !!held.guestNode));
     checks.push({
       name: "lab build",
       ok: matches,
@@ -480,8 +467,16 @@ export class LabProvider implements Provider {
         : `guest holds ${held.commit ?? "no build"}, this checkout is ${this.expected?.commit}: bun eval/runner.ts lab sync ${this.lab.name}`,
     });
     if (matches && this.expected) {
+      if (this.expected.runtime === "legacy-baseline")
+        this.expected.guestNode = held.guestNode;
       try {
-        await verifyGuestProduct(this.lab, this.expected);
+        this.expected.ownerProbe = await verifyStagedBenchmarkProduct(
+          this.root,
+          labDefaults.guestRoot,
+          this.expected,
+          held.ownerProbe,
+          (command, timeout) => labSsh(this.lab, command, timeout),
+        );
       } catch (error) {
         checks.push({
           name: "lab Rust executable identity",
@@ -493,6 +488,11 @@ export class LabProvider implements Provider {
     return checks;
   }
   async start(episode: string): Promise<Guest> {
+    const expected = this.expected;
+    if (!expected?.ownerProbe)
+      throw new Error(
+        "Benchmark episode requires verified product and kernel probe",
+      );
     await labUp(this.root, this.lab);
     // A retry after an environment failure gets the full restart upstream gives every task, and a
     // locked screen gets one too (the images log in automatically).
@@ -507,11 +507,11 @@ export class LabProvider implements Provider {
       );
     // Restore bounded settings/app state in this disk; unresolved readiness stops the run.
     const locked = await screenLocked(this.lab);
-    if (this.expected && (locked || (await drifted(this.lab)))) {
+    if (locked || (await drifted(this.lab))) {
       console.log(
         `${this.lab.vm}: ${locked ? "screen still locked" : "installed apps changed"}; restoring the in-place baseline`,
       );
-      await labReset(this.root, this.lab, this.expected, (line) =>
+      await labReset(this.root, this.lab, expected, (line) =>
         console.log(line),
       );
       if ((await screenLocked(this.lab)) || (await drifted(this.lab)))
@@ -526,15 +526,41 @@ export class LabProvider implements Provider {
     );
     if (settings.code !== 0)
       throw new Error(`Benchmark settings reset failed: ${settings.stderr}`);
-    if (this.expected) await verifyGuestProduct(this.lab, this.expected);
-    const guest = labGuest(this.lab, `${this.lab.vm}-${episode}`);
-    guest.dispose = async () => {
-      await labSsh(
-        this.lab,
-        "pkill -f '/mcu/macOS Computer Use Worker.app/Contents/MacOS/[m]cu-server'; pkill -x macos-computer-use-worker; true",
-        30000,
+    const ssh = (command: string, timeout?: number) =>
+      labSsh(this.lab, command, timeout);
+    const probe = await verifyStagedBenchmarkProduct(
+      this.root,
+      labDefaults.guestRoot,
+      expected,
+      expected.ownerProbe,
+      ssh,
+    );
+    await configureGuestRuntime(labDefaults.guestRoot, expected, ssh);
+    const guest = labGuest(this.lab, `${this.lab.vm}-${episode}`, expected);
+    guest.verifyBenchmarkConfiguration = async () => {
+      await verifyStagedBenchmarkProduct(
+        this.root,
+        labDefaults.guestRoot,
+        expected,
+        probe,
+        ssh,
       );
+      return {
+        ...(await verifyGuestConfiguration(
+          labDefaults.guestRoot,
+          expected,
+          ssh,
+        )),
+        ownerProbe: probe,
+      };
     };
+    guest.dispose = benchmarkTeardown(
+      labDefaults.guestRoot,
+      expected,
+      probe,
+      ssh,
+      episode,
+    );
     return guest;
   }
 }

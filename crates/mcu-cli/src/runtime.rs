@@ -1,14 +1,17 @@
 use crate::{Failure, Result, arguments::Arguments};
 use mcu_engine::{
-    EngineRequest, EngineResponse, EngineService, EngineSocketClient, RequestControl,
+    CaptureOptions, EngineRequest, EngineResponse, EngineService, EngineSocketClient,
+    RequestControl, ScreenCapture,
 };
 use mcu_protocol::{Outcome, TraceContext};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     env, fs,
     path::{Path, PathBuf},
     process::Command,
+    sync::OnceLock,
     time::Duration,
 };
 
@@ -203,6 +206,7 @@ pub struct Worker {
     owner: Value,
     launched: bool,
     activity_summary: Option<String>,
+    capture_support: OnceLock<bool>,
 }
 impl Worker {
     /// App readiness for transport bootstrap only. Passive lifecycle controls use their
@@ -243,7 +247,147 @@ impl Worker {
             owner,
             launched,
             activity_summary: args.text("summary").map(str::to_owned),
+            capture_support: OnceLock::new(),
         })
+    }
+    /// Only the two capture consumers opt this owned client into binary artifacts.
+    pub fn request_capture(&self, options: CaptureOptions) -> Result<ScreenCapture> {
+        if self.capture_support.get().is_none() {
+            let health = self
+                .client
+                .with_request_timeout(Duration::from_secs(2))
+                .handle_controlled(
+                    EngineRequest::Health,
+                    TraceContext::root().with_benchmark_env(),
+                    RequestControl::with_timeout_for_session(
+                        Duration::from_secs(2),
+                        self.session.id().to_owned(),
+                    ),
+                )
+                .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
+            let EngineResponse::Health(health) = health else {
+                return Err(Failure::new(
+                    "worker_protocol_error",
+                    "Capture capability response did not contain health",
+                    1,
+                ));
+            };
+            let supported = health.capture_artifact_v1 && health.capture_artifact_discard_v1;
+            if supported {
+                self.client.enable_capture_artifact_output();
+            }
+            let _ = self.capture_support.set(supported);
+        }
+        match self.request(EngineRequest::Capture(options), false)? {
+            EngineResponse::Capture(capture) => {
+                if self.capture_support.get() == Some(&true) && capture.artifact.is_none() {
+                    return Err(Failure::new(
+                        "worker_protocol_error",
+                        "Negotiated capture returned no artifact",
+                        1,
+                    ));
+                }
+                Ok(capture)
+            }
+            _ => Err(Failure::new(
+                "worker_protocol_error",
+                "Capture returned a mismatched response",
+                1,
+            )),
+        }
+    }
+    /// Resolve only at the file/hash consumer. Legacy replies are borrowed unchanged.
+    fn capture_png<'a>(&self, capture: &'a ScreenCapture) -> Result<Cow<'a, [u8]>> {
+        match (&capture.artifact, capture.png.is_empty()) {
+            (None, false) => Ok(Cow::Borrowed(&capture.png)),
+            (Some(artifact), true) => {
+                let mut metadata = serde_json::to_value(capture)?;
+                let object = metadata.as_object_mut().expect("typed capture metadata");
+                object.remove("png");
+                object.remove("artifact");
+                if artifact.metadata != metadata || artifact.mime_type != "image/png" {
+                    return Err(Failure::new(
+                        "worker_protocol_error",
+                        "Capture artifact metadata does not match its result",
+                        1,
+                    ));
+                }
+                self.client
+                    .read_capture_artifact(
+                        artifact,
+                        TraceContext::root().with_benchmark_env(),
+                        RequestControl::with_timeout_for_session(
+                            Duration::from_secs(15),
+                            self.session.id().to_owned(),
+                        ),
+                    )
+                    .map(Cow::Owned)
+                    .map_err(|error| Failure::new(error.code(), error.to_string(), 1))
+            }
+            _ => Err(Failure::new(
+                "worker_protocol_error",
+                "Capture must contain exactly one image body",
+                1,
+            )),
+        }
+    }
+    pub fn validate_capture(&self, capture: &ScreenCapture) -> Result<()> {
+        if let Some(artifact) = &capture.artifact {
+            self.client
+                .validate_capture_artifact(
+                    artifact,
+                    TraceContext::root().with_benchmark_env(),
+                    RequestControl::with_timeout_for_session(
+                        Duration::from_secs(2),
+                        self.session.id().to_owned(),
+                    ),
+                )
+                .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
+        }
+        Ok(())
+    }
+    fn discard_capture(&self, capture: &ScreenCapture) -> Result<()> {
+        let Some(artifact) = &capture.artifact else {
+            return Ok(());
+        };
+        let response = self
+            .client
+            .with_request_timeout(Duration::from_secs(2))
+            .handle_controlled(
+                EngineRequest::CaptureArtifact(mcu_engine::CaptureArtifactOperation::Discard {
+                    artifact_id: artifact.artifact_id,
+                    engine_instance_id: artifact.engine_instance_id.clone(),
+                }),
+                TraceContext::root().with_benchmark_env(),
+                RequestControl::with_timeout_for_session(
+                    Duration::from_secs(2),
+                    self.session.id().to_owned(),
+                ),
+            )
+            .map_err(|error| Failure::new(error.code(), error.to_string(), 1))?;
+        match response {
+            EngineResponse::CaptureArtifact(mcu_engine::CaptureArtifactResult::Discarded) => Ok(()),
+            _ => Err(Failure::new(
+                "worker_protocol_error",
+                "Capture discard returned a mismatched response",
+                1,
+            )),
+        }
+    }
+    pub fn consume_capture<T>(
+        &self,
+        capture: &ScreenCapture,
+        consume: impl FnOnce(&[u8]) -> Result<T>,
+    ) -> Result<T> {
+        let result = self.capture_png(capture).and_then(|bytes| consume(&bytes));
+        // Disposal is sent once and does not replace the file/hash result if its reply is lost.
+        if let Err(error) = self.discard_capture(capture) {
+            eprintln!(
+                "mcu: capture cleanup acknowledgement unavailable ({}); do not replay the command",
+                error.code
+            );
+        }
+        result
     }
     pub fn request(&self, request: EngineRequest, mutation: bool) -> Result<EngineResponse> {
         let control = RequestControl::with_timeout_for_session(
@@ -272,6 +416,14 @@ pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
     doctor_impl::run(args)
 }
 pub fn atomic_file(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
+    atomic_file_checked(path, bytes, replace, || Ok(()))
+}
+pub fn atomic_file_checked(
+    path: &Path,
+    bytes: &[u8],
+    replace: bool,
+    validate: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let parent = path
@@ -286,6 +438,7 @@ pub fn atomic_file(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
             .open(&temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
+        validate()?;
         if replace {
             fs::rename(&temporary, path)?;
         } else {

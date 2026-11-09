@@ -22,6 +22,7 @@ impl LocalEngine {
                 "A screenshot captureId authorizes one action, never a batch; observe first",
             ));
         }
+        initial.require_coordinate_authority()?;
         if !initial.selector_tree_complete {
             return Err(saved_workflow::fail(
                 "invalid_step",

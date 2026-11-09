@@ -7,7 +7,7 @@ import {
   spawn,
 } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -42,6 +42,8 @@ const commandPath = `${fixtureState}.cmd`;
 await mkdir(resolve(fixtureDirectory, "Contents/MacOS"), { recursive: true });
 await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
 await chmod(privateDirectory, 0o700);
+const fixtureMain = resolve(privateDirectory, "main.swift");
+await copyFile(resolve(root, "e2e/AgentDeskFixture.swift"), fixtureMain);
 execFileSync(
   "xcrun",
   [
@@ -52,7 +54,8 @@ execFileSync(
     "AppKit",
     "-framework",
     "CoreGraphics",
-    "e2e/AgentDeskFixture.swift",
+    fixtureMain,
+    "e2e/AgentDeskGeometry.swift",
     "-o",
     fixtureBinary,
   ],

@@ -261,6 +261,7 @@ impl LocalEngine {
                         })?;
                         let perceived = self.guarded_perceive(
                             PerceptionOptions {
+                                search: None,
                                 observe: ObserveOptions::bounded(
                                     AppTarget::Query {
                                         query: text(step, "app").into(),

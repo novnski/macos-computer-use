@@ -2,7 +2,6 @@ use super::{
     MigrationServer,
     production::{PublicError, PublicResult, success, text},
 };
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mcu_engine::{EngineResponse, PerceptionImage};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
@@ -21,22 +20,13 @@ fn image_options(args: &Value, flat_format: bool) -> Value {
     image
 }
 
-fn image_result(image: PerceptionImage) -> CallToolResult {
-    let bytes = STANDARD.encode(&image.data);
-    let mime = image.mime_type.clone();
-    let mut metadata = serde_json::to_value(&image).expect("perception image serializes");
-    if image.display_id.is_some() {
-        metadata["windowId"] = Value::Null;
-    }
-    metadata.as_object_mut().unwrap().remove("data");
-    let mut result = success(metadata);
-    result.content.push(ContentBlock::image(bytes, mime));
-    // Image tools have no output schema; Codex must receive the content carrying pixels.
-    result.structured_content = None;
-    result
-}
-
 fn observation_image_text(image: &PerceptionImage) -> String {
+    if image.authority_mode == mcu_engine::ObservationAuthorityMode::RetainedElementsOnly {
+        return format!(
+            "screenshot window {}: {}x{}; read-only image, retained semantic elements only; coordinates and paths disabled",
+            image.window_id, image.pixel_width, image.pixel_height
+        );
+    }
     format!(
         "screenshot window {}: {}x{} {} from {}x{}; screen x = {} + px / {}, y = {} + py / {}",
         image.window_id,
@@ -197,9 +187,11 @@ impl MigrationServer {
         cancellation: CancellationToken,
     ) -> PublicResult<CallToolResult> {
         if name == "macos_zoom" {
-            let response = self.public_request("zoom",json!({"region":args["region"],"imageRegion":args["imageRegion"],"windowId":args["windowId"],"image":image_options(&args,true)}),cancellation).await?;
+            let response = self.public_request("zoom",json!({"region":args["region"],"imageRegion":args["imageRegion"],"windowId":args["windowId"],"image":image_options(&args,true)}),cancellation.clone()).await?;
             return match response {
-                EngineResponse::Image(image) => Ok(image_result(image)),
+                EngineResponse::Image(image) => {
+                    self.native_image_result(image, cancellation.clone()).await
+                }
                 _ => Err(PublicError::invalid("mismatched image response")),
             };
         }
@@ -207,9 +199,11 @@ impl MigrationServer {
             if args.get("app").is_some() {
                 return Err(PublicError::invalid("supply exactly one app or displayId"));
             }
-            let response = self.public_request("perceive_display",json!({"capture":{"displayId":args["displayId"],"apps":args["apps"]},"image":image_options(&args,true)}),cancellation).await?;
+            let response = self.public_request("perceive_display",json!({"capture":{"displayId":args["displayId"],"apps":args["apps"]},"image":image_options(&args,true)}),cancellation.clone()).await?;
             return match response {
-                EngineResponse::Image(image) => Ok(image_result(image)),
+                EngineResponse::Image(image) => {
+                    self.native_image_result(image, cancellation.clone()).await
+                }
                 _ => Err(PublicError::invalid("mismatched display image response")),
             };
         }
@@ -218,6 +212,37 @@ impl MigrationServer {
         }
         let app = text(&args, "app")?;
         let find = name == "macos_find";
+        let query = if find {
+            let mut fields = serde_json::Map::new();
+            for key in ["role", "title", "value", "text", "interactive", "limit"] {
+                if let Some(value) = args.get(key) {
+                    fields.insert(key.to_owned(), value.clone());
+                }
+            }
+            let query: mcu_engine::SearchQuery = serde_json::from_value(Value::Object(fields))
+                .map_err(|error| PublicError::invalid(error.to_string()))?;
+            query
+                .validate()
+                .map_err(|error| PublicError::invalid(error.to_string()))?;
+            Some(query)
+        } else {
+            None
+        };
+        let native_search = if find {
+            match self
+                .public_request("health", json!({}), cancellation.clone())
+                .await?
+            {
+                EngineResponse::Health(health) => health.native_search_projection,
+                _ => {
+                    return Err(PublicError::invalid(
+                        "mismatched engine capability response",
+                    ));
+                }
+            }
+        } else {
+            false
+        };
         let mut observe = mcu_engine::ObserveOptions::bounded(
             super::app_target(app.to_owned()),
             if find {
@@ -257,46 +282,49 @@ impl MigrationServer {
         // Only this tool can present a tree without its image (`screenshotSkipped` below). The
         // engine still limits the wait to a paired read with no window, OCR or marks.
         let allow_missing = name == "macos_observe" && args["includeScreenshot"] == true;
-        let response = self.public_request("perceive",json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args,name=="macos_screenshot"),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot","allowMissingScreenshot":allow_missing}),cancellation).await?;
-        let EngineResponse::Perception(perception) = response else {
+        let mut request = json!({"observe":observe,"windowId":args["windowId"],"image":image_options(&args,name=="macos_screenshot"),"text":ocr,"marks":marks,"includeScreenshot":with_image,"captureAuthority":name=="macos_screenshot","allowMissingScreenshot":allow_missing});
+        if native_search {
+            request["search"] = serde_json::to_value(&query).expect("search query serializes");
+        }
+        let response = self
+            .public_request("perceive", request, cancellation.clone())
+            .await?;
+        let EngineResponse::Perception(mut perception) = response else {
             return Err(PublicError::invalid("mismatched perception response"));
         };
         super::production_publication::stage_perception(name, &perception);
         if name == "macos_screenshot" {
-            return perception
+            let image = perception
                 .screenshot
-                .map(image_result)
-                .ok_or_else(|| PublicError::invalid("capture returned no image"));
+                .ok_or_else(|| PublicError::invalid("capture returned no image"))?;
+            return self.native_image_result(image, cancellation.clone()).await;
         }
         let mut result = if find {
-            if !["role", "title", "value", "text"]
-                .iter()
-                .any(|key| args.get(*key).is_some())
-            {
-                return Err(PublicError::invalid("supply role, title, value or text"));
-            }
+            let query = query.as_ref().expect("find has a validated query");
+            let counts = match (native_search, perception.search.take()) {
+                (true, Some(counts))
+                    if counts.valid_for(&perception.observation.elements, query) =>
+                {
+                    counts
+                }
+                (false, None) => query.project(&mut perception.observation.elements),
+                _ => {
+                    return Err(PublicError::invalid(
+                        "mismatched native search projection response",
+                    ));
+                }
+            };
             let mut observation =
                 serde_json::to_value(super::PresentedObservation::from(perception.observation))
                     .expect("observation serializes");
-            let elements = observation["elements"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            let matching = elements
-                .iter()
-                .filter(|element| match_element(element, &args))
-                .cloned()
-                .collect::<Vec<_>>();
-            observation.as_object_mut().unwrap().remove("elements");
-            observation["searched"] = json!(elements.len());
-            observation["total"] = json!(matching.len());
-            observation["matches"] = json!(
-                matching
-                    .iter()
-                    .take(args["limit"].as_u64().unwrap_or(20) as usize)
-                    .cloned()
-                    .collect::<Vec<_>>()
-            );
+            let elements = observation
+                .as_object_mut()
+                .unwrap()
+                .remove("elements")
+                .expect("presented observation has elements");
+            observation["searched"] = json!(counts.searched);
+            observation["total"] = json!(counts.total);
+            observation["matches"] = elements;
             let mut result = success(observation.clone());
             if args["format"] != "json" {
                 let rows = observation["matches"]
@@ -315,8 +343,8 @@ impl MigrationServer {
                     observation["observationId"].as_str().unwrap_or(""),
                     observation["expiresInSeconds"],
                     observation["matches"].as_array().unwrap().len(),
-                    matching.len(),
-                    elements.len(),
+                    counts.total,
+                    counts.searched,
                     rows
                 ))];
             }
@@ -392,14 +420,27 @@ impl MigrationServer {
             extras["marks"] = serde_json::to_value(marks).unwrap();
         }
         if let Some(image) = perception.screenshot {
-            let mut metadata = serde_json::to_value(&image).unwrap();
-            metadata.as_object_mut().unwrap().remove("data");
-            extras["screenshot"] = metadata;
-            result.content.push(ContentBlock::image(
-                STANDARD.encode(image.data),
-                image.mime_type,
-            ));
+            let image = self
+                .resolved_native_image(image, cancellation.clone())
+                .await?;
+            extras["screenshot"] = image.metadata.clone();
+            let name = self
+                .client_label
+                .lock()
+                .expect("client label")
+                .clone()
+                .unwrap_or_default();
+            let block = self
+                .result_shape
+                .binary_image(&name, &image, result.content.len())
+                .map_err(|error| PublicError {
+                    code: error.code.into(),
+                    message: error.message,
+                    details: json!({"delivery":"not_delivered"}),
+                })?;
+            result.content.push(block);
         }
+
         if let Some(output) = &mut result.structured_content
             && let Some(data) = output["data"].as_object_mut()
         {
@@ -446,46 +487,8 @@ impl MigrationServer {
     }
 }
 
-fn match_element(element: &Value, query: &Value) -> bool {
-    if query["interactive"] == true
-        && !super::production_observations::presented(element)
-            .is_some_and(|row| super::interactive_element(&row))
-    {
-        return false;
-    }
-    for key in ["role", "title", "value", "text"] {
-        let Some(expected) = query[key].as_str() else {
-            continue;
-        };
-        let expected = expected.to_lowercase();
-        if key == "role" {
-            if element["role"]
-                .as_str()
-                .unwrap_or("")
-                .trim_start_matches("AX")
-                .to_lowercase()
-                != expected.trim_start_matches("ax")
-            {
-                return false;
-            }
-        } else if key == "text" {
-            if !["title", "value", "description"].iter().any(|field| {
-                element[*field]
-                    .as_str()
-                    .unwrap_or("")
-                    .to_lowercase()
-                    .contains(&expected)
-            }) {
-                return false;
-            }
-        } else if !element[key]
-            .as_str()
-            .unwrap_or("")
-            .to_lowercase()
-            .contains(&expected)
-        {
-            return false;
-        }
-    }
-    true
-}
+include!("capture_artifact_adapter_check.inc.rs");
+
+include!("production_native_image.inc.rs");
+
+include!("production_artifact_result.inc.rs");

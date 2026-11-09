@@ -1,11 +1,13 @@
 #[derive(Clone)]
 pub struct LocalEngine {
     health: Arc<health::HealthState>,
+    capture_artifacts: Arc<capture_artifact_runtime::CaptureArtifactRuntime>,
     structured: Arc<structured::Registry>,
     presentation: Arc<presentation::Presentation>,
     workflows: Arc<saved_workflow::WorkflowRegistry>,
     teach: Arc<teach::TeachState>,
     launch_placements: Arc<Mutex<app_lifecycle::LaunchPlacementRegistry>>,
+    launch_waits: Arc<Mutex<HashMap<String, LaunchWaitSlot>>>,
     telemetry: Telemetry,
     observations: Arc<Mutex<ObservationStore>>,
     interventions: Arc<intervention::InterventionMonitor>,
@@ -32,6 +34,8 @@ impl LocalEngine {
         let _ = substitutions::recover_abandoned();
         #[cfg(target_os = "macos")]
         native::initialize_policy_cache();
+        #[cfg(target_os = "macos")]
+        native::initialize_type_text_stage_diagnostics();
         let operator = Arc::new(operator::OperatorState::default());
         let interventions = Arc::new(intervention::InterventionMonitor::new());
         let focus_guard = focus::FocusGuard::new();
@@ -44,11 +48,13 @@ impl LocalEngine {
         ));
         Self {
             health: health::HealthState::new(),
+            capture_artifacts: Arc::new(capture_artifact_runtime::CaptureArtifactRuntime::default()),
             structured: Arc::new(structured::Registry::default()),
             presentation: Arc::new(presentation::Presentation::default()),
             workflows: Arc::new(saved_workflow::WorkflowRegistry::default()),
             teach: Arc::new(teach::TeachState::default()),
             launch_placements: Arc::new(Mutex::new(HashMap::new())),
+            launch_waits: Arc::new(Mutex::new(HashMap::new())),
             desktop,
             telemetry,
             observations: Arc::new(Mutex::new(ObservationStore::new(ttl))),
@@ -66,7 +72,9 @@ impl LocalEngine {
     }
 
     pub fn apply_operator_command(&self, command: OperatorCommand) {
-        // Authority changes first: new work must already be refused while the cleanup below runs.
+        // Intent must be visible before an authority change aborts a recording's native frame.
+        // Authority still changes before cancellation and cleanup of any target work.
+        self.recordings.mark_operator_stop(&command);
         if !matches!(&command, OperatorCommand::SetForegroundPolicy { .. }) {
             self.operator.apply(command.clone());
         }
@@ -93,6 +101,7 @@ impl LocalEngine {
             state.retained.clear();
             state.retained_display.clear();
             state.visual.clear();
+            self.capture_artifacts.revoke();
         }
         match &command {
             OperatorCommand::Pause | OperatorCommand::StopAll => self.desktop.stop_target(None),

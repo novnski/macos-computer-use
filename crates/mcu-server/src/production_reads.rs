@@ -404,7 +404,14 @@ impl MigrationServer {
         }
         let mut data = self
             .public_action_data("system_action", request, &args, cancellation)
-            .await?;
+            .await
+            .map_err(|error| {
+                if name == "macos_window" {
+                    super::production_windows::action_error(error)
+                } else {
+                    error
+                }
+            })?;
         if name == "macos_window" {
             super::production_windows::result(&mut data);
             data["operation"] = json!(operation);

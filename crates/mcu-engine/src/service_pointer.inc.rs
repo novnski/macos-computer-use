@@ -228,6 +228,7 @@ impl LocalEngine {
         options: DragOptions,
         control: &RequestControl,
     ) -> Result<ActionResult, EngineError> {
+        stored.require_coordinate_authority()?;
         self.require_operator(control, &stored.app)?;
         let foreground_delivery = matches!(options.delivery, KeyDelivery::ForegroundLease);
         if foreground_delivery {

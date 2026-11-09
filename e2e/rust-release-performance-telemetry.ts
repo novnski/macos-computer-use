@@ -15,11 +15,12 @@ import {
 import type { Lane } from "./rust-release-performance-transport.js";
 
 const tool = "macos_list_apps";
-// Audited shared implementation: event/emit/span enqueue only, a dedicated storage writer,
-// and synchronous terminal I/O confined to process lifecycle. Changed source needs renewed review.
+// Audited normal event/span producers only enqueue through try_update and try_send.
+// Disk writes belong to the dedicated writer or explicit lifecycle/panic terminal paths.
+// Changed source needs a renewed synchronous-call-path audit before updating these hashes.
 const auditedTelemetry: Record<string, string> = {
   "source/crates/mcu-telemetry/src/lib.rs":
-    "c903a7f93928922e54578b33ef8acba5a93615414de24b621e43ba591a2ad2eb",
+    "912e0a48e9c2e2a42e34ea9d2fdb86f98df16d49451cab7d8218ec55a71c3704",
   "source/crates/mcu-telemetry/src/storage.rs":
     "81c4ff735d69c61964ea828568acc95d7201987ee23b511de9b959954d63f12d",
   "source/crates/mcu-telemetry/src/terminal.rs":
@@ -146,7 +147,7 @@ export async function telemetryEvidence(
   );
   const producerKnown =
     enqueue.includes(".try_send(WriterMessage::Event") &&
-    enqueue.includes("fetch_update") &&
+    enqueue.includes(".try_update(") &&
     emit.includes("self.telemetry.enqueue(self.event)") &&
     !/File::|OpenOptions|write_all|sync_all|\.flush\(|println!|eprintln!|\.record\(/.test(
       enqueue + emit,

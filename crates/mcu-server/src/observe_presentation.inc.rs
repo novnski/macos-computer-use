@@ -17,6 +17,7 @@ enum RustObserveFilter {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PresentedObservation {
+    authority_mode: mcu_engine::ObservationAuthorityMode,
     observation_id: String,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     focus_guard_events:Vec<serde_json::Value>,
@@ -88,6 +89,7 @@ impl From<mcu_engine::Observation> for PresentedObservation {
         let native_blockers = value.native_blockers;
         Self {
             observation_id: value.observation_id,
+            authority_mode: value.authority_mode,
             focus_guard_events:value.focus_guard_events,
             observed_at: value.observed_at,
             app: value.app,
@@ -136,54 +138,7 @@ impl From<mcu_engine::ObservedElement> for PresentedElement {
 }
 
 fn interactive_element(element: &PresentedElement) -> bool {
-    const ANCHORS: &[&str] = &[
-        "AXApplication",
-        "AXWindow",
-        "AXSheet",
-        "AXDrawer",
-        "AXPopover",
-        "AXMenuBar",
-        "AXMenu",
-    ];
-    const CONTROLS: &[&str] = &[
-        "AXButton",
-        "AXCheckBox",
-        "AXRadioButton",
-        "AXPopUpButton",
-        "AXMenuButton",
-        "AXComboBox",
-        "AXTextField",
-        "AXTextArea",
-        "AXSearchField",
-        "AXSlider",
-        "AXIncrementor",
-        "AXStepper",
-        "AXLink",
-        "AXMenuItem",
-        "AXMenuBarItem",
-        "AXDisclosureTriangle",
-        "AXColorWell",
-        "AXDateField",
-        "AXRow",
-        "AXTab",
-        "AXDockItem",
-    ];
-    const ACTIONS: &[&str] = &[
-        "AXPress",
-        "AXConfirm",
-        "AXPick",
-        "AXIncrement",
-        "AXDecrement",
-        "AXOpen",
-        "AXCancel",
-    ];
-    ANCHORS.contains(&element.role.as_str())
-        || CONTROLS.contains(&element.role.as_str())
-        || element
-            .actions
-            .iter()
-            .any(|action| ACTIONS.contains(&action.as_str()))
-        || element.focused == Some(true)
+    mcu_engine::search_interactive(&element.role, &element.actions, element.focused)
 }
 
 fn filtered_observation(
@@ -464,7 +419,13 @@ fn present_observation(
     let filtered = filtered_observation(&observation, filter);
     let structured = serde_json::json!({ "ok": true, "data": filtered });
     let text = match format {
-        RustObserveFormat::Text => observation_text(&observation, filter),
+        RustObserveFormat::Text => {
+            let mut text = observation_text(&observation, filter);
+            if observation.authority_mode == mcu_engine::ObservationAuthorityMode::RetainedElementsOnly {
+                text.push_str("\n[Element-only authority: image coordinates and drag paths are disabled. Use a listed retained semantic element.]\n");
+            }
+            text
+        },
         RustObserveFormat::Json => {
             let mut compact = serde_json::to_value(&filtered)
                 .expect("presented observation is JSON serializable");

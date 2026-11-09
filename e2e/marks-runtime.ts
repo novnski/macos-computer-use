@@ -17,6 +17,12 @@ import { productLaunch } from "../scripts/product-entrypoints.js";
 import { queryWorker } from "../src/native.js";
 import { buildElectronFixture } from "./electron-fixture.js";
 import { type BackgroundApp, frontmostApp } from "./focus-guard.js";
+import {
+  compileMarksFixture,
+  intersects,
+  readMarksWindowOrder,
+  type WindowOrder,
+} from "./marks-physical-placement.js";
 import { buildFixture } from "./native-fixture.js";
 import { startPromptWatch } from "./prompt-watch.js";
 import { signForTests } from "./sign.js";
@@ -35,6 +41,11 @@ export const dir = resolve(root, `artifacts/marks-${stamp}`);
 // user's ~/Library/Caches; its exit handler ends a worker still serving it on every exit path.
 export const socket = socketPath("marks.sock");
 await mkdir(dir, { recursive: true });
+if (process.env.MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS === "1") {
+  const diagnostics = resolve(dir, "marks-diagnostics");
+  await mkdir(diagnostics, { mode: 0o700 });
+  process.env.MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS_DIR = diagnostics;
+}
 
 export type Box = { x: number; y: number; width: number; height: number };
 export type Mark = {
@@ -90,6 +101,7 @@ export type Distraction = {
 };
 export type Element = {
   elementId: string;
+  focused?: boolean;
   role: string;
   title: string;
   value: string;
@@ -146,32 +158,8 @@ export const popupApp = await bundle(
   "dev.novnski.macos-computer-use.fixture.marks-popup",
   "marks-fixture",
 );
-export const fixtureSources = resolve(root, "build/marks-fixture-src");
-await mkdir(fixtureSources, { recursive: true });
-await copyFile(
-  resolve(root, "e2e/MarksFixture.swift"),
-  resolve(fixtureSources, "main.swift"),
-);
-export const compiled = spawnSync(
-  "xcrun",
-  [
-    "swiftc",
-    "-swift-version",
-    "5",
-    "-framework",
-    "AppKit",
-    resolve(fixtureSources, "main.swift"),
-    "e2e/MarksBoard.swift",
-    "-o",
-    resolve(boardApp, "Contents/MacOS/marks-fixture"),
-  ],
-  { cwd: root, encoding: "utf8" },
-);
-await writeFile(
-  resolve(dir, "compile-fixture.log"),
-  compiled.stdout + compiled.stderr,
-);
-assert.equal(compiled.status, 0, `Compile fixture; see ${dir}`);
+export const orderTool = resolve(boardApp, "Contents/MacOS/marks-fixture");
+await compileMarksFixture(root, orderTool, resolve(dir, "compile-fixture.log"));
 await copyFile(
   resolve(boardApp, "Contents/MacOS/marks-fixture"),
   resolve(popupApp, "Contents/MacOS/marks-fixture"),
@@ -419,29 +407,8 @@ export async function stopWorker(): Promise<{
   );
   return { stopped, waitedMs: settled.waitedMs };
 }
-export type WindowOrder = {
-  frontmostPid: number;
-  frontmostBundleId: string;
-  windows: {
-    id: number;
-    pid: number;
-    owner: string;
-    alpha: number;
-    bounds: Box;
-  }[];
-  screens: { frame: Box; visible: Box }[];
-};
-export const orderTool = resolve(boardApp, "Contents/MacOS/marks-fixture");
 export const windowOrderChecks: Record<string, unknown>[] = [];
-export const readWindowOrder = () =>
-  JSON.parse(
-    spawnSync(orderTool, ["--window-order"], { encoding: "utf8" }).stdout,
-  ) as WindowOrder;
-export const intersects = (a: Box, b: Box) =>
-  a.x < b.x + b.width &&
-  b.x < a.x + a.width &&
-  a.y < b.y + b.height &&
-  b.y < a.y + a.height;
+export const readWindowOrder = () => readMarksWindowOrder(orderTool);
 /** Share of a window hidden by windows in front of it (20 × 20 grid). */
 export function coverage(order: WindowOrder, windowId: number) {
   const index = order.windows.findIndex((window) => window.id === windowId);
@@ -529,4 +496,3 @@ export async function observeMarks(
 export async function clickCount() {
   return (await readBoard()).clicks.length;
 }
-export const state = { vmDesk: false };

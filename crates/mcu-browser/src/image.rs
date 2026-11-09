@@ -5,6 +5,7 @@ use std::io::Cursor;
 
 pub struct BrowserImage {
     pub png: Vec<u8>,
+    pub provenance: Option<crate::BrowserImageProvenance>,
     pub width: u32,
     pub height: u32,
     pub redactions: usize,
@@ -88,6 +89,7 @@ pub(crate) fn redact(value: Value) -> Result<BrowserImage, BrowserError> {
     if masks.is_empty() {
         return Ok(BrowserImage {
             png: bytes,
+            provenance: None,
             width: pixel_width,
             height: pixel_height,
             redactions: 0,
@@ -150,6 +152,7 @@ pub(crate) fn redact(value: Value) -> Result<BrowserImage, BrowserError> {
     }
     Ok(BrowserImage {
         png: output,
+        provenance: None,
         width: pixel_width,
         height: pixel_height,
         redactions: masks.len(),

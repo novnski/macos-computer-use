@@ -38,7 +38,7 @@
                 "foreground typed text requires auto or keys route".to_string(),
             ));
         }
-        let focused = type_observed_focus(state, options)?;
+        let focused = type_observed_focus(state, options.expected_element_id.as_deref())?;
         let prepared = if let Some(route) = type_key_route(options, focused)? {
             prepare_type_text_keys(state, options, focused, route).map(PreparedTypeText::Keys)
         } else {
@@ -63,13 +63,13 @@
 
     fn type_observed_focus<'a>(
         state: &'a StoredObservation,
-        options: &TypeTextOptions,
+        expected_element_id: Option<&str>,
     ) -> Result<&'a ObservedElement, EngineError> {
         let eligible = |element: &&ObservedElement| {
             element.focused == Some(true)
                 && !matches!(element.role.as_deref(), Some("AXApplication" | "AXWindow" | "AXSheet"))
         };
-        if let Some(id) = options.expected_element_id.as_deref() {
+        if let Some(id) = expected_element_id {
             // A focused container may precede a focused text descendant in Chromium's AX
             // traversal. A pin selects only its exact observed row, never that container.
             return state.elements.iter()
@@ -138,4 +138,23 @@
         } else {
             Ok(None)
         }
+    }
+
+    /// Compatibility typing uses the same focused-editor selection as the typed-text route.
+    /// This is a passive proof only; preparation repeats identity, security, value and range
+    /// checks before consumption. Generic key commands retain their separate focus policy.
+    pub(super) fn focused_type_target_id(
+        state: &StoredObservation,
+        control: &RequestControl,
+    ) -> Result<String, EngineError> {
+        if !matches!(pointer_app_kind_checked(&state.app), Some(PointerAppKind::Chromium)) {
+            return focused_target_id(state, control);
+        }
+        let state = state.clone();
+        system_passive_read(control, Duration::from_millis(1_300), move |_| {
+            let focused = type_observed_focus(&state, None)?;
+            let target = validated_target(&state, &focused.id)?;
+            type_key_focus_matches(&target.element, target.app.pid)?;
+            Ok(focused.id.clone())
+        })
     }

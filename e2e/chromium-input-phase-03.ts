@@ -18,6 +18,7 @@ export async function phase3(suiteContext: {
         deltaX?: number;
         deltaY?: number;
         meta: boolean;
+        trusted: boolean;
         active: boolean;
         detail: number;
         focus: boolean;
@@ -27,6 +28,7 @@ export async function phase3(suiteContext: {
         log: Log[];
         selection: string[];
         hash: string;
+        href: string;
         active: string;
         scrollTop: number;
         vis: string;
@@ -34,14 +36,21 @@ export async function phase3(suiteContext: {
       };
       const read = async () => {
         const state = await evaluate<PageState>("window.__state()");
-        return { state, tabs: (await pageTabs()).length };
+        const tabs = await pageTabs();
+        return {
+          state,
+          tabs: tabs.length,
+          tabUrls: tabs.map((tab) => tab.url),
+        };
       };
       const judge = ({
         state,
         tabs,
+        tabUrls,
       }: {
         state: PageState;
         tabs: number;
+        tabUrls: string[];
       }): Effect => {
         const on = (type: string, id: string) =>
           state.log.filter((item) => item.type === type && item.id === id);
@@ -65,6 +74,7 @@ export async function phase3(suiteContext: {
         const detail = {
           ...state,
           tabs,
+          tabUrls,
           wheel: state.log
             .filter((item) => item.type === "wheel")
             .map(({ deltaX, deltaY }) => ({ deltaX, deltaY })),
@@ -87,7 +97,16 @@ export async function phase3(suiteContext: {
               ...base,
               received: clicks.length > 0,
               meaningOk:
-                clicks.length === 1 && state.hash === "#linked" && tabs === 1,
+                clicks.length === 1 &&
+                (c.modifier === "command"
+                  ? clicks[0]?.meta === true &&
+                    clicks[0]?.trusted === true &&
+                    state.hash === "" &&
+                    tabs === 2 &&
+                    tabUrls.includes(new URL("#linked", state.href).href)
+                  : clicks[0]?.meta === false &&
+                    state.hash === "#linked" &&
+                    tabs === 1),
             };
           case "list_select":
             return {

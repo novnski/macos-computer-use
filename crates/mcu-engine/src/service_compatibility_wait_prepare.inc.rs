@@ -208,6 +208,53 @@ pub(crate) struct CompatibilityWaitSeed {
 }
 
 impl LocalEngine {
+    fn launch_wait_surface_baseline(
+        &self,
+        observation: &Observation,
+        control: &RequestControl,
+    ) -> Option<HashSet<String>> {
+        let baseline = self.take_launch_wait(control.session_id(), &observation.app)?;
+        native::validate_late_app_identity(&baseline.identity).ok()?;
+        if baseline.fresh {
+            return Some(HashSet::new());
+        }
+
+        // Reopen can expose a window that existed before launch. Only an exact native window
+        // ID can establish that a currently observed AX surface was absent from that baseline.
+        let (system, _, _) = native::system_read(
+            &SystemReadOptions::App {
+                target: AppTarget::Pid {
+                    pid: observation.app.pid,
+                },
+            },
+            control,
+        )
+        .ok()?;
+        if system.truncated {
+            return None;
+        }
+        native::validate_late_app_identity(&baseline.identity).ok()?;
+        let window_ids = system
+            .windows
+            .iter()
+            .filter(|row| row.actionable && row.match_strategy == "window_id")
+            .filter_map(|row| row.window_id.map(|id| (row.id.as_str(), id)))
+            .collect::<HashMap<_, _>>();
+        Some(
+            observation
+                .elements
+                .iter()
+                .filter(|row| wait_surface_type(row).is_some())
+                .filter(|row| {
+                    window_ids
+                        .get(row.id.as_str())
+                        .is_none_or(|id| baseline.window_ids.contains(id))
+                })
+                .map(|row| row.id.clone())
+                .collect(),
+        )
+    }
+
     pub(crate) fn prepare_compatibility_wait(
         &self,
         options: &CompatibilityWaitOptions,
@@ -242,7 +289,21 @@ impl LocalEngine {
             control,
             &mut events,
         )?;
+        let launch_baseline = if options.conditions.iter().any(|condition| {
+            matches!(condition, CompatibilityWaitCondition::Window { event, .. } if event == "created")
+        }) {
+            observation.as_ref().and_then(|observation| self.launch_wait_surface_baseline(observation, control))
+        } else {
+            None
+        };
         for (index, (condition, state)) in options.conditions.iter().zip(&mut states).enumerate() {
+            if let Some(ids) = &launch_baseline
+                && matches!(condition, CompatibilityWaitCondition::Window { event, .. } if event == "created")
+            {
+                state.baseline = true;
+                state.since_start = true;
+                state.ids.clone_from(ids);
+            }
             self.evaluate_compatibility_wait(
                 index,
                 condition,

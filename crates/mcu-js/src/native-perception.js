@@ -61,6 +61,7 @@ function nativePerceptionBindings(call,encode,capture,emitImage,write,context){
       }
       previous={lines,stable};
     }
+    if(state.authorityMode==="retained_elements_only")text+="[Read-only image: retained semantic elements only; coordinates and drag paths disabled.]\n";
     if(state.truncated)text+="[Tree truncated; narrow the observation.]\n";
     if(state.intervention?.requiresRequery)text+="[User intervention: wait for quiet and observe again.]\n";
     return text;

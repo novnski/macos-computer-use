@@ -26,7 +26,7 @@ impl LocalEngine {
         // Possible distractions (system lookalikes) are reported with the target's blockers, as
         // macos_observe reports them.
         if let Some(observation) = snapshot.observation.as_mut() {
-            self.attach_distractions(control.session_id(), observation);
+            self.attach_distractions(control, observation);
         }
         Ok(snapshot)
     }

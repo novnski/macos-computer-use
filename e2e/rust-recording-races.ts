@@ -1,11 +1,13 @@
-// VM E2E observes the shipped engine, native fixture, files and process lifetime only.
+// VM E2E observes the shipped engine, native fixture, files and process lifetime.
+// One guarded private EngineHost checkpoint orders cancellation; it changes no input/result.
 // Internal races that cannot be selected externally remain explicitly unproven in the artifact.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { launchInBackground } from "./focus-guard";
+import { recordingMediaEvidence } from "./recording-media-evidence.js";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
 import {
   admitted,
@@ -40,6 +42,7 @@ export async function recordingRaceEvidence(h: {
   const recordings = resolve(directory, "recordings");
   await mkdir(recordings, { recursive: true, mode: 0o700 });
   const socket = privateSocketPath("recording.sock");
+  const workerBarrier = resolve(dirname(socket), "recording-cancel-barrier");
   const ready = resolve(directory, "ready");
   const stop = resolve(directory, "stop");
   const operator = resolve(directory, "operator.json");
@@ -51,6 +54,7 @@ export async function recordingRaceEvidence(h: {
         ...process.env,
         MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
         MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+        MACOS_COMPUTER_USE_RECORDING_TEST_BARRIER: workerBarrier,
         MACOS_COMPUTER_USE_READY_FILE: ready,
         MACOS_COMPUTER_USE_STOP_FILE: stop,
         MACOS_COMPUTER_USE_OPERATOR_CONTROL_FILE: operator,
@@ -94,6 +98,37 @@ export async function recordingRaceEvidence(h: {
     }
     throw new Error(`${label}: ${stderr}`);
   }
+  async function recordingTasks(
+    session: string,
+    expected: number,
+    label: string,
+  ) {
+    sessions.add("recording-task-inspector");
+    const rows = await until(
+      async () => {
+        const reply = await wire.call("recording-task-inspector", {
+          method: "feedback",
+        }).reply;
+        assert.equal(reply.ok, true, JSON.stringify(reply));
+        const feedback = reply.data?.data as unknown as {
+          activeSessions: number;
+          targets: { session: string; operation: string }[];
+        };
+        assert.ok(Array.isArray(feedback.targets));
+        assert.ok(feedback.targets.length <= 260);
+        assert.equal(
+          feedback.activeSessions,
+          new Set(feedback.targets.map((task) => task.session)).size,
+        );
+        return feedback.targets.filter(
+          (task) => task.session === session && task.operation === "recording",
+        );
+      },
+      (value) => value.length === expected,
+      label,
+    );
+    results.push({ name: label, session, operatorTasks: rows });
+  }
   const start = (session: string, target = h.args) => {
     sessions.add(session);
     return wire.call(session, {
@@ -136,66 +171,14 @@ export async function recordingRaceEvidence(h: {
       false,
     );
   }
-  async function finalFile(value: RecordingState) {
-    assert.equal(value.state, "completed");
-    assert.ok(value.path);
-    const file = await stat(value.path);
-    assert.equal(file.size, value.bytes);
-    assert.ok(file.size > 0);
-    assert.equal(file.mode & 0o777, 0o600);
-    const parent = await stat(resolve(value.path, ".."));
-    assert.equal(parent.mode & 0o777, 0o700);
-    await until(
-      async () =>
-        existsSync(
-          resolve(recordings, value.recordingId, "recording.partial.mp4"),
-        ),
-      (value) => !value,
-      "completed partial removed",
-    );
-    const decoded = resolve(directory, "decoded", value.recordingId);
-    const video = JSON.parse(
-      execFileSync(h.videoProbe, [value.path, h.maskQuery, decoded], {
-        encoding: "utf8",
-        timeout: 20_000,
-      }),
-    ) as {
-      playable: boolean;
-      readerCompleted: boolean;
-      audioTracks: number;
-      videoTracks: number;
-      error?: string;
-      durationSeconds: number;
-      frames: {
-        time: number;
-        maskMin: number[];
-        maskMax: number[];
-        greenPixels: number;
-      }[];
-    };
-    assert.equal(video.error, undefined);
-    assert.equal(video.playable, true);
-    assert.equal(video.readerCompleted, true);
-    assert.equal(video.audioTracks, 0);
-    assert.equal(video.videoTracks, 1);
-    assert.equal(video.frames.length, value.frames);
-    assert.ok(Math.abs(video.durationSeconds - value.durationSeconds) < 0.1);
-    for (const frame of video.frames) {
-      assert.ok(frame.greenPixels > 20_000);
-      assert.ok(frame.maskMin.every((channel) => channel >= 108));
-      assert.ok(frame.maskMax.every((channel) => channel <= 132));
-    }
-    return {
-      stat: {
-        bytes: file.size,
-        mode: file.mode & 0o777,
-        directoryMode: parent.mode & 0o777,
-      },
-      partialAbsent: true,
-      decoded,
-      video,
-    };
-  }
+  const finalFile = (value: RecordingState) =>
+    recordingMediaEvidence(value, {
+      recordings,
+      directory,
+      videoProbe: h.videoProbe,
+      maskQuery: h.maskQuery,
+      until,
+    });
   const operatorStatus = async (session: string) => {
     const reply = await wire.call(session, {
       method: "operator_status",
@@ -215,6 +198,11 @@ export async function recordingRaceEvidence(h: {
       const session = `observed-stop-${mode}`;
       const current = recording(await start(session).reply);
       assert.equal(current.state, "recording");
+      await recordingTasks(
+        session,
+        1,
+        `${mode}: recording is visible to the operator`,
+      );
       const stopping = wire.call(
         session,
         { method: "recording_stop", recording_id: current.recordingId },
@@ -239,6 +227,11 @@ export async function recordingRaceEvidence(h: {
       if (!reply.ok) admitted(reply, "recording_stop_pending");
       else assert.equal(recording(reply).state, "completed");
       const completed = await terminal(session);
+      await recordingTasks(
+        session,
+        0,
+        `${mode}: completed recording has no operator task`,
+      );
       const fileEvidence = await finalFile(completed);
       assert.deepEqual(
         recording(
@@ -260,6 +253,170 @@ export async function recordingRaceEvidence(h: {
         postCommitRace: "unproven",
       });
     }
+    for (const action of ["stop_target", "stop_all"] as const) {
+      const session = `explicit-${action}-recording`;
+      const active = recording(await start(session).reply);
+      assert.equal(active.state, "recording");
+      const taskReply = await wire.call("recording-task-inspector", {
+        method: "feedback",
+      }).reply;
+      assert.equal(taskReply.ok, true);
+      assert.ok(taskReply.data?.data);
+      const tasks = (
+        taskReply.data.data as unknown as {
+          targets: {
+            session: string;
+            operation: string;
+            targetKey: string | null;
+            appName: string;
+          }[];
+        }
+      ).targets;
+      const task = tasks.find(
+        (row) => row.session === session && row.operation === "recording",
+      );
+      assert.ok(task?.targetKey, "recording exposes the actual target key");
+      await Bun.sleep(600);
+      await writeFile(
+        operator,
+        JSON.stringify(
+          action === "stop_all"
+            ? { action }
+            : { action, key: task.targetKey, name: task.appName },
+        ),
+      );
+      await until(
+        async () => existsSync(operator),
+        (present) => !present,
+        "explicit Stop acknowledged",
+      );
+      const stopped = await terminal(session);
+      assert.equal(stopped.state, "completed");
+      assert.equal(
+        stopped.stopReason,
+        action === "stop_all" ? "operator_stop" : "app_stopped_by_user",
+      );
+      await recordingTasks(
+        session,
+        0,
+        `${action}: stopped recording task stays absent`,
+      );
+      const fileEvidence = await finalFile(stopped);
+      results.push({
+        name: `${action}_finalizes_validated_frames`,
+        stopped,
+        fileEvidence,
+      });
+      if (action === "stop_all") {
+        await writeFile(operator, JSON.stringify({ action: "resume" }));
+        await until(
+          () => operatorStatus(session),
+          (value) => !value.paused,
+          "resume after StopAll",
+        );
+      }
+    }
+    // Hold the private recording worker after an encoded native frame, before its next
+    // cancellation check. Real fixture capture and operator controls remain unchanged.
+    const barrierReceipt = async (suffix: string) => {
+      try {
+        return JSON.parse(
+          await readFile(`${workerBarrier}.${suffix}`, "utf8"),
+        ) as Record<string, unknown>;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT")
+          return undefined;
+        throw error;
+      }
+    };
+    const barrierInput = async (suffix: string, text: string) => {
+      const temporary = `${workerBarrier}.${suffix}.temporary`;
+      await writeFile(temporary, text, { mode: 0o600, flag: "wx" });
+      await rename(temporary, `${workerBarrier}.${suffix}`);
+    };
+    const session = "pause-resume-stop-before-cancel-observation";
+    const current = recording(await start(session).reply);
+    assert.equal(current.state, "recording");
+    const barrierEvidence: Record<string, unknown> = {
+      name: "earlier_pause_cancellation_survives_resume_and_stop",
+      path: workerBarrier,
+      recording: current,
+      operatorBoundaries: [],
+    };
+    results.push(barrierEvidence);
+    try {
+      await barrierInput(
+        "arm",
+        JSON.stringify({ session, recordingId: current.recordingId }),
+      );
+      const entered = await until(
+        () => barrierReceipt("entered"),
+        (value) =>
+          value?.recordingId === current.recordingId &&
+          Number(value.frames) > 0,
+        "recording worker entered its private processing barrier",
+      );
+      barrierEvidence.entered = entered;
+      const operatorBoundaries: { action: string; status: RecordingState }[] =
+        [];
+      barrierEvidence.operatorBoundaries = operatorBoundaries;
+      for (const action of ["pause", "resume", "stop_all"] as const) {
+        await writeFile(operator, JSON.stringify({ action }));
+        await until(
+          async () => existsSync(operator),
+          (present) => !present,
+          `${action} acknowledged while recording worker is held`,
+        );
+        assert.equal(
+          await barrierReceipt("left"),
+          undefined,
+          "recording worker remains at its processing barrier",
+        );
+        const boundary = await status(session);
+        assert.equal(
+          boundary.state,
+          "recording",
+          "cancellation is not processed before the operator sequence finishes",
+        );
+        operatorBoundaries.push({ action, status: boundary });
+      }
+      await barrierInput("release", "release");
+      const left = await until(
+        () => barrierReceipt("left"),
+        (value) => value?.outcome === "released",
+        "recording worker processing barrier released",
+      );
+      const cancelled = await terminal(session);
+      barrierEvidence.left = left;
+      barrierEvidence.status = cancelled;
+      assert.equal(cancelled.state, "failed");
+      assert.equal(cancelled.errorCode, "operator_paused");
+      assert.equal(cancelled.stopReason, "operator_paused");
+      await unpublished(cancelled);
+      Object.assign(barrierEvidence, {
+        left,
+        operatorSequence: ["pause", "resume", "stop_all"],
+        status: cancelled,
+        finalFileAbsent: true,
+      });
+    } finally {
+      if (!existsSync(`${workerBarrier}.release`))
+        await barrierInput("release", "release");
+      barrierEvidence.cleanupLeft = await barrierReceipt("left");
+      if (barrierEvidence.entered && !barrierEvidence.cleanupLeft) {
+        barrierEvidence.cleanupLeft = await until(
+          () => barrierReceipt("left"),
+          (value) => value !== undefined,
+          "private recording barrier exits during cleanup",
+        );
+      }
+      await writeFile(operator, JSON.stringify({ action: "resume" }));
+      await until(
+        async () => existsSync(operator),
+        (present) => !present,
+        "resume after prior-Pause race",
+      );
+    }
     const pausedSession = "externally-paused-recording";
     assert.equal(
       recording(await start(pausedSession).reply).state,
@@ -275,6 +432,11 @@ export async function recordingRaceEvidence(h: {
     assert.equal(paused.state, "failed");
     assert.equal(paused.errorCode, "operator_paused");
     await unpublished(paused);
+    await recordingTasks(
+      pausedSession,
+      0,
+      "paused recording has no operator task",
+    );
     results.push({
       name: "operator_pause_during_active_recording",
       status: paused,
@@ -285,6 +447,11 @@ export async function recordingRaceEvidence(h: {
       () => operatorStatus(pausedSession),
       (value) => !value.paused,
       "operator resume acknowledged",
+    );
+    await recordingTasks(
+      pausedSession,
+      0,
+      "resume does not restore a stopped recording task",
     );
 
     const fixtureState = resolve(directory, "geometry-fixture.json");
@@ -336,6 +503,7 @@ export async function recordingRaceEvidence(h: {
         ].includes(failed.errorCode ?? ""),
       );
       await unpublished(failed);
+      await recordingTasks(session, 0, "failed capture has no operator task");
       results.push({
         name: "native_window_binding_failure",
         receipt,

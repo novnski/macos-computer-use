@@ -81,6 +81,21 @@ export async function phase4(suiteContext: {
       offCapture.result.content.some((item) => item.type === "image"),
       "off-Space window is captured",
     );
+    const captureText = offCapture.result.content.find(
+      (item) => item.type === "text",
+    );
+    assert.ok(
+      captureText?.type === "text",
+      "off-Space capture metadata is returned",
+    );
+    const captureMetadata = JSON.parse(captureText.text) as {
+      data: { windowId: number };
+    };
+    assert.equal(
+      captureMetadata.data.windowId,
+      offSpace.windows[0].windowId,
+      "off-Space capture keeps the exact selected window ID",
+    );
     const offButton = element(
       offSpace,
       (item) => item.role === "AXButton" && item.title === "Increment",
@@ -88,10 +103,37 @@ export async function phase4(suiteContext: {
     );
     assert.ok(offButton.bounds);
     const clicksBefore = Number((await fixtureState()).clicks);
+    // Paired capture replaces the earlier observation family. Keep that refusal explicit.
+    await call(
+      "macos_click",
+      {
+        observationId: offSpace.observationId,
+        x: offButton.bounds.x + offButton.bounds.width / 2,
+        y: offButton.bounds.y + offButton.bounds.height / 2,
+      },
+      "stale_observation",
+    );
+    assert.equal(Number((await fixtureState()).clicks), clicksBefore);
+    const currentOffSpace = (await call("macos_observe", { app: target }))
+      .data as unknown as Observation;
+    assert.ok(
+      currentOffSpace.windows.some(
+        (window) =>
+          window.windowId === offSpace.windows[0].windowId &&
+          window.onScreen === false,
+      ),
+      "the fresh observation still names the off-Space window",
+    );
+    const currentButton = element(
+      currentOffSpace,
+      (item) => item.role === "AXButton" && item.title === "Increment",
+      "current off-Space increment button",
+    );
+    assert.ok(currentButton.bounds);
     await call("macos_click", {
-      observationId: offSpace.observationId,
-      x: offButton.bounds.x + offButton.bounds.width / 2,
-      y: offButton.bounds.y + offButton.bounds.height / 2,
+      observationId: currentOffSpace.observationId,
+      x: currentButton.bounds.x + currentButton.bounds.width / 2,
+      y: currentButton.bounds.y + currentButton.bounds.height / 2,
     });
     await eventually(
       fixtureState,

@@ -1,6 +1,7 @@
 #[derive(Default)]
 struct CompatibilityWaitState {
     baseline: bool,
+    since_start: bool,
     ids: HashSet<String>,
     values: HashMap<String, Option<u64>>,
     focus: Option<String>,

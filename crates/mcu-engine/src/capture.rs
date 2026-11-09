@@ -14,6 +14,8 @@ pub struct CaptureOptions {
 #[serde(rename_all = "camelCase")]
 pub struct ScreenCapture {
     pub app: RunningApplication,
+    #[serde(skip)]
+    pub(crate) source_identity: Option<crate::ProcessOwnerIdentity>,
     pub window_id: u32,
     pub frame: ElementFrame,
     pub pixel_width: u32,
@@ -24,7 +26,10 @@ pub struct ScreenCapture {
     pub capture_engine: String,
     pub displays: Vec<CaptureDisplay>,
     pub confirmation: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub png: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<crate::CaptureArtifact>,
     pub elapsed_ms: f64,
     /// Engine-private source time survives post-capture privacy/OCR work; wire format stays stable.
     #[serde(skip)]

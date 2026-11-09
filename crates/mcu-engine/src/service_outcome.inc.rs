@@ -124,7 +124,8 @@ fn finish_engine_span(
             span.finish(Outcome::Success, None);
         }
         Ok(
-            EngineResponse::Recording(_)
+            EngineResponse::CaptureArtifact(_)
+            | EngineResponse::Recording(_)
             | EngineResponse::Recordings(_)
             | EngineResponse::SessionDisconnected,
         ) => span.finish(Outcome::Success, None),

@@ -16,13 +16,30 @@ struct FixtureShape: Codable {
     let runPrefix: String
     let binarySuffix: String
 }
+let captureArtifactRunPrefixes = [
+    "rust-capture-artifacts-",
+    "rust-capture-artifacts-followthrough-",
+    "rust-cli-capture-artifacts-",
+]
 let fixtureShapes = [
     FixtureShape(runPrefix: "rust-system-lifecycle-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "rust-native-compatibility-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "cli-enrollment-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "rust-publication-authority-", binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture"),
     FixtureShape(runPrefix: "rust-menus-", binarySuffix: "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture"),
-]
+] + captureArtifactRunPrefixes.map {
+    FixtureShape(runPrefix: $0, binarySuffix: "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture")
+}
+func matchesRunShape(_ run: String, _ shape: FixtureShape) -> Bool {
+    guard run.hasPrefix(shape.runPrefix), !run.contains("/"),
+          run.count > shape.runPrefix.count else { return false }
+    if captureArtifactRunPrefixes.contains(shape.runPrefix) {
+        // setup() uses suite + Date.now(). Never accept a lookalike C2 run.
+        let stamp = run.dropFirst(shape.runPrefix.count).utf8
+        return stamp.count == 13 && stamp.allSatisfy { $0 >= 48 && $0 <= 57 }
+    }
+    return true
+}
 struct Report: Codable {
     var ok = false
     var recognizedShapes = fixtureShapes
@@ -96,6 +113,12 @@ do {
     guard scope == "all" || (scope.hasPrefix(prefix) && scope == URL(fileURLWithPath: scope).resolvingSymlinksInPath().path) else {
         throw Failure.refused("unsafe cleanup scope")
     }
+    if scope != "all" {
+        let run = String(scope.dropFirst(prefix.count))
+        guard fixtureShapes.contains(where: { matchesRunShape(run, $0) }) else {
+            throw Failure.refused("unrecognized fixture cleanup scope: \(scope)")
+        }
+    }
     let count = proc_listallpids(nil, 0)
     guard count > 0 && count < 32704 else { throw Failure.refused("process enumeration bound") }
     var pids = [Int32](repeating: 0, count: Int(count) + 64)
@@ -104,6 +127,8 @@ do {
     for pid in pids.prefix(Int(found)) where pid > 0 && pid != getpid() {
         guard let (observedPath, info) = process(pid), let path = observedPath,
               path.hasPrefix(prefix) else { continue }
+        // Exclude other artifact scopes before classifying their executable shapes.
+        if scope != "all" && !path.hasPrefix(scope + "/") { continue }
         let matchingSuffixes = fixtureShapes.filter { path.hasSuffix($0.binarySuffix) }
         if matchingSuffixes.isEmpty { continue }
         do {
@@ -111,7 +136,7 @@ do {
             // prefix and suffix must match before any process can be signalled.
             guard let shape = matchingSuffixes.first(where: { candidate in
                 let run = String(path.dropFirst(prefix.count).dropLast(candidate.binarySuffix.count))
-                return run.hasPrefix(candidate.runPrefix) && !run.contains("/") && run.count > candidate.runPrefix.count
+                return matchesRunShape(run, candidate)
             }) else { throw Failure.refused("unexpected fixture artifact location: \(path)") }
             let run = String(path.dropFirst(prefix.count).dropLast(shape.binarySuffix.count))
             if scope != "all" && prefix + run != scope { continue }

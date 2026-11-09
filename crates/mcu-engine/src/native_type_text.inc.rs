@@ -95,7 +95,7 @@
             return Err(EngineError::ApplicationNotFound);
         }
         let started = Instant::now();
-        let focused = type_observed_focus(state, options)?;
+        let focused = type_observed_focus(state, options.expected_element_id.as_deref())?;
         let target = validated_target(state, &focused.id)?;
         if target.observed.focused != Some(true) {
             return Err(EngineError::ElementChanged);

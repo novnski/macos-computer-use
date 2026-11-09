@@ -12,6 +12,8 @@ final class Board: NSView {
     var swatch = "swatch-blue"
     /// A fake macOS alert drawn into the canvas (pixels only, no AX): the marks capture must flag it.
     var fakeAlert = false
+    var showContourPanels = false
+    var contourPanels: [NSRect] = []
     override var isFlipped: Bool { true }
     override func isAccessibilityElement() -> Bool { false }
     override func accessibilityChildren() -> [Any]? { [] }
@@ -34,8 +36,12 @@ final class Board: NSView {
     func stroke(_ path: NSBezierPath, _ color: NSColor, _ width: CGFloat = 1.5) { color.setStroke(); path.lineWidth = width; path.stroke() }
 
     override func draw(_ dirtyRect: NSRect) {
-        controls = []; labels = []
+        controls = []; labels = []; contourPanels = []
         NSColor.white.setFill(); bounds.fill()
+        if showContourPanels {
+            drawContourPanels()
+            return
+        }
         let dark = NSColor(white: 0.25, alpha: 1)
         let border = NSColor(white: 0.62, alpha: 1)
         let blue = NSColor(calibratedRed: 0.16, green: 0.42, blue: 0.9, alpha: 1)
@@ -167,6 +173,24 @@ final class Board: NSView {
                 (index == 0 ? blue : NSColor.white).setFill(); button.fill(); if index == 1 { stroke(button, border) }
                 centered(title, in: rect, font: .systemFont(ofSize: 14, weight: .medium), color: index == 0 ? .white : dark)
             }
+        }
+    }
+
+    private func drawContourPanels() {
+        let dark = NSColor(white: 0.16, alpha: 1)
+        let filled = NSRect(x: 40, y: 70, width: 210, height: 66)
+        let outlined = NSRect(x: 310, y: 70, width: 210, height: 66)
+        contourPanels = [filled, outlined]
+        dark.setFill(); NSBezierPath(roundedRect: filled, xRadius: 7, yRadius: 7).fill()
+        stroke(NSBezierPath(roundedRect: outlined, xRadius: 7, yRadius: 7), dark, 2)
+        let children: [(String, CGFloat, NSColor)] = [
+            ("light-left", 95, .white), ("light-right", 149, .white),
+            ("panel-left", 365, dark), ("panel-right", 419, dark),
+        ]
+        for (key, x, color) in children {
+            let rect = NSRect(x: x, y: 92, width: 38, height: 22)
+            color.setFill(); NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+            control(key, "button", "", rect)
         }
     }
 

@@ -29,6 +29,12 @@ impl EngineRequest {
 }
 
 pub trait EngineService: Send + Sync {
+    fn read_capture_artifact(&self, artifact: &crate::CaptureArtifact, trace: TraceContext, control: RequestControl) -> Result<Vec<u8>, EngineError> {
+        crate::capture_artifact_client::read(self, artifact, trace, control)
+    }
+    fn validate_capture_artifact(&self, artifact: &crate::CaptureArtifact, trace: TraceContext, control: RequestControl) -> Result<(), EngineError> {
+        crate::capture_artifact_client::validate(self, artifact, trace, control)
+    }
     fn handle_controlled(
         &self,
         request: EngineRequest,

@@ -58,6 +58,13 @@ import { execLocal, LocalProvider, labDefaults } from "./lib/vm.js";
 const root = resolve(import.meta.dir, "..");
 const argv = process.argv.slice(2);
 const command = argv[0];
+const modelApiKey =
+  command === "run" && !argv.includes("--no-agent")
+    ? process.env.ANTHROPIC_API_KEY
+    : undefined;
+const credentials =
+  command === "preflight" && Boolean(process.env.ANTHROPIC_API_KEY);
+process.env.ANTHROPIC_API_KEY = "";
 if (command === "mock" && process.env.MACOS_COMPUTER_USE_E2E_VM !== "1")
   throw new Error(
     "Mock evaluation runs only inside a VM; use the session workflow",
@@ -93,7 +100,14 @@ function git(args: string[]): string {
   }
 }
 async function hostBuild() {
-  return benchmarkBuild(root);
+  const baseline = flag("baseline-root");
+  if (
+    argv.includes("--baseline-root") &&
+    (!baseline || baseline.startsWith("--"))
+  ) {
+    throw new Error("--baseline-root requires a preserved runtime directory");
+  }
+  return benchmarkBuild(root, baseline ? resolve(baseline) : undefined);
 }
 
 const defaultLimits = (): Limits => ({
@@ -140,8 +154,6 @@ if (command === "keygen") {
       ? "eval/node_modules/@anthropic-ai/sdk"
       : "run: bun install --cwd eval",
   });
-  // The key is read only from ANTHROPIC_API_KEY when a run starts; preflight only checks presence.
-  const credentials = Boolean(process.env.ANTHROPIC_API_KEY);
   checks.push({
     name: "API key",
     ok: credentials,
@@ -307,7 +319,7 @@ if (command === "keygen") {
   if (noAgent && noAgent !== "DONE" && noAgent !== "FAIL")
     throw new Error("--no-agent takes done or fail");
   await execute({
-    hostBuild,
+    hostBuild: async () => build,
     directory: flag("resume")
       ? resolve(flag("resume") as string)
       : flag("out")
@@ -320,10 +332,13 @@ if (command === "keygen") {
     provider,
     model: noAgent
       ? new NoAgentModel(noAgent as "DONE" | "FAIL")
-      : new AnthropicModel({
-          model: modelId,
-          effort: (flag("effort") ?? "medium") as "medium",
-        }),
+      : new AnthropicModel(
+          {
+            model: modelId,
+            effort: (flag("effort") ?? "medium") as "medium",
+          },
+          modelApiKey ?? "",
+        ),
     tasks,
     limits: defaultLimits(),
     maxUsd,
@@ -339,9 +354,12 @@ if (command === "keygen") {
   await spendCommand(argv, flag);
 } else if (command === "lab") {
   // Family names alias the same disk; deduplicate them for up/down/sync/reset/status.
-  const [action = "status", ...names] = argv
-    .slice(1)
-    .filter((arg) => !arg.startsWith("--"));
+  const labArguments = argv.slice(1);
+  const baselineOption = labArguments.indexOf("--baseline-root");
+  if (baselineOption >= 0) labArguments.splice(baselineOption, 2);
+  const [action = "status", ...names] = labArguments.filter(
+    (arg) => !arg.startsWith("--"),
+  );
   const everyday = ["osworld"];
   const fallback =
     action === "status" || action === "down" ? Object.keys(labs) : everyday;

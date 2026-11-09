@@ -1,6 +1,8 @@
 #[tokio::main]
 async fn main() -> ExitCode {
     let arguments:Vec<_>=std::env::args_os().skip(1).collect();
+    let adapter_check=arguments.len()==1&&arguments[0]==std::ffi::OsStr::new("--capture-artifact-adapter-check");
+    if adapter_check&&std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref()!=Ok("1"){eprintln!("capture artifact adapter check is VM-only");return ExitCode::from(78);}
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--pasteboard-lease-child") {return ExitCode::from(u8::try_from(mcu_engine::clipboard_lease_child()).unwrap_or(70));}
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--clipboard-child") {return ExitCode::from(u8::try_from(mcu_engine::clipboard_child()).unwrap_or(70));}
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--substitution-guard") {return ExitCode::from(u8::try_from(mcu_engine::substitutions::run_guard_stdio()).unwrap_or(70));}
@@ -25,11 +27,11 @@ async fn main() -> ExitCode {
     let worker_stdio=arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--worker-stdio")||arg==std::ffi::OsStr::new("--stdio"));
     let worker=worker_stdio||daemon.is_some();
     if worker{if let Err(error)=worker_daemon::validate_flags(&arguments){eprintln!("{error}");return ExitCode::from(78);}}
-    else if !arguments.is_empty(){eprintln!("unknown mcu-server argument");return ExitCode::from(78);}
+    else if !arguments.is_empty()&&!adapter_check{eprintln!("unknown mcu-server argument");return ExitCode::from(78);}
     if worker_stdio&&daemon.is_some(){eprintln!("worker stdio and daemon modes are mutually exclusive");return ExitCode::from(78);}
     if worker&&let Err(error)=worker_identity::identity(){eprintln!("worker identity unavailable: {error}");return ExitCode::from(78);}
-    let migration_probe=std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref()==Ok("1");
-    let connected=std::env::var("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER").as_deref()==Ok("1")||worker;
+    let migration_probe=!adapter_check&&std::env::var("MACOS_COMPUTER_USE_MIGRATION_PROBE").as_deref()==Ok("1");
+    let connected=std::env::var("MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER").as_deref()==Ok("1")||worker||adapter_check;
     let mode=match(migration_probe,connected){
         (true,false)=>"migration_probe",(false,true)=>if worker{"worker_connected"}else{"connected"},
         (false,false)=>{eprintln!("mcu-server requires explicit connected mode and an app-owned engine socket; embedded engine is available only with MACOS_COMPUTER_USE_MIGRATION_PROBE=1");return ExitCode::from(78);},
@@ -47,9 +49,15 @@ async fn main() -> ExitCode {
         Some(path)=>{let timeout=std::env::var("MACOS_COMPUTER_USE_ENGINE_REQUEST_TIMEOUT_MS").ok().and_then(|value|value.parse::<u64>().ok()).map(|value|Duration::from_millis(value.clamp(50,305_000))).unwrap_or(Duration::from_secs(65));let remote=EngineSocketClient::with_limits(path.clone(),timeout,DEFAULT_ENGINE_FRAME_BYTES);(Arc::new(remote.clone()),Some(remote))},
         None=>(Arc::new(LocalEngine::with_observation_ttl(telemetry.clone(),observation_ttl)),None),
     };
+    if !worker && let Some(remote)=&remote_engine { remote.enable_capture_artifact_output(); }
     let mut engine_owner=None;
     if connected{
-        let ready=if worker{worker_control::health(engine.clone()).await.map(|health|{engine_owner=worker_daemon::engine_owner(&health);}).map_err(|error|error.message)}else{engine.snapshot(TraceContext::root().with_benchmark_env()).map(|_|()).map_err(|error|error.to_string())};
+        let ready=if worker{
+            worker_control::health(engine.clone()).await.map(|health|{engine_owner=worker_daemon::engine_owner(&health);}).map_err(|error|error.message)
+        }else{
+            let remote=remote_engine.clone().expect("connected MCP engine");
+            bind_mcp_engine(remote,telemetry.clone()).await
+        };
         if let Err(error)=ready{eprintln!("connected mcu-server could not reach app-owned engine: {error}");let _=telemetry.shutdown(Duration::from_secs(1));return ExitCode::from(78);}
     }
     let factory=runtime_session::SessionFactory{telemetry:telemetry.clone(),engine,remote_engine,socket,migration_probe,catalog};
@@ -60,11 +68,34 @@ async fn main() -> ExitCode {
             let shutdown=CancellationToken::new();let signal_token=shutdown.clone();
             let signal=tokio::spawn(async move{runtime_session::stop_signal().await;signal_token.cancel();});
             let result=worker_control::serve(factory,tokio::io::stdin(),tokio::io::stdout(),shutdown,None,Some(session_id)).await.map(|_|());signal.abort();result
-        }else{match factory.create(session_id).await{Ok(server)=>run_mcp_session(server).await,Err(error)=>Err(error)}}
+        }else{match factory.create(session_id).await{Ok(server)=>if adapter_check{let result=server.capture_artifact_adapter_check().await;let cleanup=runtime_session::cleanup(server).await;result.and(cleanup)}else{run_mcp_session(server).await},Err(error)=>Err(error)}}
     };
     telemetry.event(if outcome.is_ok(){Level::Info}else{Level::Error},"server_stop",None).flag("clean",outcome.is_ok()).emit();
     let _=telemetry.shutdown(Duration::from_secs(1));
     match outcome{Ok(())=>{process.mark_clean();ExitCode::SUCCESS},Err(error)=>{eprintln!("mcu-server failed: {error}");ExitCode::from(70)}}
+}
+
+async fn bind_mcp_engine(
+    remote: EngineSocketClient,
+    telemetry: mcu_telemetry::Telemetry,
+) -> Result<(), String> {
+    let probe = remote.clone();
+    let owner = tokio::task::spawn_blocking(move || {
+        let owner = probe.bind_reported_owner()?;
+        probe.snapshot(TraceContext::root().with_benchmark_env())?;
+        Ok::<_, EngineError>(owner)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    let exited = CancellationToken::new();
+    worker_daemon::watch_engine_owner(owner, exited.clone())?;
+    tokio::spawn(async move {
+        exited.cancelled().await;
+        remote.mark_owner_lost();
+        telemetry.event(Level::Warn, "engine_owner_exited", None).emit();
+    });
+    Ok(())
 }
 
 async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
@@ -82,7 +113,8 @@ async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
     let stdin=LifetimeStdin{inner:input,lifetime:server.lifetime.clone()};
     let stdout=AbortableMcpOutput::new(output,server.mcp_abort.clone(),server.lifetime.clone(),server.telemetry.clone());
     let inner=rmcp::transport::async_rw::AsyncRwTransport::<rmcp::RoleServer,_,_>::new(stdin,stdout);
-    let transport=mcp_progress_transport::TrackedMcpTransport{inner,registry:server.progress_registry.clone(),abort:server.mcp_abort.clone(),lifetime:server.lifetime.clone(),gate:Arc::new(mcp_progress_transport::WriteGate::default()),telemetry:server.telemetry.clone()};
+    let loss_exit=CancellationToken::new();
+    let transport=mcp_progress_transport::TrackedMcpTransport{inner,registry:server.progress_registry.clone(),abort:server.mcp_abort.clone(),lifetime:server.lifetime.clone(),gate:Arc::new(mcp_progress_transport::WriteGate::default()),telemetry:server.telemetry.clone(),engine:server.remote_engine.clone(),loss_exit:loss_exit.clone()};
     let initialization=server.clone().serve(transport);tokio::pin!(initialization);
     let service=tokio::select!{
         result=&mut initialization=>result.map_err(|error|error.to_string()),
@@ -93,7 +125,9 @@ async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
     let signal=tokio::spawn(async move{runtime_session::stop_signal().await;lifetime.cancel();cancellation.cancel();});
     let abort=server.mcp_abort.clone();let abort_cancellation=service.cancellation_token();let abort_lifetime=server.lifetime.clone();
     let abort_task=tokio::spawn(async move{abort.cancelled().await;abort_lifetime.cancel();abort_cancellation.cancel();});
-    let outcome=service.waiting().await.map_err(|error|error.to_string());signal.abort();abort_task.abort();
+    let loss_cancellation=service.cancellation_token();
+    let loss_task=tokio::spawn(async move{loss_exit.cancelled().await;loss_cancellation.cancel();});
+    let outcome=service.waiting().await.map_err(|error|error.to_string());signal.abort();abort_task.abort();loss_task.abort();
     let aborted=server.mcp_abort.is_cancelled();
     server.lifetime.cancel();runtime_session::cleanup(server).await?;
     if aborted{Err("MCP session aborted; observe before deciding and do not replay".into())}else{outcome.map(|_|())}

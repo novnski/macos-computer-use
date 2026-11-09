@@ -1,7 +1,4 @@
-// Model clients for the live runner, typed with the official SDK (@anthropic-ai/sdk, pinned in
-// eval/package.json). AnthropicModel imports the SDK at run time, so `mock` and `preflight` work in
-// a checkout that has not run `bun install --cwd eval`; MockModel scripts tool calls for the local
-// fixture episode and never touches the network. No call here counts tokens through the API.
+// Paid calls use the pinned SDK. Local fixture replies never call the provider.
 import type Anthropic from "@anthropic-ai/sdk";
 
 export type MessageParam = Anthropic.Beta.BetaMessageParam;
@@ -27,6 +24,8 @@ export type ModelReply = {
   stopReason: string;
   usage: Usage;
   model: string;
+  /** Verified response usage geography. Local fixture replies omit it. */
+  inferenceGeo?: InferenceGeo;
   /** True when the usage is an estimate (mock), not an API report. */
   estimated: boolean;
 };
@@ -42,7 +41,7 @@ export interface ModelClient {
 export class ModelInfrastructureError extends Error {}
 
 // ---------------------------------------------------------------- pricing and caps
-/** USD per million tokens, official documentation verified 2026-11-01; explicit 5-minute cache writes. */
+/** Standard USD per million tokens, public documentation verified 2026-11-09. */
 export const prices: Record<
   string,
   { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -55,19 +54,33 @@ export const prices: Record<
   },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
 };
+const inferenceGeoMultipliers = { global: 1, us: 1.1 } as const;
+type InferenceGeo = keyof typeof inferenceGeoMultipliers;
+const reservationMultiplier = Math.max(
+  ...Object.values(inferenceGeoMultipliers),
+);
 export const pricingProvenance = {
-  verifiedAt: "2026-11-01",
+  verifiedAt: "2026-11-09",
   sources: [
     "https://platform.claude.com/docs/en/models/sonnet-5-5/overview",
     "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://platform.claude.com/docs/en/manage-claude/data-residency",
+    "https://platform.claude.com/docs/en/api/typescript/beta/messages/create",
   ],
   units: "USD per million tokens",
   cacheWriteTtl: "5m",
   prices,
+  inferenceGeo: {
+    request: "workspace_default",
+    observedFrom: "usage.inference_geo",
+    multipliers: inferenceGeoMultipliers,
+    reservationMultiplier,
+    missingOrUnsupported: "unresolved",
+  },
   sdkRetries: 0,
   serverFallbacks: false,
   reservation:
-    "Official no-cost countTokens plus 1024 protocol tokens at highest input/cache-write rate, plus full max_tokens output; unknown counters block paid dispatch",
+    "Official no-cost countTokens plus 1024 protocol tokens at highest input/cache-write rate, plus full max_tokens output, at the highest supported inference multiplier; unknown counters block paid dispatch",
 } as const;
 export function priceOf(model: string) {
   const price = prices[model];
@@ -75,21 +88,24 @@ export function priceOf(model: string) {
     throw new Error(`no price for ${model}; add it to eval/lib/models.ts`);
   return price;
 }
-export function costOf(model: string, usage: Usage): number {
+export function costOf(
+  model: string,
+  usage: Usage,
+  inferenceGeo?: InferenceGeo,
+): number {
   const price = priceOf(model);
-  return (
+  const standardCost =
     (usage.input * price.input +
       usage.output * price.output +
       usage.cacheRead * price.cacheRead +
       usage.cacheWrite * price.cacheWrite) /
-    1e6
+    1e6;
+  return (
+    standardCost *
+    (inferenceGeo === undefined ? 1 : inferenceGeoMultipliers[inferenceGeo])
   );
 }
-/**
- * Rough token count: 4 characters per token, images at the high-resolution cap (4,784). There is
- * no offline Claude tokenizer; exact counts need messages.countTokens, an API call the runner does
- * not make. Used only for planning and unpaid mock usage; paid calls require countTokens.
- */
+// Offline estimate for planning and unpaid fixtures. Paid requests require countTokens.
 export function estimateTokens(value: unknown): number {
   let images = 0;
   const text = JSON.stringify(value, (_key, item) => {
@@ -177,26 +193,34 @@ export type AnthropicOptions = {
   effort: "low" | "medium" | "high" | "xhigh" | "max";
 };
 
-/**
- * Claude through the official SDK. The API key is read only from ANTHROPIC_API_KEY at the first
- * call and passed to the client; it is never written to disk, artifacts or logs.
- */
+/** Claude through the official SDK. The runner supplies its isolated in-memory credential. */
 export class AnthropicModel implements ModelClient {
   readonly name = "anthropic";
   private client: Anthropic | undefined;
   private sdk: typeof Anthropic | undefined;
   private reservedRequest: string | undefined;
   private reservedInputTokens = 0;
-  constructor(private readonly options: AnthropicOptions) {}
+  readonly #apiKey: string | undefined;
+  constructor(
+    private readonly options: AnthropicOptions,
+    apiKey?: string,
+  ) {
+    this.#apiKey = apiKey;
+  }
   get model() {
     return this.options.model;
+  }
+  #errorMessage(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    const key = this.#apiKey ?? process.env.ANTHROPIC_API_KEY;
+    return key ? message.replaceAll(key, "[redacted]") : message;
   }
   body(request: ModelRequest): CreateParams {
     return requestBody(this.options.model, this.options.effort, request);
   }
   private async connect(): Promise<Anthropic> {
     if (this.client) return this.client;
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    const apiKey = this.#apiKey ?? process.env.ANTHROPIC_API_KEY;
     if (!apiKey)
       throw new ModelInfrastructureError("ANTHROPIC_API_KEY is not set");
     let module: { default: typeof Anthropic };
@@ -211,6 +235,7 @@ export class AnthropicModel implements ModelClient {
     // The spend ledger owns retry admission; an unobserved billable response must never be replayed.
     this.client = new module.default({
       apiKey,
+      logLevel: "off",
       maxRetries: 0,
       timeout: 600000,
     });
@@ -219,12 +244,16 @@ export class AnthropicModel implements ModelClient {
   async reservation(request: ModelRequest): Promise<number> {
     const client = await this.connect();
     const body = this.body(request);
-    const count = await client.beta.messages.countTokens({
-      model: this.model,
-      messages: request.messages,
-      system: body.system,
-      tools: request.tools,
-    });
+    const count = await client.beta.messages
+      .countTokens({
+        model: this.model,
+        messages: request.messages,
+        system: body.system,
+        tools: request.tools,
+      })
+      .catch((error: unknown) => {
+        throw new ModelInfrastructureError(this.#errorMessage(error));
+      });
     if (!Number.isSafeInteger(count.input_tokens) || count.input_tokens < 0)
       throw new ModelInfrastructureError(
         "Invalid countTokens result; no paid request was sent",
@@ -232,12 +261,12 @@ export class AnthropicModel implements ModelClient {
     this.reservedRequest = JSON.stringify(request);
     this.reservedInputTokens = count.input_tokens + 1024;
     const price = priceOf(this.model);
-    return (
+    const standardReserve =
       ((count.input_tokens + 1024) *
         Math.max(price.input, price.cacheRead, price.cacheWrite) +
         request.maxTokens * price.output) /
-      1e6
-    );
+      1e6;
+    return standardReserve * reservationMultiplier;
   }
   async complete(request: ModelRequest): Promise<ModelReply> {
     if (this.reservedRequest !== JSON.stringify(request))
@@ -250,31 +279,28 @@ export class AnthropicModel implements ModelClient {
     try {
       response = await client.beta.messages.create(this.body(request));
     } catch (error) {
+      const message = this.#errorMessage(error);
       // Typed errors, most specific first. None of these is the model's behaviour, so the episode
       // ends as infrastructure; the durable spend ledger refuses a retry if delivery is unresolved.
       if (error instanceof sdk.AuthenticationError)
-        throw new ModelInfrastructureError(
-          `authentication failed: ${error.message}`,
-        );
+        throw new ModelInfrastructureError(`authentication failed: ${message}`);
       if (error instanceof sdk.BadRequestError)
         throw new ModelInfrastructureError(
-          `request rejected (400): ${error.message}`,
+          `request rejected (400): ${message}`,
         );
       if (error instanceof sdk.RateLimitError)
-        throw new ModelInfrastructureError(`rate limited: ${error.message}`);
+        throw new ModelInfrastructureError(`rate limited: ${message}`);
       if (error instanceof sdk.APIConnectionError)
-        throw new ModelInfrastructureError(
-          `connection failed: ${error.message}`,
-        );
+        throw new ModelInfrastructureError(`connection failed: ${message}`);
       if (error instanceof sdk.APIError)
         throw new ModelInfrastructureError(
-          `API error ${error.status}: ${error.message}`,
+          `API error ${error.status}: ${message}`,
         );
-      throw error;
+      throw new ModelInfrastructureError(message);
     }
     if (response.model !== this.model)
       throw new ModelInfrastructureError(
-        `Unapproved serving model ${response.model}; spending requires reconciliation`,
+        `Unapproved serving model ${this.#errorMessage(response.model)}; spending requires reconciliation`,
       );
     const iterations = response.usage.iterations;
     if (
@@ -289,6 +315,12 @@ export class AnthropicModel implements ModelClient {
       throw new ModelInfrastructureError(
         "Unexpected one-hour cache billing; spending requires reconciliation",
       );
+    const inferenceGeo = response.usage.inference_geo;
+    if (inferenceGeo !== "global" && inferenceGeo !== "us") {
+      throw new ModelInfrastructureError(
+        "Response inference geography is missing or unsupported; spending requires reconciliation",
+      );
+    }
     const reportedCount = (value: unknown): number => {
       if (
         typeof value !== "number" ||
@@ -318,6 +350,7 @@ export class AnthropicModel implements ModelClient {
       content: response.content,
       stopReason: response.stop_reason ?? "unknown",
       model: response.model,
+      inferenceGeo,
       estimated: false,
       usage,
     };

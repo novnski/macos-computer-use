@@ -14,6 +14,14 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
+import {
+  compileMarksFixture,
+  physicalMarksArgs,
+  planPhysicalMarksPlacement,
+  readMarksWindowOrder,
+  requirePhysicalMarksPlacement,
+} from "./marks-physical-placement.js";
+import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 import {
   endFixturesOnExit,
@@ -45,6 +53,7 @@ type Element = {
   description?: string;
   elementId: string;
   bounds?: Rect;
+  focused?: boolean;
 };
 type Observation = {
   observationId: string;
@@ -55,6 +64,8 @@ type State = {
   pid: number;
   ready: boolean;
   revealed: boolean;
+  becameActive?: boolean;
+  focused?: boolean;
   counter: number;
   clicks: string[];
   value: string;
@@ -117,23 +128,29 @@ try {
   );
   workerPid = Number((await call("macos_permissions", {})).pid);
   const before = frontmostApp();
-  const desk = await call("macos_agent_desk", {
-    action: "enable",
-    width: 1920,
-    height: 1080,
-    hiDPI: true,
-  });
-  const bounds = (desk.display as { bounds: Rect }).bounds;
   const fixture = await buildElectronFixture(root);
   assert(!("blocked" in fixture), JSON.stringify(fixture));
   endFixturesOnExit(resolve(root, "build"));
+  const orderTool = resolve(root, "build/marks-electron-window-order");
+  await compileMarksFixture(
+    root,
+    orderTool,
+    resolve(dir, "compile-window-order.log"),
+  );
+  signForTests(orderTool);
+  const order = () => readMarksWindowOrder(orderTool);
+  const placement = planPhysicalMarksPlacement(order(), {
+    width: 900,
+    height: 620,
+  });
+  records.push({ name: "physical placement planned", placement });
   app = await launchInBackground(
     fixture.app,
     [
       statePath,
       "--use-mock-keychain",
       "--password-store=basic",
-      `--at=${bounds.x + 40},${bounds.y + 40}`,
+      ...physicalMarksArgs(placement),
     ],
     async () => (await state()).pid,
     30000,
@@ -143,10 +160,44 @@ try {
     (s) => s.ready && (s.canvasControls?.length ?? 0) === 3,
     20000,
   );
-  assert(ready?.ready);
-  await call("macos_agent_desk", { action: "move", app: String(ready.pid) });
+  assert(
+    ready?.ready &&
+      ready.canvasControls?.length === 3 &&
+      ready.becameActive !== true,
+  );
+  await Bun.sleep(500);
+  const hiddenWindow = requirePhysicalMarksPlacement(
+    order(),
+    placement,
+    ready.pid,
+    false,
+  );
   await writeFile(`${statePath}.cmd`, "reveal");
-  await until(state, (s) => s.revealed);
+  const revealed = await until(state, (s) => s.revealed);
+  assert(
+    revealed?.revealed &&
+      revealed.becameActive !== true &&
+      revealed.focused !== true,
+  );
+  await until(
+    async () => order(),
+    (value) =>
+      value.windows.some(
+        (window) => window.id === hiddenWindow.id && window.alpha > 0.99,
+      ),
+    3000,
+  );
+  const visibleWindow = requirePhysicalMarksPlacement(
+    order(),
+    placement,
+    ready.pid,
+    true,
+  );
+  records.push({
+    name: "physical placement readback",
+    hiddenWindow,
+    visibleWindow,
+  });
   let o = await until(
     () => observe(),
     (o) =>
@@ -180,9 +231,31 @@ try {
     observationId: o.observationId,
     ...center(field.bounds),
   });
-  o = await observe();
+  const focusedObservation = await until(
+    () => observe(),
+    (value) =>
+      value.elements.some(
+        (element) =>
+          element.elementId === field.elementId && element.focused === true,
+      ),
+    3000,
+  );
+  records.push({
+    name: "observed field focus before typing",
+    observation: focusedObservation,
+    fixture: await state(),
+  });
+  if (!focusedObservation)
+    throw new Error("Electron input did not produce a focused observation");
+  assert(
+    focusedObservation.elements.some(
+      (element) =>
+        element.elementId === field.elementId && element.focused === true,
+    ),
+    "clicked Electron input settles as the exact observed focused editor",
+  );
   await call("macos_type_text", {
-    observationId: o.observationId,
+    observationId: focusedObservation.observationId,
     text: "hello marks",
   });
   await check("initial field input", (s) => s.value === "hello marks");
@@ -191,7 +264,7 @@ try {
     (c) => c.key === "canvas-green",
   );
   assert(green);
-  const mark = o.marks?.items.find((m) => {
+  const candidates = (o.marks?.items ?? []).filter((m) => {
     const p = center(m.bounds);
     return (
       p.x >= green.rect.x &&
@@ -200,15 +273,39 @@ try {
       p.y <= green.rect.y + green.rect.height
     );
   });
-  assert(mark);
+  assert.equal(
+    candidates.length,
+    1,
+    "exactly one mark in the fixture-published green control",
+  );
+  const beforeGreen = (await state()).canvasClicks.length;
   await call("macos_click", {
     observationId: o.observationId,
-    markId: mark.id,
+    markId: candidates[0].id,
   });
-  await check("initial canvas mark", (s) =>
-    s.canvasClicks.includes("canvas-green"),
+  await check(
+    "initial canvas mark",
+    (s) =>
+      s.canvasClicks.length === beforeGreen + 1 &&
+      s.canvasClicks.at(-1) === "canvas-green",
   );
   assertUserFocusKept(before, "initial Electron input");
+  const finalOrder = order();
+  assert.equal(
+    finalOrder.frontmostPid,
+    placement.frontmostPid,
+    "initial Electron input kept foreground",
+  );
+  assert.deepEqual(
+    finalOrder.pointer,
+    placement.pointer,
+    "initial Electron input kept real pointer",
+  );
+  assert.equal(
+    (await state()).becameActive,
+    false,
+    "fixture never became active",
+  );
   assert(
     checks.every((c) => c.passed),
     JSON.stringify(checks),
@@ -220,12 +317,10 @@ try {
 } finally {
   app?.kill();
   await Bun.sleep(300);
-  await call("macos_agent_desk", { action: "disable" }).catch(() => {});
   await call("turn_ended", {}).catch(() => {});
   await client.close().catch(() => {});
   await waitForConsentSettled(() => queryWorker("permissions", socket));
-  // This suite's daemon must not outlive it: a worker left running keeps its resources
-  // (formerly the Agent Desk owner lock) and later suites inherit them.
+  // This suite's daemon must stop before the next suite starts.
   const shutdown = await queryWorker("shutdown_if_idle", socket).catch(
     (error) => ({ error: String(error) }),
   );

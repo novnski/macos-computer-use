@@ -238,6 +238,9 @@ pub(crate) fn install<'js>(
                         &JsError::new("output_limit", "capture exceeds 16 MiB"),
                     ));
                 }
+                image
+                    .validate()
+                    .map_err(|error| throw_bridge_error(&ctx, &error))?;
                 let object = Object::new(ctx.clone())?;
                 object.prop(
                     "bytes",
@@ -286,6 +289,7 @@ pub(crate) fn install<'js>(
                     .expect("cell output")
                     .image(JsImage {
                         bytes: image.bytes,
+                        provenance: image.provenance,
                         mime_type,
                         metadata: serde_json::json!({"width":width,"height":height}),
                     })
@@ -330,7 +334,8 @@ pub(crate) fn install<'js>(
                     .lock()
                     .expect("cell output")
                     .image(JsImage {
-                        bytes,
+                        bytes: bytes.into(),
+                        provenance: None,
                         mime_type,
                         metadata: serde_json::json!({"width":width,"height":height}),
                     })

@@ -49,6 +49,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     var compatibilityClicks = 0
     let compatibilityText = NSTextField(string: "")
     var compatibilityPulse = false
+    var compatibilityVisibleIncrement = false
     var compatibilityLastModifiers = 0
     var compatibilityKeyDowns = 0
     var compatibilityKeyUps = 0
@@ -127,6 +128,7 @@ final class Delegate: NSObject, NSApplicationDelegate {
     }
     @objc func incrementCompatibility(_ sender: Any?) {
         compatibilityClicks += 1
+        if compatibilityVisibleIncrement { compatibilityText.stringValue = "C2 clicks: \(compatibilityClicks)" }
         compatibilityLastModifiers = Int(NSApp.currentEvent?.modifierFlags.rawValue ?? 0)
         if compatibilityPulse {
             let transient = make("Compatibility Transient", NSPoint(x: 100, y: 100))
@@ -182,6 +184,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
             if command == "rename" { windows[0].title = "changed-private-title-620174" }
             if command == "pulse-on-increment" { compatibilityPulse = true }
             if command == "no-pulse" { compatibilityPulse = false }
+            if command == "visible-increment" {
+                compatibilityVisibleIncrement = true
+                compatibilityText.stringValue = "C2 clicks: \(compatibilityClicks)"
+            }
             if command == "compat-panels" {
                 let normal = NSPanel(contentRect: NSRect(x: 100, y: 100, width: 280, height: 160), styleMask: [.titled, .closable], backing: .buffered, defer: false)
                 normal.title = "Compatibility App Panel"; normal.isFloatingPanel = true; normal.level = .normal

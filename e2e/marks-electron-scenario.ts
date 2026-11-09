@@ -7,6 +7,11 @@ import {
 } from "./focus-guard.js";
 import { runOcclusion } from "./marks-occlusion.js";
 import {
+  physicalMarksArgs,
+  planPhysicalMarksPlacement,
+  requirePhysicalMarksPlacement,
+} from "./marks-physical-placement.js";
+import {
   assertBehindUser,
   type Box,
   type Control,
@@ -19,15 +24,13 @@ import {
   dir,
   electron,
   inside,
-  intersects,
   launched,
   type Observation,
   observeMarks,
   quitFixtures,
-  readBoard,
   readJSON,
   readWindowOrder,
-  state,
+  records,
   stopFixture,
   summary,
   until,
@@ -47,6 +50,7 @@ export type ElectronState = {
   focused: boolean;
   content: Box;
   canvasControls?: Control[];
+  window?: Box;
 };
 export async function runElectronScenario() {
   // ---- I. Electron ----------------------------------------------------------------------------
@@ -54,7 +58,7 @@ export async function runElectronScenario() {
   summary.electron = electronSummary;
   if ("blocked" in electron) {
     electronSummary.blocked = electron.blocked;
-    unverified.push({ step: "electron", reason: electron.blocked });
+    check("electron fixture is available", false, electron.blocked);
   } else {
     electronSummary.version = electron.version;
     electronSummary.source = electron.source;
@@ -70,42 +74,11 @@ export async function runElectronScenario() {
       }
       return value;
     };
-    // A screen area free of the frontmost app's windows, and a place in the window order directly
-    // behind that app's front window: there the fixture is visible without covering the user's app.
-    const layout = readWindowOrder();
-    const userWindows = layout.windows.filter(
-      (window) => window.pid === layout.frontmostPid,
-    );
-    const size = { width: 900, height: 620 };
-    const freeArea = layout.screens
-      .map((screen) => ({
-        x: screen.visible.x + 40,
-        y: screen.visible.y + 40,
-        ...size,
-      }))
-      .find(
-        (area, index) =>
-          area.x + area.width <=
-            layout.screens[index].visible.x +
-              layout.screens[index].visible.width &&
-          area.y + area.height <=
-            layout.screens[index].visible.y +
-              layout.screens[index].visible.height &&
-          !userWindows.some((window) => intersects(window.bounds, area)),
-      );
-    const firstUser = layout.windows.findIndex(
-      (window) => window.pid === layout.frontmostPid,
-    );
-    const anchor =
-      freeArea && firstUser >= 0
-        ? layout.windows[firstUser + 1]?.id
-        : (await readBoard()).windowId;
-    electronSummary.placement = {
-      freeArea: freeArea ?? null,
-      anchor,
-      frontmost: layout.frontmostBundleId,
-      screens: layout.screens.length,
-    };
+    const placement = planPhysicalMarksPlacement(readWindowOrder(), {
+      width: 900,
+      height: 620,
+    });
+    electronSummary.placement = placement;
     const focusBefore = frontmostApp();
     const electronApp = await launchInBackground(
       electron.app,
@@ -114,8 +87,7 @@ export async function runElectronScenario() {
         electronStatePath,
         "--use-mock-keychain",
         "--password-store=basic",
-        ...(anchor ? [`--above=${anchor}`] : []),
-        ...(freeArea ? [`--at=${freeArea.x},${freeArea.y}`] : []),
+        ...physicalMarksArgs(placement),
       ],
       async () => (await readElectron()).pid,
       30000,
@@ -126,48 +98,42 @@ export async function runElectronScenario() {
       (value) => value.ready && (value.canvasControls?.length ?? 0) === 3,
       20000,
     );
+    if (!ready)
+      throw new Error("Electron fixture did not publish ready canvas geometry");
     await Bun.sleep(500);
-    // Invisible until its place in the window order is checked; then it is revealed.
-    if (ready) {
-      if (state.vmDesk) {
-        electronSummary.initialDeskPlacement = (
-          await call("macos_agent_desk", {
-            action: "move",
-            app: String(ready.pid),
-          })
-        ).data;
-      }
-      assertBehindUser("electron ordered in (invisible)", [ready.pid]);
-      await command(electronStatePath, "reveal");
-      await until(readElectron, (value) => value.revealed === true, 3000);
-      const revealed = assertBehindUser("electron revealed", [ready.pid]);
-      const electronWindow = revealed.windows.find(
-        (window) => window.pid === ready.pid,
-      );
-      electronSummary.coveredAfterReveal = electronWindow
-        ? coverage(revealed, electronWindow.id)
-        : null;
-    }
-    // Chromium treats a fully covered window as hidden. The fixture may not be shown in front of the
-    // user's frontmost app, so when that app covers every display the plain case cannot be
-    // reached; its input and pixel checks are then recorded as covered-window findings instead.
-    const covered =
-      ((electronSummary.coveredAfterReveal as number | null) ?? 0) >= 0.9;
-    const findings: Record<string, unknown>[] = [];
+    const hidden = assertBehindUser("electron ordered in (invisible)", [
+      ready.pid,
+    ]);
+    const hiddenWindow = requirePhysicalMarksPlacement(
+      hidden,
+      placement,
+      ready.pid,
+      false,
+    );
+    await command(electronStatePath, "reveal");
+    if (!(await until(readElectron, (value) => value.revealed === true, 3000)))
+      throw new Error("Electron fixture did not acknowledge reveal");
+    await until(
+      async () => readWindowOrder(),
+      (value) =>
+        value.windows.some(
+          (window) => window.id === hiddenWindow.id && window.alpha > 0.99,
+        ),
+      3000,
+    );
+    const revealed = assertBehindUser("electron revealed", [ready.pid]);
+    const visibleWindow = requirePhysicalMarksPlacement(
+      revealed,
+      placement,
+      ready.pid,
+      true,
+    );
+    electronSummary.placementReadback = { hiddenWindow, visibleWindow };
+    electronSummary.coveredAfterReveal = coverage(revealed, visibleWindow.id);
     const occludedFindings: Record<string, unknown>[] = [];
-    // Under a cover window the behaviour is Chromium's, not a contract of this tool: measured.
+    // Under a cover window, measure Chromium behavior separately from strict visible input.
     const measureOccluded = (name: string, passed: boolean, detail?: unknown) =>
       occludedFindings.push({ name, worked: passed, detail });
-    electronSummary.coveredFindings = findings;
-    const expectVisible = (name: string, passed: boolean, detail?: unknown) =>
-      covered
-        ? findings.push({ name, worked: passed, detail })
-        : check(name, passed, detail);
-    if (covered)
-      unverified.push({
-        step: "electron, window visible (click, type, marks pixels)",
-        reason: `The user's frontmost app (${layout.frontmostBundleId}) covered every display, and fixtures may never be shown in front of it, so the Electron window was ${Math.round(((electronSummary.coveredAfterReveal as number) ?? 1) * 100)} % covered; Chromium treats such a window as hidden. Its results are recorded under electron.coveredFindings.`,
-      });
     let focusTaken = false;
     try {
       assertUserFocusKept(focusBefore, "electron launch");
@@ -179,6 +145,7 @@ export async function runElectronScenario() {
     check(
       "electron: launched in the background without taking focus",
       !focusTaken &&
+        Boolean(launchState) &&
         launchState?.focused !== true &&
         launchState?.becameActive !== true,
       {
@@ -188,12 +155,11 @@ export async function runElectronScenario() {
         frontmost: frontmostApp(),
       },
     );
-    if (focusTaken || !ready) {
+    if (focusTaken) {
       unverified.push({
         step: "electron",
-        reason: focusTaken
-          ? "The Electron fixture took the user's focus; its checks were stopped."
-          : "The Electron fixture did not report ready.",
+        reason:
+          "The Electron fixture took the user's focus; its checks were stopped.",
       });
       electronApp.kill();
     } else {
@@ -256,7 +222,7 @@ export async function runElectronScenario() {
         (value) => value.counter >= 1,
         3000,
       );
-      expectVisible(
+      check(
         "electron: AX click on a web button",
         counted?.counter === 1,
         counted?.counter,
@@ -275,7 +241,7 @@ export async function runElectronScenario() {
         (value) => value.clicks.includes("second"),
         3000,
       );
-      expectVisible(
+      check(
         "electron: background coordinate click",
         Boolean(secondClicked),
         (await readElectron()).clicks,
@@ -291,19 +257,45 @@ export async function runElectronScenario() {
           observationId: current.observationId,
           ...centre(field.bounds),
         });
-        current = (await call("macos_observe", { app: electronPid }))
-          .data as unknown as Observation;
-        await call("macos_type_text", {
-          observationId: current.observationId,
-          text: "hello marks",
+        const focusedObservation = await until(
+          async () =>
+            (await call("macos_observe", { app: electronPid }))
+              .data as unknown as Observation,
+          (value) =>
+            (value.elements ?? []).some(
+              (element) =>
+                element.elementId === field.elementId &&
+                element.focused === true,
+            ),
+          3000,
+        );
+        records.push({
+          name: "electron field focus before typing",
+          observation: focusedObservation,
+          fixture: await readElectron(),
         });
+        const focusProven = (focusedObservation?.elements ?? []).some(
+          (element) =>
+            element.elementId === field.elementId && element.focused === true,
+        );
+        check(
+          "electron: clicked input settles as the exact focused editor",
+          focusProven,
+          focusedObservation,
+        );
+        if (focusProven && focusedObservation) {
+          await call("macos_type_text", {
+            observationId: focusedObservation.observationId,
+            text: "hello marks",
+          });
+        }
       }
       const typed = await until(
         readElectron,
         (value) => value.value === "hello marks",
         3000,
       );
-      expectVisible(
+      check(
         "electron: type into the web field",
         Boolean(typed),
         (await readElectron()).value,
@@ -318,7 +310,21 @@ export async function runElectronScenario() {
       );
       await writeFile(resolve(dir, "marks-electron.txt"), electronMarks.text);
       const eMarks = electronMarks.observation.marks?.items ?? [];
-      const canvasControls = (await readElectron()).canvasControls ?? [];
+      const canvasState = await readElectron();
+      const canvasControls = canvasState.canvasControls ?? [];
+      await writeFile(
+        resolve(dir, "marks-electron-geometry.json"),
+        JSON.stringify(
+          {
+            window: canvasState.window,
+            content: canvasState.content,
+            controls: canvasControls,
+            marks: electronMarks.observation.marks,
+          },
+          null,
+          2,
+        ),
+      );
       const canvasMarked = canvasControls.filter(
         (control) =>
           eMarks.filter((mark) => inside(control.rect, centre(mark.bounds)))
@@ -328,7 +334,9 @@ export async function runElectronScenario() {
         "electron marks: AX buttons are AX marks and canvas controls are marked",
         eMarks.some(
           (mark) => mark.label === "Increment" && mark.sources.includes("ax"),
-        ) && canvasMarked.length === canvasControls.length,
+        ) &&
+          canvasControls.length === 3 &&
+          canvasMarked.length === canvasControls.length,
         {
           canvasMarked: canvasMarked.map((control) => control.key),
           count: eMarks.length,
@@ -337,9 +345,10 @@ export async function runElectronScenario() {
       const green = canvasControls.find(
         (control) => control.key === "canvas-green",
       );
-      const greenMark = eMarks.find(
+      const greenMarks = eMarks.filter(
         (mark) => green && inside(green.rect, centre(mark.bounds)),
       );
+      const greenMark = greenMarks.length === 1 ? greenMarks[0] : undefined;
       if (greenMark)
         await call("macos_click", {
           observationId: electronMarks.observation.observationId,
@@ -350,7 +359,7 @@ export async function runElectronScenario() {
         (value) => value.canvasClicks.includes("canvas-green"),
         3000,
       );
-      expectVisible(
+      check(
         "electron marks: clicking a canvas mark hits the drawn control",
         Boolean(canvasHit),
         (await readElectron()).canvasClicks,

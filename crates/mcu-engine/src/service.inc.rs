@@ -29,6 +29,9 @@ impl EngineService for LocalEngine {
         if matches!(&request, EngineRequest::Health) {
             return Ok(EngineResponse::Health(self.worker_health()));
         }
+        if let EngineRequest::CaptureArtifact(operation) = &request {
+            return self.handle_capture_artifact(operation.clone(), &control).map(EngineResponse::CaptureArtifact);
+        }
         let active = self.health.begin(health_method(&request), &control);
         let _request_scope = health::RequestScope::enter(active);
         let control = match &request {
@@ -45,9 +48,28 @@ impl EngineService for LocalEngine {
             &request,
             EngineRequest::SessionConnected | EngineRequest::SessionDisconnected
         ) || matches!(&request,EngineRequest::SessionResource(request) if !matches!(request,SessionResourceRequest::Reserve{..}));
+        // Order launch reservations with owner admission. No policy, input lock or native
+        // work runs while this registry lock is held.
+        let mut launch_slots = is_native_mutation(&request).then(|| {
+            self.launch_waits
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
         let _capture_request = self
             .capture_admission
             .enter_controlled(&control, session_only)?;
+        let launch_wait = launch_slots.as_deref_mut().and_then(|slots| {
+            if control.check_before_dispatch().is_err() {
+                return None;
+            }
+            if matches!(&request, EngineRequest::StartApp(_)) {
+                Self::reserve_launch_wait(slots, control.session_id())
+            } else {
+                slots.remove(control.session_id());
+                None
+            }
+        });
+        drop(launch_slots);
         if matches!(&request, EngineRequest::SessionDisconnected) {
             self.presentation.stop(Some(control.session_id()), None);
         }
@@ -73,6 +95,7 @@ impl EngineService for LocalEngine {
             .telemetry
             .span(SafeLabel::from_static(operation), trace.clone());
         let mut result = control.check_before_dispatch().and_then(|()| {
+            self.validate_element_only_request(&request, &control)?;
             // Human idle acquisition does not own the cross-process native input lock.
             // The primitive repeats idle/policy/identity immediately before native delivery.
             let resolved_request = self.resolve_contract_foreground_auto(request.clone(), &control)?;
@@ -98,7 +121,7 @@ impl EngineService for LocalEngine {
                 None
             };
             self.presentation_acting(activity.as_deref());
-            self.dispatch_request(resolved_request, &control)
+            self.dispatch_request(resolved_request, &control, launch_wait)
         });
         if let Ok(response) = &mut result {
             self.annotate_focus_result(response, &control);

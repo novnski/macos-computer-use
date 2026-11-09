@@ -13,21 +13,10 @@ func emit(_ value: Any) {
 }
 func rectJSON(_ rect: CGRect) -> [String: Double] { ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height] }
 
+runGeometryWatcherIfRequested()
+
 if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--probe" {
-    var count: UInt32 = 0
-    CGGetOnlineDisplayList(0, nil, &count)
-    var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
-    CGGetOnlineDisplayList(count, &ids, &count)
-    let displays = ids.prefix(Int(count)).map { id -> [String: Any] in
-        ["id": Int(id), "bounds": rectJSON(CGDisplayBounds(id)), "vendor": Int(CGDisplayVendorNumber(id)), "model": Int(CGDisplayModelNumber(id)),
-         "serial": Int(CGDisplaySerialNumber(id)), "main": CGDisplayIsMain(id) != 0]
-    }
-    let windows = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).map { row -> [String: Any] in
-        let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
-        return ["id": row[kCGWindowNumber as String] as? Int ?? 0, "pid": row[kCGWindowOwnerPID as String] as? Int ?? 0,
-                "owner": row[kCGWindowOwnerName as String] as? String ?? "", "layer": row[kCGWindowLayer as String] as? Int ?? 0,
-                "bounds": rectJSON(bounds), "onscreen": row[kCGWindowIsOnscreen as String] as? Bool ?? false]
-    }
+    let geometry = geometrySnapshot()
     let pointer = CGEvent(source: nil)?.location ?? .zero
     // A short-lived process can get nil from NSWorkspace (seen on macOS 26); LaunchServices'
     // own front-app record (what lsappinfo prints) is the fallback.
@@ -58,7 +47,16 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "--probe" {
         let bounds = (row[kCGWindowBounds as String] as? [String: Any]).flatMap { CGRect(dictionaryRepresentation: $0 as CFDictionary) } ?? .zero
         return (row[kCGWindowLayer as String] as? Int) == 0 && (row[kCGWindowAlpha as String] as? Double ?? 1) > 0.01 && bounds.width > 1 && bounds.height > 1
     }
-    emit(["displays": displays, "windows": windows, "pointer": ["x": pointer.x, "y": pointer.y],
+    let inputTypes: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp,
+                                     .otherMouseDown, .otherMouseUp, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+                                     .keyDown, .keyUp, .flagsChanged, .scrollWheel]
+    let states: [CGEventSourceStateID] = [.hidSystemState, .combinedSessionState]
+    let inputCounts = states.map { state in
+        inputTypes.map { CGEventSource.counterForEventType(state, eventType: $0) }
+    }
+    emit(["displays": geometry["displays"] ?? [], "windows": geometry["windows"] ?? [], "pointer": ["x": pointer.x, "y": pointer.y],
+          "inputCounts": inputCounts, "displayListComplete": geometry["displayListComplete"] ?? false,
+          "windowListComplete": geometry["windowListComplete"] ?? false,
           "frontmost": ["pid": Int(front?.processIdentifier ?? 0), "bundleId": front?.bundleIdentifier ?? "", "name": front?.localizedName ?? ""],
           "frontWindowOwner": frontWindow?[kCGWindowOwnerPID as String] as? Int ?? 0])
     exit(0)

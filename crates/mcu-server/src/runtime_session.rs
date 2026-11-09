@@ -45,6 +45,13 @@ impl SessionFactory {
             Err(error) => Some(error.to_string()),
         };
         if let Some(error) = registration_error {
+            if self
+                .remote_engine
+                .as_ref()
+                .is_some_and(EngineSocketClient::owner_lost)
+            {
+                return Err(error);
+            }
             let engine = self.engine.clone();
             let owner = session_id.clone();
             // Registration can commit before its acknowledgement is lost. No binding resources
@@ -124,6 +131,22 @@ pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
         .shutdown()
         .await
         .map_err(|error| format!("browser cleanup did not settle: {error}"))?;
+    let owner_lost = || {
+        server
+            .remote_engine
+            .as_ref()
+            .is_some_and(EngineSocketClient::owner_lost)
+    };
+    let log_lost_owner = || {
+        server
+            .telemetry
+            .event(mcu_telemetry::Level::Info, "session_engine_lost", None)
+            .emit();
+    };
+    if owner_lost() {
+        log_lost_owner();
+        return Ok(());
+    }
     let engine = server.engine.clone();
     let owner = server.session_id.clone();
     // A fresh cleanup control is deliberately independent from the cancelled request lifetime.
@@ -138,6 +161,11 @@ pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     let result = match result {
         Ok(response) => response,
+        // The owner can exit between the check and the guarded disconnect.
+        Err(_) if owner_lost() => {
+            log_lost_owner();
+            return Ok(());
+        }
         // The app-owned engine stopped (its socket is gone or refuses connections), so every
         // session it owned ended with it and nothing is left to release.
         Err(mcu_engine::EngineError::Transport(_))

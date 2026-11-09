@@ -14,7 +14,11 @@ fn system_display_placement(
     let target = displays
         .iter()
         .find(|display| display.display_id == destination)
-        .ok_or_else(|| EngineError::InvalidInput("display_not_found".into()))?;
+        .ok_or_else(|| EngineError::Structured {
+            code: "invalid_input".into(),
+            message: "display_not_found; nothing was sent".into(),
+            details: json!({"windowRefusal":"display_not_found"}),
+        })?;
     let source = displays
         .iter()
         .find(|display| Some(display.display_id) == row.display_id)

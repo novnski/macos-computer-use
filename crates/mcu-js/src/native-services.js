@@ -46,7 +46,7 @@ function nativeServicesBindings(call,encode,write,helpers){
       async run(name,params={},input){const config=options(input,["emit","saveCache","useCache","stepTimeoutMs","fromStep","summary"]);return show(workflow("run",{name,params:clone(params),...withoutEmit(config)}),config);},
       async demonstrate(app,name,input){return workflow("demonstrate",{app,name,...options(input,["timeoutMs","description","keepValues","overwrite","save","title","explanation","summary"])});},
     }),
-    async teach(app,steps,input){const config=options(input,["capture","summary","emit"]),result=call("native.teach",{app,steps:clone(steps),...withoutEmit(config)});if(emitOption(config))write(`Teach ${result.status}: ${result.completed}/${result.total} steps${result.exitedAtStep?`, the user exited at step ${result.exitedAtStep}`:""}.${result.state?`\n${result.state.text}`:""}`);return result;},
+    async teach(app,steps,input){const config=options(input,["capture","summary","emit"]),result=call("native.teach",{app,steps:clone(steps),...withoutEmit(config)});if(emitOption(config)){write(`Teach ${result.status}: ${result.completed}/${result.total} steps${result.exitedAtStep?`, the user exited at step ${result.exitedAtStep}`:""}.${result.state?`\n${result.state.text}`:""}`);try{helpers.deliverImages(result).commit();}catch(error){const failure=helpers.outputFailure(error,result);failure.details.teach=clone(result);throw failure;}}return result;},
   };
   return freeze(services);
 }

@@ -19,7 +19,6 @@ import {
   type Quality,
   readBoard,
   readJSON,
-  state,
   summary,
   until,
 } from "./marks-runtime.js";
@@ -173,14 +172,6 @@ export async function runDistractions({
   const appKit = await startFixture(appKitFixture, resolve(dir, "appkit"));
   launched.push(appKit.app);
   await appKit.until((value) => typeof value.pid === "number", 5000);
-  if (state.vmDesk) {
-    summary.appKitDesk = (
-      await call("macos_agent_desk", {
-        action: "move",
-        app: String(appKit.pid),
-      })
-    ).data;
-  }
   await Bun.sleep(500);
   assertBehindUser("AppKit fixture launched", [appKit.pid]);
   const appKitQuality = (

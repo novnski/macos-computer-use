@@ -20,6 +20,8 @@ export type Result = {
   error?: { code: string; message: string };
   text: string;
   images: number;
+  isError: boolean;
+  content: Awaited<ReturnType<Client["callTool"]>>["content"];
   ms: number;
 };
 export type CaseRecord = {
@@ -45,6 +47,7 @@ export async function setup(label: string) {
     MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
     MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
     MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+    MACOS_COMPUTER_USE_PRIVATE_ENGINE_MODE: "app",
     MACOS_COMPUTER_USE_WORKFLOW_DIR: workflowDir,
   } as Record<string, string>;
   // Fixture bundle and input helper, compiled from this checkout.
@@ -126,6 +129,8 @@ export async function setup(label: string) {
         (result.isError ? { code: "tool_error", message: text } : undefined),
       text,
       images: content.filter((item) => item.type === "image").length,
+      isError: result.isError === true,
+      content: result.content,
       ms: Date.now() - started,
     };
   }
@@ -149,7 +154,14 @@ export async function setup(label: string) {
     const parsed = JSON.parse(result.text.slice(marker).split("\n")[0]) as {
       result: Json;
     };
-    return { value: parsed.result, text: result.text, ms: result.ms };
+    return {
+      value: parsed.result,
+      text: result.text,
+      ms: result.ms,
+      images: result.images,
+      isError: result.isError,
+      content: result.content,
+    };
   }
   function input(...args: (string | number)[]): Json {
     const output = spawnSync(helper, args.map(String), {

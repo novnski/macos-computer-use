@@ -12,6 +12,7 @@ import {
   migrationProbeEnvironment,
   privateEngineEnvironment,
 } from "./rust-environment.js";
+import { engineWire } from "./rust-recording-wire.js";
 
 export async function recordingOwnerEvidence(h: {
   root: string;
@@ -59,6 +60,31 @@ export async function recordingOwnerEvidence(h: {
     stderr = `${stderr}${String(value)}`.slice(-8_000);
   });
   const sessions: Client[] = [];
+  const wire = engineWire(socket);
+  const operatorTasks: { label: string; session: string; rows: unknown[] }[] =
+    [];
+  async function verifyTasks(session: string, expected: number, label: string) {
+    const rows = await until(
+      async () => {
+        const reply = await wire.call("recording-task-inspector", {
+          method: "feedback",
+        }).reply;
+        assert.equal(reply.ok, true, JSON.stringify(reply));
+        const feedback = reply.data?.data as unknown as {
+          targets: { session: string; operation: string }[];
+        };
+        assert.ok(Array.isArray(feedback.targets));
+        assert.ok(feedback.targets.length <= 260);
+        return feedback.targets.filter(
+          (task) => task.session === session && task.operation === "recording",
+        );
+      },
+      (value) => value.length === expected,
+      label,
+    );
+    operatorTasks.push({ label, session, rows });
+  }
+
   async function until<T>(
     read: () => Promise<T>,
     accepts: (value: T) => boolean,
@@ -149,6 +175,11 @@ export async function recordingOwnerEvidence(h: {
       max_duration_seconds: 30,
     });
     assert.equal(start.state, "recording");
+    await verifyTasks(
+      "video-crash-owner",
+      1,
+      "recording owner task is visible",
+    );
     assert.ok(owner.transport.pid);
     const foreign = await connect("video-foreign-owner");
     for (const operation of ["status", "stop"]) {
@@ -170,6 +201,11 @@ export async function recordingOwnerEvidence(h: {
     assert.equal(crashed.state, "cancelled", JSON.stringify(crashed));
     assert.equal(crashed.stopReason, "owner_exited");
     assert.equal(crashed.path, null);
+    await verifyTasks(
+      "video-crash-owner",
+      0,
+      "owner exit removes recording task",
+    );
     await until(
       async () =>
         existsSync(
@@ -189,6 +225,7 @@ export async function recordingOwnerEvidence(h: {
       max_duration_seconds: 30,
     });
     assert.equal(cleanStart.state, "recording");
+    await verifyTasks("video-clean-owner", 1, "clean owner task is visible");
     await clean.client.close();
     const cleanInspector = await connect("video-clean-owner");
     const disconnected = await until(
@@ -203,6 +240,17 @@ export async function recordingOwnerEvidence(h: {
     // Graceful SIGTERM (rust-recording.md item 7). Failure modes: the host dies before the file
     // is finalized (no final file, or a partial left behind); the orderly shutdown hangs; the
     // file is unplayable or unmasked; the default signal action ends the host instead.
+    await verifyTasks(
+      "video-clean-owner",
+      0,
+      "clean disconnect removes recording task",
+    );
+    await Bun.sleep(500);
+    await verifyTasks(
+      "video-clean-owner",
+      0,
+      "disconnect callbacks do not restore recording task",
+    );
     const graceful = await connect("video-graceful-owner");
     const gracefulStart = await call(graceful.client, "start", {
       ...h.args,
@@ -271,12 +319,12 @@ export async function recordingOwnerEvidence(h: {
     await writeFile(
       resolve(h.directory, "owner-evidence.json"),
       JSON.stringify(
-        { crashed, disconnected, engineSurvived, sigterm },
+        { crashed, disconnected, engineSurvived, sigterm, operatorTasks },
         null,
         2,
       ),
     );
-    return { crashed, disconnected, sigterm };
+    return { crashed, disconnected, sigterm, operatorTasks };
   } finally {
     for (const client of sessions) await client.close().catch(() => {});
     await writeFile(stop, "stop");

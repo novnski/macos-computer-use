@@ -10,10 +10,18 @@ export async function phase4(suiteContext: {
       y: (element.bounds?.y ?? 0) + (element.bounds?.height ?? 0) / 2,
     };
     const routeArgs =
-      c.route === "auto" || c.route === "ax"
+      c.route === "ax"
         ? {}
-        : { pointerRoute: c.route, backgroundModifier: c.modifier };
-    const base = { observationId: observation.observationId, ...routeArgs };
+        : {
+            ...(c.route === "auto" ? {} : { pointerRoute: c.route }),
+            backgroundModifier: c.modifier,
+          };
+    const base = {
+      observationId: observation.observationId,
+      ...(c.foregroundLease ? { foreground: "lease", key: "cmd" } : routeArgs),
+    };
+    const clickTarget =
+      c.target === "element" ? { elementId: element.elementId } : center;
     switch (c.action) {
       case "ax_press":
         return call("macos_click", {
@@ -38,7 +46,7 @@ export async function phase4(suiteContext: {
       case "double_click":
         return call("macos_click", { ...base, ...center, count: 2 });
       default:
-        return call("macos_click", { ...base, ...center });
+        return call("macos_click", { ...base, ...clickTarget });
     }
   }
   /** Windows in front of the target before the action that are behind it afterwards. */

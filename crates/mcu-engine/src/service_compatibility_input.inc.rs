@@ -34,6 +34,12 @@ impl LocalEngine {
         } else {
             self.observation_store().get(&options.observation_id)?
         };
+        if stored.authority_mode == ObservationAuthorityMode::RetainedElementsOnly
+            && (matches!(&options.operation, CompatibilityOperation::Drag { .. })
+                || !matches!(&options.target, InputTarget::Element { .. }))
+        {
+            stored.require_coordinate_authority()?;
+        }
         // A pre-dispatch replace refusal may include a non-secure prior preview. Foreign
         // sessions must be rejected before focus resolution or any such preview is read.
         if matches!(&options.operation, Op::TypeText { .. })
@@ -69,7 +75,15 @@ impl LocalEngine {
             }
             InputTarget::Focused => {
                 stored.allow_unnamed_focused = true;
-                match native::focused_target_id(&stored, control) {
+                let focused = if matches!(
+                    options.operation,
+                    Op::TypeText { .. } | Op::Paste { format: PasteFormat::Text, .. }
+                ) {
+                    native::focused_type_target_id(&stored, control)
+                } else {
+                    native::focused_target_id(&stored, control)
+                };
+                match focused {
                     Ok(id) => id,
                     Err(EngineError::NoFocusedElement)
                         if matches!(options.operation, Op::Key { .. }) =>
@@ -245,6 +259,7 @@ impl LocalEngine {
                 if count == 1
                     && duration_ms == 0
                     && key.is_none()
+                    && !matches!(background_modifier, crate::BackgroundModifier::Command)
                     && matches!(button, PointerButton::Left)
                     && let Some(result) = self.compatibility_simple_click(
                         &stored,

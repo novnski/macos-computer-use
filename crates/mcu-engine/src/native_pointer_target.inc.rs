@@ -76,6 +76,7 @@ fn prepare_pointer_target(
     requested: PointerRouteRequest,
     delivery: KeyDelivery,
 ) -> Result<PreparedPointerTarget, EngineError> {
+    state.require_coordinate_authority()?;
     POINTER_REFUSAL_GATE.with(|gate| gate.set(None));
     if let Some(authority) = state.coordinate_target.as_ref() {
         return prepare_coordinate_pointer(state, authority, element_id, requested, delivery);

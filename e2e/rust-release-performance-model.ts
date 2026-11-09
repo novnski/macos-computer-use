@@ -6,14 +6,13 @@ import {
   mkdir,
   readdir,
   readFile,
-  readlink,
   realpath,
-  stat,
   writeFile,
 } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
+import { verifyFrozenBaseline } from "../scripts/frozen-legacy-baseline.js";
 
 export const protocol = {
   version: 1,
@@ -182,10 +181,15 @@ export async function vmIdentity() {
     "1",
     "Physical-host execution is forbidden",
   );
+  const os = (
+    await command("/usr/bin/sw_vers", ["-productVersion"])
+  ).stdout.trim();
+  assert.match(os, /^27(?:\.|$)/, "Only macOS 27 is in scope");
+  assert.equal(process.arch, "arm64", "Only arm64 is in scope");
   return {
     bootSessionUuid: (await sys("kern.bootsessionuuid")).toLowerCase(),
     boot: await sys("kern.boottime"),
-    os: (await command("/usr/bin/sw_vers", ["-productVersion"])).stdout.trim(),
+    os,
     build: (await command("/usr/bin/sw_vers", ["-buildVersion"])).stdout.trim(),
     architecture: process.arch,
     logicalCpus: await sys("hw.ncpu"),
@@ -248,38 +252,7 @@ export async function verifyCandidate(app: string) {
   };
 }
 export async function verifyBaseline(root: string) {
-  const manifestPath = resolve(root, "baseline-manifest.json");
-  const manifest = object(JSON.parse(await readFile(manifestPath, "utf8")));
-  assert.equal(manifest.kind, "frozen-pre-cutover-baseline");
-  assert.ok(Array.isArray(manifest.files));
-  for (const entry of manifest.files as {
-    path: string;
-    kind: string;
-    sha256?: string;
-    bytes?: number;
-    target?: string;
-    mode?: number;
-  }[]) {
-    assert.ok(!isAbsolute(entry.path) && !entry.path.split("/").includes(".."));
-    const path = resolve(root, entry.path);
-    if (entry.kind === "file") {
-      assert.deepEqual(await digest(path), {
-        sha256: entry.sha256,
-        bytes: entry.bytes,
-      });
-      if (entry.mode !== undefined)
-        assert.equal((await stat(path)).mode & 0o777, entry.mode);
-    } else if (entry.kind === "symlink") {
-      assert.equal(await readlink(path), entry.target);
-      assert.ok(
-        (await realpath(path)).startsWith(`${await realpath(root)}/`),
-        "Frozen dependency symlink escapes its root",
-      );
-    } else assert.fail(`Unknown frozen entry kind ${entry.kind}`);
-  }
-  const app = resolve(root, "build/macOS Computer Use Worker.app");
-  await command("/usr/bin/codesign", ["--verify", "--deep", "--strict", app]);
-  return { manifest, manifestDigest: await digest(manifestPath), app };
+  return verifyFrozenBaseline(root);
 }
 export async function prepare(root: string, argv: string[]) {
   const option = (key: string) => {

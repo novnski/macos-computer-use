@@ -25,6 +25,7 @@ import {
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { performanceStage } from "./release-performance-staging.js";
 import {
   acquireVmLease,
   assertOnlyTargetRunning,
@@ -202,7 +203,8 @@ function guestReady() {
 export const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$PATH"`;
 
 /** Copies this checkout and the shared tools into the guest. */
-export function sync() {
+export let stagedPerformanceEnvironment: Record<string, string> = {};
+export async function sync() {
   const started = Date.now();
   mkdirSync(out, { recursive: true });
   // An interrupted sync can leave one transfer behind. The workflow lease excludes live peers.
@@ -313,7 +315,10 @@ export function sync() {
     ),
   );
   if (
-    rest.some((name) => name.startsWith("legacy-baseline-") || name === "bench")
+    rest.some(
+      (name) => name.startsWith("legacy-baseline-") || name === "bench",
+    ) &&
+    !process.env.MACOS_COMPUTER_USE_LEGACY_BASELINE_ROOT
   ) {
     const baseline = resolve(
       root,
@@ -347,6 +352,25 @@ export function sync() {
       ],
       `${destination}/build/rust-capture-perf/`,
     );
+  }
+  if (
+    rest.includes("rust-release-performance") ||
+    process.env.MACOS_COMPUTER_USE_LEGACY_BASELINE_ROOT
+  ) {
+    const staged = await performanceStage(
+      root,
+      destination,
+      rest.includes("rust-release-performance"),
+    );
+    try {
+      for (const item of staged.copies) {
+        guest(`mkdir -p '${item.to.replaceAll("'", "'\\''")}'`);
+        copy([item.from], item.to);
+      }
+      stagedPerformanceEnvironment = staged.environment;
+    } finally {
+      await staged.cleanup();
+    }
   }
   console.log(
     JSON.stringify({

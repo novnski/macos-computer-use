@@ -58,3 +58,34 @@ creates a real fullscreen escape window on a user display, captures an exact com
 window before/after, and requires a confirmed `space_switch_reverted` event plus equal
 physical-display Space IDs. It is excluded from the ordinary suite matrix. A private
 Agent Desk Space is excluded from user-Space baseline checks.
+
+## Explicit activation and frontmost reads
+
+`macos_activate_app` sends AppKit's `ActivateAllWindows` option to the retained
+running process. The existing confirmation checks the WindowServer front process
+and the Accessibility keyboard focus. The topology fixture independently verifies
+that both original companion windows are above the competing windows and keep
+their IDs and frames. The tool uses one activation request, with no bundle reopen.
+
+The all-window CoreGraphics inventory retains off-Space windows. Topology joins
+the ordered on-screen layer-0 list by window ID to compute zIndex. In a headless
+engine, Workspace's front app can lag because its main run loop is idle. The
+application snapshot resolves the existing WindowServer front PID and includes
+that process when Workspace's running list omits it. Protected and worker apps
+stay filtered. The WindowServer query and its Workspace fallback are shared
+with foreground confirmation. App-launch notifications still depend on Workspace.
+
+## Agent Desk failure evidence
+
+The full VM matrix on `c53a6a70` recorded Reminders window 173 moving 92 points
+vertically on normal detach and on SIGKILL detach, with the same dimensions and
+unchanged user display geometry. `rust-desktop-surfaces` recorded the same window
+movement. A physical comparison is still required to isolate the cause, and the
+strict checks remain active.
+
+In the same crash run the target frame already matched the journal before
+replacement startup, while the replacement reported no recovery receipt.
+The Agent Desk E2E isolates its journal so only the crashing engine and its
+replacement can consume it. Recovery resolves the exact journal PID and keeps
+the entry if AppKit cannot resolve a kernel-live process. The crash E2E still
+requires the exact window's recovery receipt and journal removal.

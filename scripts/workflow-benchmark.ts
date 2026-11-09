@@ -8,6 +8,7 @@ export function benchmarkPlan(args: string[]) {
   let approved = false;
   let cap: number | undefined;
   let resume: string | undefined;
+  let baselineRoot: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--plan") continue;
@@ -28,6 +29,12 @@ export function benchmarkPlan(args: string[]) {
       if (!path || path.startsWith("--") || resume)
         throw new Error("--resume requires one run directory");
       resume = resolve(path);
+    } else if (arg === "--baseline-root") {
+      const path = args[++i];
+      if (!path || path.startsWith("--") || baselineRoot)
+        throw new Error("--baseline-root requires one preserved root");
+      baselineRoot = resolve(path);
+      forwarded.push("--baseline-root", baselineRoot);
     } else if (arg === "--out" || arg === "--lab")
       throw new Error(`${arg} is managed by the VM benchmark session`);
     else forwarded.push(arg);
@@ -45,6 +52,8 @@ export function benchmarkPlan(args: string[]) {
     maxUsd: cap,
     args: forwarded,
     resume,
+    baselineRoot,
+    runtime: baselineRoot ? ("legacy-baseline" as const) : ("rust" as const),
   };
 }
 
@@ -103,7 +112,7 @@ export async function runBenchmarkBatch(
       );
       if (
         receipt.version !== 2 ||
-        receipt.runtime !== "rust" ||
+        receipt.runtime !== plan.runtime ||
         receipt.spendComplete !== true ||
         typeof receipt.spentUsd !== "number" ||
         !Number.isFinite(receipt.spentUsd) ||
@@ -149,7 +158,7 @@ export async function runBenchmarkBatch(
       JSON.stringify(
         {
           version: 2,
-          runtime: "rust",
+          runtime: plan.runtime,
           families: plan.families,
           maxUsd: plan.maxUsd,
           spentUsd: awaitingSpend ? null : spentUsd,

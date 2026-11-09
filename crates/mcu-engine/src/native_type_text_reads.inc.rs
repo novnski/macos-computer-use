@@ -1,3 +1,30 @@
+    static TYPE_TEXT_STAGE_TELEMETRY: std::sync::OnceLock<mcu_telemetry::Telemetry> = std::sync::OnceLock::new();
+    static TYPE_TEXT_STAGE_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    pub(super) fn initialize_type_text_stage_diagnostics() {
+        if TYPE_TEXT_STAGE_TELEMETRY.get().is_some()
+            || std::env::var("MACOS_COMPUTER_USE_E2E_TYPE_TEXT_STAGES").as_deref() != Ok("1")
+            || crate::private_engine_configuration().ok().flatten().is_none()
+        {
+            return;
+        }
+        let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_E2E_TYPE_TEXT_STAGE_FILE")
+            .map(std::path::PathBuf::from).filter(|path| path.is_absolute())
+        else { return };
+        let Ok(mut config) = mcu_telemetry::TelemetryConfig::new("type-text-e2e") else { return };
+        config.file = Some(path);
+        config.stderr = false;
+        config.queue_capacity = 64;
+        config.max_file_bytes = 128 * 1024;
+        config.retained_files = 1;
+        let Ok(telemetry) = mcu_telemetry::Telemetry::start(config) else { return };
+        if TYPE_TEXT_STAGE_TELEMETRY.set(telemetry).is_ok()
+            && let Some(telemetry) = TYPE_TEXT_STAGE_TELEMETRY.get()
+        {
+            telemetry.event(mcu_telemetry::Level::Info, "type_text_prewrite_ready", None).emit();
+        }
+    }
+
     #[derive(Clone, Copy)]
     enum TypeFocusPolicy {
         AppFocusedElement,
@@ -141,135 +168,7 @@
         }
     }
 
-    struct TypePostconsumeExpectation<'a> {
-        element_id: &'a str,
-        before: Option<&'a str>,
-        range: Option<TextRange>,
-        focus_policy: TypeFocusPolicy,
-        window: Option<&'a AXUIElement>,
-        foreground: bool,
-    }
-
-    struct TypePostconsumeInput {
-        state: StoredObservation,
-        element_id: String,
-        before: Option<String>,
-        range: Option<TextRange>,
-        focus_policy: TypeFocusPolicy,
-        window: Option<PassiveTypeElement>,
-        foreground: bool,
-        deadline: Instant,
-    }
-
-    impl TypePostconsumeInput {
-        fn read(self) -> Result<PassiveValidatedTypeTarget, EngineError> {
-            type_post_consume_target_passive(&self).map(PassiveValidatedTypeTarget)
-        }
-    }
-
-    fn type_post_consume_target(
-        state: &StoredObservation,
-        expectation: TypePostconsumeExpectation<'_>,
-        checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
-    ) -> Result<ValidatedTarget, EngineError> {
-        let pid = state.app.pid;
-        type_dispatched_checkpoint(pid, checkpoint)?;
-        let deadline = Instant::now() + Duration::from_millis(1_300);
-        let Some(permit) = super::SuccessorReadPermit::acquire() else {
-            type_dispatched_checkpoint(pid, checkpoint)?;
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        };
-        let input = TypePostconsumeInput {
-            state: state.clone(),
-            element_id: expectation.element_id.to_string(),
-            before: expectation.before.map(str::to_string),
-            range: expectation.range,
-            focus_policy: expectation.focus_policy,
-            window: expectation.window.map(|window| PassiveTypeElement(window.clone())),
-            foreground: expectation.foreground,
-            deadline,
-        };
-        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        let spawned = std::thread::Builder::new()
-            .name("mcu-type-prewrite-ax".to_string())
-            .spawn(move || {
-                let _permit = permit;
-                // All work here is passive. In particular, the worker never consumes or
-                // publishes an observation and cannot dispatch the eventual AX write.
-                let _ = sender.send(input.read());
-            });
-        if spawned.is_err() {
-            type_dispatched_checkpoint(pid, checkpoint)?;
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        loop {
-            type_dispatched_checkpoint(pid, checkpoint)?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            if remaining.is_zero() {
-                return Err(EngineError::TypeTextOutcomeUnknown);
-            }
-            match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
-                Ok(result) => {
-                    type_dispatched_checkpoint(pid, checkpoint)?;
-                    if Instant::now() >= deadline {
-                        return Err(EngineError::TypeTextOutcomeUnknown);
-                    }
-                    return result.map(|target| target.0);
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    type_dispatched_checkpoint(pid, checkpoint)?;
-                    return Err(EngineError::TypeTextOutcomeUnknown);
-                }
-            }
-        }
-    }
-
-    fn type_post_consume_target_passive(input: &TypePostconsumeInput) -> Result<ValidatedTarget, EngineError> {
-        let target = validated_target(&input.state, &input.element_id)
-            .map_err(|_| EngineError::TypeTextOutcomeUnknown)?;
-        if input.window.is_some()
-            && !matches!(type_key_secure(&target.element), TypeSecureStatus::NonSecure)
-        {
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        if Instant::now() >= input.deadline {
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        let pid = input.state.app.pid;
-        let identity_matches = target.observed.focused == Some(true)
-            && match input.focus_policy {
-                TypeFocusPolicy::AppFocusedElement => type_focus_matches(&target.element, pid).is_ok(),
-                TypeFocusPolicy::ObservedDescendant => type_key_focus_matches(&target.element, pid).is_ok(),
-            };
-        if !identity_matches || Instant::now() >= input.deadline {
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        let value_matches = input.before.as_deref().is_none_or(|before| {
-            let current_value = type_read_value(&target.element);
-            current_value.as_deref() == Some(before)
-                && current_value.as_deref().map(type_value_fingerprint)
-                    == target.observed.value_fingerprint
-        });
-        if Instant::now() >= input.deadline {
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        let range_matches = input.range.is_none_or(|range| type_read_range(&target.element) == Some(range));
-        let window_matches = input.window.as_ref().is_none_or(|expected| {
-            type_window_of(&target.element).is_some_and(|current| {
-                (unsafe { CFEqual(current.as_CFTypeRef(), expected.0.as_CFTypeRef()) }) != 0
-            })
-        });
-        let foreground_matches = !input.foreground || input.window.as_ref().is_some_and(|window| {
-            type_foreground_window_matches(pid, &window.0)
-                && type_focus_for_policy(&target.element, pid, input.focus_policy).is_ok()
-        });
-        let unchanged = value_matches && range_matches && window_matches && foreground_matches;
-        if !unchanged || Instant::now() >= input.deadline {
-            return Err(EngineError::TypeTextOutcomeUnknown);
-        }
-        Ok(target)
-    }
+    include!("native_type_text_prewrite.inc.rs");
 
     struct PassiveTypeElement(AXUIElement);
 
@@ -443,3 +342,5 @@
             }
         }
     }
+
+    include!("native_type_text_validation_path.inc.rs");

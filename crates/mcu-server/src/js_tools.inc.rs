@@ -105,11 +105,9 @@ impl MigrationServer {
                 self.result_shape.app_notice()
             ));
         }
-        let failed = if let Some(error) = result.error {
-            span.finish(
-                js_error_outcome(error.code),
-                Some(SafeLabel::from_static(error.code)),
-            );
+        let terminal_error = result.error.as_ref().map(|error| error.code);
+        let mut failed = if let Some(error) = result.error {
+
             suffix.push(format!("{}: {}", error.code, error.message));
             if !result.effects.is_empty() {
                 let effects = result
@@ -122,7 +120,7 @@ impl MigrationServer {
             }
             true
         } else {
-            span.finish(Outcome::Success, None);
+
             false
         };
         // Runs before anything can report this cell finished. The token is fresh because the
@@ -145,7 +143,8 @@ impl MigrationServer {
             .collect::<Vec<_>>();
         let cell_id = result.cell_id;
         let mut notice_reserved = !failed && !result.explicit_observations.is_empty();
-        let (mut content, publications) = js_output_shape::content(
+        let client = self.client_label.lock().expect("client label").clone().unwrap_or_default();
+        let (mut content, publications, image_failed) = js_output_shape::content(
             result.output,
             result.protected_output_indices,
             prefix,
@@ -155,8 +154,20 @@ impl MigrationServer {
                 notice_reserved,
                 generation: result.generation,
                 reset_cancellation: result.publication_reset,
+                image_failure_notice: (!result.effects.is_empty()).then(|| format!("Native actions attempted before image output failed: {}. Observe before deciding what to do; do not replay the cell automatically.", result.effects.iter().map(|effect| format!("{}: {}", effect.operation, effect.delivery)).collect::<Vec<_>>().join(", "))),
             },
+            &self.result_shape,
+            &client,
         );
+        if image_failed && !failed {
+            failed = true;
+            let (observations, system) = self.native_bridge.finish_failed_cell(cell_id);
+            if !self.native_bridge.caller.revoke_authority(observations, system, request_trace()).await {
+                content.push(ContentBlock::text(production_publication::REVOKE_UNCONFIRMED));
+            }
+        }
+        let terminal_error = terminal_error.or(image_failed.then_some("image_output_failed"));
+        span.finish(terminal_error.map_or(Outcome::Success, js_error_outcome), terminal_error.map(SafeLabel::from_static));
         if content.is_empty() {
             content.push(ContentBlock::text("(no output)"));
         }

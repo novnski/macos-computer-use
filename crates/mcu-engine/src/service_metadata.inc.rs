@@ -1,6 +1,7 @@
 fn engine_operation(request: &EngineRequest) -> &'static str {
     match request {
         EngineRequest::Health => "engine.health",
+        EngineRequest::CaptureArtifact(_) => "engine.capture_artifact",
         EngineRequest::Diagnostic(_) => "engine.diagnostic",
         EngineRequest::Feedback => "engine.feedback",
         EngineRequest::ActivityControl{..}=>"engine.activity_control",

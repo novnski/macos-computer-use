@@ -28,6 +28,7 @@ fn capture_with_implicit_guard(
     }
     let started = Instant::now();
     let app = resolve_target(&options.target)?;
+    let source_identity = crate::process_owner_identity(app.pid)?;
     if let Some(launched) = implicit_started {
         implicit_observe_require_visible(app.pid, launched, control)?;
     }
@@ -52,11 +53,13 @@ fn capture_with_implicit_guard(
             .max(0.001),
     )
     .map_err(|error| EngineError::AccessibilityRead(error.to_string()))?;
-    let (window, window_choice) = capture_window_choosing(&root, app.pid, options.window_id, control)?;
+    let (window, window_choice) = capture_window_choosing(&root, app.pid, options.window_id, control)
+        .map_err(|error| capture_window_error(error, "ax_window_selection", app.pid, options.window_id))?;
     capture_checkpoint(control)?;
     let frame = capture_window_frame(&window, control)?;
     let (window_id, bounds) = match options.window_id {
-        Some(id) => (id, capture_window_bounds(app.pid, id)?),
+        Some(id) => (id, capture_window_bounds(app.pid, id)
+            .map_err(|error| capture_window_error(error, "selected_quartz_bounds", app.pid, Some(id)))?),
         None => {
             let candidates = capture_candidates(app.pid)?;
             let mut matches = candidates
@@ -95,7 +98,7 @@ fn capture_with_implicit_guard(
         app.pid, target_key(&app), window_id, bounds, control, implicit_started,
     );
     capture_record_consent_outcome(&captured);
-    let mut raw = captured?;
+    let mut raw = captured.map_err(|error| capture_window_error(error, "native_image_capture", app.pid, Some(window_id)))?;
     capture_checkpoint(control)?;
     let redacted_regions = capture_secure_regions(&window, control)?;
     let frame_changed = capture_window_frame(&window, control)? != frame;
@@ -128,7 +131,8 @@ fn capture_with_implicit_guard(
     }
     // AX providers may keep reporting the old frame during a real WindowServer resize.
     // Revalidate the independent owner-bound CG row at the final pixel release boundary.
-    let current_bounds = capture_window_bounds(app.pid, window_id)?;
+    let current_bounds = capture_window_bounds(app.pid, window_id)
+        .map_err(|error| capture_window_error(error, "final_quartz_bounds", app.pid, Some(window_id)))?;
     if (current_bounds.origin.x, current_bounds.origin.y, current_bounds.size.width, current_bounds.size.height)
         != (bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height) {
         return Err(EngineError::CapturePrivacyIncomplete(format!(
@@ -143,7 +147,12 @@ fn capture_with_implicit_guard(
         )));
     }
     capture_checkpoint(control)?;
+    if crate::process_owner_identity(app.pid)? != source_identity {
+        return Err(super::perception::error("capture_target_unavailable", "Captured process identity changed"));
+    }
     Ok(ScreenCapture {
+        source_identity: Some(source_identity),
+        artifact: None,
         app,
         window_id,
         frame,

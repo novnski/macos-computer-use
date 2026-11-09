@@ -15,6 +15,7 @@ import type {
   Observation,
   Placement,
 } from "./chromium-input.js";
+import { createWindowOrderProbe } from "./chromium-input-window-order.js";
 import { foregroundTests } from "./focus-guard.js";
 export async function phase2(suiteContext: {
   browserCdp: typeof import("./chromium-input.js").browserCdp;
@@ -142,16 +143,17 @@ export async function phase2(suiteContext: {
       );
     }
     const coverWanted = c.placement === "occluded";
-    if (coverWanted !== covered) {
-      // The cover window is ordered in front of Chrome without activating its app.
-      await cover.command(
-        coverWanted
-          ? `cover ${chromeWindow.X} ${chromeWindow.Y} ${chromeWindow.Width} ${chromeWindow.Height}`
-          : "hide",
+    if (!coverWanted && covered) {
+      await cover.command("hide");
+      assert.ok(
+        await eventually(
+          () => cover.state(),
+          (state) => !state.visible,
+        ),
+        "cover hidden between placements",
       );
-      await Bun.sleep(600);
-      covered = coverWanted;
     }
+    covered = coverWanted;
     const frontmost = Number((await must("macos_permissions")).frontmostPid);
     if (c.placement === "foreground") {
       if (frontmost !== Number(ids[c.app])) {
@@ -224,6 +226,15 @@ export async function phase2(suiteContext: {
     if (c.app === "chromium") {
       await closeExtraTabs();
       await evaluate("window.__reset()");
+      if (c.foregroundLease) {
+        // The fixture owns setup. The tested Command-click is still a real native lease.
+        assert.equal(
+          await evaluate(
+            "(document.getElementById('text').focus(), document.activeElement.id)",
+          ),
+          "text",
+        );
+      }
     } else {
       await target.command(
         `reset\nselect ${c.action === "list_select" ? "0" : "none"}`,
@@ -243,6 +254,7 @@ export async function phase2(suiteContext: {
   }
 
   return {
+    windowOrder: createWindowOrderProbe(cover, must, suiteContext.chromePid),
     ids,
     observeApp,
     activate,

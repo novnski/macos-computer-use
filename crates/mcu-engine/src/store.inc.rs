@@ -13,6 +13,7 @@ struct StoredObservation {
     freshness_generation: u64,
     authority_family: String,
     authority_kind: ObservationAuthorityKind,
+    authority_mode: ObservationAuthorityMode,
     capture_space: Option<(u32, u32)>,
     created: Instant,
     app: RunningApplication,
@@ -92,6 +93,8 @@ struct ObservationStore {
     retired_order: VecDeque<String>,
 }
 
+include!("store_input_authority.inc.rs");
+
 impl ObservationStore {
     fn new(ttl: Duration) -> Self {
         Self {
@@ -137,6 +140,7 @@ impl ObservationStore {
                 freshness_generation,
                 authority_family,
                 authority_kind: ObservationAuthorityKind::Observation,
+                authority_mode: observation.authority_mode,
                 capture_space: None,
                 created: Instant::now(),
                 app: observation.app.clone(),

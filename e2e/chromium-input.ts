@@ -1,5 +1,6 @@
 import {
   alive,
+  chromiumCommandLinkCases,
   eventually,
   key,
   measurementSkip,
@@ -208,7 +209,11 @@ export async function call(name: string, args: Record<string, unknown> = {}) {
     | {
         ok: boolean;
         data?: Record<string, unknown>;
-        error?: { code: string; message: string };
+        error?: {
+          code: string;
+          message: string;
+          details?: Record<string, unknown>;
+        };
       }
     | undefined;
   return {
@@ -252,9 +257,9 @@ export const chromiumSkip = foregroundTests
 // Rows of an explicit route or modifier measure what each route delivers (docs/features/chromium-
 // input.md); the suite-wide "no test app came to the front" check is what they assert, and only
 // for an app in the background (background and occluded placements). Those rows always run:
-// every action on every route an agent can name (pointerRoute) may raise its app (a ⌘-click on a
-// link does). Explicit-route rows with the app already in front assert nothing, so they run on
-// request. The adopted policy's rows (route auto) and the AX rows always run (docs/features/
+// every action on every route an agent can name (pointerRoute) must preserve the background
+// placement. Unsupported background Chromium Command-click rows assert clean refusal.
+// Explicit-route rows with the app already in front assert nothing, so they run on request. The adopted policy's rows (route auto) and the AX rows always run (docs/features/
 // evaluation.md, "E2E suite budget").
 export const routeMatrix =
   process.env.MACOS_COMPUTER_USE_E2E_ROUTE_MATRIX === "1" || Boolean(filter);
@@ -279,7 +284,7 @@ export function plan(): Case[] {
   };
   for (const app of ["chromium", "appkit"] as AppType[]) {
     const actions = app === "chromium" ? chromiumPointer : appkitPointer;
-    for (const placement of ["background", "foreground"] as Placement[]) {
+    for (const placement of ["background", "foreground"] as const) {
       const skip =
         placement === "foreground" && !foregroundTests
           ? foregroundSkip
@@ -289,24 +294,27 @@ export function plan(): Case[] {
       for (const route of eventRoutes)
         for (const modifier of modifiers)
           for (const action of actions) {
-            // Measured: a ⌘-click on a Chrome link opens a tab and Chrome takes the foreground.
             const commandLink =
               app === "chromium" &&
               modifier === "command" &&
               action === "link_click";
-            const raises =
-              commandLink && !foregroundTests
-                ? `⌘-click on a link activates Chrome (measured); ${foregroundSkipReason}`
-                : undefined;
-            add({
-              app,
-              placement,
-              route,
-              modifier,
-              action,
-              skip: skip ?? raises,
-              ...(commandLink ? { expectedRaise: true } : {}),
-            });
+            add(
+              {
+                app,
+                placement,
+                route,
+                modifier,
+                action,
+                skip,
+                ...(app === "chromium" && modifier === "command"
+                  ? {
+                      expectedRefusal:
+                        "chromium_command_click_requires_foreground" as const,
+                    }
+                  : {}),
+              },
+              commandLink,
+            );
           }
       add({
         app,
@@ -325,6 +333,10 @@ export function plan(): Case[] {
           action: "ax_show_menu",
           skip,
         });
+      if (app === "chromium") {
+        for (const row of chromiumCommandLinkCases(placement, skip))
+          add(row, true);
+      }
       // The adopted policy: these rows are asserted.
       for (const action of actions)
         add(
@@ -492,6 +504,7 @@ try {
     observeApp,
     activate,
     establish,
+    windowOrder,
     scrollStart,
     scrollerPosition,
     wheelTowardEnd,
@@ -540,6 +553,7 @@ try {
   const { perform, overtaken } = await phase4({ call });
   const { runOnce, cases } = await phase5({
     key,
+    windowOrder,
     establish,
     reset,
     labels,
@@ -622,6 +636,10 @@ try {
     received: row.received,
     meaningOk: row.meaningOk,
     commandSeen: row.commandSeen,
+    expectedRefusal: row.expectedRefusal,
+    foregroundLease: row.foregroundLease,
+    refusalVerified: row.refusalVerified,
+    authorityReuse: row.authorityReuse,
     coercedToLeft: row.coercedToLeft,
     userActivation: row.userActivation,
     frontChanged: row.frontChanged,
@@ -640,7 +658,9 @@ try {
         outcome,
         failure,
         observedAt: new Date().toISOString(),
-        machine: "macOS 27.0.1 (26A434), Apple M3 Max, two displays",
+        machine:
+          records.find((record) => typeof record.machine === "string")
+            ?.machine ?? "unavailable",
         foregroundTests,
         frontmost: suiteFront,
         capability,

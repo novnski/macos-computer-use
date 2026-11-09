@@ -11,6 +11,13 @@ import {
   productLaunch,
   rustBuildManifest,
 } from "../../scripts/product-entrypoints.js";
+import {
+  configureGuestRuntime,
+  type GuestConfiguration,
+  stageBenchmarkOwnerProbe,
+} from "./lab-product.js";
+import { stageLegacyBaseline } from "./legacy-baseline.js";
+import type { Build } from "./product.js";
 
 const run = promisify(execFile);
 
@@ -33,7 +40,10 @@ export function withFullProfile(mcp: McpCommand): McpCommand {
     const last = args.length - 1;
     if (!args[last]?.startsWith("env "))
       throw new Error("guest MCP command does not start with env");
-    args[last] = `env ${setting}=full ${args[last].slice(4)}`;
+    const command = args[last]
+      .slice(4)
+      .replace(/^MACOS_COMPUTER_USE_TOOL_PROFILE=core /, "");
+    args[last] = `env ${setting}=full ${command}`;
     return { ...mcp, args };
   }
   return { ...mcp, env: { ...mcp.env, [setting]: "full" } };
@@ -48,6 +58,7 @@ export interface Guest {
   address?: string;
   /** The host port that reaches the guest's Chrome debugging port 9222 (9222 when unset). */
   chromiumPort?: number;
+  verifyBenchmarkConfiguration?: () => Promise<GuestConfiguration>;
   dispose(): Promise<void>;
 }
 export interface Provider {
@@ -120,12 +131,25 @@ export async function stageBuild(
   ssh: (command: string, timeoutMs?: number) => Promise<Exec>,
   rsync: (from: string, to: string) => Promise<void>,
   log: (line: string) => void,
+  selected: Build,
 ): Promise<void> {
   if (root !== "/Users/admin/mcu")
     throw new Error("Unexpected benchmark product directory");
   const created = await ssh(`mkdir -p ${quote(root)}`);
   if (created.code !== 0)
     throw new Error("Cannot create benchmark product directory");
+  selected.ownerProbe = await stageBenchmarkOwnerProbe(
+    checkout,
+    root,
+    ssh,
+    rsync,
+  );
+  if (selected.runtime === "legacy-baseline") {
+    await stageLegacyBaseline(checkout, root, selected, ssh, rsync);
+    await configureGuestRuntime(root, selected, ssh);
+    log("Staged verified rebuilt legacy baseline for this comparison");
+    return;
+  }
   const app = resolve(checkout, "build/macOS Computer Use Worker.app");
   rustBuildManifest(app);
   productExecutable(checkout, "mcu", {
@@ -145,19 +169,7 @@ export async function stageBuild(
     `${app}/Contents/Resources/mcp/extension/`,
     `${root}/dist/extension/`,
   );
-  const registered = await ssh(
-    `${quote(`${root}/macOS Computer Use Worker.app/Contents/MacOS/mcu`)} install-browser --all --replace --json`,
-  );
-  if (registered.code !== 0)
-    throw new Error(
-      `Rust native-host registration failed: ${registered.stderr.slice(-1000)}`,
-    );
-  // The guest is disposable and its auto-allow helper answers macOS prompts, so the app may bring
-  // apps forward and may raise the Automation prompt for a script's first use of an app. The
-  // foreground policy is app-owned; with no user present, the lab seeds the file the engine loads.
-  await ssh(
-    `printf '%s\\n' '{"mode":"always","idleSeconds":30}' > ${quote(`${root}/foreground-policy.json`)} && defaults write dev.novnski.macos-computer-use.worker AutomationPrompt allow`,
-  );
+  await configureGuestRuntime(root, selected, ssh);
 }
 
 /**
@@ -168,6 +180,7 @@ export async function guestReady(
   mcp: McpCommand,
   waitMs: number,
   hint = "",
+  onReady?: () => Promise<void>,
 ): Promise<void> {
   const { Client } = await import("@modelcontextprotocol/client");
   const { StdioClientTransport } = await import(
@@ -183,7 +196,6 @@ export async function guestReady(
       name: "macos_permissions",
       arguments: {},
     });
-    await client.close();
     const data =
       (
         reply.structuredContent as
@@ -195,8 +207,15 @@ export async function guestReady(
       data.accessibility === true &&
       data.screenRecording === true &&
       policy.includes("always")
-    )
+    ) {
+      try {
+        await onReady?.();
+      } finally {
+        await client.close();
+      }
       return;
+    }
+    await client.close();
     if (Date.now() > waitUntil)
       throw new Error(
         `guest permissions not ready: ${JSON.stringify({ accessibility: data.accessibility, screenRecording: data.screenRecording, policy })}${hint}`,

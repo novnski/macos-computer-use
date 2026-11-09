@@ -14,6 +14,10 @@ import { productLaunch } from "../scripts/product-entrypoints.js";
 import { phase1 } from "./blockers-phase-01.js";
 import { phase2 } from "./blockers-phase-02.js";
 import {
+  recordTypeTextStageDiagnostics,
+  verifyTypeTextStageDiagnostics,
+} from "./blockers-typing-diagnostics.js";
+import {
   assertUserFocusKept,
   type BackgroundApp,
   type FrontmostApp,
@@ -29,6 +33,8 @@ export const root = resolve(import.meta.dir, "..");
 export const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 export const dir = resolve(root, `artifacts/blockers-${stamp}`);
 await mkdir(dir, { recursive: true });
+const typeTextDiagnosticDir = resolve(dir, "type-text-prewrite");
+await mkdir(typeTextDiagnosticDir, { recursive: true, mode: 0o700 });
 export const fixtureId = "dev.novnski.macos-computer-use.fixture.blockers";
 export const guardId = `${fixtureId}.guard`;
 export const binary = resolve(root, "build/blockers-fixture");
@@ -141,6 +147,11 @@ export const plain = await connect("blockers-e2e-plain", {
 // Its foreground-only case activates the fixture and sends ⌘⇧G in front, so in foreground mode
 // this private engine runs under "always"; the shipped default ("never") stays everywhere else.
 export const settingsLike = await connect("blockers-e2e-settings", {
+  MACOS_COMPUTER_USE_E2E_TYPE_TEXT_STAGES: "1",
+  MACOS_COMPUTER_USE_E2E_TYPE_TEXT_STAGE_FILE: resolve(
+    typeTextDiagnosticDir,
+    "stages.jsonl",
+  ),
   MACOS_COMPUTER_USE_EXTRA_SETTINGS_BUNDLE_IDS: fixtureId,
   MACOS_COMPUTER_USE_SOCKET_PATH: socketPath("s.sock"),
   ...(foregroundTests
@@ -405,7 +416,15 @@ export let fixture: BackgroundApp | undefined;
 export let guardRun: BackgroundApp | undefined;
 export let frontBefore: FrontmostApp | undefined;
 export const opportunistic: Record<string, unknown> = {};
+let typeTextDiagnosticPid = 0;
 try {
+  typeTextDiagnosticPid = await verifyTypeTextStageDiagnostics({
+    typeTextDiagnosticDir,
+    call,
+    settingsLike,
+    until,
+    check,
+  });
   const { rect, before, covered } = await phase1({
     client,
     check,
@@ -538,6 +557,12 @@ try {
   await settingsLike
     .callTool({ name: "turn_ended", arguments: {} })
     .catch(() => {});
+  await recordTypeTextStageDiagnostics({
+    typeTextDiagnosticDir,
+    pid: typeTextDiagnosticPid,
+    steps,
+    sleep,
+  });
   await client.close();
   await plain.close();
   await settingsLike.close();

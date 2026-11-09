@@ -326,6 +326,7 @@ pub(super) fn pending(
     tool: &str,
     result: &CallToolResult,
     stage: &Arc<Mutex<PublicationStage>>,
+    shape: &ResultShape,
 ) -> Selection {
     let stage = stage.lock().expect("MCP publication stage");
     let undelivered = || {
@@ -347,7 +348,8 @@ pub(super) fn pending(
     let original_images = result
         .content
         .iter()
-        .filter(|block| block_value(block)["type"] == "image")
+        .enumerate()
+        .filter(|(index, block)| shape.image_source(block, *index))
         .count();
     for origin in stage
         .origins

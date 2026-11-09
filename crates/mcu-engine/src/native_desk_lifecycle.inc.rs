@@ -125,6 +125,7 @@ impl DesktopOwner {
                         self.desk.owners.remove(control.session_id());
                     }
                 }
+                let removing_display = self.desk.display_id();
                 let released = self.release_desk(session, pid, options.window_id);
                 let mut destroyed = false;
                 if matches!(options.action, AgentDeskAction::Disable) {
@@ -143,6 +144,9 @@ impl DesktopOwner {
                         self.desk.display = None;
                         destroyed = true;
                         wait_for_desk_offline();
+                        if let Some(sample) = desk_creation_observation("after_offline", removing_display) {
+                            self.desk.event(json!({"type":"desk_lifecycle_observation","observation":sample}));
+                        }
                     }
                 }
                 let mut status = self.desk.status();
@@ -184,84 +188,72 @@ impl DesktopOwner {
         if !(640..=3840).contains(&width) || !(480..=2160).contains(&height) {
             return Err(desktop_error("agent_desk_invalid_dimensions"));
         }
-        let before = CGDisplay::active_displays()
-            .map_err(|_| desktop_error("display_inventory_unavailable"))?
-            .into_iter()
-            .map(|id| {
-                (
-                    id,
-                    CGDisplay::new(id).bounds(),
-                    CGDisplay::new(id).display_mode(),
-                )
-            })
-            .collect::<Vec<_>>();
+        let before = desk_display_baseline(None)?;
         control.check_before_dispatch()?;
-        let display =
-            match NativeVirtualDisplay::create(width, height, options.hi_dpi.unwrap_or(false)) {
-                Ok(display) => display,
-                Err(error) => {
-                    self.desk.last_creation_error = Some(error.to_string());
-                    return Err(error);
-                }
-            };
+        let mut display = match NativeVirtualDisplay::create(
+            width,
+            height,
+            options.hi_dpi.unwrap_or(false),
+            &before,
+            control,
+        ) {
+            Ok(display) => display,
+            Err(error) => {
+                self.desk.last_creation_error = Some(error.to_string());
+                return Err(error);
+            }
+        };
         let online = Instant::now() + Duration::from_secs(3);
         while !CGDisplay::new(display.id).is_online() && Instant::now() < online {
-            control.check_after_dispatch()?;
+            control.check_after_dispatch().map_err(|error| {
+                EngineError::AccessibilityActionOutcomeUnknown(error.code().into())
+            })?;
             std::thread::sleep(Duration::from_millis(25));
         }
         if !CGDisplay::new(display.id).is_online() {
             self.desk.last_creation_error = Some("agent_desk_not_online".into());
-            return Err(desktop_error("agent_desk_not_online"));
+            return Err(EngineError::AccessibilityActionOutcomeUnknown(
+                "agent_desk_not_online".into(),
+            ));
         }
         if CGDisplay::new(display.id).is_in_mirror_set() {
-            return Err(desktop_error("agent_desk_mirrored"));
+            return Err(EngineError::AccessibilityActionOutcomeUnknown(
+                "agent_desk_mirrored".into(),
+            ));
         }
         let max_x = before
             .iter()
-            .map(|(_, bounds, _)| bounds.origin.x + bounds.size.width)
+            .map(|display| display.bounds.origin.x + display.bounds.size.width)
             .fold(0.0, f64::max);
         let max_y = before
             .iter()
-            .map(|(_, bounds, _)| bounds.origin.y + bounds.size.height)
+            .map(|display| display.bounds.origin.y + display.bounds.size.height)
             .fold(0.0, f64::max);
-        desk_configure_origin(display.id, max_x as i32, max_y as i32)?;
-        // Attaching a VM display can change the user's existing display mode. Reapply the
-        // retained public mode with app-only configuration, never a persistent preference.
-        let mut modes = Vec::new();
-        for (id, _, mode) in &before {
-            let Some(mode) = mode else {
-                continue;
-            };
-            let display = CGDisplay::new(*id);
-            if display.display_mode().is_some_and(|current| {
-                current.width() == mode.width()
-                    && current.height() == mode.height()
-                    && current.pixel_width() == mode.pixel_width()
-                    && current.pixel_height() == mode.pixel_height()
-            }) {
-                continue;
-            }
-            let restored = display.begin_configuration().ok().is_some_and(|config| {
-                if display
-                    .configure_display_with_display_mode(&config, mode)
-                    .is_err()
-                {
-                    let _ = display.cancel_configuration(&config);
-                    false
-                } else {
-                    display
-                        .complete_configuration(
-                            &config,
-                            core_graphics::display::CGConfigureOption::ConfigureForAppOnly,
-                        )
-                        .is_ok()
-                }
+        // Settings must retain the already committed early placement. A late corrective
+        // reconfiguration would repeat the known window-displacement path.
+        desk_verify_display_baseline(&before, Some(display.id))
+            .map_err(|error| EngineError::AccessibilityActionOutcomeUnknown(error.code().into()))?;
+        let bounds = CGDisplay::new(display.id).bounds();
+        if bounds.origin.x != max_x || bounds.origin.y != max_y {
+            return Err(EngineError::Structured {
+                code: "agent_desk_initial_placement_unconfirmed".into(),
+                message: "Settings changed the early display placement. Inspect the desktop before another action.".into(),
+                details: json!({"outcome":"unknown","creationObservations":display.creation_observations}),
             });
-            modes.push(json!({"displayId":id,"restored":restored}));
         }
-        let moved=before.iter().filter_map(|(id,bounds,_)|{let after=CGDisplay::new(*id).bounds();(!system_bounds_equal(desktop_cg_rect(*bounds),desktop_cg_rect(after))).then(||json!({"displayId":id,"before":desktop_rect(desktop_cg_rect(*bounds)),"after":desktop_rect(desktop_cg_rect(after))}))}).collect::<Vec<_>>();
-        let contact = desk_contact(CGDisplay::new(display.id).bounds(), before.iter().map(|(id, _, _)| CGDisplay::new(*id).bounds()));
+        let modes: Vec<DesktopValue> = Vec::new();
+        let moved = before.iter().filter_map(|original| {
+            let current = CGDisplay::new(original.id).bounds();
+            (desktop_cg_rect(current) != desktop_cg_rect(original.bounds)).then(|| json!({"displayId":original.id,"before":desktop_rect(desktop_cg_rect(original.bounds)),"after":desktop_rect(desktop_cg_rect(current))}))
+        }).collect::<Vec<_>>();
+        let contact = desk_contact(
+            CGDisplay::new(display.id).bounds(),
+            before.iter().map(|display| display.bounds),
+        );
         self.desk.placement = json!({"contact":contact,"userDisplaysMoved":moved,"userModesRestored":modes,"sckListsDisplay":desk_sck_lists_display(display.id,control),"requested":{"width":width,"height":height,"hiDPI":options.hi_dpi.unwrap_or(false)},"actual":desktop_display_json(display.id)});
+        if !display.creation_observations.is_empty() {
+            self.desk.placement["creationObservations"] = json!(std::mem::take(&mut display.creation_observations));
+        }
         self.desk.display = Some(display);
         self.desk.owners.insert(control.session_id().into());
         self.desk.last_creation_error = None;
@@ -331,8 +323,15 @@ impl DesktopOwner {
                 .targets
                 .values()
                 .all(|target| target.sessions.is_empty())
+            && let Some(id) = self.desk.display_id()
         {
+            if let Some(sample) = desk_creation_observation("before_destroy", Some(id)) {
+                self.desk.event(json!({"type":"desk_lifecycle_observation","observation":sample}));
+            }
             self.desk.display = None;
+            if let Some(sample) = desk_creation_observation("after_destroy", Some(id)) {
+                self.desk.event(json!({"type":"desk_lifecycle_observation","observation":sample}));
+            }
         }
         results
     }

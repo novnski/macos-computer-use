@@ -79,11 +79,16 @@
                 .iter()
                 .find(|candidate| unsafe { candidate.windowID() } == window_id)
             else {
-                let _ = sender.send(Err(EngineError::WindowNotFound));
+                let _ = sender.send(Err(capture_window_error(EngineError::WindowNotFound, "sck_window_lookup", pid, Some(window_id))));
                 return;
             };
-            if unsafe { window.owningApplication() }.is_none_or(|app| unsafe { app.processID() } != pid) {
-                let _ = sender.send(Err(EngineError::WindowNotFound));
+            let reported_pid = unsafe { window.owningApplication() }.map(|app| unsafe { app.processID() });
+            if reported_pid != Some(pid) {
+                let _ = sender.send(Err(EngineError::Structured {
+                    code: "window_not_found".into(),
+                    message: "no exact target window matched the capture request; captureStage=sck_window_owner".into(),
+                    details: serde_json::json!({"captureStage":"sck_window_owner","pid":pid,"sckOwnerPid":reported_pid,"windowId":window_id,"outcome":"error","replay":false}),
+                }));
                 return;
             }
             let filter = unsafe {

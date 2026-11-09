@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import {
   productLaunch,
   productRuntime,
@@ -36,28 +36,21 @@ export function socketDir(): string {
     directory = mkdtempSync(resolve(base, "mcu-"));
     const created = directory;
     process.once("exit", () => {
-      endWorkers(created);
-      const pending = stopPrivateEngines(created);
-      if (pending.length === 0)
-        rmSync(created, { recursive: true, force: true });
-      else {
-        const artifacts = resolve(import.meta.dir, "../artifacts");
-        mkdirSync(artifacts, { recursive: true });
-        const artifact = resolve(
-          artifacts,
-          `socket-cleanup-${process.pid}.json`,
+      if (cleanupResult) return;
+      const cleanup = cleanupSocketDirectory();
+      if (cleanup.outcome === "failed") {
+        process.stderr.write(
+          `${JSON.stringify({
+            outcome: cleanup.outcome,
+            cleanup: "private engine stop was not confirmed",
+            directory: created,
+            pending: cleanup.pending.map(({ socket, reason }) => ({
+              socket,
+              reason,
+            })),
+            artifact: cleanup.artifact,
+          })}\n`,
         );
-        const report = {
-          outcome: "failed",
-          cleanup: "private engine stop was not confirmed",
-          directory: created,
-          pending,
-          artifact,
-        };
-        writeFileSync(artifact, JSON.stringify(report, null, 2), {
-          mode: 0o600,
-        });
-        process.stderr.write(`${JSON.stringify(report)}\n`);
         process.exitCode = 1;
       }
     });
@@ -119,99 +112,284 @@ export function gatewayDir(name = "gateway"): string {
   return path;
 }
 
-/** Public instance-bound lifecycle control only; never launches or force-kills a shared app. */
+type Owner = { pid: number; instanceId: string };
+type Status = Owner & {
+  busy?: boolean;
+  activeSessions?: number;
+  stopping?: boolean;
+};
+type LifecycleReceipt = {
+  exit: number | null;
+  signal: string | null;
+  error?: string;
+  stdout: string;
+  stderr: string;
+};
+type EngineCleanup = {
+  socket: string;
+  owner?: Owner;
+  confirmation?: "stop_reply" | "observed_exit" | "endpoint_absent";
+  reason?: string;
+  status?: LifecycleReceipt;
+  stop?: LifecycleReceipt;
+  readback?: LifecycleReceipt;
+  pidAbsent?: boolean;
+};
+type SocketCleanup = {
+  outcome: "passed" | "failed";
+  directory?: string;
+  engines: EngineCleanup[];
+  pending: EngineCleanup[];
+  artifact?: string;
+  cleanup?: string;
+};
+let cleanupResult: SocketCleanup | undefined;
+
+function ownerFrom(value: unknown): Owner | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { pid, instanceId } = value as Partial<Owner>;
+  return typeof pid === "number" &&
+    Number.isInteger(pid) &&
+    pid > 1 &&
+    typeof instanceId === "string" &&
+    instanceId.length > 0
+    ? { pid, instanceId }
+    : undefined;
+}
+
+function lifecycleCommand(
+  selected: ReturnType<typeof productLaunch>,
+  args: string[],
+  timeout: number,
+) {
+  const result = spawnSync(
+    selected.command,
+    [...args, "--json", "--no-launch"],
+    {
+      env: selected.env,
+      encoding: "utf8",
+      timeout,
+      maxBuffer: 32768,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let reply:
+    | {
+        ok?: boolean;
+        data?: unknown;
+        error?: { code?: string; message?: string };
+      }
+    | undefined;
+  try {
+    reply = JSON.parse(result.stdout || "null") ?? undefined;
+  } catch {}
+  const receipt: LifecycleReceipt = {
+    exit: result.status,
+    signal: result.signal,
+    error: result.error?.message.slice(0, 1024),
+    stdout: (result.stdout ?? "").slice(0, 4096),
+    stderr: (result.stderr ?? "").slice(0, 4096),
+  };
+  return { reply, receipt };
+}
+
+function endpointAbsent(readback: ReturnType<typeof lifecycleCommand>) {
+  return (
+    readback.receipt.exit === 2 &&
+    readback.reply?.error?.code === "engine_transport_failed" &&
+    /no such file|connection refused/i.test(readback.reply.error.message ?? "")
+  );
+}
+
+function pidAbsent(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+/** Read only after an uncertain stop. Never send another stop or a signal. */
+function observeExit(
+  selected: ReturnType<typeof productLaunch>,
+  owner: Owner,
+  row: EngineCleanup,
+) {
+  const deadline = Date.now() + 3000;
+  do {
+    const readback = lifecycleCommand(selected, ["status"], 1000);
+    row.readback = readback.receipt;
+    row.pidAbsent = pidAbsent(owner.pid);
+    if (endpointAbsent(readback) && row.pidAbsent) {
+      row.confirmation = "observed_exit";
+      return;
+    }
+    const current = ownerFrom(readback.reply?.data);
+    if (
+      current &&
+      (current.instanceId !== owner.instanceId || current.pid !== owner.pid)
+    ) {
+      row.reason = "A different engine owner was observed; left untouched";
+      return;
+    }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  } while (Date.now() < deadline);
+  row.reason = "Original PID exit and socket absence were not both confirmed";
+}
+
+/** Public instance-bound lifecycle control only; never launches a shared app. */
 function stopPrivateEngines(
   directory: string,
-): { socket: string; reason: string }[] {
+  expected?: { socket: string; identity?: Record<string, unknown> },
+): EngineCleanup[] {
   if (
     productRuntime() !== "rust" ||
-    process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
-    !existsSync(directory)
+    process.env.MACOS_COMPUTER_USE_E2E_VM !== "1"
   )
     return [];
-  const pending: { socket: string; reason: string }[] = [];
-  for (const name of readdirSync(directory).filter((name) =>
-    name.endsWith(".engine"),
-  )) {
-    const socket = resolve(directory, name);
-    const control = socket.slice(0, -".engine".length);
+  const sockets = new Set(
+    (existsSync(directory) ? readdirSync(directory) : [])
+      .filter((name) => name.endsWith(".engine"))
+      .map((name) => resolve(directory, name)),
+  );
+  if (expected) {
+    if (
+      dirname(expected.socket) !== directory ||
+      !expected.socket.endsWith(".engine")
+    )
+      return [
+        {
+          socket: expected.socket,
+          reason: "Expected engine is outside the private socket directory",
+        },
+      ];
+    sockets.add(expected.socket);
+  }
+  const engines: EngineCleanup[] = [];
+  for (const socket of sockets) {
+    const row: EngineCleanup = { socket };
+    engines.push(row);
+    const bound =
+      expected?.socket === socket ? ownerFrom(expected.identity) : undefined;
+    row.owner = bound;
     try {
+      const control = socket.slice(0, -".engine".length);
       const selected = productLaunch(resolve(import.meta.dir, ".."), "cli", {
         ...process.env,
         MACOS_COMPUTER_USE_SOCKET_PATH: control,
         MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
       });
-      let status:
-        | {
-            instanceId?: string;
-            busy?: boolean;
-            activeSessions?: number;
-            stopping?: boolean;
-          }
-        | undefined;
       const deadline = Date.now() + 5000;
       for (;;) {
-        try {
-          const output = execFileSync(
-            selected.command,
-            ["status", "--json", "--no-launch"],
-            {
-              env: selected.env,
-              encoding: "utf8",
-              timeout: 5000,
-              maxBuffer: 32768,
-              stdio: ["ignore", "pipe", "pipe"],
-            },
-          );
-          status = JSON.parse(output).data;
-        } catch (error) {
-          if ((error as { status?: number }).status === 2) {
-            status = undefined;
-            break;
-          }
-          throw error;
+        const readback = lifecycleCommand(selected, ["status"], 5000);
+        row.status = readback.receipt;
+        if (endpointAbsent(readback)) {
+          if (row.owner) observeExit(selected, row.owner, row);
+          else row.confirmation = "endpoint_absent";
+          break;
         }
-        if (!status || typeof status.instanceId !== "string")
-          throw new Error("Lifecycle status omitted instanceId");
+        const current = ownerFrom(readback.reply?.data);
+        if (
+          readback.receipt.exit !== 0 ||
+          readback.reply?.ok !== true ||
+          !current
+        )
+          throw new Error(
+            "Private engine lifecycle status failed or omitted its owner",
+          );
+        if (
+          row.owner &&
+          (row.owner.instanceId !== current.instanceId ||
+            row.owner.pid !== current.pid)
+        )
+          throw new Error(
+            "Private engine owner changed before stop; left untouched",
+          );
+        row.owner = current;
+        const status = readback.reply.data as Status;
         if (
           !status.busy &&
           !status.stopping &&
           (status.activeSessions ?? 0) === 0
-        )
+        ) {
+          const stopped = lifecycleCommand(
+            selected,
+            ["stop", "--expected-instance", current.instanceId],
+            10000,
+          );
+          row.stop = stopped.receipt;
+          if (
+            stopped.receipt.exit === 0 &&
+            stopped.reply?.ok === true &&
+            (stopped.reply.data as { stopped?: boolean } | undefined)
+              ?.stopped === true
+          )
+            row.confirmation = "stop_reply";
+          else observeExit(selected, current, row);
           break;
+        }
         if (Date.now() >= deadline)
           throw new Error(
             "Private engine remained busy while its disconnected clients drained",
           );
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
       }
-      if (!status) continue;
-      const expectedInstance = status.instanceId;
-      if (typeof expectedInstance !== "string")
-        throw new Error("Lifecycle status omitted instanceId");
-      execFileSync(
-        selected.command,
-        [
-          "stop",
-          "--expected-instance",
-          expectedInstance,
-          "--json",
-          "--no-launch",
-        ],
-        {
-          env: selected.env,
-          encoding: "utf8",
-          timeout: 10000,
-          maxBuffer: 32768,
-          stdio: ["ignore", "pipe", "pipe"],
-        },
-      );
     } catch (error) {
-      pending.push({
-        socket,
-        reason: error instanceof Error ? error.message : String(error),
+      row.reason = error instanceof Error ? error.message : String(error);
+    }
+  }
+  return engines;
+}
+
+/** Run normal cleanup once before reporting success. Exit fallback reuses this result. */
+export function cleanupSocketDirectory(expected?: {
+  socket: string;
+  identity?: Record<string, unknown>;
+}): SocketCleanup {
+  if (cleanupResult) return cleanupResult;
+  if (!directory) return { outcome: "passed", engines: [], pending: [] };
+  const created = directory;
+  const result: SocketCleanup = {
+    outcome: "failed",
+    directory: created,
+    engines: [],
+    pending: [],
+  };
+  // Cache before any mutation so a failed attempt cannot be replayed by the exit hook.
+  cleanupResult = result;
+  try {
+    endWorkers(created);
+    result.engines = stopPrivateEngines(created, expected);
+    result.pending = result.engines.filter((row) => !row.confirmation);
+    if (result.pending.length === 0) {
+      rmSync(created, { recursive: true, force: true });
+      result.outcome = "passed";
+    }
+  } catch (error) {
+    result.pending.push({
+      socket: created,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+  if (result.outcome === "failed") {
+    result.cleanup = "private engine stop was not confirmed";
+    const artifacts = resolve(import.meta.dir, "../artifacts");
+    try {
+      mkdirSync(artifacts, { recursive: true });
+      result.artifact = resolve(
+        artifacts,
+        `socket-cleanup-${process.pid}.json`,
+      );
+      writeFileSync(result.artifact, JSON.stringify(result, null, 2), {
+        mode: 0o600,
+      });
+    } catch (error) {
+      result.pending.push({
+        socket: created,
+        reason: `Cleanup receipt: ${String(error)}`,
       });
     }
   }
-  return pending;
+  return result;
 }

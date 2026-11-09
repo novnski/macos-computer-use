@@ -1,3 +1,5 @@
+include!("service_input_authority.inc.rs");
+
 impl LocalEngine {
     /// Resolve an action's owner-bound observation before any expectation, lease or target read.
     /// Capture IDs are admitted only for coordinate pointer operations.
@@ -6,6 +8,7 @@ impl LocalEngine {
         request: &EngineRequest,
         control: &RequestControl,
     ) -> Result<Option<StoredObservation>, EngineError> {
+        self.validate_element_only_request(request, control)?;
         // System/window IDs are owned by the separate system-authority store.
         if matches!(request, EngineRequest::SystemAction(_)) {
             return Ok(None);

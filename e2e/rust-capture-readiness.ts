@@ -2,6 +2,11 @@
 // NSRunningApplication publication without reaching fixture content or dispatching an action.
 import type { Client } from "@modelcontextprotocol/client";
 import type { BackgroundApp } from "./focus-guard.js";
+import {
+  data,
+  eventually as lifecycleEventually,
+  type setup,
+} from "./rust-system-lifecycle-helpers.js";
 
 export type CaptureFixture = {
   process: BackgroundApp;
@@ -208,4 +213,74 @@ export async function waitForNativeCaptureTree(
       return false;
     }
   }, `PID ${pid} did not publish a complete privacy-readable AX tree`);
+}
+
+// The fixture's compositor receipt is necessary for capture, but its AX window
+// must also be readable. Only passive observations can repeat during readiness.
+export async function waitForEngineCaptureWindow(
+  lab: Pick<Awaited<ReturnType<typeof setup>>, "call">,
+  owner: string,
+  fixture: CaptureFixture,
+  title: string,
+) {
+  const label = `PID ${fixture.process.pid} did not publish one readable AX window ${fixture.windowId}`;
+  let lastRead: unknown;
+  try {
+    await lifecycleEventually(
+      async () => {
+        const reply = await lab.call(
+          {
+            method: "observe",
+            target: { kind: "pid", pid: fixture.process.pid },
+            limit: 120,
+            maxDepth: 12,
+            includeBlockers: false,
+            requestWebAccessibility: false,
+          },
+          owner,
+          1_000,
+        );
+        if (!reply.ok) {
+          lastRead = { error: reply.error };
+          return false;
+        }
+        const observed = data<{
+          app: { pid: number };
+          windows: { windowId: number; title: string; onScreen: boolean }[];
+          elements: { role?: string; title?: string }[];
+          truncated: boolean;
+          truncatedByTime: boolean;
+          appUnresponsive?: unknown;
+        }>(reply);
+        const windowRoles = observed.elements.filter(
+          (element) => element.role === "AXWindow",
+        );
+        lastRead = {
+          pid: observed.app.pid,
+          windows: observed.windows,
+          axWindowTitles: windowRoles.map((window) => window.title),
+          truncated: observed.truncated,
+          truncatedByTime: observed.truncatedByTime,
+          appUnresponsive: observed.appUnresponsive,
+        };
+        return (
+          observed.app.pid === fixture.process.pid &&
+          !observed.truncated &&
+          !observed.truncatedByTime &&
+          observed.appUnresponsive == null &&
+          observed.windows.length === 1 &&
+          observed.windows[0].windowId === fixture.windowId &&
+          observed.windows[0].onScreen &&
+          windowRoles.length === 1 &&
+          windowRoles[0].title === title
+        );
+      },
+      Boolean,
+      label,
+      5_000,
+    );
+  } catch (error) {
+    throw new Error(`${label}: ${JSON.stringify(lastRead)}`, { cause: error });
+  }
+  return lastRead;
 }

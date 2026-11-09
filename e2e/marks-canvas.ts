@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { launchInBackground } from "./focus-guard.js";
+import { runMarksContourPanels } from "./marks-contour-panels.js";
+import {
+  physicalMarksArgs,
+  planPhysicalMarksPlacement,
+  requirePhysicalMarksPlacement,
+} from "./marks-physical-placement.js";
 import {
   assertBehindUser,
   type Box,
@@ -21,7 +27,6 @@ import {
   readBoard,
   readWindowOrder,
   refused,
-  state,
   summary,
   tokens,
   until,
@@ -29,22 +34,45 @@ import {
 
 export async function runCanvas() {
   // ---- A. Canvas board: AX quality, plain screenshot ------------------------------------------
+  const placement = planPhysicalMarksPlacement(
+    readWindowOrder(),
+    { width: 860, height: 572 },
+    50,
+  );
   launched.push(
     await launchInBackground(
       boardApp,
-      [boardStatePath],
+      [boardStatePath, ...physicalMarksArgs(placement)],
       async () => (await readBoard()).pid || undefined,
     ),
   );
   const board = await until(readBoard, (value) => value.controls?.length > 20);
   assert.ok(board, "board fixture state");
   await placed(boardStatePath, "board");
-  if (state.vmDesk) {
-    summary.boardDesk = (
-      await call("macos_agent_desk", { action: "move", app: String(board.pid) })
-    ).data;
-  }
-  assertBehindUser("board launched", [board.pid]);
+  assert.ok(
+    await until(
+      async () => readWindowOrder(),
+      (value) =>
+        value.windows.some(
+          (window) => window.id === board.windowId && window.alpha > 0.99,
+        ),
+      3000,
+    ),
+    "WindowServer confirms the native board is visible",
+  );
+  const order = assertBehindUser("board launched", [board.pid]);
+  const window = requirePhysicalMarksPlacement(
+    order,
+    placement,
+    board.pid,
+    true,
+  );
+  assert.equal(
+    window.id,
+    board.windowId,
+    "fixture state and WindowServer name the same window",
+  );
+  summary.boardPhysicalPlacement = { placement, window };
   const app = String(board.pid);
   await Bun.sleep(300);
   const plain = await call("macos_observe", { app });
@@ -160,6 +188,21 @@ export async function runCanvas() {
     marked / fresh.controls.length >= 0.9,
     detection.filter((item) => !item.marked),
   );
+  for (const key of [
+    "tool-open",
+    "tool-undo",
+    "tool-save",
+    "search",
+    "radio-large",
+    "link-forgot",
+  ]) {
+    const result = detection.find((item) => item.key === key);
+    check(
+      `marks: ${key} has exactly one mark`,
+      result?.marked === true,
+      result,
+    );
+  }
   check(
     "marks: axQuality route refined by marks",
     first.observation.axQuality?.route === "marks" &&
@@ -218,17 +261,21 @@ export async function runCanvas() {
   let clickable = 0;
   for (const [index, control] of fresh.controls.entries()) {
     let outcome: Record<string, unknown> = { key: control.key, ok: false };
-    for (let attempt = 0; attempt < 2 && outcome.ok !== true; attempt++) {
-      const capture = await observeMarks(app, { marks: { annotate: false } });
-      const mark = capture.observation.marks?.items.find((item) =>
-        inside(control.rect, centre(item.bounds)),
-      );
-      if (!mark) {
-        outcome = { key: control.key, ok: false, reason: "no mark" };
-        continue;
-      }
+    const capture = await observeMarks(app, { marks: { annotate: false } });
+    const candidates = (capture.observation.marks?.items ?? []).filter((item) =>
+      inside(control.rect, centre(item.bounds)),
+    );
+    if (candidates.length !== 1) {
+      outcome = {
+        key: control.key,
+        ok: false,
+        reason: "expected one mark",
+        candidates: candidates.map((mark) => mark.id),
+      };
+    } else {
+      const mark = candidates[0];
       const before = await clickCount();
-      // One click uses the bare badge number, the rest the m<n> id.
+      // Dispatch once. An absent effect receipt is uncertain and must not replay input.
       const markId = index === 0 ? Number(mark.id.slice(1)) : mark.id;
       await call("macos_click", {
         observationId: capture.observation.observationId,
@@ -379,7 +426,8 @@ export async function runCanvas() {
   // The window moved after the capture.
   capture = await observeMarks(app, { marks: { annotate: false } });
   const original = (await readBoard()).window;
-  await command(boardStatePath, `move ${original.x + 30} ${original.y + 20}`);
+  const requested = { ...original, x: original.x + 30, y: original.y + 20 };
+  await command(boardStatePath, `move ${requested.x} ${requested.y}`);
   const moved = await until(
     async () =>
       readWindowOrder().windows.find((window) => window.id === board.windowId),
@@ -391,12 +439,18 @@ export async function runCanvas() {
   );
   summary.windowMove = {
     original,
-    requested: { x: original.x + 30, y: original.y + 20 },
+    requested,
     observed: moved,
   };
   assert.ok(
     moved,
     "WindowServer confirms the fixture moved before testing stale marks",
+  );
+  requirePhysicalMarksPlacement(
+    assertBehindUser("board moved for stale mark", [board.pid]),
+    { ...placement, frame: requested },
+    board.pid,
+    true,
   );
   await refused(
     "refuse: window moved since the marks capture",
@@ -500,5 +554,6 @@ export async function runCanvas() {
     board.pid,
   ]);
 
+  await runMarksContourPanels(app);
   return { board, app, quality };
 }

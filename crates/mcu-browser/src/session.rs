@@ -419,7 +419,21 @@ impl BrowserSession {
         let mut params = args.as_object().expect("checked object").clone();
         params.remove("handle");
         let reply = self.rpc(&binding, "screenshot", params, control).await?;
-        crate::image::redact(reply)
+        let mut image = crate::image::redact(reply)?;
+        let current = self.binding(handle, generation)?;
+        if !Arc::ptr_eq(&current.client, &binding.client) || current.tab != binding.tab {
+            return Err(BrowserError::Scope(
+                "screenshot source changed before delivery".into(),
+            ));
+        }
+        image.provenance = Some(crate::BrowserImageProvenance::new(
+            &self.state,
+            handle,
+            generation,
+            &binding.client,
+            binding.tab,
+        ));
+        Ok(image)
     }
 }
 

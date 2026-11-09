@@ -43,9 +43,19 @@ impl ObserveOptions {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ObservationAuthorityMode {
+    #[default]
+    Standard,
+    RetainedElementsOnly,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
+    #[serde(default)]
+    pub authority_mode: ObservationAuthorityMode,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub focus_guard_events: Vec<serde_json::Value>,
     pub observation_id: String,

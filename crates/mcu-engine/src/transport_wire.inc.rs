@@ -4,6 +4,7 @@ fn handle_connection(
     max_frame_bytes: usize,
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
+    owner: Option<EngineOwner>,
 ) {
     let received = std::time::Instant::now();
     let _ = stream.set_read_timeout(Some(Duration::from_secs(35)));
@@ -50,9 +51,14 @@ fn handle_connection(
         activity_client,
         activity_summary,
         progress,
+        capture_artifact_v1,
         request,
     ) = match message {
         EngineMessage::Cancel { id } => {
+            let (id, expected_owner) = id.into_parts();
+            if expected_owner.is_some() && expected_owner != owner {
+                return;
+            }
             // Hold the registration guard until the pending cancel is recorded. Otherwise a
             // call can register and check pending between these two operations, losing Stop.
             let registered = controls
@@ -81,19 +87,38 @@ fn handle_connection(
             activity_client,
             activity_summary,
             progress,
+            capture_artifact_v1,
             request,
-        } => (
-            id,
-            *trace,
-            timeout_ms,
-            deadline_monotonic_ns,
-            session_id,
-            input_wait_ms,
-            activity_client,
-            activity_summary,
-            progress,
-            *request,
-        ),
+        } => {
+            let (session_id, expected_owner) = session_id.into_parts();
+            if expected_owner.is_some() && expected_owner != owner {
+                let _ = write_reply(
+                    &mut stream,
+                    &EngineReply::failure(
+                        id,
+                        ENGINE_OWNER_MISMATCH,
+                        "This request belongs to another engine owner".into(),
+                        Outcome::Refused,
+                    ),
+                    max_frame_bytes,
+                );
+                return;
+            }
+            (
+                id,
+                *trace,
+                timeout_ms,
+                deadline_monotonic_ns,
+                session_id,
+                input_wait_ms,
+                activity_client,
+                activity_summary,
+                progress,
+                capture_artifact_v1,
+                *request,
+            )
+        }
+
     };
     let _work = if matches!(&request, EngineRequest::Health) {
         None
@@ -165,6 +190,12 @@ fn handle_connection(
         .with_activity(activity_client.as_deref(), activity_summary.as_deref())
         .with_received_at(received)
         .with_peer_owner(peer);
+    let control = if capture_artifact_v1 && engine.capture_artifact_enabled() {
+        match engine.capture_artifact_admission(&request, control) {
+            Ok(control) => control,
+            Err(error) => { let _ = write_reply(&mut stream, &EngineReply::failure(id, error.code(), error.to_string(), error.outcome()), max_frame_bytes); return; }
+        }
+    } else { control };
     // Refuse before admission if this host cannot carry the bounded lifecycle reply.
     // Substituting a frame-size error after accepting stop would strand a stopping engine.
     if matches!(
@@ -251,8 +282,18 @@ fn handle_connection(
     // Preserve the absolute terminal budget even if the optional progress writer cannot start.
     let terminal_control = control.clone();
     let public_observation_id = request.diagnostic_observation_id().map(str::to_owned);
-    let reply = match engine.handle_controlled(request, trace, control) {
-        Ok(response) => EngineReply::success(id, response),
+    let wants_artifacts = terminal_control.artifact_output();
+    let result = engine.handle_controlled(request, trace, control).and_then(|mut response| {
+        if wants_artifacts { engine.prepare_capture_transport(&mut response, &terminal_control)?; }
+        Ok(response)
+    });
+    let reply = match result {
+        Ok(response) => {
+            let owner_binding = owner.is_some() && matches!(&response, EngineResponse::Health(_));
+            let mut reply = EngineReply::success(id, response);
+            reply.owner_binding = owner_binding;
+            reply
+        }
         Err(error) => {
             let error = engine.decorate_public_error(public_observation_id.as_deref(), &terminal_control, error);
             let mut reply =

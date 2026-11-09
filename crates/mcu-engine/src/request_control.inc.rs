@@ -24,6 +24,7 @@ pub struct RequestControl {
     peer_owner: Option<ProcessOwnerIdentity>,
     cleanup_listener: Option<CleanupListener>,
     batch_progress: Option<BatchProgressListener>,
+    artifact_policy: Option<Arc<str>>,
 }
 
 impl RequestControl {
@@ -39,6 +40,7 @@ impl RequestControl {
             peer_owner: None,
             cleanup_listener: None,
             batch_progress: None,
+            artifact_policy: None,
         }
     }
 
@@ -54,6 +56,7 @@ impl RequestControl {
             peer_owner: None,
             cleanup_listener: None,
             batch_progress: None,
+            artifact_policy: None,
         }
     }
 
@@ -69,6 +72,7 @@ impl RequestControl {
             peer_owner: None,
             cleanup_listener: None,
             batch_progress: None,
+            artifact_policy: None,
         }
     }
 
@@ -84,9 +88,16 @@ impl RequestControl {
             peer_owner: None,
             cleanup_listener: None,
             batch_progress: None,
+            artifact_policy: None,
         }
     }
 
+    pub(crate) fn with_artifact_policy(mut self, revision: String) -> Self {
+        self.artifact_policy = Some(revision.into());
+        self
+    }
+    pub(crate) fn artifact_policy(&self) -> Option<&str> { self.artifact_policy.as_deref() }
+    pub(crate) fn artifact_output(&self) -> bool { self.artifact_policy.is_some() }
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
@@ -193,6 +204,13 @@ impl RequestControl {
         self.cancelled.store(true, Ordering::Release);
     }
 
+    /// Claim the first cancellation of this control. All clones share this monotonic atomic.
+    /// Callers can attach a cause only when no earlier generic cancellation has occurred.
+    pub(crate) fn cancel_if_live(&self) -> bool {
+        self.cancelled
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
     pub fn remaining(&self) -> Option<Duration> {
         self.deadline
             .map(|deadline| deadline.saturating_duration_since(Instant::now()))

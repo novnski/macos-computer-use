@@ -53,6 +53,15 @@ fn system_window_id(action: &SystemAction) -> Option<&str> {
     }
 }
 
+// Keep the native unsupported-action wire contract and tag the exact window predicate.
+fn system_window_state_refusal(reason: &'static str) -> EngineError {
+    EngineError::Structured {
+        code: "unsupported_action".into(),
+        message: format!("the observed element does not currently expose {reason}; nothing was sent"),
+        details: json!({"windowRefusal":reason}),
+    }
+}
+
 fn system_window_request(
     row: &SystemWindow,
     action: &SystemAction,
@@ -79,10 +88,10 @@ fn system_window_request(
                 | SystemAction::Close { .. }
         )
     {
-        return Err(EngineError::ActionUnsupported("window_minimized".into()));
+        return Err(system_window_state_refusal("window_minimized"));
     }
     if geometry && row.full_screen == Some(true) {
-        return Err(EngineError::ActionUnsupported("window_full_screen".into()));
+        return Err(system_window_state_refusal("window_full_screen"));
     }
     match action {
         SystemAction::Raise { .. } if !row.raisable => {
@@ -102,14 +111,10 @@ fn system_window_request(
             ..
         } => {
             if !row.full_screen_supported {
-                return Err(EngineError::ActionUnsupported(
-                    "full_screen_unsupported".into(),
-                ));
+                return Err(system_window_state_refusal("full_screen_unsupported"));
             }
             if row.full_screen != Some(*enabled) && !allow_space_switch {
-                return Err(EngineError::ActionUnsupported(
-                    "space_switch_not_allowed".into(),
-                ));
+                return Err(system_window_state_refusal("space_switch_not_allowed"));
             }
         }
         SystemAction::Move { x, y, .. } => {
@@ -144,21 +149,24 @@ fn system_window_request(
         _ => {}
     }
     if geometry {
-        if !system_finite(requested)
-            || requested.width < 1.0
-            || requested.height < 1.0
-            || !displays.iter().any(|display| {
-                let rect = display.bounds;
-                (requested.x + requested.width).min(rect.x + rect.width) - requested.x.max(rect.x)
-                    >= requested.width.min(100.0)
-                    && (requested.y + requested.height).min(rect.y + rect.height)
-                        - requested.y.max(rect.y)
-                        >= requested.height.min(20.0)
-            })
-        {
+        if !system_finite(requested) || requested.width < 1.0 || requested.height < 1.0 {
             return Err(EngineError::InvalidInput(
                 "frame_offscreen_or_invalid".into(),
             ));
+        }
+        if !displays.iter().any(|display| {
+            let rect = display.bounds;
+            (requested.x + requested.width).min(rect.x + rect.width) - requested.x.max(rect.x)
+                >= requested.width.min(100.0)
+                && (requested.y + requested.height).min(rect.y + rect.height)
+                    - requested.y.max(rect.y)
+                    >= requested.height.min(20.0)
+        }) {
+            return Err(EngineError::Structured {
+                code: "invalid_input".into(),
+                message: "frame_offscreen_or_invalid; nothing was sent".into(),
+                details: json!({"windowRefusal":"frame_offscreen"}),
+            });
         }
         if ((requested.x - row.bounds.x).abs() > 0.5 || (requested.y - row.bounds.y).abs() > 0.5)
             && !row.movable
@@ -169,7 +177,11 @@ fn system_window_request(
             || (requested.height - row.bounds.height).abs() > 0.5)
             && !row.resizable
         {
-            return Err(EngineError::ActionUnsupported("AXSize".into()));
+            return Err(EngineError::Structured {
+                code: "unsupported_action".into(),
+                message: EngineError::ActionUnsupported("AXSize".into()).to_string(),
+                details: json!({"windowCapability":"resize","windowId":row.id}),
+            });
         }
     }
     Ok(requested)

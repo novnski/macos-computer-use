@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { createConnection } from "node:net";
 import { resolve } from "node:path";
 import { appBinary, privateEngineEnvironment } from "./rust-environment.js";
@@ -17,6 +25,8 @@ import { signForTests } from "./sign.js";
 export type Rect = { x: number; y: number; width: number; height: number };
 export type FixtureState = {
   pid: number;
+  launchedAt: number;
+  executable: string;
   windows: {
     windowId: number;
     frame: Rect;
@@ -32,8 +42,11 @@ export type Probe = {
   windows: { id: number; pid: number; layer: number; bounds: Rect }[];
   pointer: { x: number; y: number };
   frontmost: { pid: number };
+  inputCounts: number[][];
+  displayListComplete: boolean;
+  windowListComplete: boolean;
 };
-export async function desktopLab() {
+export async function desktopLab(suite = "rust-desktop-surfaces") {
   assert.equal(
     process.env.MACOS_COMPUTER_USE_E2E_VM,
     "1",
@@ -47,10 +60,7 @@ export async function desktopLab() {
     "verified VM required",
   );
   const root = resolve(import.meta.dir, "..");
-  const artifact = resolve(
-    root,
-    `artifacts/rust-desktop-surfaces-${Date.now()}`,
-  );
+  const artifact = resolve(root, `artifacts/${suite}-${Date.now()}`);
   const privateDirectory = resolve(artifact, "private");
   await mkdir(privateDirectory, { recursive: true, mode: 0o700 });
   const socket = resolve(privateDirectory, "engine.sock");
@@ -73,10 +83,12 @@ export async function desktopLab() {
     resolve(bundle, "Contents/Info.plist"),
     `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundleId}</string><key>CFBundleName</key><string>Rust Desktop Fixture</string><key>CFBundleExecutable</key><string>rust-desktop-fixture</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>`,
   );
-  for (const [source, output] of [
-    ["e2e/RustDesktopFixture.swift", binary],
-    ["e2e/AgentDeskFixture.swift", probeBinary],
-  ]) {
+  const probeMain = resolve(privateDirectory, "main.swift");
+  await copyFile(resolve(root, "e2e/AgentDeskFixture.swift"), probeMain);
+  for (const [sources, output] of [
+    [["e2e/RustDesktopFixture.swift"], binary],
+    [[probeMain, "e2e/AgentDeskGeometry.swift"], probeBinary],
+  ] as const) {
     execFileSync(
       "xcrun",
       [
@@ -85,9 +97,9 @@ export async function desktopLab() {
         "5",
         "-framework",
         "AppKit",
-        source as string,
+        ...sources,
         "-o",
-        output as string,
+        output,
       ],
       { cwd: root, stdio: "pipe", timeout: 60_000 },
     );
@@ -157,8 +169,10 @@ export async function desktopLab() {
   async function call(
     request: Record<string, unknown>,
     session = "desktop-a",
+    wire: { inputWaitMs?: number; traceId?: string } = {},
   ): Promise<Reply> {
     const id = randomUUID();
+    const traceId = wire.traceId ?? randomUUID();
     const reply = await new Promise<Reply>((done, reject) => {
       const connection = createConnection(socket);
       let text = "";
@@ -168,7 +182,7 @@ export async function desktopLab() {
       connection.on("error", reject);
       connection.on("connect", () =>
         connection.write(
-          `${JSON.stringify({ op: "call", id, trace: { traceId: randomUUID(), spanId: randomUUID() }, timeout_ms: 12_000, session_id: session, request })}\n`,
+          `${JSON.stringify({ op: "call", id, trace: { traceId, spanId: randomUUID() }, timeout_ms: 12_000, input_wait_ms: wire.inputWaitMs ?? 0, session_id: session, request })}\n`,
         ),
       );
       connection.on("data", (chunk) => {
@@ -188,6 +202,7 @@ export async function desktopLab() {
     receipts.push({
       request,
       session,
+      traceId,
       observedAt: new Date().toISOString(),
       reply:
         request.method === "capture" && reply.ok
@@ -222,6 +237,34 @@ export async function desktopLab() {
     assert(state);
     fixturePid = state.pid;
     return state;
+  }
+  async function retireFixture() {
+    const pid = fixturePid;
+    assert(pid, "owned fixture is running");
+    const state = await readState();
+    assert.equal(state.pid, pid);
+    assert.equal(state.executable, binary);
+    await writeFile(`${statePath}.cmd`, "quit", { flag: "wx", mode: 0o600 });
+    await eventually(
+      async () => {
+        try {
+          process.kill(pid, 0);
+          return false;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+          return true;
+        }
+      },
+      Boolean,
+      "owned fixture retired",
+    );
+    fixturePid = undefined;
+    const path = resolve(
+      privateDirectory,
+      `retired-fixture-${pid}-${Date.now()}.json`,
+    );
+    await rename(statePath, path);
+    return { state, path };
   }
   async function command(value: string) {
     await writeFile(`${statePath}.cmd`, value);
@@ -345,6 +388,7 @@ export async function desktopLab() {
     readState,
     probe,
     launchFixture,
+    retireFixture,
     launchCompanion,
     command,
     operatorCommand,

@@ -16,6 +16,9 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Diagnostic {
+    CaptureArtifacts {
+        command: crate::CaptureArtifactDiagnostic,
+    },
     Nonfinite {},
     ObjcRaise {},
     MainQueueStall {
@@ -26,6 +29,7 @@ pub enum Diagnostic {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(untagged)]
 pub enum DiagnosticReply {
+    CaptureArtifacts(crate::CaptureArtifactStatus),
     Nonfinite {
         value: Option<f64>,
         values: Vec<Option<f64>>,
@@ -49,6 +53,13 @@ pub struct WorkerHealth {
     pub process_start: u64,
     pub instance_id: String,
     pub build_id: String,
+    #[serde(default)]
+    pub capture_artifact_v1: bool,
+    #[serde(default)]
+    pub capture_artifact_discard_v1: bool,
+    /// Negotiated support for projection after full observation retention.
+    #[serde(default)]
+    pub native_search_projection: bool,
     pub main_queue_heartbeat_age_ms: Option<u64>,
     pub active_requests: Vec<ActiveRequestStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -89,6 +100,8 @@ pub(crate) struct HealthState {
     inner: Mutex<Inner>,
     watching: AtomicBool,
     diagnostics: bool,
+    private_engine_host_socket: Option<std::path::PathBuf>,
+    engine_host_capture_ready: AtomicBool,
     instance: Uuid,
     process_start: u64,
     endpoint: Mutex<Option<crate::action_lock_identity::HealthEndpoint>>,
@@ -128,6 +141,7 @@ static APP_HEALTH: OnceLock<Mutex<Weak<HealthState>>> = OnceLock::new();
 
 impl HealthState {
     pub(crate) fn new() -> Arc<Self> {
+        let private_engine = crate::private_engine_configuration().ok().flatten();
         Arc::new(Self {
             inner: Mutex::new(Inner {
                 requests: HashMap::new(),
@@ -139,8 +153,11 @@ impl HealthState {
                 ready: false,
             }),
             watching: AtomicBool::new(false),
-            diagnostics: crate::private_engine_configuration()
-                .is_ok_and(|configuration| configuration.is_some()),
+            diagnostics: private_engine.is_some(),
+            private_engine_host_socket: private_engine
+                .filter(|configuration| configuration.mode == crate::PrivateEngineMode::EngineHost)
+                .map(|configuration| configuration.socket),
+            engine_host_capture_ready: AtomicBool::new(false),
             instance: Uuid::new_v4(),
             process_start: process_start(std::process::id() as i32).unwrap_or(0),
             endpoint: Mutex::new(None),
@@ -194,11 +211,16 @@ impl HealthState {
                 main_queue_stall_running: record.main_queue_running.load(Ordering::Acquire),
             })
             .collect();
+        let capture_artifacts = crate::capture_artifact_runtime::PRODUCTION_ENABLED
+            || self.capture_artifact_diagnostic_ready(inner.ready);
         WorkerHealth {
             pid: std::process::id(),
             process_start: self.process_start,
             instance_id: self.instance.to_string(),
             build_id: self.build_id.clone(),
+            capture_artifact_v1: capture_artifacts,
+            capture_artifact_discard_v1: capture_artifacts,
+            native_search_projection: true,
             main_queue_heartbeat_age_ms: inner
                 .heartbeat
                 .map(|heartbeat| millis(now.saturating_duration_since(heartbeat))),
@@ -241,6 +263,28 @@ impl HealthState {
             .is_err()
         {
             self.watching.store(false, Ordering::Release);
+        }
+    }
+    fn capture_artifact_diagnostic_ready(&self, app_ready: bool) -> bool {
+        self.diagnostics && (app_ready || self.engine_host_capture_ready.load(Ordering::Acquire))
+    }
+    pub(crate) fn capture_artifact_diagnostics_allowed(&self) -> bool {
+        let app_ready = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ready;
+        self.capture_artifact_diagnostic_ready(app_ready)
+    }
+    pub(crate) fn require_capture_artifact_diagnostic(&self) -> Result<(), EngineError> {
+        if self.capture_artifact_diagnostics_allowed() {
+            Ok(())
+        } else {
+            Err(EngineError::Remote {
+                code: "diagnostic_not_allowed".into(),
+                message: "Capture artifact diagnostics require a validated private VM app or bound private engine host".into(),
+                outcome: mcu_protocol::Outcome::Refused,
+            })
         }
     }
     pub(crate) fn require_diagnostic(&self) -> Result<(), EngineError> {
@@ -363,6 +407,12 @@ impl HealthState {
             .endpoint
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(endpoint);
+        // Only the immutable, validated private host's own verified socket may
+        // enable its data-only C2 path. This does not acknowledge GPUI readiness.
+        self.engine_host_capture_ready.store(
+            self.private_engine_host_socket.as_deref() == Some(path),
+            Ordering::Release,
+        );
         Ok(())
     }
 }

@@ -235,7 +235,12 @@ export function accountedModel(
           throw new Error(
             "Model returned invalid usage; spending is unresolved",
           );
-      const cost = costOf(model.model, reply.usage);
+      if (model.name === "anthropic" && reply.inferenceGeo === undefined) {
+        throw new Error(
+          "Response inference geography is unverified; spending is unresolved",
+        );
+      }
+      const cost = costOf(model.model, reply.usage, reply.inferenceGeo);
       if (!Number.isFinite(cost) || cost < 0)
         throw new Error("Model returned invalid cost; spending is unresolved");
       budget.knownSpentUsd = budget.spentUsd + cost;

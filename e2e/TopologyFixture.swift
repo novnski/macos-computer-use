@@ -33,12 +33,15 @@ if CommandLine.arguments.contains("--snapshot") {
          "owner": $0[kCGWindowOwnerName as String] ?? "", "bounds": $0[kCGWindowBounds as String] ?? [:],
          "onScreen": $0[kCGWindowIsOnscreen as String] ?? false]
     }
+    let ordered = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let onScreenWindowOrder = ordered.filter { ($0[kCGWindowLayer as String] as? Int) == 0 }
+        .compactMap { $0[kCGWindowNumber as String] as? Int }
     let screens: [[String: Any]] = NSScreen.screens.map {
         ["displayId": screenNumber($0), "frame": cgRect($0.frame), "visibleFrame": cgRect($0.visibleFrame),
          "scale": $0.backingScaleFactor, "name": $0.localizedName]
     }
     let pointer = CGEvent(source: nil)?.location ?? .zero
-    let output: [String: Any] = ["windows": windows, "screens": screens,
+    let output: [String: Any] = ["windows": windows, "onScreenWindowOrder": onScreenWindowOrder, "screens": screens,
                                  "frontmostPid": Int(NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0),
                                  "pointer": ["x": pointer.x, "y": pointer.y]]
     FileHandle.standardOutput.write(try! JSONSerialization.data(withJSONObject: output, options: [.sortedKeys]))
@@ -71,10 +74,9 @@ final class Delegate: NSObject, NSApplicationDelegate {
             NSRect(x: visible.minX + x, y: visible.maxY - yFromTop - height, width: width, height: height)
         }
         if front {
-            // Never activates itself; the E2E activates it only in explicit foreground mode. Like any
-            // app's document window it is the main/key window, so activation brings it forward
-            // (activation without options raises only main and key windows).
+            // Never activates itself; the E2E activates it only in explicit foreground mode.
             make("Topology Front", at(40, 520, 360, 200)).makeKeyAndOrderFront(nil)
+            make("Topology Front Secondary", at(620, 95, 280, 160)).orderBack(nil)
         } else if placement {
             openPlacementWindow()
             openPlacementWindow()

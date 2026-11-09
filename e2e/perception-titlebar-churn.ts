@@ -8,6 +8,7 @@ import type { Client } from "@modelcontextprotocol/client";
 
 type State = {
   churnMode: string;
+  churnRepeating: boolean;
   churnFires: number;
   churnReads: number;
   churnChildren: number;
@@ -117,6 +118,46 @@ async function armedPair(context: Context, mode: string, minimumReads = 2) {
   return reply;
 }
 
+// Refused neighbors must remain different on every retry, unlike the one-shot success cases.
+async function sustainedPair(context: Context, mode: string, minimumReads = 2) {
+  await command(context, `churn-repeat:${mode}`);
+  const before = await until(
+    context,
+    (value) =>
+      value.churnRepeating &&
+      value.churnMode === mode &&
+      value.churnFires === 0,
+    `arm sustained ${mode}`,
+  );
+  try {
+    const reply = await context.client.callTool(
+      { name: "macos_screenshot", arguments: { app: context.app } },
+      { timeout: 60_000 },
+    );
+    const after = await state(context);
+    assert.equal(after.churnRepeating, true, `${mode} stayed armed`);
+    assert.equal(after.churnMode, mode);
+    assert.ok(after.churnFires >= minimumReads, `${mode} kept mutating`);
+    assert.equal(
+      after.churnFires,
+      after.churnReads,
+      `${mode} changed on every value read`,
+    );
+    assert.equal(after.clicks, before.clicks, `${mode} sent no input`);
+    return {
+      reply,
+      mutation: { fires: after.churnFires, reads: after.churnReads },
+    };
+  } finally {
+    await command(context, "churn-disarm");
+    await until(
+      context,
+      (value) => !value.churnRepeating && value.churnMode === "",
+      `disarm sustained ${mode}`,
+    );
+  }
+}
+
 // `before` plus the blank groups. The image is returned, and every parent named in the published
 // tree is a row of that tree.
 function assertTolerated(
@@ -165,11 +206,13 @@ function assertRefused(
   mode: string,
   reply: Reply,
   reason: string,
+  mutation: { fires: number; reads: number },
 ) {
   const { error } = body(reply);
   const message = error?.message ?? "";
   const refusal = {
     mode,
+    mutation,
     code: error?.code ?? null,
     images: images(reply).length,
     reason: message.match(/titlebar_publication=([a-z_]+)/)?.[1] ?? null,
@@ -246,15 +289,16 @@ export async function verifyTitlebarChurnPair(context: Context) {
     ["gain-button", 0, "gained_not_blank"],
     ["gain-outside", 0, "gained_outside_titlebar"],
     ["gain-off-button", 0, "gained_outside_button"],
-    ["remove", 1, "no_gained_row"],
+    // 32 removals cover both reads of all eight permitted capture attempts.
+    ["remove", 32, "no_gained_row"],
     ["anchor-label", 0, "shared_row_changed"],
     ["reorder", 2, "removed_or_reordered"],
     ["gain-with-value", 0, "shared_row_changed"],
   ];
   for (const [mode, children, reason] of refused) {
     await seed(context, children);
-    const reply = await armedPair(context, mode);
-    assertRefused(context, mode, reply, reason);
+    const { reply, mutation } = await sustainedPair(context, mode);
+    assertRefused(context, mode, reply, reason, mutation);
     if (mode === "gain-with-value") {
       assert.match(
         body(reply).error?.message ?? "",
@@ -266,9 +310,14 @@ export async function verifyTitlebarChurnPair(context: Context) {
   // Refused, with no image: the window moves. Capture may refuse before the second read, so only
   // the first read is required here.
   await seed(context, 0);
-  const moved = await armedPair(context, "gain-with-geometry", 1);
+  const { reply: moved, mutation } = await sustainedPair(
+    context,
+    "gain-with-geometry",
+    1,
+  );
   context.refused.push({
     mode: "gain-with-geometry",
+    mutation,
     code: body(moved).error?.code ?? null,
     images: images(moved).length,
   });

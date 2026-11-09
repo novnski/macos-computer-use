@@ -4,6 +4,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, mpsc};
 
+/// Agent Desk is outside this release's supported desktop surface.
+pub const AGENT_DESK_RELEASE_AVAILABLE: bool = false;
+
+pub(crate) fn require_agent_desk_release() -> Result<(), EngineError> {
+    if !AGENT_DESK_RELEASE_AVAILABLE {
+        return Err(EngineError::Remote {
+            code: "agent_desk_unavailable".into(),
+            message:
+                "Agent Desk is excluded from this release. No display or window action was sent."
+                    .into(),
+            outcome: mcu_protocol::Outcome::Refused,
+        });
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DesktopReadOptions {
@@ -190,6 +206,9 @@ impl DesktopRegistry {
         options: AgentDeskOptions,
         control: &RequestControl,
     ) -> Result<Value, EngineError> {
+        if !matches!(options.action, AgentDeskAction::Status) {
+            require_agent_desk_release()?;
+        }
         self.call(control, |reply| {
             DesktopCommand::Desk(options, control.clone(), reply)
         })

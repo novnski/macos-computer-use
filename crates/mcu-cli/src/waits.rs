@@ -1,5 +1,5 @@
 use crate::{Failure, Result, arguments::Arguments, direct, runtime::Worker};
-use mcu_engine::{CaptureOptions, EngineRequest, EngineResponse};
+use mcu_engine::{CaptureOptions, EngineRequest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -235,21 +235,11 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
             .iter()
             .any(|condition| condition["kind"] == "visualSettle")
         {
-            let capture = worker.request(
-                EngineRequest::Capture(CaptureOptions {
-                    target: direct::target(app.unwrap_or("")),
-                    window_id: None,
-                }),
-                false,
-            )?;
-            let EngineResponse::Capture(capture) = capture else {
-                return Err(Failure::new(
-                    "worker_protocol_error",
-                    "Visual settle returned no capture",
-                    1,
-                ));
-            };
-            let pixels = Sha256::digest(&capture.png);
+            let capture = worker.request_capture(CaptureOptions {
+                target: direct::target(app.unwrap_or("")),
+                window_id: None,
+            })?;
+            let pixels = worker.consume_capture(&capture, |bytes| Ok(Sha256::digest(bytes)))?;
             if last_pixels.as_ref() != Some(&pixels) {
                 quiet_since = Instant::now();
                 last_pixels = Some(pixels);

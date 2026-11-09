@@ -10,12 +10,20 @@ fn prepare_click_modifiers(
             "held key exceeds 128 bytes".into(),
         ));
     }
-    let focused = state
-        .elements
-        .iter()
-        .find(|row| row.focused == Some(true))
-        .ok_or(EngineError::NoFocusedElement)?;
-    let target = validated_target(state, &focused.id)?;
+    let focused_id = if matches!(delivery, KeyDelivery::ForegroundLease) {
+        // Chromium can mark containers focused before the actual control in the tree.
+        // Bind a foreground held key to the app's exact observed live focused element.
+        focused_target_id_inner(state)?
+    } else {
+        state
+            .elements
+            .iter()
+            .find(|row| row.focused == Some(true))
+            .ok_or(EngineError::NoFocusedElement)?
+            .id
+            .clone()
+    };
+    let target = validated_target(state, &focused_id)?;
     if target.observed.secure {
         return Err(EngineError::SecureField);
     }
@@ -65,7 +73,6 @@ fn prepare_click_modifiers(
         }
         up.push(event);
     }
-    let _ = delivery;
     Ok((down, up, held_flags))
 }
 

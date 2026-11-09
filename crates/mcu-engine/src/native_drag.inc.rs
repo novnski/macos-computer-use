@@ -14,6 +14,7 @@ pub fn drag(
     consume: impl FnOnce() -> Result<(), EngineError>,
     mut checkpoint: impl FnMut() -> Result<(), EngineError>,
 ) -> Result<ActionResult, EngineError> {
+    state.require_coordinate_authority()?;
     let foreground = matches!(options.delivery, KeyDelivery::ForegroundLease);
     if !(2..=20).contains(&options.points.len()) {
         return Err(EngineError::InvalidDragPath(

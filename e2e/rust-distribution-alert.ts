@@ -22,6 +22,7 @@ export type AlertAnswer = {
   label: string;
   exit: number;
   outcome:
+    | "observed"
     | "absent"
     | "answered"
     | "answered_several"
@@ -69,11 +70,27 @@ export function alertAnswerer(root: string, directory: string) {
     { stdio: "pipe" },
   );
   signForTests(binary);
-  return async (label: string, waitMs: number, since = Date.now()) => {
-    const child = Bun.spawn([binary, "macOS Computer Use", String(waitMs)], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
+  // Recovery intentionally renames this suite's installed predecessor before its first capture.
+  // macOS may retain that bundle filename in its capture-consent alert after restoration.
+  const names = ["macOS Computer Use Worker", ".macos-computer-use-rollback"];
+  return async (
+    label: string,
+    waitMs: number,
+    since = Date.now(),
+    inspect = false,
+  ) => {
+    const child = Bun.spawn(
+      [
+        binary,
+        JSON.stringify(names),
+        String(waitMs),
+        ...(inspect ? ["inspect"] : []),
+      ],
+      {
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
     const [stdout, stderr, exit] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
@@ -137,6 +154,15 @@ export function captureAlertFlow(options: {
   const { mcu, worker, until } = options;
   const answer = alertAnswerer(options.root, options.directory);
   const alerts: AlertAnswer[] = [];
+  let captureAttempted = false;
+  async function baseline() {
+    const row = await answer("baseline", 0, Date.now(), true);
+    alerts.push(row);
+    assert.ok(
+      row.outcome === "observed" && row.others?.length === 0,
+      `Notification baseline is not clear; nothing was pressed: ${JSON.stringify(row)}`,
+    );
+  }
   /**
    * Answer the alert a capture may raise just after it returns, then wait until the engine's own
    * observation agrees, so the next capture neither races the answer nor is retried.
@@ -162,6 +188,7 @@ export function captureAlertFlow(options: {
    */
   async function activeDoctor(label: string) {
     const since = Date.now();
+    captureAttempted = true;
     const first = await mcu(["doctor"], -1);
     const outcome = await settle(label, since);
     if (first.status === "ok") return outcome;
@@ -204,12 +231,12 @@ export function captureAlertFlow(options: {
         "cleanup: capture confirmation settles",
       ).catch(() => {});
     };
-    await sweep(waitMs);
+    if (captureAttempted) await sweep(waitMs);
     if (uninstall)
       try {
         await uninstall();
       } catch {
-        await sweep(10_000);
+        if (captureAttempted) await sweep(10_000);
         try {
           await uninstall();
         } catch (error) {
@@ -218,5 +245,5 @@ export function captureAlertFlow(options: {
       }
     return failure;
   }
-  return { alerts, activeDoctor, leaveNothingBehind };
+  return { alerts, baseline, activeDoctor, leaveNothingBehind };
 }

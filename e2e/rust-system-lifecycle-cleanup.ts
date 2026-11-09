@@ -1,8 +1,8 @@
 // Test-side VM cleanup of exact native fixture executables; imports perform no effects.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFile, rename, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstat, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { basename, resolve } from "node:path";
 import { frontmostApp } from "./focus-guard.js";
 import { signForTests } from "./sign.js";
 
@@ -137,6 +137,26 @@ export async function fixtureCleanup(root: string, artifact: string) {
   }
   await run("recover-earlier-runs", "all");
   async function probe(bundlePath: string, fixturePath: string) {
+    // A failed launch can leave an instance without a PID receipt. First prove
+    // this exact scope is recognized and empty so setup-failure cleanup owns it.
+    const preflight = await run("orphan-probe-preflight", artifact);
+    assert.deepEqual(preflight.candidates, []);
+    assert.deepEqual(preflight.actions, []);
+    const executable = resolve(
+      bundlePath,
+      "Contents/MacOS/rust-system-lifecycle-fixture",
+    );
+    assert.ok(
+      preflight.recognizedShapes.some(
+        (shape) =>
+          basename(artifact).startsWith(shape.runPrefix) &&
+          executable === `${artifact}${shape.binarySuffix}`,
+      ),
+      "probe executable matches the exact recognized run shape",
+    );
+    const metadata = await lstat(executable);
+    assert.ok(metadata.isFile() && metadata.uid === process.getuid?.());
+    assert.equal(await realpath(executable), executable);
     const before = frontmostApp();
     // Simulate a lost caller: launch the real fixture without retaining a child/PID handle.
     execFileSync("open", ["-g", "-n", bundlePath], { timeout: 10_000 });
@@ -180,6 +200,15 @@ export async function fixtureCleanup(root: string, artifact: string) {
         binarySuffix:
           "/AX Actions Fixture.app/Contents/MacOS/ax-actions-fixture",
       },
+      ...[
+        "rust-capture-artifacts-",
+        "rust-capture-artifacts-followthrough-",
+        "rust-cli-capture-artifacts-",
+      ].map((runPrefix) => ({
+        runPrefix,
+        binarySuffix:
+          "/Rust System Lifecycle Fixture.app/Contents/MacOS/rust-system-lifecycle-fixture",
+      })),
     ]);
     assert(
       first.candidates.some((candidate) => candidate.pid === state.pid),

@@ -192,6 +192,8 @@ pub(crate) fn install<'js>(
         include_str!("runtime-standard.js"),
         // Owners provide their split factory modules in the integration lane.
         concat!(
+            include_str!("native-errors.js"),
+            "\n",
             include_str!("native-perception.js"),
             "\n",
             include_str!("native-actions.js"),

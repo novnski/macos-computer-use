@@ -48,7 +48,10 @@ type Listing = {
     attachedMenu: { title: string; enabled: boolean }[];
   }[];
 };
-const lab = await desktopLab();
+const deferredDesk = process.argv.includes("--deferred-agent-desk");
+const lab = await desktopLab(
+  deferredDesk ? "rust-desktop-agent-desk" : "rust-desktop-surfaces",
+);
 const passed: string[] = [];
 const evidence: Record<string, unknown> = {};
 const pass = (name: string) => {
@@ -209,10 +212,14 @@ try {
   assert.equal((await lab.readState()).invocations, 1);
   evidence.menu = { listing, foreign, selected, replay };
   pass("real menu extras select once; cross-session and replay are refused");
-  assert(
-    passive.capability.available,
-    "virtual display capability required for this acceptance suite",
-  );
+  if (deferredDesk) {
+    assert(
+      passive.capability.available,
+      "virtual display capability required for this acceptance suite",
+    );
+  } else {
+    assert.equal(passive.capability.available, false);
+  }
   const original = (await lab.readState()).windows[0];
   assert(original);
   const companion =
@@ -241,170 +248,221 @@ try {
       exercised: false,
       reason: "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 required",
     };
-  const external = lab.probe();
-  const enabled = await desk("enable", { width: 1280, height: 800 });
-  assert(enabled.enabled && enabled.display?.displayId);
-  const displayId = enabled.display.displayId;
-  const deskPlacement = await placement([fixturePid]);
-  assert.equal(deskPlacement.agentDisplay, displayId);
-  assert.equal(deskPlacement.placement.reason, "agent_desk");
-  evidence.deskPlacement = deskPlacement;
-  await desk("move", { target, windowId: original.windowId });
-  await eventually(
-    lab.readState,
-    (state) => state.windows[0]?.screen === displayId,
-    "fixture moves onto actual virtual display",
-  );
-  const capture = data<{
-    png: number[];
-    captureEngine: string;
-    pixelWidth: number;
-    pixelHeight: number;
-  }>(
-    await lab.call({ method: "capture", target, windowId: original.windowId }),
-  );
-  const png = resolve(lab.artifact, "desk-window.png");
-  await writeFile(png, Buffer.from(capture.png));
-  const pixels = JSON.parse(
-    execFileSync(lab.probeBinary, ["--png-stats", png, "25", "140", "76"], {
-      encoding: "utf8",
-    }),
-  ) as { fractionNear: number };
-  assert(
-    pixels.fractionNear > 0.6,
-    "actual Agent Desk window retains fixture green pixels",
-  );
-  assert.equal(capture.captureEngine, "screen_capture_kit");
-  evidence.capture = { ...capture, png: "desk-window.png", pixels };
-  if (companion) {
-    evidence.spaceGuard = await verifyDesktopSpaceGuard(lab, companion);
-    pass(
-      "foreground Space escape restores exact prior companion Space and pixels",
-    );
-  } else
-    evidence.spaceGuard = {
-      exercised: false,
-      reason: "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 required",
-    };
-  await lab.command("window");
-  await eventually(
-    lab.readState,
-    (state) =>
-      state.windows.length === 2 &&
-      state.windows.every((window) => window.screen === displayId),
-    "new window escape guard moves both windows",
-  );
-  await desk("enable", {}, "desktop-b");
-  await desk("move", { target }, "desktop-b");
-  await desk("disable");
-  assert(
-    (await desk("status")).enabled,
-    "other session retains virtual display",
-  );
-  assert(
-    (await lab.readState()).windows.every(
-      (window) => window.screen === displayId,
-    ),
-  );
-  const disabled = await desk("disable", {}, "desktop-b");
-  assert.equal(disabled.enabled, false);
-  assert(disabled.released?.every((row) => row.restored));
-  await eventually(
-    lab.readState,
-    (state) =>
-      Boolean(state.windows[0] && near(state.windows[0].frame, original.frame)),
-    "last owner restores original frame",
-  );
-  evidence.cycle = { enabled, disabled };
-  const releasedPlacement = await eventually(
-    () => placement([fixturePid]),
-    (state) =>
-      !state.displays.some((display) => display.displayId === displayId),
-    "placement read drops the released actual Agent Desk display",
-  );
-  assert.notEqual(releasedPlacement.agentDisplay, displayId);
-  assert.notEqual(releasedPlacement.placement.reason, "agent_desk");
-  if (releasedPlacement.placement.candidates.length === 0)
-    assert.equal(releasedPlacement.agentDisplay, null);
-  else
-    assert(
-      releasedPlacement.placement.candidates.some(
-        (candidate) => candidate.displayId === releasedPlacement.agentDisplay,
-      ),
-      "disabled Desk falls back to an actual scored display",
-    );
-  evidence.releasedPlacement = releasedPlacement;
-  pass("placement uses actual Desk lifetime and scored fallback");
-  pass("real private display, pixels, new-window guard and last-owner restore");
-  const after = lab.probe();
-  assert.equal(after.frontmost.pid, external.frontmost.pid);
-  assert.deepEqual(after.pointer, external.pointer);
-  assert.deepEqual(after.displays, external.displays);
-  const otherMoved = external.windows
-    .filter((window) => window.pid !== fixturePid && window.layer === 0)
-    .flatMap((window) => {
-      const current = after.windows.find(
-        (candidate) =>
-          candidate.id === window.id && candidate.pid === window.pid,
+  if (!deferredDesk) {
+    if (companion) {
+      evidence.spaceGuard = await verifyDesktopSpaceGuard(
+        lab,
+        companion,
+        "press",
       );
-      return current && !near(window.bounds, current.bounds)
-        ? [{ before: window, after: current }]
-        : [];
+      pass(
+        "foreground Space escape restores exact prior companion Space and pixels",
+      );
+    }
+  } else {
+    const persistStage = async (stage: string, snapshot = lab.probe()) => {
+      await writeFile(
+        resolve(lab.artifact, `stage-${stage}.json`),
+        JSON.stringify(
+          {
+            stage,
+            observedAt: new Date().toISOString(),
+            monotonicMs: performance.now(),
+            probe: snapshot,
+          },
+          null,
+          2,
+        ),
+      );
+    };
+    const external = lab.probe();
+    await persistStage("before-enable", external);
+    const enabled = await desk("enable", { width: 1280, height: 800 });
+    await persistStage("after-enable");
+    assert(enabled.enabled && enabled.display?.displayId);
+    const displayId = enabled.display.displayId;
+    const deskPlacement = await placement([fixturePid]);
+    assert.equal(deskPlacement.agentDisplay, displayId);
+    assert.equal(deskPlacement.placement.reason, "agent_desk");
+    evidence.deskPlacement = deskPlacement;
+    await desk("move", { target, windowId: original.windowId });
+    await eventually(
+      lab.readState,
+      (state) => state.windows[0]?.screen === displayId,
+      "fixture moves onto actual virtual display",
+    );
+    await persistStage("after-target-move");
+    const capture = data<{
+      png: number[];
+      captureEngine: string;
+      pixelWidth: number;
+      pixelHeight: number;
+    }>(
+      await lab.call({
+        method: "capture",
+        target,
+        windowId: original.windowId,
+      }),
+    );
+    const png = resolve(lab.artifact, "desk-window.png");
+    await writeFile(png, Buffer.from(capture.png));
+    const pixels = JSON.parse(
+      execFileSync(lab.probeBinary, ["--png-stats", png, "25", "140", "76"], {
+        encoding: "utf8",
+      }),
+    ) as { fractionNear: number };
+    assert(
+      pixels.fractionNear > 0.6,
+      "actual Agent Desk window retains fixture green pixels",
+    );
+    assert.equal(capture.captureEngine, "screen_capture_kit");
+    evidence.capture = { ...capture, png: "desk-window.png", pixels };
+    if (companion) {
+      evidence.spaceGuard = await verifyDesktopSpaceGuard(lab, companion);
+      pass(
+        "foreground Space escape restores exact prior companion Space and pixels",
+      );
+    } else
+      evidence.spaceGuard = {
+        exercised: false,
+        reason: "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 required",
+      };
+    await lab.command("window");
+    await eventually(
+      lab.readState,
+      (state) =>
+        state.windows.length === 2 &&
+        state.windows.every((window) => window.screen === displayId),
+      "new window escape guard moves both windows",
+    );
+    await persistStage("after-new-window-adoption");
+    await desk("enable", {}, "desktop-b");
+    await desk("move", { target }, "desktop-b");
+    await persistStage("before-first-owner-disable");
+    await desk("disable");
+    await persistStage("after-first-owner-disable");
+    assert(
+      (await desk("status")).enabled,
+      "other session retains virtual display",
+    );
+    assert(
+      (await lab.readState()).windows.every(
+        (window) => window.screen === displayId,
+      ),
+    );
+    await persistStage("before-final-disable");
+    const disabled = await desk("disable", {}, "desktop-b");
+    await persistStage("after-final-disable");
+    assert.equal(disabled.enabled, false);
+    assert(disabled.released?.every((row) => row.restored));
+    await eventually(
+      lab.readState,
+      (state) =>
+        Boolean(
+          state.windows[0] && near(state.windows[0].frame, original.frame),
+        ),
+      "last owner restores original frame",
+    );
+    await persistStage("after-target-return");
+    evidence.cycle = { enabled, disabled };
+    const releasedPlacement = await eventually(
+      () => placement([fixturePid]),
+      (state) =>
+        !state.displays.some((display) => display.displayId === displayId),
+      "placement read drops the released actual Agent Desk display",
+    );
+    await persistStage("display-offline");
+    assert.notEqual(releasedPlacement.agentDisplay, displayId);
+    assert.notEqual(releasedPlacement.placement.reason, "agent_desk");
+    if (releasedPlacement.placement.candidates.length === 0)
+      assert.equal(releasedPlacement.agentDisplay, null);
+    else
+      assert(
+        releasedPlacement.placement.candidates.some(
+          (candidate) => candidate.displayId === releasedPlacement.agentDisplay,
+        ),
+        "disabled Desk falls back to an actual scored display",
+      );
+    evidence.releasedPlacement = releasedPlacement;
+    pass("placement uses actual Desk lifetime and scored fallback");
+    pass(
+      "real private display, pixels, new-window guard and last-owner restore",
+    );
+    const after = lab.probe();
+    await persistStage("after-cycle", after);
+    assert.equal(after.frontmost.pid, external.frontmost.pid);
+    assert.deepEqual(after.pointer, external.pointer);
+    assert.deepEqual(after.displays, external.displays);
+    const otherMoved = external.windows
+      .filter((window) => window.pid !== fixturePid && window.layer === 0)
+      .flatMap((window) => {
+        const current = after.windows.find(
+          (candidate) =>
+            candidate.id === window.id && candidate.pid === window.pid,
+        );
+        return current && !near(window.bounds, current.bounds)
+          ? [{ before: window, after: current }]
+          : [];
+      });
+    assert.deepEqual(otherMoved, [], "non-target windows never moved");
+    pass(
+      "complete cycle preserves physical display geometry and unrelated windows",
+    );
+    await desk("enable", { width: 1280, height: 800 });
+    await desk("move", { target });
+    await lab.stopHost(true);
+    await lab.startHost();
+    const recovered = await eventually(
+      () => desk("status"),
+      (status) => status.lastRecovery?.completed === true,
+      "SIGKILL recovery completes from durable journal",
+    );
+    assert.equal(recovered.enabled, false);
+    await eventually(
+      lab.readState,
+      (state) =>
+        Boolean(
+          state.windows[0] && near(state.windows[0].frame, original.frame),
+        ),
+      "crash recovery restores exact original window",
+    );
+    evidence.crash = recovered;
+    pass("SIGKILL recovery restores journaled windows with process identity");
+    await desk("enable", { width: 1280, height: 800 });
+    await desk("move", { target });
+    await lab.operatorCommand({
+      action: "stop_target",
+      key: lab.bundleId,
+      name: "Rust Desktop Fixture",
     });
-  assert.deepEqual(otherMoved, [], "non-target windows never moved");
-  pass(
-    "complete cycle preserves physical display geometry and unrelated windows",
-  );
-  await desk("enable", { width: 1280, height: 800 });
-  await desk("move", { target });
-  await lab.stopHost(true);
-  await lab.startHost();
-  const recovered = await eventually(
-    () => desk("status"),
-    (status) => status.lastRecovery?.completed === true,
-    "SIGKILL recovery completes from durable journal",
-  );
-  assert.equal(recovered.enabled, false);
-  await eventually(
-    lab.readState,
-    (state) =>
-      Boolean(state.windows[0] && near(state.windows[0].frame, original.frame)),
-    "crash recovery restores exact original window",
-  );
-  evidence.crash = recovered;
-  pass("SIGKILL recovery restores journaled windows with process identity");
-  await desk("enable", { width: 1280, height: 800 });
-  await desk("move", { target });
-  await lab.operatorCommand({
-    action: "stop_target",
-    key: lab.bundleId,
-    name: "Rust Desktop Fixture",
-  });
-  await eventually(
-    () => desk("status"),
-    (status) =>
-      status.enabled &&
-      status.targets.every((target) => target.pid !== fixturePid),
-    "per-app Stop restores target windows and retains enabled display",
-  );
-  await eventually(
-    lab.readState,
-    (state) =>
-      Boolean(state.windows[0] && near(state.windows[0].frame, original.frame)),
-    "per-app Stop restores original frame",
-  );
-  pass("per-app Stop restores only its owned windows");
-  await desk("enable", {}, "desktop-c");
-  await desk("move", { target }, "desktop-c");
-  await lab.operatorCommand({ action: "pause" });
-  await eventually(
-    () => desk("status"),
-    (status) => !status.enabled,
-    "Pause restores windows and destroys desk",
-  );
-  await lab.operatorCommand({ action: "resume" });
-  evidence.final = await desk("status");
-  pass("operator Pause restores and destroys Agent Desk");
+    await eventually(
+      () => desk("status"),
+      (status) =>
+        status.enabled &&
+        status.targets.every((target) => target.pid !== fixturePid),
+      "per-app Stop restores target windows and retains enabled display",
+    );
+    await eventually(
+      lab.readState,
+      (state) =>
+        Boolean(
+          state.windows[0] && near(state.windows[0].frame, original.frame),
+        ),
+      "per-app Stop restores original frame",
+    );
+    pass("per-app Stop restores only its owned windows");
+    await desk("enable", {}, "desktop-c");
+    await desk("move", { target }, "desktop-c");
+    await lab.operatorCommand({ action: "pause" });
+    await eventually(
+      () => desk("status"),
+      (status) => !status.enabled,
+      "Pause restores windows and destroys desk",
+    );
+    await lab.operatorCommand({ action: "resume" });
+    evidence.final = await desk("status");
+    pass("operator Pause restores and destroys Agent Desk");
+  }
 } catch (error) {
   failure = error;
 }
@@ -419,7 +477,7 @@ await writeFile(
   resolve(lab.artifact, "summary.json"),
   JSON.stringify(
     {
-      suite: "rust-desktop-surfaces",
+      suite: deferredDesk ? "rust-desktop-agent-desk" : "rust-desktop-surfaces",
       ok: failure === undefined,
       passed,
       error: failure === undefined ? null : String(failure),

@@ -433,16 +433,32 @@ impl LocalEngine {
             result["state"] = json!({"observationId":observation.observation_id,"text":summarize(&observation),"observation":observation});
         }
         if request.capture && result["status"] == "completed" {
-            match self.guarded_capture(
-                CaptureOptions {
-                    target: AppTarget::Query { query: request.app },
-                    window_id: None,
-                },
-                control,
-            ) {
-                Ok(capture) => {
-                    result["screenshot"] = serde_json::to_value(capture)
-                        .map_err(|_| fail("capture_failed", "Cannot encode teach screenshot"))?
+            let screenshot = self
+                .guarded_capture(
+                    CaptureOptions {
+                        target: AppTarget::Query { query: request.app },
+                        window_id: None,
+                    },
+                    control,
+                )
+                .and_then(|capture| {
+                    let mut response = EngineResponse::Capture(capture);
+                    if control.artifact_output() {
+                        self.detach_capture_artifact(&mut response, control)?;
+                    }
+                    let EngineResponse::Capture(capture) = response else {
+                        unreachable!("capture preparation preserves its response variant");
+                    };
+                    serde_json::to_value(capture)
+                        .map_err(|_| fail("capture_failed", "Cannot encode teach screenshot"))
+                });
+            match screenshot {
+                Ok(image) => result["screenshot"] = image,
+                Err(error) if control.artifact_output() => {
+                    // Optional image failure does not undo or repeat completed Teach actions.
+                    result["captureError"] =
+                        json!({"code":error.code(),"message":error.to_string(),"replay":false});
+                    result["requiresObservation"] = json!(true);
                 }
                 Err(error) => result["captureError"] = json!({"code":error.code()}),
             }

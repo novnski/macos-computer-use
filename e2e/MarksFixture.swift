@@ -15,9 +15,7 @@ import Foundation
 // needed, and only then made visible (placeBehindUser). Each process quits on "quit" and after a
 // fixed lifetime. State is JSON: every drawn control's frame, every click and what it hit.
 
-// The test explicitly positions windows on the Agent Desk. AppKit otherwise constrains a
-// newly launched panel to the primary screen before its first order-in. Safety is still
-// checked by placeBehindUser while alpha is zero before anything becomes visible.
+// Preserve explicit fixture coordinates until the alpha-zero order check passes.
 final class FixturePanel: NSPanel {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
@@ -189,6 +187,8 @@ func record() {
             case "close-sheet":
                 if let sheet = window.attachedSheet { window.endSheet(sheet) }
             case "draw-alert": board.fakeAlert = true; board.needsDisplay = true; events.append("draw-alert")
+            case "show-contour-panels": board.showContourPanels = true; board.needsDisplay = true
+            case "clear-contour-panels": board.showContourPanels = false; board.needsDisplay = true
             case "quit": NSApp.terminate(nil)
             case "clear-alert": board.fakeAlert = false; board.needsDisplay = true; events.append("clear-alert")
             default: break
@@ -204,6 +204,7 @@ func record() {
         state["controls"] = board.controls.map { ["key": $0.key, "kind": $0.kind, "text": $0.text, "rect": screen($0.rect)] }
         state["labels"] = board.labels.map { ["key": $0.key, "text": $0.text, "rect": screen($0.rect)] }
         state["content"] = screen(board.content)
+        state["contourPanels"] = board.contourPanels.map(screen)
         state["overlay"] = overlay.map { topLeft($0.frame) } ?? NSNull()
         state["overlayWindowId"] = overlay?.windowNumber ?? NSNull()
         state["sheetOpen"] = window.attachedSheet != nil
@@ -266,7 +267,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
             window.title = "Marks Canvas Fixture"
             window.contentView = board
-            placeBehindUser(window, above: nil, label: "board")
+            let at = arguments.first { $0.hasPrefix("--at=") }?.dropFirst(5).split(separator: ",").compactMap { Double($0) }
+            if let at = at, at.count == 2 { window.setFrameTopLeftPoint(NSPoint(x: at[0], y: primaryHeight - at[1])) }
+            let above = arguments.first { $0.hasPrefix("--above=") }.flatMap { Int($0.dropFirst(8)) }
+            placeBehindUser(window, above: above, label: "board")
         }
         // Never outlive a crashed or interrupted suite for long.
         DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "board" ? 900 : 300)) { NSApp.terminate(nil) }
@@ -290,7 +294,8 @@ if mode == "window-order" {
         let visible = screen.visibleFrame
         return ["frame": topLeft(screen.frame), "visible": ["x": Double(visible.minX), "y": Double(primaryHeight - visible.maxY), "width": Double(visible.width), "height": Double(visible.height)]]
     }
-    let report: [String: Any] = ["frontmostPid": Int(front?.processIdentifier ?? 0), "frontmostBundleId": front?.bundleIdentifier ?? "", "windows": rows, "screens": screens]
+    let pointer = NSEvent.mouseLocation
+    let report: [String: Any] = ["pointer": ["x": Double(pointer.x), "y": Double(primaryHeight - pointer.y)], "frontmostPid": Int(front?.processIdentifier ?? 0), "frontmostBundleId": front?.bundleIdentifier ?? "", "windows": rows, "screens": screens]
     if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) { FileHandle.standardOutput.write(data) }
     exit(0)
 }

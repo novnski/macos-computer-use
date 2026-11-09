@@ -7,6 +7,7 @@ include!("service_implicit_observe_window.inc.rs");
 include!("service_perception_publication.inc.rs");
 impl LocalEngine {
     pub(crate) fn perception_session_cleanup_ready(&self, session: &str) -> bool {
+        if !self.capture_artifacts.quiescent(session) { return false; }
         #[cfg(target_os = "macos")]
         {
             native::capture_jobs_for_session(session) == 0
@@ -39,7 +40,7 @@ impl LocalEngine {
         state.prune();
         match request {
             EngineRequest::SessionDisconnected => state.clear_session(control.session_id()),
-            EngineRequest::TurnEnded { session_id } => state.clear_session(session_id),
+            EngineRequest::TurnEnded { session_id } => { state.clear_session(session_id); self.capture_artifacts.reset(session_id); },
             request if is_native_mutation(request) => {
                 state.generation = state.generation.wrapping_add(1);
                 if let Some(value) = state.retained.get_mut(control.session_id()) {
@@ -177,6 +178,9 @@ fn perception_image(
         perception_state::screen_rect(source.frame, source.pixel_width, source.pixel_height, crop);
     let inside = perception::regions_in(&source.redacted_regions, points);
     PerceptionImage {
+        artifact: None,
+        authority_mode: retained.authority_mode,
+        coordinate_input: (retained.authority_mode == ObservationAuthorityMode::RetainedElementsOnly).then_some(false),
         annotated: None,
         mark_count: None,
         display_id: None,
@@ -184,6 +188,9 @@ fn perception_image(
         window_id: source.window_id,
         mime_type: encoded.mime_type,
         data: encoded.data,
+        source_bindings: source.source_identity.as_ref().map(|identity| vec![crate::CaptureSourceBinding {
+            app: serde_json::json!(&source.app), identity: identity.clone(),
+        }]),
         pixel_width: encoded.width,
         pixel_height: encoded.height,
         source_pixel_width: source.pixel_width,

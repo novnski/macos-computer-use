@@ -5,7 +5,7 @@ import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { publicCatalogBaseline } from "./public-catalog-baseline.js";
+import { publicReleaseCatalog } from "./public-release-catalog.js";
 import { eventually, processEnv } from "./rust-action-settle-helpers.js";
 import { resultText } from "./rust-js-connection.js";
 
@@ -23,7 +23,8 @@ export async function verifyProductionCatalog(
   );
   const clients: Client[] = [];
   const records: unknown[] = [];
-  const expected = await publicCatalogBaseline(root);
+  const expected = await publicReleaseCatalog(root);
+  const expectedNames = expected.map((tool) => String(tool.name)).sort();
   const open = async (
     name: string,
     profile = "full",
@@ -69,26 +70,35 @@ export async function verifyProductionCatalog(
       },
     );
     assert.equal(discovered.exitCode, 0, discovered.stderr.toString());
-    assert.equal(JSON.parse(discovered.stdout.toString()).tools.length, 42);
+    const discoveredTools = JSON.parse(discovered.stdout.toString()).tools as {
+      name: string;
+    }[];
+    assert.deepEqual(
+      discoveredTools.map((tool) => tool.name).sort(),
+      expectedNames,
+    );
     const direct = await open("claude-code");
     const catalog = await direct.listTools();
-    assert.equal(catalog.tools.length, 42);
+    assert.deepEqual(
+      catalog.tools.map((tool) => tool.name).sort(),
+      expectedNames,
+    );
     for (const tool of catalog.tools) {
-      const legacy = expected.find((row) => row.name === tool.name);
-      assert.ok(legacy, `unexpected production tool ${tool.name}`);
+      const declared = expected.find((row) => row.name === tool.name);
+      assert.ok(declared, `unexpected production tool ${tool.name}`);
       assert.deepEqual(
         tool.inputSchema,
-        legacy.inputSchema,
+        declared.inputSchema,
         `${tool.name} input compatibility`,
       );
       assert.deepEqual(
         tool.annotations,
-        legacy.annotations,
+        declared.annotations,
         `${tool.name} annotation compatibility`,
       );
       assert.deepEqual(
         tool.outputSchema,
-        legacy.outputSchema,
+        declared.outputSchema,
         `${tool.name} output schema compatibility`,
       );
       assert.doesNotMatch(tool.name, /^mcu_/);

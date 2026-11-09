@@ -100,6 +100,9 @@ impl LocalEngine {
             return Err(EngineError::ScreenRecordingConsentRequired);
         }
         for window in &capture.windows {
+            if window.source_identity.as_ref().is_none_or(|identity| crate::process_owner_identity(window.app.pid).ok().as_ref() != Some(identity)) {
+                return Err(perception::error("capture_target_unavailable", "Display source process identity changed"));
+            }
             self.require_operator(control, &window.app)?;
             native::recording_publication_allowed(&window.app, control)?;
         }
@@ -182,6 +185,9 @@ fn perception_display_image(
         .collect::<Vec<_>>();
     let inside = perception::regions_in(&all, points);
     PerceptionImage {
+        artifact: None,
+        authority_mode: ObservationAuthorityMode::Standard,
+        coordinate_input: None,
         annotated: None,
         mark_count: None,
         capture_id: retained.id.clone(),
@@ -189,6 +195,9 @@ fn perception_display_image(
         window_id: 0,
         mime_type: encoded.mime_type,
         data: encoded.data,
+        source_bindings: source.windows.iter().map(|window| window.source_identity.as_ref().map(|identity| crate::CaptureSourceBinding {
+            app: serde_json::json!(&window.app), identity: identity.clone(),
+        })).collect(),
         pixel_width: encoded.width,
         pixel_height: encoded.height,
         source_pixel_width: source.pixel_width,

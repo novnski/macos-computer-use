@@ -180,9 +180,10 @@ Failure inventory, written before implementation:
 
 `rust-distribution` answers the alert the way the user who started that capture would. After active
 `doctor`, whose 2×2 probe is the build's first capture, `e2e/CaptureAlert.swift` waits up to 12 s for
-a UserNotificationCenter alert whose text names "macOS Computer Use". It records every text and
-button title and presses `Allow`, falling back to a title that starts with "Allow". It presses
-nothing else. The suite then waits until lifecycle status reports
+a UserNotificationCenter alert with the exact macOS capture-consent sentence naming either
+`macOS Computer Use Worker` or `.macos-computer-use-rollback`. It records every text and button title
+and presses only the exact `Allow` button. The rollback alias comes from this suite's own
+interrupted-install recovery scenario. The suite then waits until lifecycle status reports
 `pendingCaptureConfirmation: false` before it captures. The helper refuses to run without
 Accessibility rather than report "absent".
 
@@ -202,12 +203,30 @@ Observed on macOS 27.0 in session `2026-11-08T00-27-00-095Z`:
 
 The helper finds the notification agent through the on-screen window list as well as NSWorkspace.
 NSWorkspace's process list changes only while the main run loop runs, so a polling tool would never
-see an agent that launched after it started. The guest approval watcher in
-`scripts/vm-e2e-swift.ts` matches this alert's text and `Allow` button, but it polls NSWorkspace
-the same way and has never pressed it. That stale list is the likely reason; it is not proven. Cleanup sweeps for any remaining alert, answers it, and fails the
-suite if it found one, then uninstalls (retrying once after a late alert). The permission-window
-watch still fails on any protected window except the alert the suite answered: same process, shown
-between the triggering capture and the alert's disappearance.
+see an agent that launched after it started.
+
+### Cross-suite notification lifetime
+
+The full matrix `2026-11-08T15-04-43-335Z` identifies the contamination source. Distribution's
+interrupted-install case renames the predecessor to `.macos-computer-use-rollback.app` before
+restoring it. macOS subsequently names its capture-consent alert `.macos-computer-use-rollback`.
+The old product-name substring matcher recorded that alert under `others`, reported `absent`, and
+left it open. The independent prompt watch recorded PID 7290 with a layer-8 18×27 window at
+15:25:52.914 UTC. Later `native-actions` refused its hover because that same protected owner covered
+the target point. The dimensions alone did not identify a harmless window.
+
+Before installation, a read-only AX notification snapshot must be empty. An existing notification
+fails the suite with its text/buttons retained and without pressing it. Once this suite attempts a
+capture, its exact known consent alerts may be answered. Cleanup runs even after an earlier
+assertion fails, preserves the original failure and records any cleanup failure separately. A late
+alert found only in cleanup still fails the suite. The permission-window watch remains strict and
+must have started. Its only exception remains the expected alert answered during the triggering
+capture's time span by the same notification-agent process.
+
+These changes require fresh macOS 27 VM acceptance. Run `rust-distribution` followed by
+`native-actions`, retain both `result.json` files and distribution's `prompt-watch.json`, and require
+no unknown prompts, no remaining capture-consent alert, and a passing native hover. A later unknown
+prompt must remain a failure rather than being dismissed or excluded by size.
 
 ## Install recovery coverage
 

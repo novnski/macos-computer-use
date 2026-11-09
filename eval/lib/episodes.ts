@@ -8,6 +8,7 @@ import {
   runEpisode,
 } from "./agent.js";
 import { type ModelClient, pricingProvenance } from "./models.js";
+import type { Build } from "./product.js";
 import {
   accountedModel,
   authorizedBenchmarkUsd,
@@ -20,7 +21,10 @@ import type { Guest, Provider } from "./vm.js";
 
 // ---------------------------------------------------------------- progress
 type Progress = { done: Map<string, EpisodeResult>; spentUsd: number };
-async function readProgress(directory: string): Promise<Progress> {
+async function readProgress(
+  directory: string,
+  runtime: Build["runtime"],
+): Promise<Progress> {
   const text = await readFile(
     resolve(directory, "progress.jsonl"),
     "utf8",
@@ -50,7 +54,7 @@ async function readProgress(directory: string): Promise<Progress> {
     const receipt = JSON.parse(await readFile(previous, "utf8"));
     if (
       receipt.version !== 2 ||
-      receipt.runtime !== "rust" ||
+      receipt.runtime !== runtime ||
       receipt.spendComplete !== true ||
       !Number.isFinite(receipt.spentUsd) ||
       receipt.spentUsd < 0
@@ -100,7 +104,7 @@ function summaryMarkdown(
 
 /** Runs the plan's unfinished episodes in order, one at a time, appending progress after each. */
 export async function execute(options: {
-  hostBuild: () => Promise<unknown>;
+  hostBuild: () => Promise<Build>;
   directory: string;
   title: string;
   provider: Provider;
@@ -122,13 +126,16 @@ export async function execute(options: {
 }) {
   const { directory, provider, model, limits } = options;
   const excluded = options.excluded ?? [];
+  const build = await options.hostBuild();
+  const runtime = build.runtime;
   await mkdir(directory, { recursive: true });
   const planPath = resolve(directory, "plan.json");
   const plan = existsSync(planPath)
     ? JSON.parse(await readFile(planPath, "utf8"))
     : {
         version: 2,
-        runtime: "rust",
+        runtime,
+        build,
         pricing: pricingProvenance,
         createdAt: new Date().toISOString(),
         provider: provider.name,
@@ -136,12 +143,11 @@ export async function execute(options: {
         client: model.name,
         limits,
         maxUsd: options.maxUsd,
-        build: await options.hostBuild(),
         tasks: options.tasks.map((task) => task.id),
       };
   if (
     plan.version !== 2 ||
-    plan.runtime !== "rust" ||
+    plan.runtime !== runtime ||
     !Number.isFinite(plan.maxUsd) ||
     plan.maxUsd <= 0
   )
@@ -150,8 +156,29 @@ export async function execute(options: {
     );
   if (Number(plan.maxUsd) < options.maxUsd)
     throw new Error("Resume cannot enlarge the original approved run budget");
-  if (plan.model !== model.model || plan.provider !== provider.name)
+  if (
+    plan.model !== model.model ||
+    plan.provider !== provider.name ||
+    plan.client !== model.name
+  )
     throw new Error("Resume model/provider differs from the approved plan");
+  for (const key of [
+    "runtime",
+    "commit",
+    "serverTree",
+    "workerBuildId",
+    "cliBuildId",
+    "manifestSha256",
+  ] as const) {
+    if (plan.build?.[key] !== build[key])
+      throw new Error(`Resume build identity changed: ${key}`);
+  }
+  if (
+    JSON.stringify(plan.build?.guestNode ?? null) !==
+    JSON.stringify(build.guestNode ?? null)
+  ) {
+    throw new Error("Resume guest interpreter changed");
+  }
   // Resuming with a wider selection (a pilot, then the suite) extends the recorded plan.
   const added = options.tasks
     .map((task) => task.id)
@@ -162,7 +189,7 @@ export async function execute(options: {
   plan.excluded = excluded;
   if (!existsSync(planPath) || added.length || excludedChanged)
     await writeFile(planPath, JSON.stringify(plan, null, 2));
-  const progress = await readProgress(directory);
+  const progress = await readProgress(directory, runtime);
   const allowance = options.aggregateLedger
     ? await openAllowance(options.aggregateLedger, directory, progress.spentUsd)
     : undefined;
@@ -211,6 +238,7 @@ export async function execute(options: {
         attempt === 1 ? "" : `attempt-${attempt}`,
       );
       let guest: Guest | undefined;
+      const cleanupErrors: string[] = [];
       try {
         guest = await provider.start(`${planned.id.slice(0, 8)}-${attempt}`);
         result = await runEpisode({
@@ -244,8 +272,49 @@ export async function execute(options: {
           JSON.stringify(result, null, 2),
         );
       } finally {
-        await guest?.dispose().catch(() => undefined);
-        await prepared.cleanup().catch(() => undefined);
+        try {
+          await guest?.dispose();
+        } catch (error) {
+          cleanupErrors.push(`guest disposal: ${String(error)}`);
+        }
+        try {
+          await prepared.cleanup();
+        } catch (error) {
+          cleanupErrors.push(`task cleanup: ${String(error)}`);
+        }
+      }
+      if (cleanupErrors.length) {
+        const knownSpentUsd = Math.max(budget.spentUsd, budget.knownSpentUsd);
+        if (budget.spendComplete) budget.spentUsd = knownSpentUsd;
+        await writeFile(
+          resolve(episodeDir, "cleanup.json"),
+          JSON.stringify(
+            {
+              outcome: "failed",
+              errors: cleanupErrors,
+              priorStatus: result.status,
+              priorPassedGrader: result.passedGrader,
+              spendComplete: budget.spendComplete,
+              knownSpentUsd,
+              reservedUsd: budget.reservedUsd,
+            },
+            null,
+            2,
+          ),
+        );
+        result = {
+          ...result,
+          status: "infrastructure",
+          score: 0,
+          passedGrader: undefined,
+          error: [result.error, ...cleanupErrors].filter(Boolean).join(" | "),
+        };
+        await writeFile(
+          resolve(episodeDir, "summary.json"),
+          JSON.stringify(result, null, 2),
+        );
+        stopped = `Episode cleanup or integrity verification failed during ${planned.id}`;
+        break;
       }
       // An environment failure is retried once through the same provider; model outcomes never are.
       if (result.status !== "infrastructure" || !budget.spendComplete) break;
@@ -265,6 +334,7 @@ export async function execute(options: {
         "Model request spending is unresolved; reconcile before any retry or next family";
       break;
     }
+    if (stopped) break;
     if (result.status === "run_cost_cap") {
       stopped = `${capLabel} reached during ${result.task}`;
       break;
@@ -279,7 +349,8 @@ export async function execute(options: {
     JSON.stringify(
       {
         version: 2,
-        runtime: "rust",
+        runtime,
+        build,
         pricing: pricingProvenance,
         spendComplete: budget.spendComplete,
         knownSpentUsd: Math.max(budget.spentUsd, budget.knownSpentUsd),

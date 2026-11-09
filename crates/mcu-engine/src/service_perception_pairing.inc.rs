@@ -1,3 +1,5 @@
+include!("service_perception_prefix.inc.rs");
+
 // Classification of one paired-read attempt (docs/features/rust-paired-coherence.md).
 
 /// What an attempt's two reads and the AX monitor say about the image between them.

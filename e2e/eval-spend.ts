@@ -5,6 +5,7 @@
 // See docs/features/evaluation-spend-ledger.md. The ledger here is a temporary fixture file.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { resolve } from "node:path";
@@ -27,10 +28,27 @@ const root = resolve(import.meta.dir, "..");
 if (process.argv[2] === "child") {
   const directory = process.argv[3];
   assert.ok(directory.startsWith(`${root}/artifacts/`));
-  const provider = new LocalProvider(
+  const local = new LocalProvider(
     root,
     process.env.MACOS_COMPUTER_USE_APP_PATH as string,
   );
+  const provider =
+    process.env.MCU_EVAL_SPEND_DISPOSE_FAILURE === "1"
+      ? {
+          name: local.name,
+          preflight: () => local.preflight(),
+          start: async (episode: string) => {
+            const guest = await local.start(episode);
+            return {
+              ...guest,
+              dispose: async () => {
+                await guest.dispose();
+                throw new Error("fixture post-episode inventory mismatch");
+              },
+            };
+          },
+        }
+      : local;
   await execute({
     hostBuild: async () => benchmarkBuild(root),
     directory,
@@ -73,7 +91,15 @@ if (process.argv[2] === "child") {
   let countRequests = 0;
   // lost: the second model response is dropped. retry: every second token count fails, which
   // ends the attempt as infrastructure with its spending settled, so the episode is retried.
-  let fixtureMode: "lost" | "retry" = "lost";
+  let fixtureMode: "lost" | "retry" | "done" = "lost";
+  let fixtureGeo: "global" | "us" | undefined = "global";
+  let geoRun: string | undefined;
+  const pendingGeoRequests: {
+    run: string;
+    aggregate: { spendComplete: boolean; reservedUsd: number };
+    local: { spendComplete: boolean; reservedUsd: number };
+  }[] = [];
+
   const server = createServer((connection) => {
     connections.add(connection);
     connection.once("close", () => connections.delete(connection));
@@ -108,6 +134,11 @@ if (process.argv[2] === "child") {
         .toString()
         .split(" ")[1]
         .split("?")[0];
+      assert.equal(
+        request.inference_geo,
+        undefined,
+        "runner overrode workspace inference geography",
+      );
       if (path === "/v1/messages/count_tokens") {
         countRequests++;
         if (fixtureMode === "retry" && countRequests % 2 === 0) {
@@ -129,6 +160,14 @@ if (process.argv[2] === "child") {
       assert.equal(request.fallbacks, undefined);
       assert.equal(request.cache_control.ttl, "5m");
       calls++;
+      if (geoRun)
+        pendingGeoRequests.push({
+          run: geoRun,
+          aggregate: JSON.parse(readFileSync(ledger, "utf8")).runs[geoRun],
+          local: JSON.parse(
+            readFileSync(resolve(geoRun, "spend-state.json"), "utf8"),
+          ),
+        });
       if (fixtureMode === "lost" && calls > 1) {
         connection.destroy();
         return;
@@ -138,21 +177,25 @@ if (process.argv[2] === "child") {
         type: "message",
         role: "assistant",
         model: "claude-sonnet-5-5",
-        content: [
-          {
-            type: "tool_use",
-            id: "toolu_fixture",
-            name: "js",
-            input: { code: "nodeRepl.write('cost-ledger-fixture')" },
-          },
-        ],
-        stop_reason: "tool_use",
+        content:
+          fixtureMode === "done"
+            ? [{ type: "text", text: "DONE cleanup fixture" }]
+            : [
+                {
+                  type: "tool_use",
+                  id: "toolu_fixture",
+                  name: "js",
+                  input: { code: "nodeRepl.write('cost-ledger-fixture')" },
+                },
+              ],
+        stop_reason: fixtureMode === "done" ? "end_turn" : "tool_use",
         stop_sequence: null,
         usage: {
           input_tokens: 20,
           output_tokens: 10,
-          cache_read_input_tokens: 0,
-          cache_creation_input_tokens: 0,
+          cache_read_input_tokens: geoRun ? 30 : 0,
+          cache_creation_input_tokens: geoRun ? 40 : 0,
+          ...(fixtureGeo === undefined ? {} : { inference_geo: fixtureGeo }),
         },
       });
       connection.end(
@@ -337,6 +380,115 @@ if (process.argv[2] === "child") {
     assert(Math.abs(status.spentUsd - (1 + retryReceipt.spentUsd)) < 1e-9);
     assert.deepEqual(status.unresolved, []);
     assert.equal(status.runs[retryDirectory].spendComplete, true);
+
+    fixtureMode = "done";
+    const beforeCleanup = calls;
+    const cleanupRun = await episode(
+      "run-cleanup-failed",
+      "run-cleanup-failed",
+      { MCU_EVAL_SPEND_DISPOSE_FAILURE: "1" },
+    );
+    assert.equal(cleanupRun.exit, 0, cleanupRun.stderr);
+    assert.equal(
+      calls - beforeCleanup,
+      1,
+      "cleanup failure replayed the settled fixture episode",
+    );
+    const cleanupDirectory = resolve(directory, "run-cleanup-failed");
+    const cleanupResult = await readJson(
+      resolve(cleanupDirectory, "run-result.json"),
+    );
+    const cleanupProof = await readJson(
+      resolve(cleanupDirectory, "episodes/durable-spend/cleanup.json"),
+    );
+    const cleanupSummary = await readJson(
+      resolve(cleanupDirectory, "episodes/durable-spend/summary.json"),
+    );
+    assert.equal(cleanupProof.priorStatus, "done");
+    assert.match(
+      cleanupProof.errors.join(" "),
+      /fixture post-episode inventory mismatch/,
+    );
+    assert.equal(cleanupSummary.status, "infrastructure");
+    assert.ok(cleanupSummary.usage.input > 0 && cleanupSummary.costUsd > 0);
+    assert.equal(cleanupResult.infrastructureFailures, 1);
+    assert.match(
+      cleanupResult.stopped,
+      /cleanup or integrity verification failed/,
+    );
+    assert.equal(cleanupResult.spendComplete, true);
+    assert.ok(Math.abs(cleanupResult.spentUsd - singleCallUsd) < 1e-9);
+    assert.equal(cleanupResult.knownSpentUsd, cleanupResult.spentUsd);
+    const cleanupLedgerEntry = (await readJson(ledger)).runs[cleanupDirectory];
+    assert.equal(cleanupLedgerEntry.spendComplete, true);
+    assert.equal(cleanupLedgerEntry.knownSpentUsd, cleanupResult.spentUsd);
+    assert.equal(cleanupLedgerEntry.reservedUsd, 0);
+    runs.push({ cleanupProof, cleanupResult });
+
+    // Independent fixture arithmetic for 61,024 reserved input and 64 maximum output tokens.
+    const expectedReserve = 0.16852;
+    for (const geo of ["global", "us", undefined] as const) {
+      fixtureGeo = geo;
+      const name = `run-geo-${geo ?? "missing"}`;
+      geoRun = resolve(directory, name);
+      const beforeGeo: number = calls;
+      const result = await episode(name, name);
+      assert.equal(result.exit, 0, result.stderr);
+      assert.equal(calls - beforeGeo, 1, "geo response was replayed");
+      const pending = pendingGeoRequests.at(-1);
+      assert.equal(pending?.run, geoRun);
+      assert.ok(pending);
+      for (const entry of [pending.aggregate, pending.local]) {
+        assert.equal(entry.spendComplete, false);
+        assert.ok(Math.abs(entry.reservedUsd - expectedReserve) < 1e-12);
+      }
+      const receipt = await readJson(resolve(geoRun, "run-result.json"));
+      const entry = (await readJson(ledger)).runs[geoRun];
+      assert.equal(receipt.pricing.inferenceGeo.reservationMultiplier, 1.1);
+      if (geo) {
+        const expected = geo === "global" ? 0.000243 : 0.0002673;
+        assert.equal(receipt.spendComplete, true);
+        assert.ok(Math.abs(receipt.spentUsd - expected) < 1e-12);
+        assert.equal(entry.knownSpentUsd, receipt.spentUsd);
+        assert.equal(entry.reservedUsd, 0);
+        const transcript = await readFile(
+          resolve(geoRun, "episodes/durable-spend/transcript.jsonl"),
+          "utf8",
+        );
+        const reply = JSON.parse(transcript.split("\n")[0]).reply;
+        assert.equal(reply.inferenceGeo, geo);
+        assert.ok(Math.abs(reply.costUsd - expected) < 1e-12);
+      } else {
+        assert.equal(receipt.spendComplete, false);
+        assert.equal(receipt.spentUsd, null);
+        assert.equal(receipt.reservedUsd, pending.aggregate.reservedUsd);
+        assert.deepEqual(entry, pending.aggregate);
+        const state = await readJson(resolve(geoRun, "spend-state.json"));
+        assert.deepEqual(state, pending.local);
+        const summary = await readJson(
+          resolve(geoRun, "episodes/durable-spend/summary.json"),
+        );
+        assert.match(
+          summary.error,
+          /inference geography is missing or unsupported/,
+        );
+        assert.match(receipt.stopped, /Model request spending is unresolved/);
+      }
+      runs.push({ geo: geo ?? "missing", pending, receipt });
+    }
+    geoRun = undefined;
+    const beforeBlocked = calls;
+    const blockedGeo = await episode(
+      "run-after-missing-geo",
+      "run-after-missing-geo",
+    );
+    assert.notEqual(blockedGeo.exit, 0);
+    assert.match(blockedGeo.stderr, /Unresolved model spending/);
+    assert.equal(
+      calls,
+      beforeBlocked,
+      "missing geography allowed another request",
+    );
 
     // The production path cannot be redirected outside a test VM.
     const outsideVm = await spendCli([], "spend-outside-vm", {

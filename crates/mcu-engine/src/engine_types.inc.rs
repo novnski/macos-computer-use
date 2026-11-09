@@ -343,6 +343,8 @@ pub struct LateAction {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionResult {
+    #[serde(default)]
+    pub authority_mode: ObservationAuthorityMode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

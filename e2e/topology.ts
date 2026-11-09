@@ -33,6 +33,7 @@ export type FixtureWindow = {
   fullScreen: boolean;
   visible: boolean;
   onActiveSpace: boolean;
+  key: boolean;
   screen: number;
   order: number;
 };
@@ -44,6 +45,7 @@ export type FixtureState = {
   windows: FixtureWindow[];
 };
 export type Snapshot = {
+  onScreenWindowOrder: number[];
   windows: {
     windowId: number;
     pid: number;

@@ -87,6 +87,9 @@ impl Catalog {
     pub fn list(&self, single_form: bool) -> Vec<Tool> {
         self.tools
             .iter()
+            .filter(|tool| {
+                mcu_engine::AGENT_DESK_RELEASE_AVAILABLE || tool.name != "macos_agent_desk"
+            })
             .cloned()
             .map(|mut tool| {
                 if single_form {

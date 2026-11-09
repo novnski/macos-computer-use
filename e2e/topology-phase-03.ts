@@ -167,11 +167,18 @@ export async function phase3(suiteContext: {
   );
   const farRight =
     Math.max(...displays.map((d) => d.bounds.x + d.bounds.width)) + 400;
+  const beforeOffscreen = byTitle(await fixtureState(), "Fixed").frame;
   await guarded("off-screen refusal", () =>
     windowOp(
       { operation: "set_frame", windowId: fixed.windowNumber, x: farRight },
       "frame_offscreen",
     ),
+  );
+  const afterOffscreen = byTitle(await fixtureState(), "Fixed").frame;
+  check(
+    "off-screen refusal left the target frame unchanged",
+    near(afterOffscreen, beforeOffscreen, 0),
+    { beforeOffscreen, afterOffscreen },
   );
   await windowOp({ operation: "set_frame", x: 10 }, "window_required");
   const foreignWindow = layoutWindows.find(

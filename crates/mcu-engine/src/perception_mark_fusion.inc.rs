@@ -119,6 +119,7 @@ fn fuse_marks(
     options: &MarkOptions,
     control: &RequestControl,
     deadline: Instant,
+    diagnostics: Option<&MarkDiagnostics>,
 ) -> Result<FusedMarks, EngineError> {
     let mut ax_text = Vec::new();
     let mut ax = Vec::new();
@@ -199,6 +200,10 @@ fn fuse_marks(
         }
         candidates.push(shape);
     }
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.marks("candidate-shapes", &candidates);
+        diagnostics.marks("candidate-text", &text);
+    }
     candidates.sort_by(|a, b| {
         (a.source == "rect")
             .cmp(&(b.source == "rect"))
@@ -225,10 +230,21 @@ fn fuse_marks(
             merged.push(shape);
         }
     }
+    // Unsupported rectangles may corroborate a contour during merging, but cannot
+    // suppress a supported child if they will not survive as marks themselves.
+    merged.retain(|shape| {
+        shape
+            .sources
+            .iter()
+            .any(|source| ["contour", "region"].contains(&source.as_str()))
+    });
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.marks("merged-shapes", &merged);
+    }
     let mut keep = vec![true; merged.len()];
     for (index, outer) in merged.iter().enumerate() {
         mark_checkpoint(control, deadline)?;
-        let inner = merged
+        let mut inner = merged
             .iter()
             .enumerate()
             .filter(|(other, shape)| {
@@ -238,34 +254,57 @@ fn fuse_marks(
             })
             .map(|(index, _)| index)
             .collect::<Vec<_>>();
-        let text_inside = text
+        // A nested contour chain is one control. Any branching descendants still
+        // identify a container, even when enclosed by another intermediate shape.
+        inner.sort_by(|left, right| {
+            mark_area(merged[*right].bounds).total_cmp(&mark_area(merged[*left].bounds))
+        });
+        let only = inner.first().copied();
+        let multiple_children = inner
+            .windows(2)
+            .any(|pair| !mark_contains(merged[pair[0]].bounds, merged[pair[1]].bounds, 0.0));
+        // Vision can split one visible line into several OCR observations. Use the
+        // same row criterion as the final reading order before classifying a panel.
+        let mut text_rows: Vec<ElementFrame> = Vec::new();
+        for line in text
             .iter()
             .filter(|line| mark_contains(outer.bounds, line.bounds, 2.0))
-            .count();
-        if inner.len() >= 2 || text_inside >= 3 {
+        {
+            if !text_rows.iter().any(|row| {
+                (mark_center(*row)[1] - mark_center(line.bounds)[1]).abs()
+                    < (row.height.min(line.bounds.height) / 2.0).max(6.0)
+            }) {
+                text_rows.push(line.bounds);
+                if text_rows.len() == 3 {
+                    break;
+                }
+            }
+        }
+        let text_inside = text_rows.len();
+        if multiple_children || text_inside >= 3 {
             keep[index] = false;
             continue;
         }
-        if let Some(only) = inner.first() {
-            let knob = merged[*only].bounds;
+        if let Some(only) = only {
+            let knob = merged[only].bounds;
             if outer.bounds.height < knob.height * 1.6
                 && outer.bounds.width > knob.width * 3.0
                 && text_inside == 0
             {
                 keep[index] = false;
             } else {
-                keep[*only] = false;
+                keep[only] = false;
             }
         }
     }
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.rows("container-filter", merged.len(), merged.iter().enumerate().map(|(index, mark)| serde_json::json!({
+            "index": index, "bounds": mark.bounds, "sources": mark.sources, "kept": keep[index],
+        })));
+    }
     let mut controls = Vec::new();
     for (index, shape) in merged.into_iter().enumerate() {
-        if !keep[index]
-            || !shape
-                .sources
-                .iter()
-                .any(|source| ["contour", "region"].contains(&source.as_str()))
-        {
+        if !keep[index] {
             continue;
         }
         let rect = shape.bounds;
@@ -296,6 +335,27 @@ fn fuse_marks(
                 .filter(|shape| mark_contains(item.mark.bounds, shape.mark.bounds, 3.0))
                 .count()
                 < 2
+    });
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.rows(
+            "visual-controls",
+            controls.len(),
+            controls.iter().map(|item| {
+                serde_json::json!({
+                    "bounds": item.mark.bounds, "sources": item.mark.sources,
+                })
+            }),
+        );
+    }
+    // A single OCR label cannot belong to multiple independent visual controls.
+    // Such lines are commonly neighbouring toolbar glyphs misread as text.
+    text.retain(|line| {
+        controls
+            .iter()
+            .filter(|shape| mark_contains_point(line.bounds, mark_center(shape.mark.bounds)))
+            .take(2)
+            .count()
+            < 2
     });
     let mut text_marks = Vec::new();
     for line in &text {

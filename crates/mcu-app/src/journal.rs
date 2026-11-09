@@ -5,7 +5,7 @@ use std::{
     fs::{self, OpenOptions},
     hash::{Hash, Hasher},
     io::Write,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
 };
@@ -293,7 +293,13 @@ impl Journal {
             &serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?,
         )
     }
-    pub fn save_thumbnail(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+    pub fn save_thumbnail_checked(
+        &self,
+        id: &str,
+        bytes: &[u8],
+        validate: impl Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
+        validate()?;
         if bytes.len() > 256 * 1024 || !bytes.starts_with(&[0xff, 0xd8, 0xff]) {
             return Err("Thumbnail is not a bounded JPEG".into());
         }
@@ -344,6 +350,23 @@ impl Journal {
         file.write_all(bytes)
             .and_then(|()| file.sync_all())
             .map_err(|e| e.to_string())?;
+        let created = file.metadata().map_err(|error| error.to_string())?;
+        let validation = validate();
+        let linked =
+            fs::symlink_metadata(self.root.join(&name)).map_err(|error| error.to_string())?;
+        let same = linked.is_file()
+            && linked.dev() == created.dev()
+            && linked.ino() == created.ino()
+            && linked.len() == bytes.len() as u64;
+        if !same {
+            return Err("Thumbnail file identity changed before publication".into());
+        }
+        if let Err(error) = validation {
+            drop(file);
+            fs::remove_file(self.root.join(&name))
+                .map_err(|cleanup| format!("{error}; thumbnail cleanup failed: {cleanup}"))?;
+            return Err(error);
+        }
         if let Some(row) = state.rows.iter_mut().find(|r| r.id == id) {
             row.thumbnail = Some(name);
         }

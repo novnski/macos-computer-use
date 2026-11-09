@@ -198,6 +198,7 @@ impl LocalEngine {
         }
         let perceived = self.guarded_perceive_from_source(
             PerceptionOptions {
+                search: None,
                 observe: ObserveOptions::bounded(
                     AppTarget::Pid {
                         pid: stored.app.pid,
@@ -266,6 +267,7 @@ impl LocalEngine {
             .as_u64()
             .and_then(|id| u32::try_from(id).ok());
         let options = PerceptionOptions {
+            search: None,
             observe: ObserveOptions::bounded(
                 AppTarget::Pid { pid: app.pid },
                 saved_workflow::number(args, "limit", 1000) as usize,
@@ -319,10 +321,10 @@ impl LocalEngine {
             self.observation_store().retire(&observation.observation_id);
             saved_workflow::fail("capture_failed", "Cannot encode batch observation")
         })?;
-        result["screenshot"] = serde_json::to_value(screenshot).map_err(|_| {
+        result["screenshot"] = self.capture_image_value(screenshot, false, false, false, control).inspect_err(|_| {
             self.observation_store().retire(&observation.observation_id);
-            saved_workflow::fail("capture_failed", "Cannot encode batch screenshot")
         })?;
+        checkpoint()?;
         result["coherence"] = json!({"mode":"validated_before_after"});
         Ok(result)
     }

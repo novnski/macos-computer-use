@@ -219,6 +219,9 @@ impl LocalEngine {
                 let mut detail = serde_json::json!({
                     "surfaces": surfaces.iter().map(|row| wait_surface_json(row)).collect::<Vec<_>>(),
                 });
+                if state.since_start {
+                    detail["since"] = serde_json::json!("start_app");
+                }
                 if !state.baseline {
                     if event == "closed" && ids.is_empty() {
                         return Err(wait_condition_refused(

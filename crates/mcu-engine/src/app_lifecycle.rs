@@ -21,6 +21,7 @@ pub(crate) struct StartPlan {
     pub app: RunningApplication,
     pub documents: Vec<String>,
     pub baseline_window_ids: Vec<u32>,
+    pub wait_window_ids: Option<Vec<u32>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

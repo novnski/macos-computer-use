@@ -145,12 +145,15 @@ async function runProbe(
   );
   const result = await client.callTool(
     {
-      name: "macos_observe",
-      arguments: { app: String(pid), includeScreenshot: true, format: "json" },
+      name: "macos_screenshot",
+      arguments: { app: String(pid) },
     },
     { timeout: 60_000 },
   );
   const after = await readState(file);
+  await writeFile(`${file}.cmd.tmp`, "disarm-group");
+  await rename(`${file}.cmd.tmp`, `${file}.cmd`);
+  await waitFor(file, (value) => !value.groupArmed, "disarm group");
   const error = (
     result.structuredContent as
       | { error?: { code?: string; message?: string } }
@@ -170,9 +173,13 @@ async function runProbe(
   record.scanRefusalReason = scanRefusalReason(message);
   record.images = result.content.filter((item) => item.type === "image").length;
   assert.equal(
-    after.groupSwitches,
-    1,
-    "a real AX getter replaced the fixture group once",
+    after.groupArmed,
+    true,
+    "group mutation stays armed through retries",
+  );
+  assert.ok(
+    after.groupSwitches >= 2,
+    "real AX getters kept replacing the fixture group during pairing",
   );
   assert.equal(
     after.clicks,

@@ -261,6 +261,22 @@
         state: &StoredObservation,
         element_id: &str,
     ) -> Result<ValidatedTarget, EngineError> {
+        validated_target_inner(state, element_id, None)
+    }
+
+    fn validated_typing_target(
+        state: &StoredObservation,
+        element_id: &str,
+        deadline: Instant,
+    ) -> Result<ValidatedTarget, EngineError> {
+        validated_target_inner(state, element_id, Some(deadline))
+    }
+
+    fn validated_target_inner(
+        state: &StoredObservation,
+        element_id: &str,
+        typing_deadline: Option<Instant>,
+    ) -> Result<ValidatedTarget, EngineError> {
         if !permissions().accessibility {
             return Err(EngineError::AccessibilityNotAllowed);
         }
@@ -294,8 +310,16 @@
         let mut elements = Vec::with_capacity(state.options.limit.min(256));
         let mut validation_truncated = false;
         let mut selected = None;
-        let deadline = Instant::now() + VALIDATION_BUDGET;
-        let mut budget = NativeAxReadBudget::new(deadline);
+        let validation_path = typing_deadline.and_then(|_| typing_validation_path(state, element_id));
+        let deadline = typing_deadline.unwrap_or_else(|| Instant::now() + VALIDATION_BUDGET);
+        let mut budget = if validation_path.is_some() {
+            NativeAxReadBudget::successor(deadline)
+        } else {
+            NativeAxReadBudget::new(deadline)
+        };
+        let prior_child_counts = validation_path.as_ref().map(|_| {
+            state.elements.iter().map(|row| (row.id.clone(), row.child_count)).collect::<HashMap<_, _>>()
+        });
         let mut seen = HashSet::new();
         let mut cancelled = None;
         {
@@ -309,14 +333,18 @@
                 selected: &mut selected,
                 deadline,
                 seen: &mut seen,
-                prior_child_counts: None,
+                prior_child_counts: prior_child_counts.as_ref(),
                 control: None,
                 cancelled: &mut cancelled,
             };
-            for entry in observation_roots(&root) {
-                visit(&entry, 0, None, &mut traversal);
-                if traversal.selected.is_some() || traversal.rows.len() >= state.options.limit {
-                    break;
+            if let Some(path) = validation_path.as_ref() {
+                visit_typing_validation_path(path, &root, &mut traversal)?;
+            } else {
+                for entry in observation_roots(&root) {
+                    visit(&entry, 0, None, &mut traversal);
+                    if traversal.selected.is_some() || traversal.rows.len() >= state.options.limit {
+                        break;
+                    }
                 }
             }
         }
@@ -397,45 +425,7 @@
         })
     }
 
-    fn action_result(
-        app: RunningApplication,
-        element_id: &str,
-        action: &str,
-        started: Instant,
-    ) -> ActionResult {
-        ActionResult {
-            focus_guard_events:Vec::new(),
-            app,
-            element_id: element_id.to_string(),
-            action: action.to_string(),
-            dispatched: true,
-            late_action: None,
-            outcome: None,
-            replay: None,
-            requires_observation: true,
-            observation_id: None,
-            expires_in_ms: None,
-            elements: None,
-            truncated: None,
-            intervention: None,
-            foreground_lease: None,
-            key_route: None,
-            pointer_route: None,
-            hover: None,
-            scroll: None,
-            slider: None,
-            ax_scroll:None,
-            context_menu:None,
-            drag: None,
-            typing: None,
-            paste: None,
-            substitutions: None,
-            effect: None,
-            post_read_error: None,
-            difference: None,
-            elapsed_ms: started.elapsed().as_secs_f64() * 1_000.0,
-        }
-    }
+    include!("native_action_result.inc.rs");
 
     fn same_frame(current: Option<ElementFrame>, expected: Option<ElementFrame>) -> bool {
         let (Some(current), Some(expected)) = (current, expected) else {

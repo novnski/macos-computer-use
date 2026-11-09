@@ -4,6 +4,9 @@ import {
 } from "./retained-suite-coverage.js";
 // These lanes require explicit compiler shares, paired builds or a native display topology.
 export const explicitSuites = new Set([
+  // Intel/universal packaging is deferred by the macOS 27 Apple Silicon release scope.
+  // Keep the suite available for a future explicit compatibility request.
+  "universal",
   "inventory-identity-census",
   "bench",
   "rust-action-perf-main",
@@ -12,8 +15,14 @@ export const explicitSuites = new Set([
   "rust-capture-perf",
   "rust-capture-perf-contract",
   "rust-capture-displays",
+  // Strict Agent Desk functionality is deferred from this release.
+  "agent-desk",
+  "agent-desk-crash",
+  "rust-desktop-agent-desk",
   "rust-desktop-space-guard",
+  "rust-start-window-wait-expiry",
   "rust-release-performance",
+  "legacy-baseline-verification",
 ]);
 
 export const allSuites: Record<string, string> = {
@@ -44,11 +53,13 @@ export const allSuites: Record<string, string> = {
   "ax-actions": "bun e2e/ax-actions.ts",
   waits: "bun e2e/waits.ts",
   "worker-health": "bun e2e/worker-health.ts",
+  "rust-engine-loss": "bun e2e/rust-engine-loss.ts",
   blockers: "bun e2e/blockers.ts",
   topology: "bun e2e/topology.ts",
   "agent-desk": "bun e2e/agent-desk.ts",
   "agent-desk-crash": "bun e2e/agent-desk.ts crash",
   "agent-desk-guard": "bun e2e/agent-desk.ts guard",
+  "agent-desk-exclusion": "bun e2e/agent-desk-exclusion.ts",
   "recording-idle-duration": "bun e2e/recording-idle-duration.ts",
   "lease-video": "bun e2e/lease-video.ts",
   "chromium-input": "bun e2e/chromium-input.ts",
@@ -79,7 +90,13 @@ export const allSuites: Record<string, string> = {
   "rust-telemetry": "bun e2e/rust-telemetry.ts",
   "rust-observe": "bun e2e/rust-observe.ts",
   "rust-capture": "bun e2e/rust-capture.ts",
+  "restricted-prefix": "bun e2e/restricted-prefix.ts",
+  "rust-capture-artifacts-followthrough":
+    "bun e2e/rust-capture-artifacts-followthrough.ts",
+  "rust-capture-artifacts": "bun e2e/rust-capture-artifacts.ts",
+  "rust-cli-capture-artifacts": "bun e2e/rust-cli-capture-artifacts.ts",
   "rust-perception": "bun e2e/rust-perception.ts",
+  "rust-search-projection": "bun e2e/rust-search-projection.ts",
   "rust-policy-cache": "bun e2e/rust-policy-cache.ts",
   "rust-display-capture": "bun e2e/rust-display-capture.ts",
   "rust-recording": "bun e2e/rust-recording.ts",
@@ -89,6 +106,8 @@ export const allSuites: Record<string, string> = {
   "rust-capture-perf-contract": "bun e2e/rust-capture-perf-contract.ts",
   "rust-blockers": "bun e2e/rust-blockers.ts",
   "rust-system-lifecycle": "bun e2e/rust-system-lifecycle.ts",
+  "rust-start-window-wait": "bun e2e/rust-start-window-wait.ts",
+  "rust-start-window-wait-expiry": "bun e2e/rust-start-window-wait.ts --expiry",
   "rust-system-authority-revoke": "bun e2e/rust-system-authority-revoke.ts",
   "rust-publication-authority": "bun e2e/rust-publication-authority.ts",
   "rust-late-ax-negatives": "bun e2e/rust-late-ax-negatives.ts",
@@ -96,12 +115,16 @@ export const allSuites: Record<string, string> = {
   "rust-retained-contracts": "bun e2e/rust-retained-contracts.ts",
   "rust-quit-protected": "bun e2e/rust-quit-protected.ts",
   "rust-desktop-surfaces": "bun e2e/rust-desktop-surfaces.ts",
+  "rust-desktop-agent-desk":
+    "bun e2e/rust-desktop-surfaces.ts --deferred-agent-desk",
   "rust-desktop-space-guard":
     "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
   "rust-engine-lifecycle": "bun e2e/rust-engine-lifecycle.ts",
   "rust-startup-install-admission": "bun e2e/rust-startup-install-admission.ts",
   "rust-cli-session-enrollment": "bun e2e/rust-cli-session-enrollment.ts",
   "rust-release-performance": "bun e2e/rust-release-performance.ts",
+  "legacy-baseline-verification":
+    "MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/legacy-baseline-verification.ts",
   "rust-distractions": "bun e2e/rust-distractions.ts",
   "rust-lookalikes": "bun e2e/rust-lookalikes.ts",
   "rust-web-lookalikes": "bun e2e/rust-web-lookalikes.ts",
@@ -160,6 +183,7 @@ export const allSuites: Record<string, string> = {
   batch: "bun run e2e:batch",
   perception: "bun run e2e:perception",
   "perception-fingerprint": "bun e2e/perception-fingerprint.ts",
+  "foreign-popup": "bun e2e/foreign-popup.ts",
   "native-actions": "bun run e2e:native-actions",
   consent: "bun run e2e:consent",
   activity: "bun run e2e:activity",

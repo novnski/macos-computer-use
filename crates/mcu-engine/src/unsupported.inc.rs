@@ -4,6 +4,7 @@ mod native {
     pub(super) fn diagnostic_raise()->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn publish_interface_policy() -> Result<(), super::EngineError> { Err(super::EngineError::UnsupportedPlatform) }
     pub(super) fn focused_target_id(_state:&super::StoredObservation,_control:&super::RequestControl)->Result<String,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
+    pub(super) fn focused_type_target_id(_state:&super::StoredObservation,_control:&super::RequestControl)->Result<String,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn warm_input_policy(_app:&super::RunningApplication,_control:&super::RequestControl)->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     #[derive(Clone)]pub(crate) struct DesktopSpaceBaseline;
     pub(crate) fn desktop_focus_baseline()->Option<DesktopSpaceBaseline>{None}
@@ -63,7 +64,7 @@ mod native {
         _control: &super::RequestControl,
         _checkpoint: impl Fn() -> Result<(), super::EngineError>,
         _launched: impl Fn(&super::RunningApplication),
-    ) -> Result<super::RunningApplication, super::EngineError> {
+    ) -> Result<super::system::AppIdentity, super::EngineError> {
         Err(super::EngineError::UnsupportedPlatform)
     }
     pub(super) fn place_start_windows(

@@ -224,6 +224,7 @@ try {
       state = value;
     },
     call,
+    client,
     app,
     button,
     stableWindows,

@@ -1,4 +1,8 @@
 impl EngineSocketClient {
+    /// Opt in only for a caller that can resolve descriptors. Legacy worker adapters stay inline.
+    pub fn enable_capture_artifact_output(&self) {
+        self.owner.capture_artifact_output.store(true, Ordering::Release);
+    }
     /// The app-owned engine socket this client connects to.
     pub fn socket_path(&self) -> &std::path::Path {
         &self.path
@@ -18,6 +22,7 @@ impl EngineSocketClient {
             path: path.into(),
             timeout: Duration::from_secs(65),
             max_frame_bytes: DEFAULT_ENGINE_FRAME_BYTES,
+            owner: Default::default(),
         }
     }
 
@@ -30,6 +35,7 @@ impl EngineSocketClient {
             path: path.into(),
             timeout,
             max_frame_bytes: max_frame_bytes.max(256),
+            owner: Default::default(),
         }
     }
 
@@ -39,7 +45,85 @@ impl EngineSocketClient {
             path: self.path.clone(),
             timeout,
             max_frame_bytes: self.max_frame_bytes,
+            owner: self.owner.clone(),
         }
+    }
+
+    /// Require a host that enforces the owner on the receiving side before creating a session.
+    /// Bind all clones of this client once. Later Health calls never replace this identity.
+    pub fn bind_reported_owner(&self) -> Result<(i32, u64), EngineError> {
+        let health = self.handle_call(
+            Uuid::new_v4(),
+            EngineRequest::Health,
+            TraceContext::root(),
+            RequestControl::with_timeout(Duration::from_secs(2)),
+            true,
+        )?;
+        let EngineResponse::Health(health) = health else {
+            return Err(EngineError::Transport(
+                "mismatched engine health reply".into(),
+            ));
+        };
+        let owner = EngineOwner::from_health(&health)
+            .ok_or_else(|| EngineError::Transport("invalid engine health owner".into()))?;
+        self.owner
+            .expected
+            .set(owner)
+            .map_err(|_| EngineError::Transport("engine session owner is already bound".into()))?;
+        Ok((owner.pid, owner.process_start))
+    }
+
+    pub fn mark_owner_lost(&self) {
+        self.owner.lost.store(true, Ordering::Release);
+    }
+
+    pub fn owner_lost(&self) -> bool {
+        self.owner.lost.load(Ordering::Acquire)
+    }
+
+    // A socket error can precede delivery of the process exit event. Recheck the original
+    // PID and start time, including the zombie case. A failed query alone does not prove loss.
+    fn refresh_owner_loss(&self) -> bool {
+        if !self.owner_lost()
+            && let Some(expected) = self.owner.expected.get()
+        {
+            let gone = match crate::process_owner_identity(expected.pid) {
+                Ok(current) => {
+                    current
+                        .start_seconds
+                        .saturating_mul(1_000_000)
+                        .saturating_add(current.start_microseconds)
+                        != expected.process_start
+                }
+                Err(error) => error.code() == "session_owner_exited",
+            };
+            if gone {
+                self.mark_owner_lost();
+            }
+        }
+        self.owner_lost()
+    }
+
+    fn owner_lost_before_dispatch() -> EngineError {
+        EngineError::Remote {
+            code: "engine_transport_failed".into(),
+            message: "this engine session has ended; request was not dispatched; start a new session and do not replay"
+                .into(),
+            outcome: Outcome::Refused,
+        }
+    }
+
+    fn connect_bound(&self) -> Result<UnixStream, EngineError> {
+        if self.refresh_owner_loss() {
+            return Err(Self::owner_lost_before_dispatch());
+        }
+        UnixStream::connect(&self.path).map_err(|error| {
+            if self.refresh_owner_loss() {
+                Self::owner_lost_before_dispatch()
+            } else {
+                EngineError::Transport(error.to_string())
+            }
+        })
     }
 
     pub fn handle_with_id(
@@ -48,6 +132,17 @@ impl EngineSocketClient {
         request: EngineRequest,
         trace: TraceContext,
         control: RequestControl,
+    ) -> Result<EngineResponse, EngineError> {
+        self.handle_call(id, request, trace, control, false)
+    }
+
+    fn handle_call(
+        &self,
+        id: Uuid,
+        request: EngineRequest,
+        trace: TraceContext,
+        control: RequestControl,
+        require_owner_binding: bool,
     ) -> Result<EngineResponse, EngineError> {
         control.check_before_dispatch()?;
         let admitted = monotonic_nanos().ok_or_else(|| {
@@ -61,20 +156,22 @@ impl EngineSocketClient {
             return Err(EngineError::TimeoutBeforeDispatch);
         }
         let io_timeout = request_timeout.saturating_add(Duration::from_secs(2));
-        let io_deadline = std::time::Instant::now().checked_add(io_timeout)
+        let io_deadline = std::time::Instant::now()
+            .checked_add(io_timeout)
             .ok_or_else(|| EngineError::Transport("invalid engine deadline".into()))?;
         let progress_total = if control.has_batch_progress() {
             match &request {
-                EngineRequest::NativeBatch(args) => args["steps"].as_array()
-                    .map(Vec::len).filter(|total| (1..=50).contains(total)),
+                EngineRequest::NativeBatch(args) => args["steps"]
+                    .as_array()
+                    .map(Vec::len)
+                    .filter(|total| (1..=50).contains(total)),
                 _ => None,
             }
         } else {
             None
         };
         let wants_progress = progress_total.is_some();
-        let mut stream = UnixStream::connect(&self.path)
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let mut stream = self.connect_bound()?;
         stream
             .set_read_timeout(Some(io_timeout))
             .and_then(|()| stream.set_write_timeout(Some(io_timeout)))
@@ -103,7 +200,9 @@ impl EngineSocketClient {
             EngineRequest::NativeBatch(_) => Some("native batch"),
             EngineRequest::MenuInvoke(_) => Some("menu command"),
             EngineRequest::SystemAction(_) => Some("system action"),
-            EngineRequest::SecondaryAction(_) | EngineRequest::ScrollTo(_) | EngineRequest::ContextMenu(_) => Some("native AX action"),
+            EngineRequest::SecondaryAction(_)
+            | EngineRequest::ScrollTo(_)
+            | EngineRequest::ContextMenu(_) => Some("native AX action"),
             EngineRequest::Structured(options)
                 if matches!(options.action.as_str(), "script_run" | "shortcut_run") =>
             {
@@ -116,7 +215,15 @@ impl EngineSocketClient {
         // Once the frame starts leaving this process, transport failure cannot prove that
         // a mutation sent no input. Connect and preflight failures above remain distinct.
         let sent_error = |message: String| {
-            if let Some(delivery) = delivery {
+            if self.refresh_owner_loss() {
+                EngineError::Remote {
+                    code: "engine_transport_failed".into(),
+                    message: format!(
+                        "{message}; the engine session has ended and delivery is unknown; observe before deciding what to do and do not replay"
+                    ),
+                    outcome: Outcome::Unknown,
+                }
+            } else if let Some(delivery) = delivery {
                 EngineError::Remote {
                     code: "engine_transport_failed".to_string(),
                     message: format!(
@@ -140,11 +247,15 @@ impl EngineSocketClient {
                             request_timeout.as_nanos().min(u128::from(u64::MAX)) as u64,
                         ),
                     ),
-                session_id: control.session_id().to_string(),
+                session_id: EngineTarget::new(
+                    control.session_id().to_string(),
+                    self.owner.expected.get().copied(),
+                ),
                 input_wait_ms: control.input_wait().as_millis() as u64,
                 activity_client: control.activity_client().map(str::to_owned),
                 activity_summary: control.activity_summary().map(str::to_owned),
                 progress: wants_progress,
+                capture_artifact_v1: self.owner.capture_artifact_output.load(Ordering::Acquire) && self.owner.capture_artifacts.get().copied().unwrap_or(false),
                 request: Box::new(request),
             },
         )
@@ -163,7 +274,8 @@ impl EngineSocketClient {
                 if value.get("progress").is_some() {
                     let event: EngineProgressFrame = serde_json::from_value(value)
                         .map_err(|_| sent_error("invalid engine progress frame".into()))?;
-                    if event.id != id || !event.progress.valid()
+                    if event.id != id
+                        || !event.progress.valid()
                         || Some(usize::from(event.progress.total)) != progress_total
                         || previous.is_some_and(|index| event.progress.index <= index)
                     {
@@ -186,8 +298,14 @@ impl EngineSocketClient {
                 "engine reply correlation id did not match".to_string(),
             ));
         }
+        if require_owner_binding && !reply.owner_binding {
+            return Err(EngineError::Transport(
+                "engine does not advertise session owner binding".into(),
+            ));
+        }
         match (reply.ok, reply.data, reply.error) {
             (true, Some(data), None) => {
+                if let EngineResponse::Health(health) = &data { let _ = self.owner.capture_artifacts.set(health.capture_artifact_v1); }
                 if (menu_invoke && !matches!(&data, EngineResponse::MenuInvoke(_)))
                     || (system_action && !matches!(&data, EngineResponse::SystemAction(_)))
                 {
@@ -196,6 +314,12 @@ impl EngineSocketClient {
                     ));
                 }
                 Ok(data)
+            }
+            (false, None, Some(error))
+                if self.owner.expected.get().is_some() && error.code == ENGINE_OWNER_MISMATCH =>
+            {
+                self.mark_owner_lost();
+                Err(Self::owner_lost_before_dispatch())
             }
             (false, None, Some(error))
                 if delivery.is_some() && error.code == "engine_reply_too_large" =>
@@ -219,12 +343,17 @@ impl EngineSocketClient {
     }
 
     pub fn cancel(&self, id: Uuid) -> Result<(), EngineError> {
-        let mut stream = UnixStream::connect(&self.path)
-            .map_err(|error| EngineError::Transport(error.to_string()))?;
+        let mut stream = self.connect_bound()?;
         stream
             .set_write_timeout(Some(Duration::from_secs(2)))
             .map_err(|error| EngineError::Transport(error.to_string()))?;
-        write_json_line(&mut stream, &EngineMessage::Cancel { id }).map_err(protocol_error)?;
+        write_json_line(
+            &mut stream,
+            &EngineMessage::Cancel {
+                id: EngineTarget::new(id, self.owner.expected.get().copied()),
+            },
+        )
+        .map_err(protocol_error)?;
         stream
             .flush()
             .map_err(|error| EngineError::Transport(error.to_string()))

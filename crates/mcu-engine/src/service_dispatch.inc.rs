@@ -3,8 +3,11 @@ impl LocalEngine {
         &self,
         request: EngineRequest,
         control: &RequestControl,
+        launch_wait: Option<Uuid>,
     ) -> Result<EngineResponse, EngineError> {
+        self.validate_element_only_request(&request, control)?;
         match request {
+            EngineRequest::CaptureArtifact(_) => unreachable!("artifact operations handled before action admission"),
             EngineRequest::Health => Ok(EngineResponse::Health(self.worker_health())),
             EngineRequest::Diagnostic(operation) => self
                 .diagnostic(operation, control)
@@ -55,7 +58,7 @@ impl LocalEngine {
                 .action_contract(options, control)
                 .map(EngineResponse::ActionContract),
             EngineRequest::StartApp(options) => self
-                .start_app(options, control)
+                .start_app(options, control, launch_wait)
                 .map(EngineResponse::StartApp),
             EngineRequest::QuitApp(options) => {
                 self.quit_app(options, control).map(EngineResponse::QuitApp)
@@ -141,13 +144,31 @@ impl LocalEngine {
             EngineRequest::Blockers(options) => self
                 .guarded_blockers(options, control)
                 .map(EngineResponse::Blockers),
-            EngineRequest::Perceive(options) => self
-                .guarded_perceive(*options, control)
-                .inspect(|result| {
-                    self.interventions
-                        .acknowledge_session(control.session_id(), &result.observation.intervention)
-                })
-                .map(|result| EngineResponse::Perception(Box::new(result))),
+            EngineRequest::Perceive(options) => {
+                let mut options = *options;
+                let search = options.search.take();
+                if let Some(query) = &search {
+                    query.validate()?;
+                    if options.include_screenshot
+                        || options.text.is_some()
+                        || options.marks.is_some()
+                        || options.capture_authority
+                        || options.allow_missing_screenshot
+                    {
+                        return Err(perception::error("invalid_input", "Search projection requires an AX-only observation"));
+                    }
+                }
+                self.guarded_perceive(options, control)
+                    .inspect(|result| {
+                        self.interventions.acknowledge_session(control.session_id(), &result.observation.intervention)
+                    })
+                    .map(|mut result| {
+                        if let Some(query) = &search {
+                            result.search = Some(query.project(&mut result.observation.elements));
+                        }
+                        EngineResponse::Perception(Box::new(result))
+                    })
+            }
             EngineRequest::PerceiveDisplay { capture, image } => self
                 .guarded_perceive_display(capture, image, control)
                 .map(EngineResponse::Image),

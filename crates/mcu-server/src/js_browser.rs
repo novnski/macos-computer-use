@@ -334,10 +334,22 @@ impl NativeJsBridge {
             }
         })?;
         control.check()?;
+        let provenance = image
+            .provenance
+            .ok_or_else(|| JsError::new("stale_image", "browser screenshot has no live source"))?;
+        provenance.validate().map_err(error)?;
         Ok(JsImage {
-            bytes: image.png,
+            bytes: image.png.into(),
+            provenance: Some(std::sync::Arc::new(BrowserImageValidation(provenance))),
             mime_type: "image/png",
             metadata: json!({"width":image.width,"height":image.height,"redactions":image.redactions,"source":"browser"}),
         })
+    }
+}
+
+struct BrowserImageValidation(mcu_browser::BrowserImageProvenance);
+impl mcu_js::JsImageProvenance for BrowserImageValidation {
+    fn validate(&self) -> Result<(), JsError> {
+        self.0.validate().map_err(error)
     }
 }

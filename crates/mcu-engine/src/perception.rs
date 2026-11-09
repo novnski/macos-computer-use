@@ -166,6 +166,8 @@ impl MarkOptions {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PerceptionOptions {
     pub observe: ObserveOptions,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<crate::SearchQuery>,
     #[serde(default)]
     pub window_id: Option<u32>,
     #[serde(default)]
@@ -206,6 +208,10 @@ pub struct ImageSize {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerceptionImage {
+    #[serde(default)]
+    pub authority_mode: crate::ObservationAuthorityMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinate_input: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub annotated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -215,7 +221,12 @@ pub struct PerceptionImage {
     pub display_id: Option<u32>,
     pub window_id: u32,
     pub mime_type: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) source_bindings: Option<Vec<crate::CaptureSourceBinding>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artifact: Option<crate::CaptureArtifact>,
     pub pixel_width: u32,
     pub pixel_height: u32,
     pub source_pixel_width: u32,
@@ -417,6 +428,8 @@ pub struct ScreenshotSkipped {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PerceptionResult {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<crate::SearchCounts>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ax_quality: Option<serde_json::Value>,
     pub observation: Observation,

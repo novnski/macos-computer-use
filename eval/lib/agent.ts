@@ -122,6 +122,10 @@ export async function runEpisode(options: {
       if (!setup.ok) throw new Error(`upstream setup failed: ${setup.error}`);
     }
     await sleep(task.delays.beforeAction);
+    if (guest.verifyBenchmarkConfiguration) {
+      setupLog.benchmarkConfiguration =
+        await guest.verifyBenchmarkConfiguration();
+    }
     client = new Client({
       name: "macos-computer-use-eval-runner",
       version: "0.1.0",
@@ -141,6 +145,19 @@ export async function runEpisode(options: {
       listed.push(...(page.tools as unknown as Record<string, unknown>[]));
       cursor = page.nextCursor;
     } while (cursor);
+    if (guest.verifyBenchmarkConfiguration) {
+      const names = listed.map((tool) => tool.name);
+      setupLog.modelToolNames = names;
+      if (
+        !names.includes("js") ||
+        !names.includes("macos_observe") ||
+        names.includes("macos_permissions")
+      ) {
+        throw new Error(
+          "Selected runtime did not publish the benchmark core profile",
+        );
+      }
+    }
     const tools = toToolDefinitions(listed, options.allowTool);
     // A separate full-profile connection: the model's default profile hides macos_permissions.
     const { permissions, dialogs } = await withProbe(guest, async (probe) => ({
@@ -168,6 +185,26 @@ export async function runEpisode(options: {
       throw new Error(
         "worker lacks Accessibility or Screen Recording in this environment",
       );
+    if (guest.verifyBenchmarkConfiguration) {
+      const policy = permissions.foregroundPolicy;
+      const mode =
+        policy && typeof policy === "object" && "mode" in policy
+          ? policy.mode
+          : undefined;
+      setupLog.effectivePolicy = {
+        foregroundMode: mode,
+        automationPrompt: permissions.automationPrompt,
+      };
+      if (mode !== "always" || permissions.automationPrompt !== "allow") {
+        throw new Error(
+          "Benchmark runtime policy differs from the verified guest setup",
+        );
+      }
+      await writeFile(
+        resolve(directory, "setup.json"),
+        JSON.stringify(setupLog, null, 2),
+      );
+    }
     const messages: MessageParam[] = [
       { role: "user", content: [{ type: "text", text: task.instruction }] },
     ];
@@ -203,7 +240,7 @@ export async function runEpisode(options: {
       estimated ||= reply.estimated;
       for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const)
         usage[key] += reply.usage[key];
-      const callCost = costOf(model.model, reply.usage);
+      const callCost = costOf(model.model, reply.usage, reply.inferenceGeo);
       costUsd += callCost;
       budget.spentUsd += callCost;
       transcript.push(
@@ -219,6 +256,7 @@ export async function runEpisode(options: {
             stopReason: reply.stopReason,
             content: reply.content,
             usage: reply.usage,
+            inferenceGeo: reply.inferenceGeo,
             costUsd: callCost,
             model: reply.model,
           },

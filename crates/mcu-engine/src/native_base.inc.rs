@@ -261,9 +261,30 @@
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
-        let (inventory,foreground)=super::exception_boundary::applications()?;
-        let frontmost=foreground.as_deref().and_then(application).filter(|app|protected_kind(app).is_none()&&!is_worker(app));
-        let mut running=inventory.iter().filter_map(|app|application(&app)).filter(|app|protected_kind(app).is_none()&&!is_worker(app)).collect::<Vec<_>>();
+        let (inventory, foreground) = super::exception_boundary::applications()?;
+        // A headless engine does not pump the main run loop that refreshes Workspace's front app.
+        let front_pid = super::focus::window_server_frontmost_pid()
+            .or_else(|| foreground.as_deref().map(NSRunningApplication::processIdentifier));
+        let visible = |app: &RunningApplication| protected_kind(app).is_none() && !is_worker(app);
+        let mut running = inventory
+            .iter()
+            .filter_map(|app| application(&app))
+            .filter(visible)
+            .collect::<Vec<_>>();
+        let frontmost = front_pid.and_then(|pid| {
+            let mut front = system_native_application(pid)
+                .as_deref()
+                .and_then(application)
+                .filter(visible)?;
+            front.active = true;
+            if !running.iter().any(|app| app.pid == pid) {
+                running.push(front.clone());
+            }
+            Some(front)
+        });
+        for app in &mut running {
+            app.active = Some(app.pid) == front_pid;
+        }
         running.sort_by(|left, right| {
             left.name
                 .to_ascii_lowercase()
@@ -389,6 +410,7 @@
             (Vec::new(), None)
         };
         let observation = Observation {
+            authority_mode: super::ObservationAuthorityMode::Standard,
             focus_guard_events:Vec::new(),
             observation_id,
             observed_at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),

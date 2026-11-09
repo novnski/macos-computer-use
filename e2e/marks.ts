@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { assertUserFocusKept, foregroundTests } from "./focus-guard.js";
+import { assertUserFocusKept } from "./focus-guard.js";
 import { runCanvas } from "./marks-canvas.js";
 import { runDistractions } from "./marks-distractions.js";
 import { runElectronScenario } from "./marks-electron-scenario.js";
@@ -18,9 +18,9 @@ import {
   lsof,
   quitFixtures,
   readRetries,
+  readWindowOrder,
   records,
   stamp,
-  state,
   stopWorker,
   summary,
   unverified,
@@ -31,6 +31,11 @@ import {
 
 let status: "passed" | "failed" | "blocked" = "failed";
 let blockedReason: string | undefined;
+unverified.push({
+  step: "electron on the Agent Desk",
+  reason:
+    "Agent Desk is excluded from this release. The strict scenario is retained in marks-agent-desk-deferred.ts.",
+});
 try {
   const permission = (await call("macos_permissions", {})).data;
   summary.permissions = {
@@ -48,18 +53,7 @@ try {
       "The staged worker lacks Accessibility or Screen Recording; marks UI verification cannot run.";
     throw new Error(blockedReason);
   }
-  if (foregroundTests && process.env.MACOS_COMPUTER_USE_E2E_VM === "1") {
-    // A dedicated display keeps the fixture scenes off Terminal's windows. Primary-display
-    // window-order failures remain separate audit evidence; this does not relax the assertions.
-    const desk = await call("macos_agent_desk", {
-      action: "enable",
-      width: 1920,
-      height: 1080,
-      hiDPI: true,
-    });
-    state.vmDesk = true;
-    summary.vmDesk = desk.data;
-  }
+  const physicalStart = readWindowOrder();
   const workerPid = permission.pid as number;
 
   const canvas = await runCanvas();
@@ -72,6 +66,14 @@ try {
   check("worker opened no internet sockets", sockets === "", sockets);
   const focus = assertUserFocusKept(focusAtStart, "marks suite");
   summary.focus = { start: focusAtStart, ...focus };
+  const physicalEnd = readWindowOrder();
+  check(
+    "marks: physical-display foreground and pointer are unchanged",
+    physicalStart.frontmostPid === physicalEnd.frontmostPid &&
+      physicalStart.pointer.x === physicalEnd.pointer.x &&
+      physicalStart.pointer.y === physicalEnd.pointer.y,
+    { before: physicalStart.pointer, after: physicalEnd.pointer },
+  );
   status = checks.every((item) => item.passed) ? "passed" : "failed";
 } catch (error) {
   if (status !== "blocked") {
@@ -98,8 +100,6 @@ try {
   // check and covered the next suite's windows). Give every fixture up to 5 s to quit by itself.
   const quitBy = Date.now() + 5000;
   while (fixturePids().length && Date.now() < quitBy) await Bun.sleep(200);
-  if (state.vmDesk)
-    await call("macos_agent_desk", { action: "disable" }).catch(() => {});
   const leftovers = fixturePids();
   checks.push({
     name: "every fixture process quit",
@@ -166,6 +166,7 @@ try {
     unverified,
     windowOrderChecks,
     readRetries,
+    readWindowOrder,
     summary,
     records,
     finishedAt: new Date().toISOString(),

@@ -266,13 +266,14 @@ pub fn run(args: &Arguments) -> Result<Value> {
             let request = typed_request(
                 json!({"method":"capture","target":target(app),"windowId":args.text("window").map(|_|args.number("window")).transpose()?}),
             )?;
-            let EngineResponse::Capture(capture) = worker.request(request, false)? else {
-                return Err(Failure::new("capture_failed", "Worker returned no PNG", 1));
+            let EngineRequest::Capture(options) = request else {
+                unreachable!("typed capture request");
             };
-            runtime::atomic_file(&path, &capture.png, args.flag("force"))?;
-            Ok(
-                json!({"path":path,"bytes":capture.png.len(),"width":capture.pixel_width,"height":capture.pixel_height,"windowId":capture.window_id,"captureEngine":capture.capture_engine}),
-            )
+            let capture = worker.request_capture(options)?;
+            worker.consume_capture(&capture, |bytes| {
+                runtime::atomic_file_checked(&path, bytes, args.flag("force"), || worker.validate_capture(&capture))?;
+                Ok(json!({"path":path,"bytes":bytes.len(),"width":capture.pixel_width,"height":capture.pixel_height,"windowId":capture.window_id,"captureEngine":capture.capture_engine}))
+            })
         }
         "set" => {
             let observation = observe(&worker, app, args)?;

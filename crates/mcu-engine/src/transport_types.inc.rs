@@ -7,7 +7,7 @@ enum EngineMessage {
         timeout_ms: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         deadline_monotonic_ns: Option<u64>,
-        session_id: String,
+        session_id: EngineTarget<String>,
         #[serde(default)]
         input_wait_ms: u64,
         #[serde(default)]
@@ -16,10 +16,12 @@ enum EngineMessage {
         activity_summary: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         progress: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        capture_artifact_v1: bool,
         request: Box<EngineRequest>,
     },
     Cancel {
-        id: Uuid,
+        id: EngineTarget<Uuid>,
     },
 }
 
@@ -49,6 +51,8 @@ struct EngineFailure {
 struct EngineReply {
     id: Uuid,
     ok: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    owner_binding: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<EngineResponse>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -60,6 +64,7 @@ impl EngineReply {
         Self {
             id,
             ok: true,
+            owner_binding: false,
             data: Some(data),
             error: None,
         }
@@ -69,6 +74,7 @@ impl EngineReply {
         Self {
             id,
             ok: false,
+            owner_binding: false,
             data: None,
             error: Some(EngineFailure {
                 code: code.to_string(),

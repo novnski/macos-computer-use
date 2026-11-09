@@ -1,5 +1,7 @@
 use crate::{MarkOptions, Observation, VisualMark};
 use std::collections::BTreeMap;
+include!("perception_marks_diagnostics.inc.rs");
+include!("perception_marks_region_text.inc.rs");
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGPathGetPathBoundingBox(path: *const c_void) -> CGRect;
@@ -13,6 +15,8 @@ pub(crate) fn marks(
     control: &RequestControl,
 ) -> Result<MarksResult, EngineError> {
     let started = Instant::now();
+    let deadline = started + std::time::Duration::from_millis(options.timeout_ms);
+    let diagnostics = MarkDiagnostics::start(capture, options.annotate);
     let mut found = Vec::new();
     let mut errors = BTreeMap::new();
     let mut text_level = "none".to_string();
@@ -168,13 +172,33 @@ pub(crate) fn marks(
                     .into(),
             );
         }
+        if let Some(diagnostics) = &diagnostics {
+            diagnostics.rows(
+                "ocr",
+                ocr.lines.len(),
+                ocr.lines.iter().map(|line| {
+                    serde_json::json!({
+                        "text": line.text.chars().take(160).collect::<String>(),
+                        "bounds": line.bounds,
+                        "confidence": line.confidence,
+                        "level": ocr.level,
+                        "totalWords": line.words.len(),
+                        "wordsTruncated": line.words.len() > 32,
+                        "words": line.words.iter().take(32).map(|word| serde_json::json!({
+                            "text": word.text.chars().take(80).collect::<String>(),
+                            "bounds": word.bounds,
+                        })).collect::<Vec<_>>(),
+                    })
+                }),
+            );
+        }
         text_level = ocr.level;
         for line in ocr.lines {
             found.push(mark_text_candidate(line, &mut symbols));
         }
     }
     if options.sources.iter().any(|value| value == "shapes") {
-        let capture = capture.clone();
+        let shape_capture = capture.clone();
         let minimum = options.min_size;
         let remaining = options
             .timeout_ms
@@ -186,15 +210,36 @@ pub(crate) fn marks(
             ));
         }
         let worker_control = control.clone();
-        let (shapes, failures) = vision_job(
+        let shape_diagnostics = diagnostics.clone();
+        let collect_text = text_level != "none";
+        let shapes = vision_job(
             control,
             remaining,
             false,
-            crate::native::target_key(&capture.app),
-            move |slot| detect_shapes(&capture, minimum, &slot, &worker_control),
+            crate::native::target_key(&shape_capture.app),
+            move |slot| {
+                detect_shapes(
+                    &shape_capture,
+                    minimum,
+                    &slot,
+                    &worker_control,
+                    shape_diagnostics.as_deref(),
+                    collect_text,
+                )
+            },
         )?;
-        found.extend(shapes);
-        errors.extend(failures);
+        found.extend(shapes.marks);
+        errors.extend(shapes.errors);
+        for line in recover_contour_words(
+            capture,
+            &mut found,
+            &shapes.text_regions,
+            &text_level,
+            deadline,
+            control,
+        )? {
+            found.push(mark_text_candidate(line, &mut symbols));
+        }
     }
     control.check_before_dispatch()?;
     let detected_at = Instant::now();
@@ -204,14 +249,28 @@ pub(crate) fn marks(
             .iter()
             .any(|mask| crate::perception_state::intersects(mark.bounds, *mask))
     });
+    if let Some(diagnostics) = &diagnostics {
+        diagnostics.marks("fusion-input", &found);
+        diagnostics.rows(
+            "symbols",
+            symbols.len(),
+            symbols
+                .iter()
+                .map(|bounds| serde_json::json!({"bounds": bounds})),
+        );
+    }
     let (selected, total, sources, limited) = fuse_marks(
         found,
         &symbols,
         capture.frame,
         options,
         control,
-        started + std::time::Duration::from_millis(options.timeout_ms),
+        deadline,
+        diagnostics.as_deref(),
     )?;
+    if let Some(diagnostics) = &diagnostics {
+        diagnostics.marks("final-marks", &selected);
+    }
     if limited {
         errors.insert(
             "budget".into(),
@@ -254,7 +313,9 @@ fn detect_shapes(
     minimum: f64,
     slot: &CancelSlot,
     control: &RequestControl,
-) -> Result<(Vec<VisualMark>, BTreeMap<String, String>), EngineError> {
+    diagnostics: Option<&MarkDiagnostics>,
+    collect_text: bool,
+) -> Result<MarkShapeDetection, EngineError> {
     let image = image(&capture.png, capture.pixel_width, capture.pixel_height)?;
     let crop = ElementFrame {
         x: 0.0,
@@ -264,6 +325,9 @@ fn detect_shapes(
     };
     let mut found = Vec::new();
     let mut errors = BTreeMap::new();
+    let mut text_regions = ContourTextRegions::default();
+    let mut contour_trace = Vec::new();
+    let mut contour_count = 0;
     for source in ["rect", "contour", "region"] {
         control.check_before_dispatch()?;
         let input = if source == "region" {
@@ -283,12 +347,16 @@ fn detect_shapes(
         unsafe {
             if source == "rect" {
                 let _: () = msg_send![&*request,setMaximumObservations:200usize];
-                let _: () = msg_send![&*request,setMinimumConfidence:0.25f32];
+                let shortest_dimension = capture.frame.width.min(capture.frame.height).max(1.0);
+                let minimum_size = (minimum / shortest_dimension).clamp(0.005, 0.5) as f32;
+                let _: () = msg_send![&*request,setMinimumSize:minimum_size];
+                let _: () = msg_send![&*request,setMinimumConfidence:0.3f32];
                 let _: () = msg_send![&*request,setMinimumAspectRatio:0.05f32];
                 let _: () = msg_send![&*request,setMaximumAspectRatio:1.0f32];
-                let _: () = msg_send![&*request,setQuadratureTolerance:20.0f32];
+                let _: () = msg_send![&*request,setQuadratureTolerance:25.0f32];
             } else {
-                let _: () = msg_send![&*request,setMaximumImageDimension:2048usize];
+                let maximum_dimension: usize = input.width().max(input.height()).clamp(64, 2048);
+                let _: () = msg_send![&*request,setMaximumImageDimension:maximum_dimension];
                 let _: () = msg_send![&*request,setContrastAdjustment:if source=="region"{1.0f32}else{2.0f32}];
                 let _: () = msg_send![&*request,setDetectsDarkOnLight:Bool::YES];
             }
@@ -330,10 +398,12 @@ fn detect_shapes(
         } else if let Some(observation) = observations.and_then(|values| values.firstObject()) {
             let top: Retained<NSArray<AnyObject>> =
                 unsafe { msg_send![&*observation, topLevelContours] };
-            let mut queue: std::collections::VecDeque<_> =
-                top.iter().map(|value| (value, 0usize)).collect();
+            let mut queue: std::collections::VecDeque<_> = top
+                .iter()
+                .map(|value| (value, 0usize, None::<usize>))
+                .collect();
             let mut visited = 0;
-            while let Some((contour, depth)) = queue.pop_front() {
+            while let Some((contour, depth, parent_index)) = queue.pop_front() {
                 control.check_before_dispatch()?;
                 visited += 1;
                 if visited > 5000 {
@@ -353,7 +423,18 @@ fn detect_shapes(
                         height: bounds.size.height,
                     };
                     let frame = normalized_screen(capture, crop, normalized);
+                    contour_count += 1;
+                    if diagnostics.is_some() && contour_trace.len() < MARK_DIAGNOSTIC_ROWS {
+                        let child_count: isize = unsafe { msg_send![&*contour, childContourCount] };
+                        contour_trace.push(serde_json::json!({
+                            "source": source, "depth": depth, "bounds": frame, "index": visited, "parentIndex": parent_index, "childCount": child_count,
+                            "passesMinimum": frame.width >= minimum && frame.height >= minimum,
+                        }));
+                    }
                     if frame.width >= minimum && frame.height >= minimum {
+                        if collect_text && source == "contour" {
+                            text_regions.track(&contour, visited, parent_index, frame);
+                        }
                         found.push(VisualMark {
                             kind: "shape".into(),
                             sources: vec![source.into()],
@@ -370,87 +451,23 @@ fn detect_shapes(
                 if depth < 2 {
                     let children: Retained<NSArray<AnyObject>> =
                         unsafe { msg_send![&*contour, childContours] };
-                    queue.extend(children.iter().map(|value| (value, depth + 1)));
+                    queue.extend(
+                        children
+                            .iter()
+                            .map(|value| (value, depth + 1, Some(visited))),
+                    );
                 }
             }
         }
     }
-    Ok((found, errors))
+    if let Some(diagnostics) = diagnostics {
+        diagnostics.rows("raw-contours", contour_count, contour_trace);
+        diagnostics.marks("raw-shapes", &found);
+    }
+    Ok(MarkShapeDetection {
+        marks: found,
+        errors,
+        text_regions,
+    })
 }
-fn difference_image(
-    image: &CGImage,
-    frame: ElementFrame,
-    control: &RequestControl,
-) -> Result<CGImage, EngineError> {
-    let width = frame.width.round().clamp(1.0, 8192.0) as u32;
-    let height = frame.height.round().clamp(1.0, 8192.0) as u32;
-    if u64::from(width) * u64::from(height) > 32_000_000 {
-        return Err(error(
-            "marks_failed",
-            "Difference map exceeds its pixel bound",
-        ));
-    }
-    let mut context = CGContext::create_bitmap_context(
-        None,
-        width as usize,
-        height as usize,
-        8,
-        width as usize * 4,
-        &CGColorSpace::create_device_rgb(),
-        core_graphics::base::kCGImageAlphaPremultipliedLast
-            | core_graphics::base::kCGBitmapByteOrder32Big,
-    );
-    context.set_rgb_fill_color(1.0, 1.0, 1.0, 1.0);
-    let area = CGRect::new(
-        &CGPoint::new(0.0, 0.0),
-        &CGSize::new(f64::from(width), f64::from(height)),
-    );
-    context.fill_rect(area);
-    context.draw_image(area, image);
-    let mut rgba = context.data().to_vec();
-    let mut bins = vec![0u32; 4096];
-    for (index, pixel) in rgba.as_chunks::<4>().0.iter().step_by(3).enumerate() {
-        if index % 4096 == 0 {
-            control.check_before_dispatch()?;
-        }
-        bins[((pixel[0] >> 4) as usize) * 256
-            + ((pixel[1] >> 4) as usize) * 16
-            + (pixel[2] >> 4) as usize] += 1;
-    }
-    let dominant = bins
-        .iter()
-        .enumerate()
-        .max_by_key(|(_, count)| *count)
-        .map_or(0, |(index, _)| index);
-    let mut sum = [0u64; 3];
-    let mut samples = 0u64;
-    for (index, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
-        if index % 4096 == 0 {
-            control.check_before_dispatch()?;
-        }
-        let bin = ((pixel[0] >> 4) as usize) * 256
-            + ((pixel[1] >> 4) as usize) * 16
-            + (pixel[2] >> 4) as usize;
-        if bin == dominant {
-            for channel in 0..3 {
-                sum[channel] += u64::from(pixel[channel]);
-            }
-            samples += 1;
-        }
-    }
-    let background = sum.map(|value| (value / samples.max(1)) as i32);
-    for (index, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        if index % 4096 == 0 {
-            control.check_before_dispatch()?;
-        }
-        let difference = pixel[..3]
-            .iter()
-            .enumerate()
-            .map(|(index, value)| (i32::from(*value) - background[index]).abs())
-            .max()
-            .unwrap_or(0);
-        let value = (255 - difference * 3).clamp(0, 255) as u8;
-        pixel.copy_from_slice(&[value, value, value, 255]);
-    }
-    Ok(raw_image(width, height, rgba))
-}
+include!("perception_marks_difference.inc.rs");

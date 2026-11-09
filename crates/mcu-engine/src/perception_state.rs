@@ -7,6 +7,7 @@ use std::{
 
 #[derive(Clone)]
 pub(crate) struct Retained {
+    pub authority_mode: crate::ObservationAuthorityMode,
     pub capture: Arc<ScreenCapture>,
     pub id: String,
     pub captured_at: String,
@@ -17,6 +18,8 @@ pub(crate) struct Retained {
 }
 #[derive(Clone)]
 pub(crate) struct VisualAuthority {
+    pub authority_mode: crate::ObservationAuthorityMode,
+    pub authority_identities: Vec<(String, u64)>,
     pub owner: String,
     pub created: Instant,
     pub generation: u64,

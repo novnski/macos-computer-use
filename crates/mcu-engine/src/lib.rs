@@ -158,8 +158,8 @@ pub use browser_policy::BrowserPolicy;
 pub use pasteboard_lease::clipboard_lease_child;
 mod desktop;
 pub use desktop::{
-    AgentDeskAction, AgentDeskOptions, DesktopActionOptions, DesktopMenuAction,
-    DesktopMenuOperation, DesktopMenuRoute, DesktopReadOptions,
+    AGENT_DESK_RELEASE_AVAILABLE, AgentDeskAction, AgentDeskOptions, DesktopActionOptions,
+    DesktopMenuAction, DesktopMenuOperation, DesktopMenuRoute, DesktopReadOptions,
 };
 mod windows;
 pub use windows::{ObservedWindow, WindowBounds};
@@ -168,12 +168,24 @@ pub use system::{
     SystemAction, SystemActionOptions, SystemActionResult, SystemDisplay, SystemFrontmost,
     SystemReadOptions, SystemSnapshot, SystemWindow,
 };
+mod search;
+pub use search::{SearchCounts, SearchQuery, search_interactive};
 mod observation;
-pub use observation::{AppUnresponsiveStatus, Observation, ObserveOptions, WebAccessibilityStatus};
+pub use observation::{
+    AppUnresponsiveStatus, Observation, ObservationAuthorityMode, ObserveOptions,
+    WebAccessibilityStatus,
+};
 mod distractions;
 pub use distractions::Distraction;
 mod ax_quality;
 mod capture;
+mod capture_artifacts;
+mod operator_capture_preview;
+pub use operator_capture_preview::ActivityPreview;
+mod capture_artifact_runtime;
+pub use capture_artifact_runtime::CaptureSourceBinding;
+mod capture_artifact_client;
+mod capture_artifact_transport;
 mod perception;
 #[cfg(target_os = "macos")]
 mod perception_native;
@@ -200,6 +212,13 @@ pub use startup_admission::{
 };
 pub mod substitutions;
 pub use capture::{CaptureDisplay, CaptureOptions, ScreenCapture};
+pub use capture_artifact_transport::{
+    CaptureArtifactDiagnostic, CaptureArtifactOperation, CaptureArtifactResult,
+};
+pub use capture_artifacts::{
+    ArtifactFileIdentity, CaptureArtifact, CaptureArtifactLease, CaptureArtifactStatus,
+    CaptureArtifactStore, read_capture_artifact,
+};
 mod display_capture;
 pub use capture_consent::{
     AutomationPromptDefault, CaptureConsentOutcome, CaptureConsentStatus, CaptureProbeResult,

@@ -1,15 +1,9 @@
 // Construct the facade before user code; state and authority remain closure-owned.
 function nativeBindings(call, encode, capture, emitImage, write, documentation, emitNativeImage, acceptNativeImage,stage,writeObserved,cellEpoch) {
   const bridgeCall=call;
-  const normalizeError=error=>{
-    const code=own(own(error,"details"),"nativeCode");
-    if(typeof code==="string"){
-      let production=false;try{production=bridgeCall("native.configuration",{}).productionCompatibility===true;}catch{}
-      const aliases={accessibility_not_allowed:"accessibility_permission_required",screen_recording_not_allowed:"screen_recording_permission_required",application_not_found:"app_not_running",application_ambiguous:"ambiguous_app",worker_ui_protected:"consent_denied"};
-      error.code=production?(own(aliases,code)??code):code;
-    }
-    return error;
-  };
+  const normalizeNativeError=nativeNormalizeError;
+  const checkScreenshot=nativeCheckScreenshot;
+  const normalizeError=error=>normalizeNativeError(error,own,bridgeCall);
   call=(method,args)=>{try{return bridgeCall(method,args);}catch(error){throw normalizeError(error);}};
   const binaryCapture=capture;
   capture=args=>{try{return binaryCapture(args);}catch(error){throw normalizeError(error);}};
@@ -30,14 +24,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
   const settleSafe=value=>{if(value&&typeof value==="object"&&!descriptor(value,"then"))define(value,"then",{value:undefined,configurable:true});return value;};
   const safeDataClone=value=>settleSafe(clone(value));
   const deliverImages=nativeDeliveredImages(own,isArray,string,emitNativeImage,stage),pristine=nativePristineGuard(),writeState=write.state??write;
-  const outputFailure=(failure,result)=>{
-    const dispatched=own(result,"dispatched"),effect=own(result,"effect"),delivery=dispatched===true?"delivered_unverified":dispatched===false?"not_delivered":"unknown";
-    const original=failure&&typeof failure==="object"?failure:new ErrorType(string(failure));
-    const details=own(original,"details"),message=own(original,"message");
-    put(original,"details",{...(details??{}),delivery,replay:false,requiresObservation:true,imageOutputFailed:true,...(typeof dispatched==="boolean"?{dispatched}:{}),...(effect===undefined?{}:{effect})});
-    put(original,"message",`${typeof message==="string"?message:"image output failed"}; delivery=${delivery}; requiresObservation=true; replay=false; observe before deciding what to do`);
-    return original;
-  };
+  const outputFailure=nativeOutputFailure(own,put,string,ErrorType);
   const options=(input,allowed)=>{
     const value=input===undefined?{}:clone(input);
     if(!value||typeof value!=="object"||isArray(value))throw new TypeError("options must be an object");
@@ -49,7 +36,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
     if(lower(identity)==="frontmost")return {kind:"frontmost"};
     const pid=Number(identity);return integer(pid)&&pid>0&&pid<=2147483647&&string(pid)===identity?{kind:"pid",pid}:{kind:"query",query:identity};
   };
-  const services=makeServices(call,encode,write,{options,emitOption,appTarget});
+  const services=makeServices(call,encode,write,{options,emitOption,appTarget,deliverImages,outputFailure});
   const makeApp=identity=>{
     const trustedBinding=pristine();
     let observed,lastResult,windows,screenshot,reference,refreshedFrom,visualTargets,requiresExplicitRead=false,production,imageInvalid=false,foregroundMode=false;
@@ -64,7 +51,7 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
     const context={identity,cellEpoch,options,emitOption,clone,own,stringify,keys,integer,apply,settleSafe,emitNativeImage,acceptNativeImage,deliverImages,stage,writeObserved,writeState,pristine:()=>trustedBinding&&pristine(),outputFailure,screenshotFailure:result=>own(own(result,"screenshot"),"error")!==undefined,appTarget:()=>appTarget(identity),
       current(){if(!observed)error("observation_required: read fresh state before acting; the previous authority was consumed");return observed;},
       production(){if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;return production;},
-      remember(state,image){observed=state;reference=state;refreshedFrom=undefined;visualTargets=undefined;requiresExplicitRead=false;if(image!==undefined){screenshot=image;imageInvalid=false;}},
+      remember(state,image){if(image===undefined&&own(screenshot,"authorityMode")==="retained_elements_only"&&own(own(screenshot,"observation"),"observationId")!==own(state,"observationId")){screenshot=undefined;imageInvalid=true;}observed=state;reference=state;refreshedFrom=undefined;visualTargets=undefined;requiresExplicitRead=false;if(image!==undefined){screenshot=image;imageInvalid=false;}},
       rememberVisuals(state,rows){
         if(state!==observed||!isArray(rows))return;
         const ids=create(null),add=row=>{const id=own(row,"id");if(typeof id==="string"&&id)put(ids,id,true);};
@@ -72,7 +59,13 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
         visualTargets=ids;
       },
       setReadOptions(value){readOptions=clone(value);delete readOptions.app;},
+      requireCoordinateAuthority(){
+        if(own(observed??reference,"authorityMode")==="retained_elements_only")error("element_only_authority: use a listed retained semantic element; coordinates and drag paths are disabled",{delivery:"not_delivered",replay:false});
+      },
       refresh(targetHint,successor){
+        if(isArray(targetHint)&&imageInvalid)error("screenshot_required: the previous capture failed; take a fresh screenshot before coordinate input");
+        if(isArray(targetHint))context.requireCoordinateAuthority();
+        if(isArray(targetHint)&&screenshot?.actedSince===true&&own(own(lastResult,"effect"),"kind")==="changed")error("screenshot_stale: app state changed; recapture before coordinate input; nothing sent");
         if(production===undefined)production=call("native.configuration",{}).productionCompatibility===true;
         if(!production)return;
         if(requiresExplicitRead)error("observation_required: the previous outcome is uncertain; explicitly read fresh state before continuing");
@@ -93,10 +86,10 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
       },
       image(){return screenshot;},
       imageValid(){return !imageInvalid;},
-      invalidateImage(){imageInvalid=screenshot!==undefined;},
+      invalidateImage(){screenshot=undefined;imageInvalid=true;},
       last(){return lastResult===undefined?undefined:safeDataClone(lastResult);},
       finish(result,imageDelivered=false){settleSafe(result);lastResult=clone(result);const shot=own(lastResult,"screenshot"),app=own(lastResult,"app"),observationId=own(lastResult,"observationId"),elements=own(lastResult,"elements"),windows=own(lastResult,"windows");if(imageDelivered&&own(shot,"imageHandle")&&typeof observationId==="string"&&integer(own(app,"pid"))&&isArray(elements)&&isArray(windows)){
-        const paired={observationId,app,windows,elements,observedAt:own(lastResult,"observedAt"),intervention:own(lastResult,"intervention"),truncated:own(lastResult,"truncated")};
+        const paired={observationId,app,windows,elements,authorityMode:own(lastResult,"authorityMode"),observedAt:own(lastResult,"observedAt"),intervention:own(lastResult,"intervention"),truncated:own(lastResult,"truncated")};
         observed=paired;reference=paired;refreshedFrom=undefined;requiresExplicitRead=false;
         screenshot={...shot,observation:paired,actedSince:false};imageInvalid=false;
       }return result;},
@@ -106,6 +99,9 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
       requireFresh(){if(requiresExplicitRead)error("observation_required: the previous outcome is uncertain; explicitly read fresh state before continuing");},
       outputFailed(result){lastResult=clone(result);delete lastResult.observationId;delete lastResult.expiresInMs;delete lastResult.elements;delete lastResult.windows;delete lastResult.observedAt;put(lastResult,"requiresObservation",true);if(own(lastResult,"screenshot"))put(lastResult,"screenshot",{error:{code:"image_output_failed",replay:false}});observed=undefined;visualTargets=undefined;context.invalidateImage();},
       target(value){
+        if(isArray(value))context.requireCoordinateAuthority();
+        // Refuse stale image coordinates before current() requests a replacement tree.
+        if(isArray(value)&&imageInvalid)error("screenshot_required: the previous capture failed; take a fresh screenshot before coordinate input");
         const state=context.current();
         if(typeof value==="number"){
           const previous=(refreshedFrom??state).elements[value];
@@ -116,9 +112,8 @@ function nativeBindings(call, encode, capture, emitImage, write, documentation, 
           return {kind:"element",elementId:found[0].id};
         }
         if(isArray(value)){
-          if(imageInvalid)error("screenshot_required: the previous capture failed; take a fresh screenshot before coordinate input");
           if(value.length!==2||!finite(value[0])||!finite(value[1]))throw new TypeError("coordinates must be [finite x, finite y]");
-          if(screenshot?.observation&&signature(screenshot.observation,screenshot.actedSince===true)!==signature(state,screenshot.actedSince===true))error("screenshot_stale: app state changed; recapture before coordinate input; nothing sent");
+          checkScreenshot(screenshot,state,signature,parse,keys,own,error);
           if(screenshot?.authority===state.observationId)return {kind:"capture_point",x:value[0],y:value[1]};
           if(screenshot)return {kind:"point",x:screenshot.bounds.x+value[0]/screenshot.pixelsPerPoint,y:screenshot.bounds.y+value[1]/(screenshot.pixelsPerPointY??screenshot.pixelsPerPoint)};
           const frame=state.windows[0]?.bounds;if(!frame)error("screenshot_required: capture before coordinate input");
