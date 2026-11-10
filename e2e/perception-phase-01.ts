@@ -127,19 +127,49 @@ export async function phase1(suiteContext: {
     });
     sessions.push(session);
     const label = profile || "default";
-    const { entry } = await catalog(session, `after ${label}`);
+    const { entry, tools } = await catalog(session, `after ${label}`);
     check(
       `${label} profile publishes exactly its tools`,
       JSON.stringify(entry.names) ===
         JSON.stringify([...toolProfiles[profile || "core"]].sort()),
       entry.names,
     );
+    if (profile !== "js-only") {
+      // The default publishes short descriptions and everyday arguments only.
+      const click = tools.find((tool) => tool.name === "macos_click");
+      const published = Object.keys(
+        (click?.inputSchema as { properties?: object } | undefined)
+          ?.properties ?? {},
+      );
+      const bytes = Buffer.byteLength(JSON.stringify(tools));
+      check(
+        `${label} profile publishes slim definitions under 10 KB`,
+        tools.every((tool) => !tool.outputSchema) &&
+          published.includes("elementId") &&
+          !published.includes("pointerRoute") &&
+          bytes < 10_000,
+        { published, bytes },
+      );
+    }
     if (profile === "core") {
+      // A real read through the published arguments, then one through an unpublished one.
+      const seen = await observe(session, { filter: "interactive", limit: 20 });
+      const found = await ok(session, "macos_find", { app, role: "AXButton" });
+      const detailed = await observe(session, { limit: 5, format: "json" });
+      check(
+        "core observes and finds through its slim schema",
+        typeof seen.state.observationId === "string" &&
+          found.isError === false &&
+          typeof detailed.state.observationId === "string",
+        { seen: seen.state.observationId, found: found.structured },
+      );
+      // format is valid but unpublished here: calls still validate against the full schema.
       const none = await fails(session, "macos_zoom", {
         imageRegion: { x: 0, y: 0, width: 10, height: 10 },
+        format: "png",
       });
       check(
-        "zoom in a session without a screenshot is no_capture",
+        "zoom with an unpublished argument, without a screenshot, is no_capture",
         none.code === "no_capture",
         none,
       );

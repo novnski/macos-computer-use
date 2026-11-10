@@ -21,15 +21,16 @@ import { productExecutable, productRuntime } from "./product-entrypoints.js";
 
 const root = resolve(import.meta.dir, "..");
 /**
- * Caps on the whole tools/list JSON in bytes, the figure eval-bench reports (~4 bytes per
- * token). The default (core) stays within ~45 KB / ~12k tokens; full and js-only are capped so
- * growth there is a decision, not an accident.
+ * Caps in bytes (~4 bytes per token) on what a client loads up front: the whole tools/list JSON
+ * plus the server instructions. The default (core) publishes slim definitions and stays under
+ * 10 KB / ~2.5k tokens; full and js-only are parked and capped so growth there is a decision,
+ * not an accident.
  */
 const profileCaps: Record<string, number> = {
-  default: 45_000,
-  core: 45_000,
+  default: 10_000,
+  core: 10_000,
   full: 95_000,
-  "js-only": 2_500,
+  "js-only": 3_200,
 };
 /** Per tool, in the same bytes. Tools that legitimately carry a union get a named cap. */
 const toolCap = 4_000;
@@ -45,6 +46,7 @@ type Measured = {
   tools: { name: string; wire: number; model: number }[];
   wire: number;
   model: number;
+  instructions: number;
 };
 async function measure(profile?: string): Promise<Measured> {
   // Only the SDK's safe defaults (HOME, PATH, …): shell MACOS_COMPUTER_USE_* settings must not
@@ -66,6 +68,7 @@ async function measure(profile?: string): Promise<Measured> {
   const client = new Client({ name: "tool-budget", version: "1" });
   try {
     let tools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+    let instructions = "";
     if (productRuntime() === "rust") {
       const binary = productExecutable(root, "mcu-server");
       const catalog = JSON.parse(
@@ -78,9 +81,13 @@ async function measure(profile?: string): Promise<Measured> {
       if (!Array.isArray(catalog.tools))
         throw new Error("Rust production catalog did not return tools");
       tools = catalog.tools;
+      if (typeof catalog.instructions !== "string")
+        throw new Error("Rust production catalog did not return instructions");
+      instructions = catalog.instructions;
     } else {
       await client.connect(transport);
       ({ tools } = await client.listTools());
+      instructions = client.getInstructions() ?? "";
     }
     const rows = tools.map((tool) => ({
       name: tool.name,
@@ -99,6 +106,7 @@ async function measure(profile?: string): Promise<Measured> {
       tools: rows.sort((a, b) => b.wire - a.wire),
       wire: Buffer.byteLength(JSON.stringify(tools)),
       model: rows.reduce((sum, row) => sum + row.model, 0),
+      instructions: Buffer.byteLength(instructions),
     };
   } catch (error) {
     throw new Error(
@@ -270,12 +278,13 @@ if (productRuntime() === "rust") {
 const kb = (bytes: number) => `${(bytes / 1000).toFixed(1)} KB`;
 for (const result of results) {
   const cap = profileCaps[result.profile];
+  const upfront = result.wire + result.instructions;
   console.log(
-    `${productRuntime()} ${result.profile.padEnd(8)} ${String(result.names.length).padStart(3)} tools  ${kb(result.wire).padStart(8)} (cap ${kb(cap)})  model-facing ${kb(result.model)}  ~${Math.round(result.wire / 4 / 100) / 10}k tokens`,
+    `${productRuntime()} ${result.profile.padEnd(8)} ${String(result.names.length).padStart(3)} tools  ${kb(upfront).padStart(8)} with instructions (cap ${kb(cap)})  tools/list ${kb(result.wire)}  model-facing ${kb(result.model)}  ~${Math.round(upfront / 4 / 100) / 10}k tokens`,
   );
-  if (result.wire > cap)
+  if (upfront > cap)
     failures.push(
-      `${result.profile}: ${result.wire} bytes exceeds ${cap}; largest: ${result.tools
+      `${result.profile}: ${upfront} bytes of tools/list and instructions exceeds ${cap}; largest: ${result.tools
         .slice(0, 5)
         .map((tool) => `${tool.name} ${tool.wire}`)
         .join(", ")}`,

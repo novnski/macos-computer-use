@@ -10,7 +10,7 @@ async fn main() -> ExitCode {
         let client=arguments.iter().position(|arg|arg==std::ffi::OsStr::new("--client")).and_then(|index|arguments.get(index+1)).and_then(|name|name.to_str()).unwrap_or("tool-budget");
         return match production_catalog::Catalog::from_env().and_then(|catalog|production_shape::ResultShape::from_env().map(|shape|catalog.list(shape.single_form(client)))){
             Ok(tools)=>{
-                let mut report=serde_json::json!({"tools":tools});
+                let mut report=serde_json::json!({"tools":tools,"instructions":production_catalog::INSTRUCTIONS});
                 if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--documentation")){
                     match native_documentation::manifest(){
                         Ok(documentation)=>report["documentation"]=documentation,

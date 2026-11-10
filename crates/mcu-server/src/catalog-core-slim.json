@@ -1,0 +1,216 @@
+[
+  {
+    "name": "turn_ended",
+    "description": "Call when the task ends: hides the virtual cursor and clears UI feedback. Closes nothing.",
+    "inputSchema": { "type": "object", "properties": {} }
+  },
+  {
+    "name": "macos_list_apps",
+    "description": "List apps with their exact names and bundle IDs, without reading their contents.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "includeBackground": { "type": "boolean", "description": "Add menu-bar apps and system UI." }
+      }
+    }
+  },
+  {
+    "name": "macos_start_app",
+    "description": "Launch an installed app in the background, without bringing it to the front.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": { "type": "string" },
+        "open": { "type": "array", "items": { "type": "string" }, "description": "Files or URLs to open in it." }
+      },
+      "required": ["app"]
+    }
+  },
+  {
+    "name": "macos_activate_app",
+    "description": "Bring an app to the front and leave it there. Refused with foreground_blocked_by_policy unless the user's policy allows it. Observe again after.",
+    "inputSchema": {
+      "type": "object",
+      "properties": { "app": { "type": "string" } },
+      "required": ["app"]
+    }
+  },
+  {
+    "name": "macos_observe",
+    "description": "Read an app's accessibility tree: element ids, roles, titles, values, bounds and window IDs. Returns an observationId for one action within 60 s. Secure values are redacted.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": { "type": "string" },
+        "filter": { "type": "string", "enum": ["all", "interactive"] },
+        "limit": { "type": "integer", "description": "Max elements (default 500)." },
+        "depth": { "type": "integer" },
+        "windowId": { "type": "integer" },
+        "includeScreenshot": { "type": "boolean", "description": "Add the window image." }
+      },
+      "required": ["app"]
+    }
+  },
+  {
+    "name": "macos_find",
+    "description": "Search an app's elements by role, title, value or text (case-insensitive substrings). Returns matches with ids and an observationId, not the whole tree.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": { "type": "string" },
+        "role": { "type": "string" },
+        "title": { "type": "string" },
+        "value": { "type": "string" },
+        "text": { "type": "string" },
+        "limit": { "type": "integer" }
+      },
+      "required": ["app"]
+    }
+  },
+  {
+    "name": "macos_screenshot",
+    "description": "Capture one app window as an image. Its captureId works as observationId for one action, with x/y in this image's pixels. Secure fields are greyed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": { "type": "string" },
+        "windowId": { "type": "integer" }
+      }
+    }
+  },
+  {
+    "name": "macos_zoom",
+    "description": "Return part of the last screenshot at full pixel density to read small text, without capturing again.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "region": { "type": "object", "description": "x, y, width, height in screen points." },
+        "imageRegion": { "type": "object", "description": "x, y, width, height in that screenshot's pixels." }
+      }
+    }
+  },
+  {
+    "name": "macos_click",
+    "description": "Click an element or a point.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string" },
+        "elementId": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "button": { "type": "string", "enum": ["left", "right", "middle"] },
+        "count": { "type": "integer", "description": "2 double-clicks." }
+      },
+      "required": ["observationId"]
+    }
+  },
+  {
+    "name": "macos_type_text",
+    "description": "Type text into the app's focused field; click the field first. A trailing newline in a one-line field presses Return. No clipboard.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string" },
+        "text": { "type": "string" },
+        "mode": { "type": "string", "enum": ["insert", "replace"], "description": "replace swaps the whole content." },
+        "overwrite": { "type": "boolean", "description": "Let replace overwrite a non-empty field." }
+      },
+      "required": ["observationId", "text"]
+    }
+  },
+  {
+    "name": "macos_press_key",
+    "description": "Press a key or shortcut: enter, tab, escape, arrows, pageup, cmd+shift+a. With app and no observationId: menu shortcuts only.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string" },
+        "app": { "type": "string" },
+        "key": { "type": "string" }
+      },
+      "required": ["key"]
+    }
+  },
+  {
+    "name": "macos_scroll",
+    "description": "Scroll at an element or a point.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string" },
+        "direction": { "type": "string", "enum": ["up", "down", "left", "right"] },
+        "amount": { "type": "integer", "description": "Pixels (default 300)." },
+        "elementId": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      },
+      "required": ["observationId", "direction"]
+    }
+  },
+  {
+    "name": "macos_drag",
+    "description": "Drag from x/y to to_x/to_y inside the observed app's windows.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "observationId": { "type": "string" },
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "to_x": { "type": "number" },
+        "to_y": { "type": "number" }
+      },
+      "required": ["observationId"]
+    }
+  },
+  {
+    "name": "macos_menu",
+    "description": "list returns the app's menu bar as a tree without opening it. invoke presses one command by exact title path, e.g. [\"File\",\"Export…\"], in the background.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": { "type": "string", "enum": ["list", "invoke"] },
+        "app": { "type": "string" },
+        "menu": { "type": "string", "description": "list: only this top-level menu." },
+        "path": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["action"]
+    }
+  },
+  {
+    "name": "macos_wait",
+    "description": "Block until conditions hold or timeoutMs passes (default 10000, then wait_timeout). Never sends input. With app, returns a fresh observation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": { "type": "string" },
+        "conditions": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Each has kind: element {state: appears|disappears|enabled|focused|valueChanged, match: {role, title, value}}, window {event: created|closed}, app {event: launched|terminated, bundleId}, visualSettle, or file {path, state: exists|stable}."
+        },
+        "mode": { "type": "string", "enum": ["any", "all"] },
+        "timeoutMs": { "type": "integer" }
+      },
+      "required": ["conditions"]
+    }
+  },
+  {
+    "name": "macos_batch",
+    "description": "Run up to 50 steps known in advance on one app in one call, under one observation. Stops at the first error; later steps are not run and never replayed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "app": { "type": "string" },
+        "observationId": { "type": "string" },
+        "steps": {
+          "type": "array",
+          "items": { "type": "object" },
+          "description": "Each has type: click, type_text, press_key, scroll, drag, wait {ms} or capture, plus that tool's arguments."
+        },
+        "finalCapture": { "type": "boolean", "description": "Return an observation for the next action." }
+      },
+      "required": ["app", "observationId", "steps"]
+    }
+  }
+]

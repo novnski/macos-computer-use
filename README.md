@@ -152,7 +152,9 @@ verification surfaces, not the agent setup command.
 observe/find/action/capture/menu/wait/batch set, 16 tools), `full` (the complete
 public catalog) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything outside `core`,
 including the JavaScript runtime and the browser API, is parked: `full` exists for its
-suites, not as a supported setup. An unknown value stops the server; `bun run check` keeps each profile
+suites, not as a supported setup. `core` publishes short definitions, under 10 KB with the
+server instructions; every other documented argument still works
+([tool budget](docs/features/tool-budget.md)). An unknown value stops the server; `bun run check` keeps each profile
 within its budget. Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
 the gateway (Executor) get images as private files with a path instead of inline base64.

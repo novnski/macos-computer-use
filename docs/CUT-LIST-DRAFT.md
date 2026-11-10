@@ -46,7 +46,8 @@ activity journal, so the calls below rest on the tracker and the 2026-10-17 benc
 | `macos_batch` | ● | 4.1 KB | |
 | `turn_ended` | ● | 0.5 KB | |
 
-Sixteen tools still carry 46 KB of descriptions. Trimming those is a separate pass.
+Since the trimming pass these 16 tools cost 8.6 KB with the server instructions (was
+43.2 KB): see [tool budget](features/tool-budget.md).
 
 ### Park (22 tools)
 
