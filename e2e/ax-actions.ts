@@ -1,7 +1,5 @@
-// Repeat: bun run build && lockf -t 5400 -k ~/Library/Caches/macos-computer-use/e2e-suite.lock bun e2e/ax-actions.ts
-// Precise AX scrolling and background menu commands through the real MCP server and an isolated
-// worker daemon, against e2e/AXActionsFixture.swift. Needs the signed worker's Accessibility grant;
-// uses no screenshots. Writes artifacts/ax-actions-<timestamp>/result.json.
+// Run in the reusable macOS VM via the ax-actions suite. The result.json receipt and
+// decoded menu-action.png capture record native fixture effects and image geometry.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -22,6 +20,18 @@ import {
 import { socketPath } from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
+assert.equal(
+  process.env.MACOS_COMPUTER_USE_E2E_VM,
+  "1",
+  "VM-only AX actions suite",
+);
+assert.equal(
+  execFileSync("/usr/sbin/sysctl", ["-n", "kern.hv_vmm_present"], {
+    encoding: "utf8",
+  }).trim(),
+  "1",
+  "AX actions require a guest",
+);
 export const root = resolve(import.meta.dir, "..");
 export const dir = resolve(
   root,

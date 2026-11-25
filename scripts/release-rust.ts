@@ -19,6 +19,7 @@ import {
   packageFiles,
   packageProblems,
   type RustBuildManifest,
+  verifyNativeProducts,
 } from "./product-entrypoints.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -118,7 +119,7 @@ try {
     );
   }
   if (!args.includes("--skip-build"))
-    await run(["bun", "scripts/build-rust-app.ts"], {
+    await run([resolve(root, "scripts/mcu-dev"), "app"], {
       MACOS_COMPUTER_USE_UNIVERSAL: "1",
       ...(identity ? { MACOS_COMPUTER_USE_SIGNING_IDENTITY: identity } : {}),
       MACOS_COMPUTER_USE_RELEASE_TIMESTAMP: notarize ? "1" : "0",
@@ -150,6 +151,7 @@ try {
     source: { commit: string; dirty: boolean };
   };
   assert.equal(manifest.runtime, "rust");
+  verifyNativeProducts(manifest);
   assert.deepEqual(
     packageProblems(app, manifest.resources),
     [],
@@ -176,7 +178,7 @@ try {
   ]);
   assert.equal(JSON.parse(versionResult.stdout).data.runtime, "rust");
   stages.push({
-    name: "signed universal Rust bundle",
+    name: "signed Rust bundle",
     ok: true,
     detail: manifest,
   });
@@ -300,7 +302,7 @@ try {
       version,
     ) ?? `https://example.invalid/macOS-Computer-Use-${version}.dmg`;
   const template = await readFile(
-    resolve(root, "packaging/homebrew/macos-computer-use-rust.rb.template"),
+    resolve(root, "packaging/homebrew/macos-computer-use.rb.template"),
     "utf8",
   );
   const cask = template
@@ -317,7 +319,9 @@ try {
   await cp(resolve(root, "packaging/npm/README.md"), resolve(npm, "README.md"));
   await writeFile(
     resolve(npm, "package.json"),
-    `${JSON.stringify({ name: "macos-computer-use", version, description: "Native macOS computer use over MCP", os: ["darwin"], cpu: ["arm64", "x64"], license: "UNLICENSED", bin: { mcu: `app/${appName}/Contents/MacOS/mcu` }, files: ["app", "README.md"], dependencies: {} }, null, 2)}\n`,
+    (
+      await readFile(resolve(root, "packaging/npm/package.json"), "utf8")
+    ).replace("{{VERSION}}", version),
   );
   const packed = Bun.spawn(
     ["npm", "pack", "--json", "--pack-destination", out],
@@ -331,6 +335,26 @@ try {
   await mkdir(extracted);
   const tarball = resolve(out, JSON.parse(packOutput)[0].filename as string);
   await run(["/usr/bin/tar", "-xzf", tarball, "-C", extracted]);
+  const extractedRoot = resolve(extracted, "package");
+  assert.deepEqual((await readdir(extractedRoot)).sort(), [
+    "README.md",
+    "app",
+    "package.json",
+  ]);
+  assert.deepEqual(await readdir(resolve(extractedRoot, "app")), [appName]);
+  for (const file of ["README.md", "package.json"])
+    assert.deepEqual(
+      await readFile(resolve(extractedRoot, file)),
+      await readFile(resolve(npm, file)),
+      `npm changed ${file}`,
+    );
+  await run([
+    "codesign",
+    "--verify",
+    "--deep",
+    "--strict",
+    resolve(extractedRoot, "app", appName),
+  ]);
   const npmDifferences = packageDifferences(
     app,
     resolve(extracted, "package/app", appName),

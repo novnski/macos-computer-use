@@ -72,7 +72,7 @@ pub fn durable_executable(path: PathBuf) -> Result<PathBuf> {
     {
         return Err(Failure::new(
             "runtime_ephemeral",
-            "This runtime is in a temporary/cache directory. Run mcu install first, then use ~/.local/bin/mcu to configure clients or browsers.",
+            "This runtime is in a temporary/cache directory. Run mcu install first, then use ~/.local/bin/mcu to configure clients.",
             1,
         ));
     }
@@ -87,17 +87,16 @@ pub fn resources() -> Result<PathBuf> {
         .parent()
         .ok_or_else(|| Failure::new("runtime_missing", "Missing executable parent", 1))?;
     for candidate in [parent.to_path_buf(), parent.join("../dist")] {
-        if candidate.join("extension/manifest.json").is_file()
-            && candidate
-                .join("skills/macos-computer-use/SKILL.md")
-                .is_file()
+        if candidate
+            .join("skills/macos-computer-use/SKILL.md")
+            .is_file()
         {
             return Ok(candidate);
         }
     }
     Err(Failure::new(
         "runtime_missing",
-        "Extension and skill resources are missing beside the Rust runtime",
+        "Skill resources are missing beside the Rust runtime",
         1,
     ))
 }

@@ -259,18 +259,8 @@ try {
     ),
     "script_construct_refused",
   );
-  refused(
-    await script('Application("Finder").name()', { language: "javascript" }),
-    "script_target_refused",
-  );
-  refused(
-    await script('ObjC.import("Foundation")', { language: "javascript" }),
-    "script_construct_refused",
-  );
-  refused(
-    await script('({})["constr" + "uctor"]', { language: "javascript" }),
-    "script_construct_refused",
-  );
+  refused(await script("1 + 2", { language: "javascript" }), "invalid_input");
+  refused(await script('do JavaScript "1 + 2"'), "script_construct_refused");
   const local = data(await script("return 42"));
   refused(await menu(), "observation_required");
   const stale = await h.native({
@@ -300,8 +290,10 @@ try {
     !runner.path.includes("Worker.app/Contents/Helpers"),
     "helper is outside privileged bundle",
   );
-  const jxa = data(await script("1 + 2", { language: "javascript" }));
-  assert.equal((jxa.result as { value: number }).value, 3);
+  const explicit = data(
+    await script("return 1 + 2", { language: "applescript" }),
+  );
+  assert.equal((explicit.result as { value: number }).value, 3);
   const activate = data(
     await script(
       'tell application id "dev.novnski.macos-computer-use.fixture.rust-structured" to activate',

@@ -52,7 +52,7 @@ export async function harness(
   options: {
     suite?:
       | "rust-workflows"
-      | "rust-js-app"
+      | "rust-production"
       | "rust-late-ax-negatives"
       | "rust-presentation"
       | "rust-session-owner-crash"

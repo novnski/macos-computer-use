@@ -100,10 +100,6 @@ export async function phase1(suiteContext: {
     );
     aliases[name] = observed.name;
   }
-  const aliasCell = await call("js", {
-    code: 'var aliasApp = await cua.getApp("MCU Alias Fixture"); nodeRepl.write("alias-ok");',
-  });
-  assert.ok(JSON.stringify(aliasCell.result.content).includes("alias-ok"));
   records.push({ check: "app names", aliases });
   stopAlias();
   // Safari lives in the App cryptex on macOS 13+, and /Applications/Safari.app links there: listed

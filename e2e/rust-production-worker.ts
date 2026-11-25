@@ -1,4 +1,4 @@
-// Production raw JSON transport E2E against the real app engine and fixture in rust-js-app.
+// Production raw JSON transport E2E against the real app engine and fixture in rust-production.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";

@@ -1,6 +1,6 @@
 // Permission identity, pasteboard privacy and capability report, through real processes:
 //   bun e2e/permissions.ts   (run under the shared E2E lock; needs `bun run build` first)
-// - an MCP client calls macos_permissions and js/cua.getState() on this checkout's server
+// - an MCP client calls macos_permissions on this checkout's server
 // - the worker runs on a private daemon socket, launched through LaunchServices like a user install
 // - clipboard requests go straight to the worker's clipboard method
 // - an ungranted fixture app (dev.novnski.macos-computer-use.fixture.permissions) provides an
@@ -254,9 +254,6 @@ try {
     second,
     blocked,
     launched,
-    client,
-    version,
-    machine,
     workerSession,
   });
   const { saved } = await phase3({

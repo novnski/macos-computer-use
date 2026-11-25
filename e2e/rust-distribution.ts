@@ -167,7 +167,7 @@ try {
   const old = await mcu(
     ["install", previous, "--destination", destination],
     0,
-    sourceCli,
+    resolve(previous, "Contents/MacOS/mcu"),
   );
   assert.equal(old.installed, destination);
   assert.ok(old.buildId);
@@ -436,7 +436,7 @@ try {
   );
   const slot = resolve(
     dirname(destination),
-    ".macos-computer-use-rollback.app/Contents/Resources/mcp/extension/setup.js",
+    ".macos-computer-use-rollback.app/Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
   );
   const intact = await readFile(slot);
   await writeFile(slot, "damaged predecessor");

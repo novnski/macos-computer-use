@@ -11,7 +11,7 @@ a VM. It prints an immutable `prepared.json` path. This proves preparation only,
 behavior. Continue later with:
 
 ```sh
-bun run vm verify --prepared /absolute/session/prepared.json --suite rust-js --suite rust-engine-ipc
+bun run vm verify --prepared /absolute/session/prepared.json --suite native-distribution
 ```
 
 All selected suites share one refreshed VM session. `--all` selects the complete ordinary
@@ -46,9 +46,11 @@ inventory are in [the consolidation plan](../rust-migration/consolidation-plan.m
 
 `verify --plan` reads tracked changes and untracked source, computes SHA-256 identities,
 and prints exact suite selection without booting. Default coverage includes workflow,
-maintenance, native fixture and Rust foundation E2Es. Changed E2E entrypoints add their
-ordinary suite; unknown/runtime changes broaden to the full ordinary matrix. Explicit
-`--suite name` requests focused coverage and the result says selected. `--all` selects
+maintenance, native fixture and Rust foundation E2Es. Changes to recognized E2E entrypoints
+and mapped implementations add their owning suites. Shared or unknown inputs select the
+full ordinary matrix. Explicit `--suite name` selects just that suite and its declared
+prerequisites, including when the working tree also contains other changes. Repeat the flag
+to run several suites with one build and one guest startup. `--all` selects
 the canonical ordinary matrix shared with the low-level runner. Benchmarks and performance
 lanes are manual; `--suite rust-action-perf --approved --max-usd 1` includes its paired lane.
 The cost cap records authorization for a manual lane; it does not estimate local compute.

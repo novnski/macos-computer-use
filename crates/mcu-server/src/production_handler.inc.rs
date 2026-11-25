@@ -103,24 +103,13 @@ impl ServerHandler for MigrationServer {
                 ),
             )),
         );
-        // Cells from this connection queue in request order (rust-javascript-runtime.md).
-        let cell_request = (request.name == "js").then(|| context.id.clone());
-        let cell_registry = self.progress_registry.clone();
-        let turn_cancellation = cancellation.clone();
-        let call = async move {
-            let turn = match &cell_request {
-                Some(id) => cell_registry.cell_turn(id, &turn_cancellation).await,
-                None => None,
-            };
-            mcp_progress_transport::with_cell_turn(turn, call).await
-        };
         tokio::pin!(call);
         let started=std::time::Instant::now();
         let mut interval=tokio::time::interval(Duration::from_secs(1));interval.tick().await;
         let mut progress=0.0;
         let mut sent=0usize;
         let mut last_sent_at:Option<std::time::Instant>=None;
-        let (result,publications,notice_reserved)='response:loop{tokio::select!{
+        let result='response:loop{tokio::select!{
             result=&mut call=>break 'response result,
             _=interval.tick(),if progress_token.is_some()=>{
                 if context.ct.is_cancelled(){continue;}
@@ -211,7 +200,7 @@ impl ServerHandler for MigrationServer {
                 }
             }
         }};
-        // Only the known batch envelope is parsed; arbitrary JS/user text is never an outcome.
+        // Only the known batch envelope is parsed; arbitrary text is never an outcome.
         let content_report = if tool_name == "macos_batch" && result.structured_content.is_none() {
             result.content.first().and_then(|item| item.as_text())
                 .and_then(|item| serde_json::from_str::<serde_json::Value>(&item.text).ok())
@@ -235,7 +224,6 @@ impl ServerHandler for MigrationServer {
             production_publication::Selection::Undelivered(ids) => ids.clone(),
             production_publication::Selection::None => Vec::new(),
         };
-        image_families.extend(publications.iter().map(|item| item.observation_id.clone()));
         let (mut shaped, delivery) = self.result_shape.apply(&name, &tool_name, result);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         let undelivered = match selection {
@@ -257,45 +245,11 @@ impl ServerHandler for MigrationServer {
             self.engine_caller().revoke_authority(undelivered, Vec::new(), trace.child()).await;
             production_publication::publication_unconfirmed(&mut shaped, true);
         }
-        if !publications.is_empty() {
-            let mut missing_witness = false;
-            let mut unwitnessed = Vec::new();
-            let publications = publications
-                .into_iter()
-                .filter(|publication| {
-                    let available = match publication.exposure {
-                        js_output_shape::JsPublicationExposure::ScriptAccepted => true,
-                        js_output_shape::JsPublicationExposure::OutputContent(index) => self
-                            .result_shape
-                            .source_available(&shaped, &delivery, index),
-                        js_output_shape::JsPublicationExposure::OutputContents(first, second) => {
-                            self.result_shape
-                                .source_available(&shaped, &delivery, first)
-                                && self
-                                    .result_shape
-                                    .source_available(&shaped, &delivery, second)
-                        }
-                    };
-                    missing_witness |= !available;
-                    if !available {
-                        unwitnessed.push(publication.observation_id.clone());
-                    }
-                    available
-                })
-                .collect();
-            if !self
-                .commit_js_publications(publications, unwitnessed, trace.child(), cancellation, deadline)
-                .await
-                || missing_witness
-            {
-                production_publication::publication_unconfirmed(&mut shaped, notice_reserved);
-            }
-        }
         let late_image_failure = self.result_shape.redact_unavailable_images(&mut shaped, &delivery);
         if late_image_failure {
             image_families.sort(); image_families.dedup();
             let _ = self.engine_caller().revoke_authority(image_families, Vec::new(), trace.child()).await;
-            production_publication::publication_unconfirmed(&mut shaped, notice_reserved);
+            production_publication::publication_unconfirmed(&mut shaped, false);
         }
         span.finish(if late_image_failure { Outcome::Error } else { outcome }, if late_image_failure { Some(SafeLabel::from_static("image_output_failed")) } else { error_code });
         if let Some(reservation)=progress_reservation.take(){reservation.handoff(context.ct.is_cancelled());}

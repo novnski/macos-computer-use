@@ -21,10 +21,6 @@ import {
   frontmostApp,
   launchInBackground,
 } from "./focus-guard.js";
-import {
-  verifyJavascriptNativeOwner,
-  verifySubstitutionSchema,
-} from "./rust-js-native-coexistence.js";
 import { stopBackgroundApp, stopChild } from "./rust-type-text-d2-cleanup.js";
 import {
   callText,
@@ -58,6 +54,7 @@ import {
   startD3Runtime,
 } from "./rust-type-text-d3-runtime.js";
 import { runD3Sandbox } from "./rust-type-text-d3-sandbox.js";
+import { verifySubstitutionSchema } from "./rust-type-text-d3-schema.js";
 
 if (
   process.env.MACOS_COMPUTER_USE_E2E_VM !== "1" ||
@@ -324,19 +321,6 @@ try {
 
   await check("public_schema_accepts_disable_substitutions", () =>
     verifySubstitutionSchema(requireRuntime().client),
-  );
-
-  await check("javascript_generation_preserves_native_owner", () =>
-    verifyJavascriptNativeOwner({
-      client: requireRuntime().client,
-      focusFollow,
-      observed,
-      call,
-      report,
-      state,
-      requireRestored: () => requireRestored(baseline),
-      noJournal,
-    }),
   );
 
   await check("app_domain_snapshot_and_exact_restoration", async () => {

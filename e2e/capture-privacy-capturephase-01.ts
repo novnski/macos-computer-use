@@ -5,7 +5,7 @@ import { scenario2 } from "./capture-privacy-case-02-window-screenshot-fills-the
 import { scenario3 } from "./capture-privacy-case-03-paired-capture-fills-from-its-validated-observation.js";
 import { scenario4 } from "./capture-privacy-case-04-zoom-into-the-filled-field.js";
 import { scenario5 } from "./capture-privacy-case-05-ocr-never-reads-the-secure-field.js";
-import { scenario6 } from "./capture-privacy-case-06-cua-screenshots-are-filled-too.js";
+import { scenario6 } from "./capture-privacy-case-06-batch-captures-fill-the-secure-field.js";
 import { scenario7 } from "./capture-privacy-case-07-never-capture-app-is-refused-on-every-capture-path.js";
 import { scenario8 } from "./capture-privacy-case-08-an-explicitly-blocked-app-is-refused.js";
 import { scenario9 } from "./capture-privacy-case-09-display-capture-omits-explicitly-blocked-and-excluded-windows.js";
@@ -157,7 +157,7 @@ export async function capturephase1(suiteContext: {
     scenario5({ call, roles, check, records }),
   );
 
-  await step("cua screenshots are filled too", async () =>
+  await step("batch step and final captures fill the secure field", async () =>
     scenario6({
       get secretBox() {
         return suiteContext.secretBox;

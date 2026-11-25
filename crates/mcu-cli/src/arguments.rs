@@ -47,16 +47,13 @@ impl Arguments {
             "diagnostics" => (0, 0, "", "out trace"),
             "install-client" => (1, 1, "dry-run gateway force", "name"),
             "install-skill" => (0, 1, "dry-run force", ""),
-            "install-browser" => (0, 0, "all replace dry-run", "browser"),
             "install" => (0, 1, "restart", "destination"),
             "repair" => (0, 1, "restart", "destination"),
             "rollback" => (0, 0, "restart", "destination"),
             "uninstall" => (0, 0, "", "destination"),
             "gateway" => (0, 0, "status stop", ""),
             "stop" => (0, 0, "", "expected-instance"),
-            "mcp" | "worker-stdio" | "browsers" | "version" | "restart" | "setup" | "status" => {
-                (0, 0, "", "")
-            }
+            "mcp" | "worker-stdio" | "version" | "restart" | "setup" | "status" => (0, 0, "", ""),
             "worker-daemon" => (1, 1, "", ""),
             _ => return Err(Failure::usage(format!("Unknown command {command}"))),
         };
@@ -91,9 +88,7 @@ impl Arguments {
                     .map(str::to_string)
                     .or_else(|| iter.next())
                     .ok_or_else(|| Failure::usage(format!("--{key} needs a value")))?;
-                if !["browser", "condition", "trace"].contains(&key)
-                    && result.options.contains_key(key)
-                {
+                if !["condition", "trace"].contains(&key) && result.options.contains_key(key) {
                     return Err(Failure::usage(format!("--{key} supplied twice")));
                 }
                 result.options.entry(key.into()).or_default().push(value);

@@ -24,17 +24,15 @@ pub enum ConfigError {
     UnsafeDirectory,
     #[error("MACOS_COMPUTER_USE_GATEWAY_IDLE_MS must be an integer of at least 1000")]
     InvalidIdleTimeout,
-    #[error("cannot locate dist/server.js; set MACOS_COMPUTER_USE_LEGACY_SERVER during migration")]
-    MissingLegacyServer,
-    #[error("Rust gateway backend requires a built mcu-server; no legacy fallback is allowed")]
+    #[error("Gateway requires mcu-server beside the gateway executable")]
     MissingRustServer,
     #[error(
         "Rust gateway backend requires an absolute MACOS_COMPUTER_USE_ENGINE_SOCKET for the running app-owned engine"
     )]
     MissingEngineSocket,
-    #[error(
-        "MACOS_COMPUTER_USE_GATEWAY_RUNTIME must be legacy or rust with a regular session executable"
-    )]
+    #[error("MACOS_COMPUTER_USE_RUST_SERVER must point to the bundled mcu-server")]
+    InvalidServer,
+    #[error("MACOS_COMPUTER_USE_GATEWAY_RUNTIME must be rust")]
     InvalidRuntime,
 }
 
@@ -54,14 +52,7 @@ impl Config {
         let runtime_identity = runtime.identity()?;
         let directory = match env::var_os("MACOS_COMPUTER_USE_GATEWAY_DIR") {
             Some(directory) => PathBuf::from(directory),
-            None => {
-                let default = default_gateway_directory()?;
-                if runtime.name() == "rust" {
-                    default.with_file_name("gateway-rust")
-                } else {
-                    default
-                }
-            }
+            None => default_gateway_directory()?,
         };
         let socket_path = directory.join("ipc.sock");
         if socket_path.as_os_str().as_encoded_bytes().len() > 100 {
@@ -121,5 +112,5 @@ fn default_gateway_directory() -> Result<PathBuf, ConfigError> {
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .ok_or(ConfigError::MissingHome)?;
-    Ok(home.join("Library/Caches/macos-computer-use/gateway"))
+    Ok(home.join("Library/Caches/macos-computer-use/gateway-rust"))
 }

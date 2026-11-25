@@ -33,7 +33,7 @@ struct ImageMaterialization {
     source: usize,
     fingerprint: Vec<u8>,
     file: Option<ImageWitness>,
-    provenance: Option<std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
+    provenance: Option<std::sync::Arc<NativeArtifactProvenance>>,
     created: std::time::Instant,
 }
 impl ImageMaterialization {
@@ -44,7 +44,7 @@ impl ImageMaterialization {
 type MaterializedBlock = (
     ContentBlock,
     Option<ImageWitness>,
-    Option<std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
+    Option<std::sync::Arc<NativeArtifactProvenance>>,
 );
 
 fn block_fingerprint(block: &ContentBlock) -> Vec<u8> {
@@ -137,7 +137,7 @@ impl ResultShape {
 
     fn record_materialization(
         &self, mut block: ContentBlock, source: usize,
-        provenance: Option<std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
+        provenance: Option<std::sync::Arc<NativeArtifactProvenance>>,
         file: Option<ImageWitness>,
     ) -> Result<ContentBlock, String> {
         let receipt = ImageMaterialization { source, fingerprint:block_fingerprint(&block), file, provenance, created:std::time::Instant::now() };
@@ -212,21 +212,6 @@ impl ResultShape {
             }
         }
         Ok((block, receipt.file, receipt.provenance))
-    }
-
-    pub(super) fn bind_image_source(
-        &self,
-        block: &ContentBlock,
-        source: usize,
-    ) -> Result<(), String> {
-        let token = receipt_token(block).ok_or("missing image receipt")?;
-        let mut pending = self.materialized.lock().expect("image materializations");
-        let receipt = pending.get_mut(token).ok_or("expired image receipt")?;
-        if receipt.source != usize::MAX {
-            return Err("image receipt already bound".into());
-        }
-        receipt.source = source;
-        Ok(())
     }
 
     pub(super) fn image_file_growth_probe(&self, delivery: &ShapeDelivery, ordinal: usize, checkpoint: impl FnOnce()) -> (bool, u64) {

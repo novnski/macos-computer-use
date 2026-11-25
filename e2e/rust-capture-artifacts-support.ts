@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { readFile, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { processEnv } from "./rust-action-settle-helpers.js";
@@ -111,8 +112,27 @@ export function engineCall<T>(
 type AdapterReport = {
   artifact: Artifact;
   inline: { data: string; mimeType: string };
-  file: { path: string; mimeType: string; expiresInSeconds: number };
-  js: { bytes: number[]; mimeType: string };
+  file: {
+    path: string;
+    bytes: number;
+    mimeType: string;
+    expiresInSeconds: number;
+  };
+  witnesses: {
+    receiptReplayRefused: boolean;
+    bareFileRefused: boolean;
+    shiftedSourceRefused: boolean;
+    modifiedFileRefused: boolean;
+  };
+  fileGrowth: { readBytes: number; limit: number; rejected: boolean };
+  outputLifecycle: {
+    twoImageOrdinalsPreserved: boolean;
+    failedFirstCopyRemoved: boolean;
+    receiptCapCopyRemoved: boolean;
+    substitutedFilePreserved: boolean;
+    latePrivateCopyRemoved: boolean;
+    completedPublicFileRetained: boolean;
+  };
   captures: number;
   conversions: { internalBase64Encode: number; internalBase64Decode: number };
 };
@@ -319,5 +339,23 @@ export async function assertPostActionImageFailure(
     } finally {
       await proxy.close();
     }
+  }
+}
+
+export async function assertCaptureFileIdentity(
+  path: string,
+  canAcquire: () => Promise<boolean>,
+) {
+  const backup = resolve(dirname(path), `${randomUUID()}.capture`);
+  await rename(path, backup);
+  try {
+    await symlink(backup, path);
+    assert.equal(await canAcquire(), false);
+    await unlink(path);
+    await writeFile(path, await readFile(backup), { mode: 0o600 });
+    assert.equal(await canAcquire(), false);
+  } finally {
+    await unlink(path).catch(() => {});
+    await rename(backup, path);
   }
 }

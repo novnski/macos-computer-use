@@ -115,7 +115,6 @@ impl NativeUi {
                 match *result {
                     Ok(status) => {
                         self.snapshot = status.native;
-                        self.browsers = status.browsers;
                         self.stored_screen_grant = status.stored_screen_grant;
                         if let Some(granted) = self.stored_screen_grant {
                             self.engine.operator_note_screen_access_probe(granted);
@@ -175,7 +174,6 @@ impl NativeUi {
                                 .snapshot(mcu_protocol::TraceContext::root())
                                 .map(|native| crate::status::Status {
                                     native,
-                                    browsers: Vec::new(),
                                     stored_screen_grant: crate::status::probe_screen_access().ok(),
                                 })
                                 .map_err(|e| e.to_string())
@@ -190,29 +188,6 @@ impl NativeUi {
             }
             Action::Restart => self.restart(cx),
             Action::Login(on) => self.error = crate::login::set(on).err(),
-            Action::Sites => {
-                let text = self.settings["blockedSites"]
-                    .as_array()
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    })
-                    .unwrap_or_default();
-                if let Some(window) = &self.window {
-                    self.error = crate::dialogs::text(
-                        &self.engine,
-                        window,
-                        self.sender.clone(),
-                        crate::dialogs::Edit::Sites,
-                        "Blocked websites",
-                        "One pattern per line: example.com, *.example.com, example.com/path.",
-                        &text,
-                    )
-                    .err();
-                }
-            }
             Action::BlockApp(key, name, blocked) => {
                 let mut rows = self.settings["blockedApps"]
                     .as_array()
@@ -248,21 +223,9 @@ impl NativeUi {
                     self.save("blockedApps", json!(rows), cx);
                 }
             }
-            Action::TextEdited(kind, text, _permit) => match kind {
-                crate::dialogs::Edit::Sites => self.save(
-                    "blockedSites",
-                    json!(
-                        text.split([',', '\n'])
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .collect::<Vec<_>>()
-                    ),
-                    cx,
-                ),
-                crate::dialogs::Edit::Retention => match text.trim().parse::<u64>() {
-                    Ok(days) => self.save("maxAgeDays", json!(days), cx),
-                    Err(_) => self.error = Some("Enter a whole number from 1 to 365".into()),
-                },
+            Action::RetentionEdited(text, _permit) => match text.trim().parse::<u64>() {
+                Ok(days) => self.save("maxAgeDays", json!(days), cx),
+                Err(_) => self.error = Some("Enter a whole number from 1 to 365".into()),
             },
             Action::Confirmed(crate::dialogs::Confirmation::Reset, _permit) => {
                 self.settings_revision = self.settings_revision.wrapping_add(1);
@@ -299,7 +262,6 @@ impl NativeUi {
                         &self.engine,
                         window,
                         self.sender.clone(),
-                        crate::dialogs::Edit::Retention,
                         "Activity retention",
                         "Keep activity for 1 to 365 days.",
                         &self.settings["maxAgeDays"].to_string(),

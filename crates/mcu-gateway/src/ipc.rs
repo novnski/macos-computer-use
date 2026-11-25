@@ -174,7 +174,7 @@ async fn status_probe(config: &Config) -> Result<serde_json::Value, GatewayError
     if status
         .get("sessionRuntime")
         .and_then(serde_json::Value::as_str)
-        != Some(config.runtime.name())
+        != Some(crate::runtime::SessionRuntime::NAME)
         || status
             .get("runtimeIdentity")
             .and_then(serde_json::Value::as_str)

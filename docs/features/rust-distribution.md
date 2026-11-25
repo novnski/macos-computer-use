@@ -1,6 +1,6 @@
 # Rust distribution acceptance
 
-Failure inventory recorded before implementation (RM-062/RM-063):
+Historical failure inventory from RM-062/RM-063, including the former browser distribution, follows.
 
 - An installer overwrites another application's bundle or changes its designated requirement.
 - A partial copy replaces a valid installation, or an interrupted update loses its rollback copy.
@@ -17,20 +17,10 @@ Failure inventory recorded before implementation (RM-062/RM-063):
 - Signing seals the outer bundle before nested executables; universal slices are incomplete.
 - Uninstall removes user configuration/data or an unrelated executable named `mcu`.
 
-The Rust candidate is staged separately from the current default. Its executable layout is
-`Contents/MacOS/{macos-computer-use-worker,mcu,mcu-server,mcu-gateway,mcu-browser-host,
-mcu-substitution-guard}` and `Contents/Resources/mcp/{extension,skills}`. The worker bundle
-identifier remains `dev.novnski.macos-computer-use.worker`. Scripts stay in their own nested
-application, with their existing separate identifier and Automation description.
+The signed app contains five executables in `Contents/MacOS`: `macos-computer-use-worker`, `mcu`, `mcu-server`, `mcu-gateway` and `mcu-substitution-guard`. The AppleScript helper is signed separately in `Contents/Helpers/macOS Computer Use Scripts.app`. Bundled MCP skills live in `Contents/Resources/mcp/skills`. The worker bundle identifier remains `dev.novnski.macos-computer-use.worker`.
 
-The VM acceptance artifact must record the candidate's signature, binary dependencies, installed
-build identity, doctor reports, client/skill/browser create/update/unchanged/refusal cases, a real
-native-host hello, direct fixture commands, refused busy upgrade, successful idle upgrade,
-restart, rollback and uninstall. Capture exact command lines and exit codes; no permission
-prompts or installations run on the host. Build and VM gates are run by the integration owner.
+Build the signed app with `./scripts/mcu-dev app`. Use `--out APP` for a different destination. Current verification targets macOS 27 on Apple Silicon. The `native-distribution` VM suite exercises the packaged executables and writes a JSON receipt. The installation and upgrade suites separately cover client/skill configuration, native fixture actions, busy and idle update, restart, rollback and uninstall. Their results must identify the signed build under test.
 
-Build a candidate with `bun scripts/build-rust-app.ts`; pass `--out` to select the eventual
-default app location. `MACOS_COMPUTER_USE_UNIVERSAL=1` builds both supported architectures.
 The signer uses the same worker and Scripts designated requirements as the previous app.
 The signed resource manifest inventories every component; the final worker SHA is recorded in
 the external build receipt, since a signed binary cannot contain its own final signature hash.
@@ -39,7 +29,7 @@ the external build receipt, since a signed binary cannot contain its own final s
 lock and preserve one complete predecessor. Shutdown first reads the engine's UUID instance
 identity, then requests `shutdown_if_idle` bound to that identity. A refusal changes no installed
 bundle; no lifecycle operation queues or replays computer-use requests. A private recovery journal
-repairs interrupted directory swaps on the next installer call. Client, skill and browser setup
+repairs interrupted directory swaps on the next installer call. Client and skill setup
 remain separate commands, with dry-run and exact backups. Uninstall preserves those user files.
 The public MCP and raw JSON entrypoints (`mcu mcp`, `mcu gateway`, `mcu worker-stdio`,
 `mcu worker-daemon SOCKET`) launch the normal signed app before connecting to its engine.
@@ -73,7 +63,7 @@ For actual DMG installation acceptance, mount the candidate DMG in the VM and po
 `MACOS_COMPUTER_USE_RUST_DISTRIBUTION_APP` at its signed app before running this suite. Packaging
 verification alone is not native installation, upgrade or rollback acceptance.
 
-`bun scripts/release-rust.ts` prepares the universal DMG, native npm package and Node-free cask.
+The separate legacy release script, `bun scripts/release-rust.ts`, targets a universal DMG, npm package and cask. The current arm64 candidate uses the native app builder above.
 It never publishes. Notarization requires explicit `--notarize`, a Developer ID Application
 identity and `MACOS_COMPUTER_USE_NOTARY_PROFILE`. Development previews remain
 `distributable: false`; a local certificate signature is not a notarization claim.

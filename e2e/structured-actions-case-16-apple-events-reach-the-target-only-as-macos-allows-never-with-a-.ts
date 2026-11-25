@@ -61,19 +61,4 @@ export async function scenario16(suiteContext: {
       event.error,
     );
   }
-  const jxa = await b.call("macos_script", {
-    app: scripted.id,
-    language: "javascript",
-    script: `Application("${scripted.id}").windows[0].name()`,
-  });
-  records.jxaEvent = jxa.ok ? jxa.data : jxa.error;
-  check(
-    status === "authorized"
-      ? "JXA events reach an authorized target the same way"
-      : "JXA events to an unapproved target are refused the same way",
-    status === "authorized"
-      ? jxa.ok && scriptValue(jxa) === "Consent structured"
-      : jxa.error?.code === "automation_permission_required",
-    jxa.ok ? jxa.data.result : jxa.error,
-  );
 }

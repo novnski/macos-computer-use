@@ -1,43 +1,12 @@
-# Rust gateway session backend
+# Rust gateway sessions
 
-This is a coding candidate with guest verification pending, not a production-default switch.
-The existing Rust gateway now supports two explicit session runtimes:
+Use `mcu gateway` when a client reconnects between calls. Each `session_open` creates a session with its own signed `mcu-server` child connected to the app-owned engine. Pass the returned `session_id` on subsequent calls. `turn_ended` clears task feedback and captures. `session_close` releases the session.
 
-| Configuration | Session child | Engine |
-| --- | --- | --- |
-| `MACOS_COMPUTER_USE_GATEWAY_RUNTIME=legacy` (current default) | Node + `server.js` | Existing worker |
-| `MACOS_COMPUTER_USE_GATEWAY_RUNTIME=rust` | `mcu-server` | Running app-owned Rust engine |
+The gateway locates `mcu-server` beside its own executable. An explicit `MACOS_COMPUTER_USE_RUST_SERVER` must resolve to that same file. The Rust runtime is the default and the only accepted value for `MACOS_COMPUTER_USE_GATEWAY_RUNTIME`. The child receives an absolute engine socket path and the gateway’s session ID for engine ownership. Each session owns its observations, request queue, cancellation and result files.
 
-Rust mode requires `MACOS_COMPUTER_USE_ENGINE_SOCKET` as an absolute path. It resolves the
-sibling `mcu-server`, or `MACOS_COMPUTER_USE_RUST_SERVER` when explicitly supplied. A missing
-binary/socket configuration refuses; there is no legacy fallback and no Node requirement.
-The gateway sets connected mode on the child and passes its generated session ID as both
-engine ownership and task identity. Catalog discovery uses its own short-lived session.
-Sessions keep independent JavaScript contexts, queues, cancellation and idle cleanup.
+The local daemon uses a private Unix socket. Configure a separate instance with `MACOS_COMPUTER_USE_GATEWAY_DIR`. Its runtime identity covers the executable paths, file metadata and engine socket path. A mismatch refuses dispatch. Close active sessions before restarting the daemon after an update. `mcu gateway --status` inspects it; `mcu gateway --stop` stops it and closes its sessions.
 
-The default Rust-backend state directory is `build/gateway-rust`; the legacy backend keeps
-`build/gateway`. An explicitly selected gateway directory retains its existing private-owner
-and Unix-socket path checks. Runtime identity includes backend, executable paths and build
-metadata (device/inode/length/modification time), plus the Rust engine socket path. This is
-a configuration/build identity check, not a security credential or artifact attestation.
-
-Startup checks the running daemon's identity, and every catalog/session request carries that
-identity. A backend/build/socket mismatch refuses before dispatch, including when a persistent
-proxy encounters a replaced daemon. New session creation also rechecks the runtime files.
-Existing sessions are never killed or silently migrated. Use another private directory, or
-explicitly stop the old daemon before switching. Status/stop remain diagnostic/control paths.
-
-`--status` distinguishes the gateway implementation (`runtime:"rust"`) from its child runtime
-(`sessionRuntime:"rust"` or `"legacy"`) and reports `runtimeIdentity`. The candidate catalog
-still publishes migration tool names such as `mcu_rust_js`; full production API publication
-remains RM-080. The new backend preserves image content, request correlation and the embedded
-JavaScript deadline instead of imposing the legacy native-tool timeout on long JS cells.
-
-The `rust-js-app` VM suite includes fresh-proxy reconnects, two isolated persistent Rust
-sessions, child executable readback, closing one session while the other continues, and
-backend mismatch refusal with sessions preserved. Its Node and legacy-server paths are
-deliberately nonexistent. The suite also checks that the Rust daemon records no compatibility
-fallback. These scenarios are written but not yet run for the current candidate.
+Run `bun run vm verify --suite gateway-rust` for native gateway integration in the existing macOS 27 guest. Use a separate real-client test when evidence of a particular MCP host’s behavior is required.
 
 ## Connected MCP engine loss
 

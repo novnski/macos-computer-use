@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-/// One cancellation/dispatch boundary for direct MCP tools and embedded JavaScript bindings.
+/// Dispatch native MCP requests with session cancellation and publication fencing.
 #[derive(Clone)]
 pub(super) struct EngineCaller {
     pub engine: Arc<dyn EngineService>,

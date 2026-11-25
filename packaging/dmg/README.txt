@@ -19,14 +19,6 @@ macOS Computer Use {{VERSION}}
    Only you grant Accessibility and Screen Recording in macOS. Direct MCP clients use
    "$MCU" mcp; reconnecting clients use "$MCU" gateway (install-client supports --gateway).
 
-3. Optional browsers: "$MCU" install-browser, then in each Chromium browser open its
-   Extensions page, turn on Developer mode, choose Load unpacked and select
-   ~/Applications/macOS Computer Use Worker.app/Contents/Resources/mcp/extension
-
-Requires macOS 14.2 or later. The installed app, server, gateway, browser host and CLI need no
-Node, Bun or Swift runtime. JavaScript uses embedded QuickJS and documented/exercised APIs.
-"$MCU" rollback restores the retained predecessor; uninstall preserves user configurations.
-
-The local signed release scope covers VM displays, not physical rotation/mixed-density
-hardware or arbitrary native Node addons. Local signing does not claim public notarization.
-Packaging alone is not VM or benchmark acceptance; consult the release and verification receipts.
+Requires macOS 14.2 or later. The signed app includes the native worker, MCP server, CLI,
+gateway, substitution guard and Scripts helper. "$MCU" rollback restores the retained
+predecessor. Uninstall preserves user configurations.

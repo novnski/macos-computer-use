@@ -203,11 +203,12 @@ pub(super) fn run(
 ) -> Result<Value, EngineError> {
     let identity = text(args, "app", 1024)?;
     let source = text(args, "script", 65536)?;
-    let language = args
+    if args
         .get("language")
-        .map_or(Some("applescript"), Value::as_str)
-        .filter(|language| ["applescript", "javascript"].contains(language))
-        .ok_or_else(|| invalid("language must be applescript or javascript"))?;
+        .is_some_and(|language| language != "applescript")
+    {
+        return Err(invalid("language must be applescript"));
+    }
     let timeout = number(args, "timeoutMs", 10000, 100, 120000)?;
     let max = number(args, "maxOutputBytes", 65536, 1024, 1 << 20)?;
     let allow_prompt = match args.get("allowAutomationPrompt") {
@@ -217,13 +218,13 @@ pub(super) fn run(
     };
     let (app,path,names)=crate::native::structured_target(identity).map_err(|error|if error.code()=="application_not_found"{failure("app_not_running","The script target is not running. Start it in the background before a new script request.","none")}else{error})?;
     let target = json!({"pid":app.pid,"name":app.name,"bundleId":app.bundle_id,"path":path});
-    checks::check(language, source, &names, &target)?;
+    checks::check(source, &names, &target)?;
     let run = engine.structured.register(args, control)?;
     guard(engine, &run, &app)?;
     let (helper, binary) = prepared_helper()?;
     guard(engine, &run, &app)?;
     let directory = Directory::new("script")?;
-    let payload = json!({"language":if language=="javascript"{"JavaScript"}else{"AppleScript"},"source":source,"targetPid":app.pid,"targetBundleId":app.bundle_id,"targetName":app.name,"timeoutMs":timeout,"maxOutputBytes":max,"allowAutomationPrompt":allow_prompt});
+    let payload = json!({"language":"AppleScript","source":source,"targetPid":app.pid,"targetBundleId":app.bundle_id,"targetName":app.name,"timeoutMs":timeout,"maxOutputBytes":max,"allowAutomationPrompt":allow_prompt});
     write_private(
         &directory.0.join("request.json"),
         &serde_json::to_vec(&payload).map_err(io)?,
@@ -273,7 +274,6 @@ pub(super) fn run(
         &app,
         &directory.0,
         &target,
-        language,
         started,
         timeout,
         &runner.binary,
@@ -289,7 +289,7 @@ pub(super) fn run(
         } if code == "script_timeout" && mentions_entire_contents(source) => {
             EngineError::Structured {
                 message: format!(
-                    "{message} `entire contents` walks every nested item, and {} may keep working on it after this stop, so the next scripts can time out too: list or search files with Node's fs in js (fs.readdirSync with recursive: true) instead.",
+                    "{message} `entire contents` walks every nested item, and {} may keep working on it after this stop, so the next scripts can time out too: request a smaller folder or a bounded set of items.",
                     app.name
                 ),
                 code,
@@ -315,7 +315,6 @@ fn wait(
     app: &RunningApplication,
     directory: &Path,
     target: &Value,
-    language: &str,
     started: Instant,
     timeout: u64,
     binary: &Path,
@@ -348,7 +347,7 @@ fn wait(
                     outcome(),
                 )
             })?;
-            let mut shared = json!({"app":target,"language":language,"automation":reply["automation"],"events":reply["events"],"runner":{"grants":reply["grants"],"bundleId":reply["runnerBundleId"],"path":reply["runnerPath"],"pid":fs::read_to_string(directory.join("pid")).ok().and_then(|p|p.trim().parse::<i32>().ok())},"elapsedMs":started.elapsed().as_millis() as u64});
+            let mut shared = json!({"app":target,"language":"applescript","automation":reply["automation"],"events":reply["events"],"runner":{"grants":reply["grants"],"bundleId":reply["runnerBundleId"],"path":reply["runnerPath"],"pid":fs::read_to_string(directory.join("pid")).ok().and_then(|p|p.trim().parse::<i32>().ok())},"elapsedMs":started.elapsed().as_millis() as u64});
             if !reply["logs"].is_null() {
                 shared["logs"] = reply["logs"].clone();
             }

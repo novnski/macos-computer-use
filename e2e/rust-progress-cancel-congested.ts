@@ -34,7 +34,7 @@ export async function cancelWhileOutputBlocked(input: {
   const transport = new ValvedStdio(resolve(input.root, "dist/mcu-server"), {
     ...processEnv(),
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
-    // js is parked: the default profile no longer publishes it.
+    // Full catalog replies fill the output pipe without issuing any engine requests.
     MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: input.proxyPath,
@@ -107,26 +107,16 @@ export async function cancelWhileOutputBlocked(input: {
     };
     transport.pauseOutput();
     const fillers = Array.from({ length: 16 }, () =>
-      client
-        .callTool(
-          {
-            name: "js",
-            arguments: {
-              code: "nodeRepl.write('x'.repeat(16000));",
-            },
-          },
-          { timeout: 25000 },
-        )
-        .then(
-          (result) => {
-            settledFillers++;
-            return result;
-          },
-          () => {
-            settledFillers++;
-            return undefined;
-          },
-        ),
+      client.listTools(undefined, { timeout: 25000, cacheMode: "bypass" }).then(
+        (result) => {
+          settledFillers++;
+          return result;
+        },
+        () => {
+          settledFillers++;
+          return undefined;
+        },
+      ),
     );
     const batch = client
       .callTool(
@@ -189,7 +179,7 @@ export async function cancelWhileOutputBlocked(input: {
     transport.resumeOutput();
     const fillerResults = await Promise.all(fillers);
     assert(
-      fillerResults.some((value) => value && value.isError !== true),
+      fillerResults.some((value) => value && value.tools.length > 0),
       "unrelated real replies survive cancellation and congestion",
     );
     await Bun.sleep(9000); // Past the original 8 s wait: a later click or replay would be visible.
@@ -235,7 +225,7 @@ export async function cancelWhileOutputBlocked(input: {
       ).length,
       settledFillers,
       fillerSuccesses: fillerResults.filter(
-        (value) => value && value.isError !== true,
+        (value) => value && value.tools.length > 0,
       ).length,
       events: finalEvents.filter((event) =>
         event.event?.startsWith("mcp_progress_"),

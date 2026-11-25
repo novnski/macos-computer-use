@@ -42,7 +42,7 @@ import type {
 
 export type { AxItem, AxWindow, CallResult, Check, Role };
 
-// Structured app actions: Shortcuts, AppleScript/JXA and App Intents discovery
+// Structured app actions: Shortcuts, AppleScript and App Intents discovery
 // (docs/features/structured-actions.md). Never shows a system prompt and never runs the user's
 // shortcuts or scripts against their apps:
 // - the real `shortcuts` CLI is used only to list and to refuse an unknown name (worker A);

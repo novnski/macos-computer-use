@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -123,20 +123,33 @@ export async function scenario14(suiteContext: {
     "Contents/Helpers/macOS Computer Use Scripts.app",
   );
   const probe = mkdtempSync(resolve(tmpdir(), "mcu-helper-probe-"));
+  const request = {
+    language: "AppleScript",
+    source: "return 1",
+    targetPid: 1,
+    targetBundleId: "",
+    targetName: "none",
+    timeoutMs: 5000,
+    maxOutputBytes: 4096,
+  };
+  const requestPath = resolve(probe, "request.json");
+  const helper = resolve(nested, "Contents/MacOS/macos-computer-use-scripts");
   await writeFile(
-    resolve(probe, "request.json"),
-    JSON.stringify({
-      language: "AppleScript",
-      source: "return 1",
-      targetPid: 1,
-      targetBundleId: "",
-      targetName: "none",
-      timeoutMs: 5000,
-      maxOutputBytes: 4096,
-    }),
-    // The Rust helper accepts only an owner-only request file in an owner-only directory.
+    requestPath,
+    JSON.stringify({ ...request, language: "JavaScript" }),
     { mode: 0o600 },
   );
+  const denied = spawnSync(helper, ["--request", probe], { timeout: 5000 });
+  records.helperLanguageRefusal = {
+    status: denied.status,
+    pidCreated: existsSync(resolve(probe, "pid")),
+  };
+  check(
+    "the signed helper rejects JavaScript before starting a run",
+    denied.status === 65 && !existsSync(resolve(probe, "pid")),
+    records.helperLanguageRefusal,
+  );
+  await writeFile(requestPath, JSON.stringify(request), { mode: 0o600 });
   execFileSync("open", ["-g", "-n", nested, "--args", "--request", probe]);
   const until = Date.now() + 10000;
   while (!existsSync(resolve(probe, "response.json")) && Date.now() < until)
@@ -168,19 +181,15 @@ export async function scenario14(suiteContext: {
     { events: result.data.events, automation: result.data.automation },
   );
   check("the helper exited", await noHelpers());
-  const js = await b.call("macos_script", {
+  const rejected = await b.call("macos_script", {
     app: scripted.id,
     language: "javascript",
-    script: `const fixture = Application("${scripted.name}");\nconst value = {a: 1, list: [1, "two"], ok: true};\nvalue`,
+    script: "1 + 2",
   });
-  const value = scriptValue(js) as Record<string, unknown> | undefined;
   check(
-    "JXA returns a JSON value",
-    js.ok &&
-      value?.a === 1 &&
-      JSON.stringify(value?.list) === JSON.stringify([1, "two"]) &&
-      value?.ok === true,
-    js.ok ? js.data.result : js.error,
+    "the public tool rejects JavaScript",
+    rejected.error?.code === "invalid_input",
+    rejected.error,
   );
   const finance = await b.call("macos_script", {
     app: roles.finance.id,

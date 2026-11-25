@@ -42,7 +42,6 @@ export async function phase3(suiteContext: {
   fails: typeof import("./perception.js").fails;
   fixtureState: typeof import("./perception.js").fixtureState;
   until: typeof import("./perception.js").until;
-  jsOutput: typeof import("./perception.js").jsOutput;
 }) {
   const {
     shot,
@@ -61,7 +60,6 @@ export async function phase3(suiteContext: {
     fails,
     fixtureState,
     until,
-    jsOutput,
   } = suiteContext;
 
   const shotInfo = validateImage(shot.bytes);
@@ -226,39 +224,5 @@ export async function phase3(suiteContext: {
     );
   }
 
-  // cua: same default space, coordinate click, readText in that space, zoom, jpeg, refusal.
-  await ok(after, "js", {
-    code: `var perception = await cua.getApp(${JSON.stringify(app)});`,
-  });
-  const cuaSize = JSON.parse(
-    jsOutput(
-      await ok(after, "js", {
-        code: "var shot = Buffer.from(await perception.getScreenshot({emit:false})); nodeRepl.write(JSON.stringify({width: shot.readUInt32BE(16), height: shot.readUInt32BE(20)}));",
-      }),
-    ),
-  ) as { width: number; height: number };
-  check(
-    "cua getScreenshot uses the same default size",
-    cuaSize.width === meta.pixelWidth && cuaSize.height === meta.pixelHeight,
-    { cuaSize, meta },
-  );
-  const readText = JSON.parse(
-    jsOutput(
-      await ok(after, "js", {
-        code: "var text = await perception.readText({emit:false}); nodeRepl.write(JSON.stringify(text.lines.filter((line) => line.text === 'Increment').map((line) => line.center)));",
-      }),
-    ),
-  ) as [number, number][];
-  check(
-    "cua readText reports text in the screenshot's scaled pixels",
-    readText.length === 1 &&
-      Math.abs(readText[0][0] - ocrX) < 10 &&
-      Math.abs(readText[0][1] - ocrY) < 10,
-    { readText, ocr: [ocrX, ocrY] },
-  );
-  const cuaClicks = (await fixtureState()).clicks;
-  await ok(after, "js", {
-    code: `await perception.getScreenshot({emit:false}); await perception.click([${ocrX}, ${ocrY}]); await perception.getAXState({emit:false});`,
-  });
-  return { found, zoomRegion, zoomMeta, cuaClicks };
+  return found;
 }

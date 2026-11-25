@@ -7,16 +7,11 @@ async fn main() -> ExitCode {
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--clipboard-child") {return ExitCode::from(u8::try_from(mcu_engine::clipboard_child()).unwrap_or(70));}
     if arguments.len()==1 && arguments[0]==std::ffi::OsStr::new("--substitution-guard") {return ExitCode::from(u8::try_from(mcu_engine::substitutions::run_guard_stdio()).unwrap_or(70));}
     if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--catalog")){
+        if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--documentation")){eprintln!("--documentation is no longer supported; --catalog includes native tool definitions");return ExitCode::from(78);}
         let client=arguments.iter().position(|arg|arg==std::ffi::OsStr::new("--client")).and_then(|index|arguments.get(index+1)).and_then(|name|name.to_str()).unwrap_or("tool-budget");
         return match production_catalog::Catalog::from_env().and_then(|catalog|production_shape::ResultShape::from_env().map(|shape|catalog.list(shape.single_form(client)))){
             Ok(tools)=>{
-                let mut report=serde_json::json!({"tools":tools,"instructions":production_catalog::INSTRUCTIONS});
-                if arguments.iter().any(|arg|arg==std::ffi::OsStr::new("--documentation")){
-                    match native_documentation::manifest(){
-                        Ok(documentation)=>report["documentation"]=documentation,
-                        Err(error)=>{eprintln!("documentation manifest: {}",error.message);return ExitCode::from(78);}
-                    }
-                }
+                let report=serde_json::json!({"tools":tools,"instructions":production_catalog::INSTRUCTIONS});
                 println!("{report}");ExitCode::SUCCESS
             },
             Err(error)=>{eprintln!("mcu-server catalog configuration: {error}");ExitCode::from(78)},
@@ -60,7 +55,7 @@ async fn main() -> ExitCode {
         };
         if let Err(error)=ready{eprintln!("connected mcu-server could not reach app-owned engine: {error}");let _=telemetry.shutdown(Duration::from_secs(1));return ExitCode::from(78);}
     }
-    let factory=runtime_session::SessionFactory{telemetry:telemetry.clone(),engine,remote_engine,socket,migration_probe,catalog};
+    let factory=runtime_session::SessionFactory{telemetry:telemetry.clone(),engine,remote_engine,migration_probe,catalog};
     let outcome=if let Some(path)=daemon {worker_daemon::run(factory,path,engine_owner).await}
     else{
         let session_id=std::env::var("MACOS_COMPUTER_USE_ENGINE_SESSION_ID").ok().filter(|value|!value.is_empty()&&value.len()<=128&&value.bytes().all(|byte|byte.is_ascii_alphanumeric()||matches!(byte,b'.'|b'-'|b'_'|b':'))).unwrap_or_else(||Uuid::new_v4().to_string());
@@ -99,14 +94,13 @@ async fn bind_mcp_engine(
 }
 
 async fn run_mcp_session(server:MigrationServer)->Result<(),String>{
-    // The native-host framing helpers duplicate pipe/socket descriptors into Tokio's reactor.
-    // Reuse that proven transport boundary so an output abort can wake a blocked MCP writer.
+    // Reactor-backed pipes and sockets allow an abort to wake a blocked MCP writer.
     // Other stdio descriptor types keep the legacy transport and suppress progress explicitly.
     let reactor=stdio_is_reactor_compatible();
     type StdioStreams = (Box<dyn tokio::io::AsyncRead+Unpin+Send>, Box<dyn tokio::io::AsyncWrite+Unpin+Send>);
     let streams:Result<StdioStreams,String>=if reactor{
-        (||Ok((mcu_browser::native::stdin_transport().map_err(|_|"MCP stdin reactor setup failed".to_string())?,
-         mcu_browser::native::stdout_transport().map_err(|_|"MCP stdout reactor setup failed".to_string())?)))()
+        (||Ok((stdio_transport::stdin_transport().map_err(|_|"MCP stdin reactor setup failed".to_string())?,
+         stdio_transport::stdout_transport().map_err(|_|"MCP stdout reactor setup failed".to_string())?)))()
     }else{Ok((Box::new(tokio::io::stdin()),Box::new(tokio::io::stdout())))};
     let (input,output)=match streams{Ok(streams)=>streams,Err(error)=>{server.lifetime.cancel();runtime_session::cleanup(server).await?;return Err(error);}};
     server.mcp_progress_supported.store(reactor,std::sync::atomic::Ordering::Release);

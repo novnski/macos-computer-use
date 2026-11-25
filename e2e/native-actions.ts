@@ -465,7 +465,6 @@ try {
     refused,
     unverified,
     dir,
-    client,
     focusKept,
     hardwareInterruptions,
     call,
@@ -541,9 +540,7 @@ try {
     unverified,
     focusKept,
     fixtureCommand,
-    app,
     probeText,
-    client,
     started,
     get baseline() {
       return baseline;

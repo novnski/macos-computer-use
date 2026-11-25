@@ -8,20 +8,33 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import {
+  productExecutable,
   productLaunch,
   productRuntime,
 } from "../scripts/product-entrypoints.js";
-import { queryWorker } from "../src/native.js";
 import { verifyGatewayDefaultDirectory } from "./gateway-default-directory.js";
-import { gatewayDir as gatewayDirectory, socketPath } from "./socket-dir.js";
+import { buildFixture, startFixture } from "./native-fixture.js";
+import { rustObservation } from "./rust-observation-result.js";
+import {
+  cleanupSocketDirectory,
+  gatewayDir as gatewayDirectory,
+  socketPath,
+} from "./socket-dir.js";
 import { stageTestWorker } from "./test-worker.js";
 
 const root = resolve(import.meta.dir, "..");
-// Sessions reach the worker in both modes (turn_ended clears its feedback): always the staged test
-// worker on this run's private socket, never the user's own (docs/FAILURE-CONTRACT.md).
+assert.equal(
+  process.env.MACOS_COMPUTER_USE_E2E_VM,
+  "1",
+  "guest-only gateway suite",
+);
+// Sessions share this run's private engine and address the fixture by PID.
+assert.equal(
+  productRuntime(),
+  "rust",
+  "gateway suite requires the native product",
+);
 await stageTestWorker(root);
-if (process.argv.includes("--native"))
-  process.env.MACOS_COMPUTER_USE_WORKER_MODE = "stdio";
 const directory = resolve(root, `artifacts/gateway-${Date.now()}`);
 const gatewayDir = gatewayDirectory();
 await mkdir(directory, { recursive: true });
@@ -30,7 +43,6 @@ const env = {
   MACOS_COMPUTER_USE_GATEWAY_DIR: gatewayDir,
   MACOS_COMPUTER_USE_SOCKET_PATH: socketPath(),
 } as Record<string, string>;
-const rustGateway = productRuntime() === "rust";
 const selectedGateway = productLaunch(root, "gateway", env);
 const gatewayCommand = selectedGateway.command;
 const gatewayArgs = selectedGateway.args;
@@ -43,7 +55,7 @@ type Note = { at: number; progress: number; total?: number; message?: string };
 const call = async (
   name: string,
   args: Record<string, unknown> = {},
-  notes?: Note[],
+  onProgress?: (note: Note) => void,
 ) => {
   const client = new Client({ name: "gateway-e2e", version: "1" });
   const started = Date.now();
@@ -63,10 +75,10 @@ const call = async (
       { name, arguments: args },
       {
         timeout: 120000,
-        ...(notes
+        ...(onProgress
           ? {
               onprogress: (value: Omit<Note, "at">) =>
-                notes.push({ at: Date.now() - started, ...value }),
+                onProgress({ at: Date.now() - started, ...value }),
             }
           : {}),
       },
@@ -93,11 +105,29 @@ const openSession = async () => {
     daemonPid: number;
   };
 };
+const listApps = (session_id: string) =>
+  call("macos_list_apps", { session_id });
+let fixture: Awaited<ReturnType<typeof startFixture>> | undefined;
 try {
-  if (rustGateway)
-    records.push({
-      defaultDirectory: await verifyGatewayDefaultDirectory(root, env),
+  records.push({
+    defaultDirectory: await verifyGatewayDefaultDirectory(root, env),
+  });
+  const gateway = productExecutable(root, "mcu-gateway", env);
+  for (const [setting, invalid, expected] of [
+    ["MACOS_COMPUTER_USE_GATEWAY_RUNTIME", "legacy", "must be rust"],
+    ["MACOS_COMPUTER_USE_RUST_SERVER", gateway, "bundled mcu-server"],
+  ] as const) {
+    const refused = Bun.spawnSync([gateway, "--status"], {
+      env: { ...env, [setting]: invalid },
     });
+    assert.equal(refused.exitCode, 78, refused.stderr.toString());
+    assert.ok(
+      refused.stderr.toString().includes(expected),
+      refused.stderr.toString(),
+    );
+    records.push({ invalidGatewaySettingRefused: setting });
+  }
+  fixture = await startFixture(await buildFixture(root), directory);
   const [a, b] = await Promise.all([openSession(), openSession()]);
   assert.equal(a.daemonPid, b.daemonPid, "concurrent startup uses one daemon");
   assert.notEqual(
@@ -110,105 +140,126 @@ try {
     (await stat(resolve(gatewayDir, "ipc.sock"))).mode & 0o777,
     0o600,
   );
-  const js = async (session_id: string, code: string, timeout_ms = 5000) =>
-    call("js", { session_id, code, timeout_ms });
-  await js(a.session_id, 'var browser = await cua.getBrowser({id:"chrome"});');
-  await js(b.session_id, 'var browser = await cua.getBrowser({id:"chrome"});');
-  const first = await js(
-    a.session_id,
-    "var retained = {value: 41}; nodeRepl.write(JSON.stringify({pid:process.pid, value:retained.value}));",
+  const app = String(fixture.pid);
+  const observeButton = async () => {
+    const observed = await call("macos_observe", {
+      session_id: a.session_id,
+      app,
+    });
+    const data = rustObservation<{
+      observationId: string;
+      elements: { id: string; role: string; title?: string }[];
+    }>(observed.result);
+    const button = data.elements.find(
+      (item) => item.role === "AXButton" && item.title === "Increment",
+    );
+    assert.ok(button, "fixture increment button");
+    return { app, observationId: data.observationId, elementId: button.id };
+  };
+  const target = await observeButton();
+  const initialClicks = (await fixture.state()).clicks;
+  assert.equal(typeof initialClicks, "number");
+  const foreign = await call("macos_click", {
+    session_id: b.session_id,
+    ...target,
+  });
+  assert.equal(foreign.result.isError, true, foreign.text);
+  assert.match(foreign.text, /stale_observation/);
+  assert.equal((await fixture.state()).clicks, initialClicks);
+  const ownerClick = await call("macos_click", {
+    session_id: a.session_id,
+    ...target,
+  });
+  assert.ok(!ownerClick.result.isError, ownerClick.text);
+  const clicked = await fixture.until(
+    (state) => state.clicks === Number(initialClicks) + 1,
   );
-  assert.ok(!first.result.isError, first.text);
-  const firstData = JSON.parse(first.text);
-  const second = await js(
-    a.session_id,
-    "retained.value++; nodeRepl.write(JSON.stringify({pid:process.pid, value:retained.value}));",
+  assert.ok(
+    clicked,
+    "only the owner can act on its observation, across proxy reconnects",
   );
-  assert.deepEqual(JSON.parse(second.text), { pid: firstData.pid, value: 42 });
-  assert.equal(
-    (await js(b.session_id, "nodeRepl.write(typeof retained)")).text,
-    "undefined",
-  );
-  await Promise.all([
-    js(
-      a.session_id,
-      "await new Promise(r=>setTimeout(r,150)); retained.value++;",
-    ),
-    js(a.session_id, "retained.value++;"),
-  ]);
-  assert.equal(
-    (await js(a.session_id, "nodeRepl.write(retained.value)")).text,
-    "44",
-  );
-  // A caller that cancels while waiting in the session queue must not mutate later.
-  const held = js(a.session_id, "await new Promise(r=>setTimeout(r,2000));");
-  await new Promise((done) => setTimeout(done, 200));
-  const cancelled = new Client({ name: "gateway-cancel-e2e", version: "1" });
-  await cancelled.connect(
-    new StdioClientTransport({
-      command: gatewayCommand,
-      args: gatewayArgs,
-      env,
-      stderr: "pipe",
-    }),
+
+  // A real file wait holds A's queue. Its first progress notification proves dispatch before
+  // we issue the cancelled click. B can make an independent call while A remains blocked.
+  const queuedTarget = await observeButton();
+  const release = resolve(directory, "release-queue");
+  let signalProgress!: () => void;
+  const progressing = new Promise<void>((done) => {
+    signalProgress = done;
+  });
+  const held = call(
+    "macos_wait",
+    {
+      session_id: a.session_id,
+      conditions: [{ kind: "file", path: release, state: "exists" }],
+      timeoutMs: 20_000,
+      observe: false,
+    },
+    signalProgress,
   );
   try {
-    await assert.rejects(
-      cancelled.callTool(
-        {
-          name: "js",
-          arguments: { session_id: a.session_id, code: "retained.value=999" },
-        },
-        { timeout: 80 },
-      ),
-      /timed out/i,
-    );
+    await Promise.race([
+      progressing,
+      held.then((result) => {
+        throw new Error(`holding wait ended before progress: ${result.text}`);
+      }),
+    ]);
+    const independent = await listApps(b.session_id);
+    assert.ok(!independent.result.isError, independent.text);
+    const cancelled = new Client({ name: "gateway-cancel-e2e", version: "1" });
+    try {
+      await cancelled.connect(
+        new StdioClientTransport({
+          command: gatewayCommand,
+          args: gatewayArgs,
+          env,
+          stderr: "pipe",
+        }),
+      );
+      await assert.rejects(
+        cancelled.callTool(
+          {
+            name: "macos_click",
+            arguments: { session_id: a.session_id, ...queuedTarget },
+          },
+          { timeout: 100 },
+        ),
+        /timed out/i,
+      );
+    } finally {
+      await cancelled.close();
+    }
   } finally {
-    await cancelled.close();
+    await writeFile(release, "ready");
+    const released = await held;
+    assert.ok(!released.result.isError, released.text);
   }
-  await held;
-  assert.equal(
-    (await js(a.session_id, "nodeRepl.write(retained.value)")).text,
-    "44",
-    "cancelled queued action was never dispatched",
+  // Drain A's queue before reading the fixture. Reusing the same ID proves the
+  // cancelled target was actionable and that the abandoned request never consumed it.
+  const drained = await listApps(a.session_id);
+  assert.ok(!drained.result.isError, drained.text);
+  assert.equal((await fixture.state()).clicks, clicked.clicks);
+  const nextClick = await call("macos_click", {
+    session_id: a.session_id,
+    ...queuedTarget,
+  });
+  assert.ok(!nextClick.result.isError, nextClick.text);
+  assert.ok(
+    await fixture.until((state) => state.clicks === Number(clicked.clicks) + 1),
   );
-  records.push({ cancelledQueuedActionRefused: true });
-  await call("turn_ended", { session_id: a.session_id });
-  assert.equal(
-    (await js(a.session_id, "nodeRepl.write(retained.value)")).text,
-    "44",
-    "turn end preserves state",
-  );
-  await call("js_reset", { session_id: a.session_id });
-  await js(a.session_id, 'var browser = await cua.getBrowser({id:"chrome"});');
-  const reset = JSON.parse(
-    (
-      await js(
-        a.session_id,
-        "nodeRepl.write(JSON.stringify({pid:process.pid,value:typeof retained}));",
-      )
-    ).text,
-  );
-  assert.equal(reset.value, "undefined");
-  if (rustGateway) {
-    // The Rust evaluator runs inside the session's own mcu-server: reset starts a new evaluator
-    // generation in that live process (docs/features/rust-session-runtime.md). The legacy Node
-    // evaluator was a child process, whose exit the branch below proves.
-    assert.equal(firstData.pid, a.serverPid, "evaluator runs in the session");
-    assert.equal(reset.pid, a.serverPid, "reset keeps the session server");
-    process.kill(a.serverPid, 0);
-  } else {
-    assert.notEqual(reset.pid, firstData.pid);
-    assert.throws(() => process.kill(firstData.pid, 0), "old evaluator exited");
-  }
-  const unknown = await js(randomUUID(), 'throw new Error("must not execute")');
+  records.push({
+    crossSessionObservationRefused: true,
+    cancelledQueuedClickRefused: true,
+  });
+  const ended = await call("turn_ended", { session_id: a.session_id });
+  assert.ok(!ended.result.isError, ended.text);
+  process.kill(a.serverPid, 0);
+  const unknown = await listApps(randomUUID());
   assert.equal(unknown.result.isError, true);
   assert.match(unknown.text, /session_not_found/);
-  const missing = await call("js", {
-    code: 'nodeRepl.write("no implicit session")',
-  });
-  assert.equal(missing.result.isError, true);
-  if (process.argv.includes("--native")) {
+  const missing = await call("macos_list_apps");
+  assert.ok(missing.result.isError, missing.text);
+  {
     // Failure: gateway budgets only timeout_ms and cuts off native timeoutMs at 35 seconds.
     // A real native wait must survive both the daemon and proxy deadlines and return its match.
     const marker = resolve(directory, "delayed-file");
@@ -229,7 +280,7 @@ try {
           timeoutMs: 55000,
           observe: false,
         },
-        notes,
+        (note) => notes.push(note),
       );
       assert.ok(!waited.result.isError, waited.text);
       assert.equal(JSON.parse(waited.text).data.matched, true);
@@ -265,11 +316,11 @@ try {
   }
   await call("session_close", { session_id: a.session_id });
   assert.throws(() => process.kill(a.serverPid, 0), "closed server exited");
-  assert.equal((await js(a.session_id, "1")).result.isError, true);
-  assert.equal(
-    (await js(b.session_id, 'nodeRepl.write("second session alive")')).text,
-    "second session alive",
-  );
+  const closed = await listApps(a.session_id);
+  assert.ok(closed.result.isError, closed.text);
+  assert.match(closed.text, /session_not_found/);
+  const remaining = await listApps(b.session_id);
+  assert.ok(!remaining.result.isError, remaining.text);
   const extras = [];
   for (let i = 0; i < 7; i++) extras.push(await openSession());
   const full = await call("session_open");
@@ -279,10 +330,7 @@ try {
   assert.ok(crashed);
   process.kill(crashed.serverPid, "SIGKILL");
   await new Promise((done) => setTimeout(done, 100));
-  const dead = await js(
-    crashed.session_id,
-    'nodeRepl.write("must not execute")',
-  );
+  const dead = await listApps(crashed.session_id);
   assert.equal(dead.result.isError, true);
   assert.match(dead.text, /session_lost/);
   for (const extra of [...extras, crashed])
@@ -299,7 +347,7 @@ try {
   }
   assert.throws(() => process.kill(b.daemonPid, 0));
   assert.throws(() => process.kill(b.serverPid, 0));
-  const lost = await js(b.session_id, 'nodeRepl.write("must not execute")');
+  const lost = await listApps(b.session_id);
   assert.equal(lost.result.isError, true);
   assert.match(lost.text, /session_not_found/);
   stopGateway();
@@ -307,10 +355,7 @@ try {
   env.MACOS_COMPUTER_USE_GATEWAY_IDLE_MS = "1000";
   const expiring = await openSession();
   await new Promise((done) => setTimeout(done, 2300));
-  const expired = await js(
-    expiring.session_id,
-    'nodeRepl.write("must not execute")',
-  );
+  const expired = await listApps(expiring.session_id);
   assert.equal(expired.result.isError, true);
   assert.match(expired.text, /session_not_found/);
   for (let attempt = 0; attempt < 50; attempt++) {
@@ -327,6 +372,7 @@ try {
   );
   outcome = "passed";
 } finally {
+  fixture?.app.kill();
   try {
     stopGateway();
   } catch {}
@@ -337,17 +383,15 @@ try {
   if (daemonLog) records.push({ daemonLog: daemonLog.slice(-16_000) });
   if (outcome !== "passed" && daemonLog)
     console.error(`gateway daemon log:\n${daemonLog.slice(-8_000)}`);
-  // The sessions' daemon worker (without --native); the socket helper ends it if it stays.
-  await queryWorker(
-    "shutdown_if_idle",
-    env.MACOS_COMPUTER_USE_SOCKET_PATH,
-  ).catch(() => {});
+  const cleanup = cleanupSocketDirectory();
+  records.push({ cleanup });
+  if (cleanup.outcome !== "passed") outcome = "failed";
   await writeFile(
     resolve(directory, "result.json"),
     JSON.stringify(
       {
         outcome,
-        runtime: rustGateway ? "rust" : "typescript",
+        runtime: "rust",
         gatewayDir,
         records,
       },
@@ -356,4 +400,5 @@ try {
     ),
   );
   console.log(JSON.stringify({ outcome, records: records.length, directory }));
+  assert.equal(cleanup.outcome, "passed", JSON.stringify(cleanup.pending));
 }

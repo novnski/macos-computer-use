@@ -272,6 +272,14 @@ impl Run {
             attribute_code(event, cc(b"evid")),
         );
         let name = format!("{}/{}", four(class), four(id));
+        // Safari and Chromium publish these JavaScript commands in their scripting dictionaries.
+        if matches!(name.as_str(), "sfri/dojs" | "CrSu/ExJa") {
+            return self.refusal(
+                "script_execution",
+                &name,
+                "Browser JavaScript execution is unavailable.",
+            );
+        }
         let allowed = [
             "misc/curd",
             "syso/rand",

@@ -26,6 +26,7 @@ import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { performanceStage } from "./release-performance-staging.js";
+import { guestTools, ordinarySuites } from "./vm-e2e-suites.js";
 import {
   acquireVmLease,
   assertOnlyTargetRunning,
@@ -53,6 +54,21 @@ export const guestRepo = "~/macos-computer-use";
 // One fixed exchange folder per VM, not per checkout: a running VM keeps the shares it started
 // with, so any checkout (the fixer's, the gate's) can run suites in the same long-lived VM.
 export const out = resolve(homedir(), "Library/Caches/mcu-vm", vm, "out");
+
+const selectedSuites = rest.length
+  ? rest
+  : ["run", "session"].includes(command)
+    ? ordinarySuites()
+    : [];
+const needsChrome = selectedSuites.some((name) =>
+  guestTools.chrome.includes(name),
+);
+export const nativeDistributionSession =
+  command === "session" &&
+  selectedSuites.length === 1 &&
+  selectedSuites[0] === "native-distribution"
+    ? process.env.MCU_NATIVE_DISTRIBUTION_SESSION
+    : undefined;
 
 // check-chrome-launches: no launch. This file copies Chrome for Testing into the guest; the
 // suites that launch it there pass the keychain flags themselves.
@@ -112,12 +128,16 @@ function selfContainedNodeRoot(): string {
 
 /** Self-contained host tools shared into the guest. */
 function hostShares(): string[] {
+  if (nativeDistributionSession) return [];
   const bun = dirname(
     realpathSync(execFileSync("which", ["bun"], { encoding: "utf8" }).trim()),
   );
   const node = selfContainedNodeRoot();
-  const cache = resolve(homedir(), "Library/Caches/ms-playwright");
-  const chromium = chromiumName();
+  const chromeShare = needsChrome
+    ? [
+        `--dir=pw:${resolve(homedir(), "Library/Caches/ms-playwright", chromiumName())}:ro`,
+      ]
+    : [];
   const rustShares: string[] = [];
   // This tooling suite compiles a tiny fixture in the guest. Share the public compiler
   // read-only instead of installing another toolchain or copying Cargo's credentials/cache.
@@ -134,10 +154,19 @@ function hostShares(): string[] {
   return [
     `--dir=bun:${bun}:ro`,
     `--dir=node:${node}:ro`,
-    `--dir=pw:${resolve(cache, chromium)}:ro`,
+    ...chromeShare,
     `--dir=out:${out}`,
     ...rustShares,
   ];
+}
+
+/** The VM's configured display mode, which the guest is pinned to before the suites. */
+export function configuredDisplay(): [number, number] {
+  const row = JSON.parse(tart(["get", vm, "--format", "json"])) as {
+    Display?: string;
+  };
+  const match = row.Display?.match(/^(\d+)x(\d+)/);
+  return match ? [Number(match[1]), Number(match[2])] : [1920, 1080];
 }
 
 export function tart(
@@ -202,17 +231,7 @@ function guestReady() {
 }
 export const tools = `export PATH="$HOME/vm-tools/bun:$HOME/vm-tools/node/bin:$PATH"`;
 
-/** Copies this checkout and the shared tools into the guest. */
-export let stagedPerformanceEnvironment: Record<string, string> = {};
-export async function sync() {
-  const started = Date.now();
-  mkdirSync(out, { recursive: true });
-  // An interrupted sync can leave one transfer behind. The workflow lease excludes live peers.
-  for (const name of readdirSync(out))
-    if (/^sync-\d+\.tar$/.test(name)) rmSync(resolve(out, name));
-  // The marks suite also exercises Electron. Reuse only its matching host-cached macOS archive;
-  // do not silently skip that feature or download/install anything inside the guest.
-  let electronArchive: string | undefined;
+function stageElectronArchive() {
   try {
     const version = JSON.parse(
       readFileSync(resolve(root, "node_modules/electron/package.json"), "utf8"),
@@ -226,22 +245,43 @@ export async function sync() {
       if (source) {
         mkdirSync(resolve(out, "electron-cache"), { recursive: true });
         copyFileSync(source, resolve(out, "electron-cache", name));
-        electronArchive = name;
+        return name;
       }
     }
   } catch {
     /* The suite reports a missing Electron binary as unverified. */
   }
+}
+
+export let stagedPerformanceEnvironment: Record<string, string> = {};
+/** Copies this checkout and the shared tools into the guest. */
+export async function sync() {
+  const started = Date.now();
+  mkdirSync(out, { recursive: true });
+  // An interrupted sync can leave one transfer behind. The workflow lease excludes live peers.
+  for (const name of readdirSync(out))
+    if (/^sync-\d+\.tar$/.test(name)) rmSync(resolve(out, name));
+  const suites = selectedSuites;
+  const fullPreparation = command === "prepare";
+  const electronArchive = suites.some((name) =>
+    guestTools.electron.includes(name),
+  )
+    ? stageElectronArchive()
+    : undefined;
   timedSync("tool-sync", () =>
     guest(
       [
         'test ! -L "$HOME/macos-computer-use"',
-        `mkdir -p ~/vm-tools ~/Library/Caches/ms-playwright ${guestRepo}`,
+        `mkdir -p ~/vm-tools ${guestRepo}`,
         `rsync -a --delete "${shared}/bun/" ~/vm-tools/bun/`,
         `rsync -a --delete "${shared}/node/" ~/vm-tools/node/`,
-        // The browser suites look for ms-playwright/chromium-<revision>, the host's own name.
-        `rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared`,
-        `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
+        ...(needsChrome
+          ? [
+              "mkdir -p ~/Library/Caches/ms-playwright",
+              "rm -rf ~/Library/Caches/ms-playwright/pw ~/Library/Caches/ms-playwright/chromium-shared",
+              `rsync -a "${shared}/pw/" ~/Library/Caches/ms-playwright/${chromiumName()}/`,
+            ]
+          : []),
         ...(electronArchive
           ? [
               "mkdir -p ~/Library/Caches/electron/mcu-vm",
@@ -308,12 +348,10 @@ export async function sync() {
   );
   // No trailing slash on the local .app: its spaced basename travels in rsync's binary
   // protocol, while the remote shell's destination remains a simple fixed directory.
-  timedSync("product-sync", () =>
-    copy(
-      [resolve(root, "build/macOS Computer Use Worker.app")],
-      `${destination}/build/`,
-    ),
-  );
+  const buildInputs = [resolve(root, "build/macOS Computer Use Worker.app")];
+  if (fullPreparation || suites.includes("rust-telemetry"))
+    buildInputs.push(resolve(root, "build/rust-telemetry-probe"));
+  timedSync("product-sync", () => copy(buildInputs, `${destination}/build/`));
   if (
     rest.some(
       (name) => name.startsWith("legacy-baseline-") || name === "bench",
@@ -382,7 +420,7 @@ export async function sync() {
   );
 }
 
-export function status() {
+export function status(stagedApp: string) {
   return guest(
     [
       tools,
@@ -391,7 +429,7 @@ export function status() {
       "echo os=$(sw_vers -productVersion)",
       "echo clt=$(xcrun --find swiftc >/dev/null 2>&1 && echo yes || echo no)",
       "echo bun=$(bun --version) node=$(node --version)",
-      `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.MACOS_COMPUTER_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/macos-computer-use/s-vm.sock"; process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
+      `cd ${guestRepo} && MACOS_COMPUTER_USE_APP_PATH='${stagedApp.replaceAll("'", "'\\''")}' MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.env.MACOS_COMPUTER_USE_SOCKET_PATH = process.env.HOME + "/Library/Caches/macos-computer-use/s-vm.sock"; process.env.MACOS_COMPUTER_USE_WORKER_MODE = "daemon"; await stageTestWorker(process.cwd()); const { NativeWorker } = await import("./src/native.ts"); const w = new NativeWorker(); const p = await w.request("permissions"); console.log("worker accessibility=" + p.accessibility + " screenRecording=" + p.screenRecording + " policy=" + JSON.stringify(p.foregroundPolicy?.mode ?? p.foregroundPolicy)); await w.request("shutdown_if_idle").catch(() => {}); w.close();'`,
     ].join("; "),
     { allowFailure: true },
   );

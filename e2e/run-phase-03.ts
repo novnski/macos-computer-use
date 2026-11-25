@@ -16,6 +16,7 @@ export async function phase3(suiteContext: {
   state: Observation;
   observe: typeof import("./run.js").observe;
   element: typeof import("./run.js").element;
+  paste: typeof import("./run.js").paste;
   clipboardText: typeof import("./run.js").clipboardText;
   fixtureCommand: typeof import("./run.js").fixtureCommand;
   scrollDirections: typeof import("./run.js").scrollDirections;
@@ -33,6 +34,7 @@ export async function phase3(suiteContext: {
     verifySecureKeys,
     observe,
     element,
+    paste,
     clipboardText,
     fixtureCommand,
     scrollDirections,
@@ -89,21 +91,20 @@ export async function phase3(suiteContext: {
         ),
       "typed text readback",
     );
-    await call("js", {
-      code: `var app = await cua.getApp(${JSON.stringify(app)});`,
-    });
-    const persistent = await call("js", {
-      code: "nodeRepl.write(typeof app);",
-    });
-    assert.ok(
-      persistent.result.content.some(
-        (item) => item.type === "text" && item.text === "object",
-      ),
-      "persistent cua app binding",
+    const selectedField = element(
+      suiteContext.state,
+      (item) => item.role === "AXTextField",
+      "field to select",
     );
-    // Rust tree lines carry a snapshot-qualified ref after the index: "[4] @<snapshot>:r5 AXTextField".
-    await call("js", {
-      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var fieldIndex = Number(tree.match(/\[(\d+)\] (?:@\S+ )?AXTextField/)[1]); await app.selectText(fieldIndex,"Typed through MCP ✓"); await app.typeText("Unicode 123456789012😀 boundary"); await app.getAXState();`,
+    await call("macos_select_text", {
+      observationId: suiteContext.state.observationId,
+      elementId: selectedField.elementId,
+      text: "Typed through MCP ✓",
+    });
+    suiteContext.state = await observe();
+    await call("macos_type_text", {
+      observationId: suiteContext.state.observationId,
+      text: "Unicode 123456789012😀 boundary",
     });
     suiteContext.state = await eventually(
       observe,
@@ -113,32 +114,29 @@ export async function phase3(suiteContext: {
             item.role === "AXTextField" &&
             item.value === "Unicode 123456789012😀 boundary",
         ),
-      "JS selection and surrogate-safe typing",
+      "native selection and surrogate-safe typing",
     );
-    await call("js", { code: 'await app.pressKey("super+a");' });
-    await call("js", {
-      // A successor does not survive its cell; a later cell reads before acting
-      // (docs/features/rust-javascript.md).
-      code: 'await app.getAXState({emit:false}); await app.paste("Pasted through compatible cua"); await app.getAXState();',
+    await call("macos_press_key", {
+      observationId: suiteContext.state.observationId,
+      key: "cmd+a",
     });
+    await paste("Pasted through native worker", "text");
     suiteContext.state = await eventually(
       observe,
       (s) =>
         s.elements.some(
           (item) =>
             item.role === "AXTextField" &&
-            item.value === "Pasted through compatible cua",
+            item.value === "Pasted through native worker",
         ),
-      "JS paste readback",
+      "native paste readback",
     );
     // Formatted paste in front keeps its styles, restores the clipboard, and still works after the
     // background input above (synthetic activation once broke the app's own shortcuts).
     const clipboardBefore = await clipboardText();
     await fixtureCommand("focusrich");
     await Bun.sleep(300);
-    await call("js", {
-      code: 'await app.getAXState({emit:false}); await app.paste("**E2E bold** text", {format:"md"});',
-    });
+    await paste("**E2E bold** text", "md");
     await eventually(
       fixtureState,
       (value) =>
@@ -152,18 +150,31 @@ export async function phase3(suiteContext: {
       0,
       "no synthetic modifier left latched in the session",
     );
-    const imageInfo = await call("js", {
-      code: "var shot = await app.getScreenshot({emit:false}); nodeRepl.write(JSON.stringify({width:Buffer.from(shot).readUInt32BE(16),height:Buffer.from(shot).readUInt32BE(20)}));",
+    suiteContext.state = await observe();
+    const imageInfo = await call("macos_screenshot", {
+      app,
+      windowId: suiteContext.state.windows[0].windowId,
     });
-    const imageText = imageInfo.result.content.find(
-      // App reads now prepend an untrusted-data notice; the cell's JSON is its own item.
-      (item) => item.type === "text" && item.text.startsWith("{"),
+    const image = imageInfo.result.content.find(
+      (item) => item.type === "image",
     );
-    assert.ok(imageText?.type === "text");
-    const dimensions = JSON.parse(imageText.text) as {
-      width: number;
-      height: number;
+    assert.ok(image?.type === "image" && image.mimeType === "image/png");
+    const png = Buffer.from(image.data, "base64");
+    const dimensions = {
+      width: png.readUInt32BE(16),
+      height: png.readUInt32BE(20),
     };
+    const metadata = imageInfo.result.content.find(
+      (item) => item.type === "text",
+    );
+    assert.ok(metadata?.type === "text");
+    const parsed = JSON.parse(metadata.text);
+    const capture = parsed.data ?? parsed;
+    assert.equal(typeof capture.captureId, "string");
+    assert.deepEqual(
+      [dimensions.width, dimensions.height],
+      [capture.pixelWidth, capture.pixelHeight],
+    );
     const currentWindow = (
       suiteContext.state.windows[0] as unknown as {
         bounds: { X: number; Y: number; Width: number; Height: number };
@@ -185,17 +196,27 @@ export async function phase3(suiteContext: {
       currentWindow.Height;
     // Background steps above press Increment too; count from here.
     const clicksBefore = Number((await fixtureState()).clicks);
-    await call("js", {
-      code: `await app.click([${pixelX},${pixelY}],{durationMs:120}); await app.getAXState();`,
+    await call("macos_click", {
+      observationId: capture.captureId,
+      x: pixelX,
+      y: pixelY,
+      durationMs: 120,
     });
     await eventually(
       fixtureState,
       (value) => Number(value.clicks) === clicksBefore + 1,
       "screenshot-coordinate timed click",
     );
-    await call("js", {
-      // A JS index names a row of the preceding getAXState tree, not an MCP elementId.
-      code: String.raw`var tree = await app.getAXState({emit:false,disableDiffing:true}); var incrementIndex = Number(tree.match(/\[(\d+)\] (?:@\S+ )?AXButton title="Increment"/)[1]); await app.click(incrementIndex,{key:"shift"}); await app.getAXState();`,
+    suiteContext.state = await observe();
+    const button = element(
+      suiteContext.state,
+      (item) => item.role === "AXButton" && item.title === "Increment",
+      "increment button",
+    );
+    await call("macos_click", {
+      observationId: suiteContext.state.observationId,
+      elementId: button.elementId,
+      key: "shift",
     });
     await eventually(
       fixtureState,
@@ -309,14 +330,6 @@ export async function phase3(suiteContext: {
       "screenshot follows the resized window",
     );
     await Bun.write(resolve(directory, "fixture-resized.png"), resizedPng);
-    await call("js_reset");
-    const reset = await call("js", { code: "nodeRepl.write(typeof app);" });
-    assert.ok(
-      reset.result.content.some(
-        (item) => item.type === "text" && item.text === "undefined",
-      ),
-      "reset discards bindings",
-    );
     await call("turn_ended", { hook_event_name: "Stop" });
     const ended = (await call("macos_feedback")).data;
     assert.equal(ended.cursorVisible, false, "turn cleanup hides cursor");

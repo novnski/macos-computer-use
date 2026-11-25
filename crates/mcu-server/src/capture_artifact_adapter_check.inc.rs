@@ -1,4 +1,4 @@
-// Invoked only by the private-VM command-line gate, never by an MCP tool or JS method.
+// Invoked only by the private-VM command-line gate, never by an MCP tool.
 impl MigrationServer {
     pub(crate) async fn capture_artifact_adapter_check(&self) -> Result<(), String> {
         use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -9,7 +9,7 @@ impl MigrationServer {
                 "capture artifact adapter check requires the existing private VM engine".into(),
             );
         }
-        let mut stdin = BufReader::new(mcu_browser::native::stdin_transport().map_err(|error| error.to_string())?);
+        let mut stdin = BufReader::new(crate::stdio_transport::stdin_transport().map_err(|error| error.to_string())?);
         let mut input = Vec::new();
         {
             let mut request = (&mut stdin).take(16 * 1024 + 1);
@@ -44,7 +44,6 @@ impl MigrationServer {
         let EngineResponse::Perception(perception) = response else {
             return Err("adapter capture response mismatch".into());
         };
-        let observation = serde_json::to_value(&perception.observation).map_err(|error| error.to_string())?;
         let screenshot = perception.screenshot.ok_or("adapter screenshot absent")?;
         let artifact = screenshot
             .artifact
@@ -65,12 +64,12 @@ impl MigrationServer {
         let replay = file_block.clone();
         let (inline, inline_delivery) = inline_shape.apply(
             "adapter-check",
-            "js",
+            "macos_screenshot",
             CallToolResult::success(vec![inline_block]),
         );
         let (file, file_delivery) = file_shape.apply(
             "adapter-check",
-            "js",
+            "macos_screenshot",
             CallToolResult::success(vec![file_block]),
         );
         if !inline_shape.image_available(&inline, &inline_delivery, 0)
@@ -79,7 +78,7 @@ impl MigrationServer {
             return Err("adapter did not preserve image witnesses".into());
         }
         let (replayed, replayed_delivery) =
-            file_shape.apply("adapter-check", "js", CallToolResult::success(vec![replay]));
+            file_shape.apply("adapter-check", "macos_screenshot", CallToolResult::success(vec![replay]));
         if file_shape.image_available(&replayed, &replayed_delivery, 0)
             || replayed.is_error != Some(true)
         {
@@ -94,7 +93,7 @@ impl MigrationServer {
             .map_err(|error| error.message)?;
         let (shifted, shifted_delivery) = file_shape.apply(
             "adapter-check",
-            "js",
+            "macos_screenshot",
             CallToolResult::success(vec![ContentBlock::text("prefix"), shifted]),
         );
         if file_shape.image_available(&shifted, &shifted_delivery, 0)
@@ -107,7 +106,7 @@ impl MigrationServer {
             .map_err(|error| error.message)?;
         let (tampered, tampered_delivery) = file_shape.apply(
             "adapter-check",
-            "js",
+            "macos_screenshot",
             CallToolResult::success(vec![tampered]),
         );
         let tampered_block =
@@ -129,7 +128,7 @@ impl MigrationServer {
         }
         let helper = std::env::var_os("MACOS_COMPUTER_USE_ADAPTER_MUTATION_HELPER").ok_or("external mutation helper missing")?;
         let growing = file_shape.binary_image("adapter-check", &image, 0).map_err(|error| error.message)?;
-        let (growing, growing_delivery) = file_shape.apply("adapter-check", "js", CallToolResult::success(vec![growing]));
+        let (growing, growing_delivery) = file_shape.apply("adapter-check", "macos_screenshot", CallToolResult::success(vec![growing]));
         let growing_block = serde_json::to_value(&growing.content[0]).map_err(|error| error.to_string())?;
         let growing_body: Value = serde_json::from_str(growing_block["text"].as_str().ok_or("growth image text absent")?).map_err(|error| error.to_string())?;
         let growing_path = growing_body["imageFile"]["path"].as_str().ok_or("growth image path absent")?;
@@ -149,38 +148,6 @@ impl MigrationServer {
             return Err(format!("external growth was not rejected within its exact read bound: valid={growth_valid} bytes={read_bytes} limit={}", expected_length + 1));
         }
         let file_growth = json!({"readBytes":read_bytes,"limit":expected_length+1,"elapsedMs":started.elapsed().as_millis(),"writerExit":writer_status.code(),"rejected":!growth_valid});
-        let handle = uuid::Uuid::new_v4().to_string();
-        let bridge = std::sync::Arc::new(AdapterImageBridge {
-            native: self.native_bridge.clone(), handle: handle.clone(), observation,
-            used: std::sync::atomic::AtomicBool::new(false),
-        });
-        let javascript = mcu_js::JsSession::new(bridge.clone(), self.lifetime.child_token());
-        let probe = javascript.submit_traced("0".into(), std::time::Duration::from_secs(10),
-            cancellation.clone(), super::request_trace()).await;
-        if let Some(error) = probe.error { return Err(error.message); }
-        {
-            let mut cache = self.native_bridge.images.lock().expect("adapter JS cache");
-            cache.generation = probe.generation;
-            cache.entries.push(super::js_native_extra::StoredImage {
-                app: app.into(), handle, generation: probe.generation, image: image.clone(),
-                authority_pair: None,
-            });
-        }
-        let code = format!("const target=await cua.getApp({});await nodeRepl.emitImage(await target.getScreenshot({{emit:false}}))",
-            serde_json::to_string(app).map_err(|error| error.to_string())?);
-        let js = javascript.submit_traced(code, std::time::Duration::from_secs(10), cancellation, super::request_trace()).await;
-        if !bridge.used.load(std::sync::atomic::Ordering::Acquire) { return Err("JS did not read the captured native image".into()); }
-        if let Some(error) = js.error {
-            return Err(error.message);
-        }
-        let js_image = js
-            .output
-            .into_iter()
-            .find_map(|output| match output {
-                mcu_js::JsOutput::Image(image) => Some(image),
-                _ => None,
-            })
-            .ok_or("JS bridge returned no image")?;
         let inline = serde_json::to_value(&inline.content[0]).map_err(|error| error.to_string())?;
         let file_block =
             serde_json::to_value(public_file_block).map_err(|error| error.to_string())?;
@@ -197,10 +164,10 @@ impl MigrationServer {
             return Err("unexpected adapter conversion count".into());
         }
         let report = json!({"artifact":artifact,"inline":inline,"file":file["imageFile"],
-            "js":{"bytes":js_image.bytes.as_ref(),"mimeType":js_image.mime_type},"captures":1,
+            "captures":1,
             "conversions":{"internalBase64Encode":file_counts.0,"internalBase64Decode":inline_counts.1+file_counts.1},
             "outputLifecycle":lifecycle,"fileGrowth":file_growth,"witnesses":{"receiptReplayRefused":true,"bareFileRefused":true,"shiftedSourceRefused":true,"modifiedFileRefused":true}});
-        let mut stdout = mcu_browser::native::stdout_transport().map_err(|error| error.to_string())?;
+        let mut stdout = crate::stdio_transport::stdout_transport().map_err(|error| error.to_string())?;
         let line = format!("{report}\n");
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
             stdout.write_all(line.as_bytes()).await?;
@@ -221,68 +188,3 @@ impl MigrationServer {
 }
 
 include!("capture_output_lifecycle_checks.inc.rs");
-
-
-// Only the private adapter check constructs this bridge. Production cells keep their
-// ordinary bootstrap and cannot address the removed low-level globals.
-struct AdapterImageBridge {
-    native: std::sync::Arc<super::js_native::NativeJsBridge>,
-    handle: String,
-    observation: Value,
-    used: std::sync::atomic::AtomicBool,
-}
-impl mcu_js::JsBridge for AdapterImageBridge {
-    fn call(
-        &self,
-        method: &str,
-        args: Value,
-        control: &mcu_js::JsCallContext,
-    ) -> Result<Value, mcu_js::JsError> {
-        control.check()?;
-        if method == "native.configuration"
-            || (method == "cua.help" && args == json!(["bootstrap"]))
-        {
-            return mcu_js::JsBridge::call(self.native.as_ref(), method, args, control);
-        }
-        if method != "native.observe" {
-            return Err(mcu_js::JsError::new(
-                "unsupported_api",
-                "adapter check permits only configuration, bootstrap help and its captured observation",
-            ));
-        }
-        control.mark_app_content();
-        Ok(self.observation.clone())
-    }
-
-    fn capture(
-        &self,
-        args: Value,
-        control: &mcu_js::JsCallContext,
-    ) -> Result<mcu_js::JsImage, mcu_js::JsError> {
-        control.check()?;
-        if args.get("nativePerceive").is_none()
-            || self.used.swap(true, std::sync::atomic::Ordering::AcqRel)
-        {
-            return Err(mcu_js::JsError::new(
-                "unsupported_api",
-                "adapter check allows one read of the captured image",
-            ));
-        }
-        let mut image = mcu_js::JsBridge::capture(
-            self.native.as_ref(),
-            json!({"nativeImageHandle":&self.handle}),
-            control,
-        )?;
-        image.metadata["observation"] = self.observation.clone();
-        image.metadata["imageHandle"] = json!(&self.handle);
-        Ok(image)
-    }
-
-    fn image_delivered(
-        &self,
-        handle: &str,
-        control: &mcu_js::JsCallContext,
-    ) -> Result<(), mcu_js::JsError> {
-        mcu_js::JsBridge::image_delivered(self.native.as_ref(), handle, control)
-    }
-}

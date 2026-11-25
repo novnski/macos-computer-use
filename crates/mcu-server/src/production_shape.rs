@@ -1,4 +1,5 @@
 //! Match the direct-client / gateway image contract without sharing session artifacts.
+use super::production_images::{ImageOutputError, NativeImage};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::json;
@@ -29,7 +30,7 @@ struct ContentSegment {
     original_image: bool,
     split_text: bool,
     witness: Option<ImageWitness>,
-    provenance: Option<std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
+    provenance: Option<std::sync::Arc<NativeArtifactProvenance>>,
 }
 
 enum TextAccess {
@@ -43,8 +44,7 @@ pub(super) struct ShapeDelivery {
     text_sources: Vec<(usize, TextAccess)>,
     pub image_positions: Vec<usize>,
     image_witnesses: std::collections::HashMap<usize, ImageWitness>,
-    image_provenance:
-        std::collections::HashMap<usize, std::sync::Arc<dyn mcu_js::JsImageProvenance>>,
+    image_provenance: std::collections::HashMap<usize, std::sync::Arc<NativeArtifactProvenance>>,
     pub source_positions: Vec<usize>,
 }
 
@@ -110,8 +110,6 @@ impl ResultShape {
 
     fn label(&self, tool_name: &str, result: &mut CallToolResult) {
         if [
-            "js",
-            "js_reset",
             "macos_permissions",
             "macos_feedback",
             "macos_consent",
@@ -140,11 +138,12 @@ impl ResultShape {
                 notice_first(data);
             }
         }
-        if let Some(item) = result.content.iter_mut().find(|item| {
-            serde_json::to_value(item)
-                .ok()
-                .is_some_and(|item| item["type"] == "text")
-        }) {
+        // A file receipt is sealed image metadata; only app text receives a notice.
+        if let Some(item) = result
+            .content
+            .iter_mut()
+            .find(|item| item.as_text().is_some() && receipt_token(item).is_none())
+        {
             let value = serde_json::to_value(&*item).unwrap_or_default();
             if let Some(text) = value["text"].as_str() {
                 let output = serde_json::from_str::<serde_json::Value>(text)
@@ -260,12 +259,9 @@ impl ResultShape {
                 if !segment.original_text {
                     continue;
                 }
-                if tool_name != "js" {
-                    assign_content_indices(&mut segment.blocks[0], &positions);
-                }
+                assign_content_indices(&mut segment.blocks[0], &positions);
                 let value = serde_json::to_value(&segment.blocks[0]).unwrap_or_default();
-                let split = tool_name != "js"
-                    && self.resources.threshold != 0
+                let split = self.resources.threshold != 0
                     && value["text"]
                         .as_str()
                         .is_some_and(|text| text.encode_utf16().count() > self.resources.threshold);
@@ -278,8 +274,7 @@ impl ResultShape {
                 break (positions, source_positions);
             }
         };
-        if tool_name != "js"
-            && let Some(output) = result.structured_content.as_mut()
+        if let Some(output) = result.structured_content.as_mut()
             && let Some(data) = output.get_mut("data")
         {
             super::production_images::content_indices(data, &positions);

@@ -26,7 +26,6 @@ import { startPromptWatch } from "./prompt-watch.js";
 import { checkRefusals } from "./rust-distribution-package-refusals.js";
 import {
   executables,
-  extension,
   packageHarness,
   requiredFiles,
   walk,
@@ -58,7 +57,7 @@ const home = resolve(work, "home");
 await mkdir(home);
 const checks: string[] = [];
 const transcript: unknown[] = [];
-const { mcu, mcpRoundTrip, hostHello, runtimeProcesses } = packageHarness(
+const { mcu, mcpRoundTrip, runtimeProcesses } = packageHarness(
   work,
   home,
   transcript,
@@ -72,7 +71,7 @@ let failure: string | undefined;
 let installedCli: string | undefined;
 let installedApp: string | undefined;
 try {
-  // Every file has an identity, and Chromium's own declarations are satisfied.
+  // The exact native executables and all their resources have signed identities.
   const files = await walk(candidate);
   for (const path of requiredFiles)
     assert.ok(files.has(path), `Candidate lacks ${path}`);
@@ -117,16 +116,17 @@ try {
   }
   for (const path of declared.keys())
     assert.ok(files.has(path), `Declared file not shipped: ${path}`);
-  const browser = JSON.parse(
-    await readFile(resolve(candidate, extension, "manifest.json"), "utf8"),
+  assert.deepEqual(
+    [...files.keys()].filter((path) => /\/MacOS\/[^/]+$/.test(path)).sort(),
+    [...executables].sort(),
   );
-  for (const name of [
-    browser.background.service_worker,
-    browser.action.default_popup,
-    browser.options_ui.page,
-    ...Object.values(browser.icons),
-  ])
-    assert.ok(files.has(`${extension}/${name}`), `Chromium declares ${name}`);
+  for (const path of files.keys()) {
+    assert.doesNotMatch(path, /\.(?:[cm]?[jt]s|[jt]sx)(?:\.map)?$/i);
+    assert.ok(
+      !path.startsWith("Contents/Resources/mcp/extension/"),
+      `Retired browser extension: ${path}`,
+    );
+  }
   execFileSync("codesign", ["--verify", "--deep", "--strict", candidate]);
   checks.push(`every one of ${files.size} shipped files has an identity`);
 
@@ -313,7 +313,7 @@ try {
   );
   await mcu(firstCli, ["stop"]);
   checks.push(
-    "package-only MCP, gateway, JS reset and one native action with no script runtime",
+    "package-only MCP and gateway return native app inventory, and one native action succeeds",
   );
 
   // Move: the old root is gone and every resolution follows the new one.
@@ -335,26 +335,6 @@ try {
   }
   const skillDry = await mcu(secondCli, ["install-skill", "all", "--dry-run"]);
   assert.ok(skillDry.data.results.length > 0);
-  // Registers under this private HOME only, against a seeded browser, as the installer suite does.
-  const browsers = resolve(work, "BrowserApps");
-  await mkdir(resolve(browsers, "Google Chrome.app/Contents"), {
-    recursive: true,
-  });
-  await writeFile(
-    resolve(browsers, "Google Chrome.app/Contents/Info.plist"),
-    '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.google.Chrome</string></dict></plist>',
-  );
-  await mcu(secondCli, ["install-browser", "--dry-run"]);
-  const registered = await mcu(secondCli, ["install-browser"]);
-  assert.ok(
-    registered.data.launcher.startsWith(second),
-    registered.data.launcher,
-  );
-  assert.equal(
-    (await hostHello(registered.data.launcher, registered.data.extensionId))
-      .type,
-    "ready",
-  );
   await mcpRoundTrip(secondCli, "mcp");
   await clickOnce(secondCli);
   assert.ok(

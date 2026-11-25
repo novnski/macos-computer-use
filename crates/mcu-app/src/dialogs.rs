@@ -8,11 +8,6 @@ use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
 use std::sync::Arc;
 pub type ModalPermit = Arc<mcu_engine::OperatorModalGuard>;
 #[derive(Clone, Copy)]
-pub enum Edit {
-    Sites,
-    Retention,
-}
-#[derive(Clone, Copy)]
 pub enum Confirmation {
     Clear,
     Reset,
@@ -32,7 +27,6 @@ pub fn text(
     engine: &LocalEngine,
     window: &NSWindow,
     sender: UnboundedSender<Action>,
-    kind: Edit,
     title: &str,
     detail: &str,
     value: &str,
@@ -51,8 +45,7 @@ pub fn text(
     alert.addButtonWithTitle(&NSString::from_str("Cancel"));
     let block = block2::RcBlock::new(move |response: isize| {
         if response == 1000 {
-            let _ = sender.unbounded_send(Action::TextEdited(
-                kind,
+            let _ = sender.unbounded_send(Action::RetentionEdited(
                 field.stringValue().to_string(),
                 permit.clone(),
             ));

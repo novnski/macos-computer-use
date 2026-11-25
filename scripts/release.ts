@@ -1,5 +1,4 @@
 // Local signed Rust release. Public notarization requires the explicit --notarize option.
-// The historical Node/Swift pipeline is retained in release-legacy.ts for explicit comparisons.
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");

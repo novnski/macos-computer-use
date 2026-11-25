@@ -49,23 +49,14 @@ impl MigrationServer {
                     .await?;
                 Ok(success(json!({"entries":entries})))
             }
-            "turn_ended" => {
-                let browser = self.native_bridge.browser.turn_ended().await;
-                let mut data = self
-                    .public_data(
-                        "turn_ended",
-                        json!({"session_id":self.session_id}),
-                        cancellation,
-                    )
-                    .await?;
-                let browser = browser.map_err(|error| PublicError {
-                    code: "browser_cleanup_failed".into(),
-                    message: error.to_string(),
-                    details: json!({"delivery":"unknown","replay":false}),
-                })?;
-                data["browser"] = browser;
-                Ok(success(data))
-            }
+            "turn_ended" => Ok(success(
+                self.public_data(
+                    "turn_ended",
+                    json!({"session_id":self.session_id}),
+                    cancellation,
+                )
+                .await?,
+            )),
             "macos_feedback" => Ok(success(
                 self.public_data("feedback", json!({}), cancellation)
                     .await?,

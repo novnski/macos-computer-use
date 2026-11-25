@@ -8,12 +8,10 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 export const helper = "Contents/Helpers/macOS Computer Use Scripts.app";
-export const extension = "Contents/Resources/mcp/extension";
 export const requiredFiles = [
   "Contents/Info.plist",
   "Contents/MacOS/macos-computer-use-worker",
   "Contents/MacOS/mcu",
-  "Contents/MacOS/mcu-browser-host",
   "Contents/MacOS/mcu-gateway",
   "Contents/MacOS/mcu-server",
   "Contents/MacOS/mcu-substitution-guard",
@@ -22,13 +20,6 @@ export const requiredFiles = [
   `${helper}/Contents/_CodeSignature/CodeResources`,
   "Contents/Resources/AppIcon.icns",
   "Contents/Resources/Assets.car",
-  `${extension}/background.js`,
-  `${extension}/icon128.png`,
-  `${extension}/icon16.png`,
-  `${extension}/icon32.png`,
-  `${extension}/manifest.json`,
-  `${extension}/setup.html`,
-  `${extension}/setup.js`,
   "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
   "Contents/Resources/rust-build-manifest.json",
   "Contents/_CodeSignature/CodeResources",
@@ -71,7 +62,6 @@ export function packageHarness(
     MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(work, "activity"),
     MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN: `dev.novnski.macos-computer-use.package.${process.pid}`,
     MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    MACOS_COMPUTER_USE_BROWSER_APP_DIRS: resolve(work, "BrowserApps"),
     ...(app ? { MACOS_COMPUTER_USE_WORKER_APP: app } : {}),
   });
   type Reply = {
@@ -83,8 +73,6 @@ export function packageHarness(
       buildId: string;
       sourceBuildId: string;
       installed: string;
-      launcher: string;
-      extensionId: string;
       results: { id?: string; path: string; action: string }[];
       elements: { title?: string }[];
       checks: { id: string; status: string }[];
@@ -136,7 +124,7 @@ export function packageHarness(
     const transport = new StdioClientTransport({
       command: executable,
       args: [mode],
-      // js is parked: the packaged default no longer lists it, the full profile still does.
+      // Check the complete catalog, including tools omitted from the default profile.
       env: { ...productEnv(), MACOS_COMPUTER_USE_TOOL_PROFILE: "full" },
       cwd: work,
       stderr: "pipe",
@@ -153,8 +141,8 @@ export function packageHarness(
     try {
       const { tools } = await client.listTools();
       assert.ok(
-        tools.some((tool) => tool.name === "js"),
-        `${mode} lists js`,
+        tools.some((tool) => tool.name === "macos_list_apps"),
+        `${mode} lists native app inventory`,
       );
       // The gateway has no implicit session; a direct server is its own.
       const session =
@@ -170,25 +158,17 @@ export function packageHarness(
               ).session_id as string,
             }
           : {};
-      const call = (code: string) =>
-        client.callTool(
-          { name: "js", arguments: { ...session, code, timeout_ms: 20000 } },
-          { timeout: 60000 },
-        );
-      const stored = await call("globalThis.packageMarker = 41");
-      assert.notEqual(stored.isError, true, JSON.stringify(stored));
-      const read = JSON.stringify(
-        await call('nodeRepl.write("value-" + (globalThis.packageMarker + 1))'),
+      const result = await client.callTool(
+        { name: "macos_list_apps", arguments: session },
+        { timeout: 60000 },
       );
-      assert.ok(read.includes("value-42"), read);
-      await client.callTool({ name: "js_reset", arguments: session });
+      assert.notEqual(result.isError, true, JSON.stringify(result));
+      const inventory = result.structuredContent as
+        | { ok?: boolean; data?: { apps?: unknown[] } }
+        | undefined;
       assert.ok(
-        JSON.stringify(
-          await call(
-            'nodeRepl.write("after-" + typeof globalThis.packageMarker)',
-          ),
-        ).includes("after-undefined"),
-        "js_reset clears state in the packaged runtime",
+        inventory?.ok && Array.isArray(inventory.data?.apps),
+        JSON.stringify(result),
       );
       assertNoScriptRuntime();
     } finally {
@@ -205,32 +185,5 @@ export function packageHarness(
       }
     }
   }
-  async function hostHello(launcher: string, extensionId: string) {
-    const native = Bun.spawn([launcher], {
-      env: productEnv(),
-      cwd: work,
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const hello = Buffer.from(
-      JSON.stringify({
-        type: "hello",
-        instanceId: "rust-distribution-package",
-        protocolVersion: 1,
-        browserPid: process.pid,
-        extensionId,
-      }),
-    );
-    const header = Buffer.alloc(4);
-    header.writeUInt32LE(hello.length);
-    native.stdin.write(header);
-    native.stdin.write(hello);
-    native.stdin.end();
-    const bytes = Buffer.from(await new Response(native.stdout).arrayBuffer());
-    await native.exited;
-    assert.ok(bytes.length > 4, "native host answered");
-    return JSON.parse(bytes.subarray(4, 4 + bytes.readUInt32LE(0)).toString());
-  }
-  return { mcu, mcpRoundTrip, hostHello, runtimeProcesses };
+  return { mcu, mcpRoundTrip, runtimeProcesses };
 }

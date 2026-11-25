@@ -40,6 +40,7 @@ export async function verifyMenuProbeFreshness(context: {
     command: resolve(root, "dist/mcu-server"),
     env: migrationProbeEnvironment({
       ...processEnv(),
+      MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: engineSocket,
       MACOS_COMPUTER_USE_ENGINE_SESSION_ID: "menu-probe-peer-" + randomUUID(),
       MACOS_COMPUTER_USE_LOG_STDERR: "0",
@@ -55,12 +56,32 @@ export async function verifyMenuProbeFreshness(context: {
     record.peerPid = transport.pid;
     // A different pre-enrolled session performs the real window action. Its internal reads
     // cannot count as an explicit observation in the primary session.
+    const observedWindow = await peer.callTool({
+      name: "macos_observe",
+      arguments: { app, format: "json" },
+    });
+    const peerLook = observedWindow.structuredContent as
+      | {
+          ok: boolean;
+          data?: { windows: { windowId: number; title?: string }[] };
+        }
+      | undefined;
+    assert.equal(peerLook?.ok, true, "peer observed the fixture");
+    const windows = peerLook?.data?.windows ?? [];
+    const fixtureWindow =
+      windows.find((window) => window.title === "AX Actions Fixture") ??
+      (windows.length === 1 ? windows[0] : undefined);
+    assert.ok(
+      fixtureWindow && Number.isInteger(fixtureWindow.windowId),
+      "peer identified the fixture window",
+    );
     const raised = await peer.callTool(
       {
-        name: "mcu_rust_js",
+        name: "macos_window",
         arguments: {
-          code: `var freshnessApp=await cua.getApp(${JSON.stringify(app)}); var freshnessRaise=await freshnessApp.raiseWindow(); nodeRepl.write(JSON.stringify(freshnessRaise));`,
-          timeout_ms: 20000,
+          app,
+          operation: "raise",
+          windowId: fixtureWindow.windowId,
         },
       },
       { timeout: 30000 },
@@ -71,11 +92,12 @@ export async function verifyMenuProbeFreshness(context: {
       true,
       "window action must complete without replay",
     );
-    const raiseText = raised.content.find(
-      (item) => item.type === "text" && item.text.startsWith("{"),
-    );
-    assert(raiseText?.type === "text", "window action returns JSON result");
-    const raiseResult = JSON.parse(raiseText.text) as { dispatched?: boolean };
+    const envelope = raised.structuredContent as
+      | { ok?: boolean; data?: { dispatched?: boolean } }
+      | undefined;
+    assert.equal(envelope?.ok, true, JSON.stringify(raised));
+    const raiseResult = envelope?.data;
+    assert.ok(raiseResult, "window action returns its dispatch result");
     assert.equal(
       raiseResult.dispatched,
       true,

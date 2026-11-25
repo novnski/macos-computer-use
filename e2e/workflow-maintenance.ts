@@ -71,6 +71,16 @@ async function cli(
   return r.output;
 }
 try {
+  const nativePlan = await command(
+    [
+      resolve(project, "dist/mcu-dev"),
+      "verify-plan",
+      "--evidence",
+      resolve(artifact, "native-plan.json"),
+    ],
+    project,
+  );
+  assert.equal(nativePlan.exit, 0, nativePlan.output);
   await git(["init", "-b", "main"]);
   await writeFile(resolve(root, ".gitignore"), "artifacts/\ntarget/\n.env\n");
   await writeFile(

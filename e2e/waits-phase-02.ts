@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { assertUserFocusKept } from "./focus-guard.js";
 import { scenario17 } from "./waits-case-17-app-not-responding-ax-messaging-timeout.js";
 import { scenario18 } from "./waits-case-18-visual-settle-after-animation.js";
-import { scenario19 } from "./waits-case-19-cua-app-waitfor-and-cua-waitfor-through-js.js";
+import { scenario19 } from "./waits-case-19-native-element-file-and-timeout.js";
 import { scenario20 } from "./waits-case-20-background-target-while-another-app-is-frontmost.js";
 import { scenario21 } from "./waits-case-21-a-click-from-the-same-client-is-answered-during-its-wait.js";
 import { scenario22 } from "./waits-case-22-actions-stay-serialized-and-exclusive-during-a-wait.js";
@@ -90,7 +90,7 @@ export async function phase2(suiteContext: {
     }),
   );
 
-  await run("cua app.waitFor and cua.waitFor through js", async () =>
+  await run("native element wait, file wait, and timeout", async () =>
     scenario19({
       dir,
       command,

@@ -1,5 +1,4 @@
-// VM-only: atomic paired publication, exact family revocation, per-cell JS provenance, reset and
-// cancellation ordering, and fenced recovery, through a real MCP server and the real engine.
+// VM-only: paired publication, exact family revocation and fenced recovery through a real MCP server and engine.
 // An independent fixture counter proves each outcome, so a refusal means no input really arrived.
 // Failure inventory: see docs/features/rust-publication-authority.md.
 import assert from "node:assert/strict";
@@ -9,7 +8,6 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { processEnv } from "./rust-action-settle-helpers.js";
 import { fixtureSessions } from "./rust-fixture-sessions.js";
-import { jsCellOrder } from "./rust-js-cell-order.js";
 import { publicationFaultProxy } from "./rust-publication-fault-proxy.js";
 import {
   type Envelope,
@@ -20,7 +18,7 @@ import { socketPath } from "./socket-dir.js";
 
 type ToolResult = Awaited<ReturnType<Client["callTool"]>>;
 
-const expected = 15;
+const expected = 7;
 const lab = await setup({
   suite: "rust-system-lifecycle-publication-authority",
   expected,
@@ -66,7 +64,6 @@ async function connect(name: string) {
     env: {
       ...processEnv(),
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
-      // js is parked: the default profile no longer publishes it.
       MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: proxyPath,
@@ -161,23 +158,6 @@ try {
       format: "json",
       ...extra,
     });
-  const js = (code: string, signal?: AbortSignal) =>
-    call(client, "js", { code, timeout_ms: 30_000 }, signal);
-  const rawObserve = `await cua.call("native.observe",{app:${JSON.stringify(app)},limit:500,max_depth:24})`;
-  const pressCode = (name: string) =>
-    `{const id=${name}.observationId;const elementId=${name}.elements.find(e=>e.identifier==="compat.increment").id;` +
-    `let code="sent";try{await cua.call("native.action",{operation:"press",observationId:id,elementId});}catch(e){code=e.code;}` +
-    `nodeRepl.write(JSON.stringify({id,elementId,code}));}`;
-  const pressed = (result: ToolResult) => {
-    const match = output(result).match(/\{"id":.*?"code":"[^"]*"\}/);
-    assert.ok(match, output(result));
-    return JSON.parse(match[0]) as {
-      id: string;
-      elementId: string;
-      code: string;
-    };
-  };
-
   // Publishing both IDs in one transaction is what lets stale guidance name the AX look.
   {
     const before = await clicks();
@@ -370,144 +350,16 @@ try {
     pass("a failed revoke fences only this session until a retry is confirmed");
   }
 
-  // A script cannot keep authority from a failed cell, even in a global.
-  {
-    const before = await clicks();
-    const failed = await js(
-      `globalThis.leak=${rawObserve};throw new Error("failed-after-read");`,
-    );
-    assert.equal(failed.isError, true);
-    const attempt = pressed(await js(pressCode("leak")));
-    assert.equal(attempt.code, "stale_observation");
-    assert.ok(
-      proxy.abandoned(attempt.id).length > 0,
-      "the failed cell's ID was revoked",
-    );
-    stale(
-      decode(
-        await call(client, "macos_click", {
-          app,
-          observationId: attempt.id,
-          elementId: attempt.elementId,
-        }),
-      ),
-      "a direct tool cannot use it either",
-    );
-    await settledClicks(before, "no input from a failed cell's ID");
-
-    // A system authority from a failed cell goes through its own exact revoke.
-    const mark = proxy.issued.length;
-    const failedSystem = await js(
-      `await cua.call("native.system.read",{kind:"app",target:{kind:"pid",pid:${pid}}});throw new Error("failed-after-system-read");`,
-    );
-    assert.equal(failedSystem.isError, true);
-    const system = proxy.issued
-      .slice(mark)
-      .find((row) => row.method === "system_read");
-    assert.ok(system, "the failed cell made a real system read");
-    assert.ok(
-      proxy.seen.some(
-        (row) =>
-          row.method === "system_authority_revoke" &&
-          row.observationId === system.observationId,
-      ),
-      "the system ID was revoked",
-    );
-    assert.equal(
-      proxy.abandoned(system.observationId).length,
-      0,
-      "not sent to the AX store",
-    );
-    pass("a failed cell's IDs die in JS and in direct tools");
-
-    // The queued cell starts as soon as the failed one ends, before its cleanup can finish.
-    const [, racing] = await Promise.all([
-      js(`globalThis.raced=${rawObserve};throw new Error("failed-queued");`),
-      js(pressCode("raced")),
-    ]);
-    assert.equal(pressed(racing).code, "stale_observation");
-    await settledClicks(before, "no input from the queued cell");
-
-    // An accepted cell keeps its authority across a later failed cell.
-    const kept = await js(`globalThis.keep=${rawObserve};void 0;`);
-    assert.notEqual(kept.isError, true, output(kept));
-    const later = await js(`throw new Error("failed-with-no-read");`);
-    assert.equal(later.isError, true);
-    assert.equal(pressed(await js(pressCode("keep"))).code, "sent");
-    await settledClicks(before + 1, "the accepted ID worked once");
-    pass(
-      "a queued cell is refused while an accepted cell's ID survives a later failure",
-    );
-  }
-
-  // The failed-queued case above depends on request order; prove that order directly.
-  await jsCellOrder({ js, output, pass, evidence });
-
-  // Reset and cancellation report only after the running cell's IDs are retired.
-  for (const stop of ["reset", "cancel"] as const) {
-    const before = await clicks();
-    const mark = proxy.issued.length;
-    const abort = new AbortController();
-    const running = js(
-      `globalThis.held=${rawObserve};await new Promise(r=>setTimeout(r,25000));`,
-      abort.signal,
-    ).catch((error: unknown) => error);
-    const issued = await eventually(
-      async () =>
-        proxy.issued.slice(mark).find((row) => row.method === "observe"),
-      (row) => row !== undefined,
-      `${stop}: the cell read`,
-    );
-    assert.ok(issued);
-    const elementId = issued.elements.find(
-      (row) => row.identifier === "compat.increment",
-    )?.id;
-    assert.ok(elementId);
-    if (stop === "reset") {
-      const reset = await call(client, "js_reset", {});
-      assert.notEqual(reset.isError, true, output(reset));
-      assert.ok(
-        proxy.abandoned(issued.observationId).length > 0,
-        "reset reported completion only after the cell's ID was retired",
-      );
-    } else {
-      abort.abort();
-      await eventually(
-        async () => proxy.abandoned(issued.observationId).length,
-        (count) => count > 0,
-        "the cancelled cell's ID was retired",
-      );
-    }
-    await running;
-    stale(
-      decode(
-        await call(client, "macos_click", {
-          app,
-          observationId: issued.observationId,
-          elementId,
-        }),
-      ),
-      `${stop}: the ID is dead`,
-    );
-    await settledClicks(before, `${stop}: no input`);
-    pass(`${stop} retires the running cell's IDs`);
-  }
-
   await publicationRecoveryCases({
     app,
     client,
     proxy,
-    rawObserve,
     evidence,
-    js,
     call,
     observe,
     connect,
     decode,
-    output,
-    pressed,
     button,
-    stale,
     clicks,
     settledClicks,
     pass,

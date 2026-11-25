@@ -12,8 +12,6 @@ use super::production_shape::{ResultShape, ShapeDelivery};
 
 pub(super) const PUBLICATION_NOTICE: &str = "The observation could not be confirmed for subsequent input. Obtain a fresh observation; preserve the reported action outcome and do not replay any dispatched action.";
 
-pub(super) const REVOKE_UNCONFIRMED: &str = "An observation from this failed cell could not be retired yet, so input in this session is refused until it is. Nothing further was sent; do not replay.";
-
 include!("production_publication_commit.inc.rs");
 
 #[derive(Clone, Copy, PartialEq, Eq)]

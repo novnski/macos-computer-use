@@ -1,0 +1,121 @@
+mod check_catalog;
+mod check_sources;
+mod contract;
+mod guest_distribution;
+mod inventory;
+mod macho;
+mod package;
+mod provenance;
+mod resources;
+mod selection;
+mod verify_native;
+mod verify_plan;
+
+use anyhow::{Context, Result, bail, ensure};
+use std::{env, path::PathBuf};
+
+const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
+mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
+mcu-dev contract --check | --write\n\
+mcu-dev check-sources\n\
+mcu-dev check-catalog [--report | --expected]\n\
+mcu-dev verify-native --evidence PATH\n\
+mcu-dev snapshot\n\
+All commands accept --source-checkout PATH.";
+
+fn run() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let Some(command) = args.next() else {
+        println!("{USAGE}");
+        return Ok(());
+    };
+    let mut root = None;
+    let mut rest = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--source-checkout" {
+            ensure!(root.is_none(), "duplicate --source-checkout");
+            let path = args
+                .next()
+                .filter(|path| !path.starts_with("--"))
+                .context("--source-checkout requires a path")?;
+            root = Some(PathBuf::from(path));
+        } else {
+            rest.push(arg);
+        }
+    }
+    let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
+    match command.as_str() {
+        "app" => {
+            let mut args = rest.iter();
+            let mut out = None;
+            let mut skip = false;
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--skip-build" => skip = true,
+                    "--out" => {
+                        out = Some(PathBuf::from(args.next().context("--out requires a path")?))
+                    }
+                    _ => bail!("Unknown build option {arg}"),
+                }
+            }
+            contract::run(&root, false)?;
+            package::build(&root, out.as_deref(), skip)
+        }
+        "plan" => {
+            let plan = selection::select(&root, &rest)?;
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+            Ok(())
+        }
+        "snapshot" | "source" if rest.is_empty() => {
+            let source = if command == "snapshot" {
+                provenance::snapshot(&root)?
+            } else {
+                provenance::source(&root)?
+            };
+            println!("{}", serde_json::to_string(&source)?);
+            Ok(())
+        }
+        "check-catalog" if rest == ["--expected"] => {
+            println!(
+                "{}",
+                serde_json::to_string(&check_catalog::expected(&root)?)?
+            );
+            Ok(())
+        }
+        "check-catalog" if rest.is_empty() || rest == ["--report"] => {
+            check_catalog::run(&root, !rest.is_empty())
+        }
+        "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {
+            verify_native::run(&root, std::path::Path::new(&rest[1]))
+        }
+        "guest-distribution" if rest.len() == 2 && rest[0] == "--session" => {
+            guest_distribution::run(&root, std::path::Path::new(&rest[1]))
+        }
+        "check-sources" if rest.is_empty() => check_sources::run(&root),
+        "verify-plan" if rest.len() == 2 && rest[0] == "--evidence" => {
+            verify_plan::run(&root, std::path::Path::new(&rest[1]))
+        }
+        "contract" => {
+            ensure!(
+                rest.len() == 1 && matches!(rest[0].as_str(), "--check" | "--write"),
+                "usage: mcu-dev contract --check | --write"
+            );
+            contract::run(&root, rest[0] == "--write")
+        }
+        "help" | "--help" | "-h" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => bail!("{USAGE}"),
+    }
+}
+
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("mcu-dev: {error:#}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}

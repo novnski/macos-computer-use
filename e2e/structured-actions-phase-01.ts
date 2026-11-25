@@ -12,7 +12,6 @@ import { scenario9 } from "./structured-actions-case-09-a-failing-shortcut-repor
 import { scenario10 } from "./structured-actions-case-10-timeout-stops-the-cli-and-reports-an-unknown-outcome.js";
 import { scenario11 } from "./structured-actions-case-11-mcp-cancellation-ends-the-run-the-session-keeps-its-connection.js";
 import { scenario12 } from "./structured-actions-case-12-activity-timeline-records-shortcut-runs-without-content.js";
-import { scenario13 } from "./structured-actions-case-13-js-cua-shortcuts-and-a-cell-timeout-ending-a-run.js";
 import { scenario14 } from "./structured-actions-case-14-scripts-run-in-the-helper-without-the-worker-s-grants.js";
 import { scenario15 } from "./structured-actions-case-15-a-script-that-ran-makes-the-last-look-stale-for-a-plain-key.js";
 import { scenario16 } from "./structured-actions-case-16-apple-events-reach-the-target-only-as-macos-allows-never-with-a-.js";
@@ -163,10 +162,6 @@ export async function phase1(suiteContext: {
   await step(
     "activity timeline records shortcut runs without content",
     async () => scenario12({ b, records, check }),
-  );
-
-  await step("js: cua.shortcuts and a cell timeout ending a run", async () =>
-    scenario13({ directory, ids, b, check, waitForPid, gone, records }),
   );
 
   // ------------------------------------------------------------ scripts

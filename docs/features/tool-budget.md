@@ -11,9 +11,11 @@ for `tools/list` plus the server instructions. It was 43.2 KB for the same 16 to
 4. The budget creeps back up because nothing fails when it does.
 5. A permission hint changes meaning when its default-valued siblings are removed.
 
-## What the default (`core`) publishes
+## Default catalog
 
-| | Before | Now |
+The default (`core`) profile publishes 16 native tools. The table records the November 10, 2026 definition-trimming measurement.
+
+| | Before trimming | After trimming (2026-11-10) |
 | --- | --- | --- |
 | Tools | 16 | 16 |
 | `tools/list` | 43.2 KB | 7.9 KB |
@@ -30,19 +32,17 @@ for `tools/list` plus the server instructions. It was 43.2 KB for the same 16 to
 - **The shared contract moved to the instructions.** Untrusted data, the observation flow,
   "dispatched, not verified" and "never replay" are stated once there, not in every tool.
 - **Hints.** Only annotation hints that differ from the protocol defaults are published.
-- **`full` and `js-only` are untouched.** They are parked, keep the complete definitions and stay
-  hash-pinned to the legacy baseline.
+- **Expanded catalog.** The `full` profile publishes 39 native tools with complete schemas. The server rejects the retired `js-only` profile at startup. AppleScript is the accepted language for `macos_script` in `full`.
 
 ## How it is enforced
 
-`bun run check` runs `scripts/check-tool-budget.ts`, which measures the signed build: `core` and
-the default fail above 10,000 bytes of `tools/list` plus instructions. The `perception` suite
+`./scripts/mcu-dev check-catalog --report` measures the packaged server, checks the default and `core` profiles against the 10,000-byte budget, and checks `full` against its 95,000-byte budget. It compares all names and the expanded argument contracts with the checksummed reference and reviewed release changes. The `perception` suite
 checks in the VM that `core` publishes slim definitions under 10 KB, that real `macos_observe`
 and `macos_find` calls work through them, and that an unpublished argument still validates.
 
-Verified 2026-11-10 on `mcu-macos-27`, session `2026-11-10T00-06-15-115Z`: `vm-workflow`,
+The historical 2026-11-10 run on `mcu-macos-27` used session `2026-11-10T00-06-15-115Z`. `vm-workflow`,
 `native`, `perception` (56/56, `tools/list` 7,918 bytes), `rust-distribution-package`,
-`gateway-rust` and `rust-foundation` pass.
+`gateway-rust` and `rust-foundation` passed on that build.
 
 The profile table in [perception budget](perception-budget.md) predates this and still shows the
 old `core`. That file is over the commit hook's 20,000-byte limit, so correcting it needs a split.

@@ -6,64 +6,27 @@ use std::{
 };
 
 #[derive(Clone)]
-pub struct BrowserStatus {
-    pub name: String,
-    pub pid: u32,
-    pub protocol: u32,
-    pub policy_ready: bool,
-}
-#[derive(Clone)]
 pub struct Status {
     pub native: EngineSnapshot,
-    pub browsers: Vec<BrowserStatus>,
     pub stored_screen_grant: Option<bool>,
 }
 type Reply = Result<Status, String>;
 
-/// One bounded background worker owns its IO runtime. GPUI never polls Tokio futures/timers.
+/// Keep native snapshots and the screen-access probe off the UI thread.
 pub struct StatusWorker {
     sender: SyncSender<mpsc::Sender<Reply>>,
 }
 impl StatusWorker {
     pub fn new(engine: LocalEngine) -> Self {
-        let socket = std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(mcu_engine::default_engine_socket);
-        let authority = mcu_engine::engine_socket_identity(&socket).ok();
         let (sender, receiver) = mpsc::sync_channel::<mpsc::Sender<Reply>>(1);
         let _ = std::thread::Builder::new()
             .name("mcu-ui-status".into())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build();
                 while let Ok(reply) = receiver.recv() {
                     let result = (|| {
                         let native = engine
                             .snapshot(TraceContext::root())
                             .map_err(|_| "Native status is unavailable".to_owned())?;
-                        let runtime = runtime
-                            .as_ref()
-                            .map_err(|_| "Browser status is unavailable".to_owned())?;
-                        let browsers = runtime
-                            .block_on(async {
-                                tokio::time::timeout(
-                                    Duration::from_secs(2),
-                                    mcu_browser::discover("operator-ui"),
-                                )
-                                .await
-                            })
-                            .map_err(|_| "Browser status timed out".to_owned())?
-                            .into_iter()
-                            .map(|endpoint| BrowserStatus {
-                                name: endpoint.name,
-                                pid: endpoint.browser_pid,
-                                protocol: endpoint.protocol_version,
-                                policy_ready: endpoint.policy_ready
-                                    && authority.is_some()
-                                    && endpoint.policy_identity == authority,
-                            })
-                            .collect();
                         let stored_screen_grant = if native.permissions.screen_recording {
                             Some(true)
                         } else {
@@ -74,7 +37,6 @@ impl StatusWorker {
                         }
                         Ok(Status {
                             native,
-                            browsers,
                             stored_screen_grant,
                         })
                     })();

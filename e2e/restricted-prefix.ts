@@ -436,57 +436,6 @@ try {
     beforeRefreshPoint,
   );
 
-  // Binding-level guards and implicit successor propagation on the normal JS API.
-  const jsSetup = await call("js", {
-    code: `var prefixApp = await cua.getApp(${JSON.stringify(bundle)}); var prefixPair = await prefixApp.getAXStateAndScreenshot({disableDiffing:true}); var prefixMatches = prefixPair.state.split("\\n").map(line => line.match(/^\\s*\\[(\\d+)\\]\\s+@\\S+\\s+AXButton\\s+title="Prefix control 100"(?:\\s|$)/)).filter(Boolean); if(prefixMatches.length!==1) throw new Error("fixture_assertion: one retained button required"); var prefixKeptIndex = Number(prefixMatches[0][1]);`,
-  });
-  assert.notEqual(jsSetup.reply.isError, true);
-  const beforeJs = await effects();
-  for (const code of [
-    "await prefixApp.click([40,40]);",
-    "await prefixApp.hover([40,40]);",
-    "await prefixApp.scroll([40,40], 'down', 1);",
-    "await prefixApp.contextMenu([40,40]);",
-    "await prefixApp.drag([40,40], [60,60]);",
-    "await prefixApp.drag(prefixKeptIndex, [60,60]);",
-    "await prefixApp.drag([[40,40],[60,60]]);",
-  ]) {
-    const result = await call("js", { code });
-    assert.equal(result.reply.isError, true);
-    assert.match(
-      JSON.stringify(result.reply.content),
-      /element_only_authority/,
-    );
-    assert.deepEqual(await effects(), beforeJs);
-  }
-  const jsPress = await call("js", {
-    code: "var prefixResult = await prefixApp.click(prefixKeptIndex); nodeRepl.write(prefixResult.authorityMode);",
-  });
-  assert.notEqual(jsPress.reply.isError, true);
-  assert.match(JSON.stringify(jsPress.reply.content), /retained_elements_only/);
-  await until(
-    async () => (await effects()).clicks === beforeJs.clicks + 1,
-    "one JS retained semantic press",
-  );
-
-  // An explicit JS tree read must discard its old restricted image, not reinterpret pixels.
-  const jsImage = await call("js", {
-    code: "await prefixApp.getAXStateAndScreenshot({emit:false, disableDiffing:true});",
-  });
-  assert.notEqual(jsImage.reply.isError, true);
-  await command("stable");
-  const jsFreshTree = await call("js", {
-    code: "await prefixApp.getAXState({emit:false, disableDiffing:true});",
-  });
-  assert.notEqual(jsFreshTree.reply.isError, true);
-  const beforeOldPixels = await effects();
-  const oldPixels = await call("js", {
-    code: "await prefixApp.click([40,40]);",
-  });
-  assert.equal(oldPixels.reply.isError, true);
-  assert.match(JSON.stringify(oldPixels.reply.content), /screenshot_required/);
-  assert.deepEqual(await effects(), beforeOldPixels);
-
   // Explicit fresh read is a new standard family; old restricted IDs stay stale.
   await command("boundary");
   view = await pair();

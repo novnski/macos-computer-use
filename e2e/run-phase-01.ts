@@ -15,6 +15,7 @@ export async function phase1(suiteContext: {
   observe: typeof import("./run.js").observe;
   app: typeof import("./run.js").app;
   element: typeof import("./run.js").element;
+  paste: typeof import("./run.js").paste;
   fixtureCommand: typeof import("./run.js").fixtureCommand;
 }) {
   const {
@@ -24,6 +25,7 @@ export async function phase1(suiteContext: {
     fixtureBundle,
     directory,
     fixtureState,
+    paste,
     eventually,
     observe,
     app,
@@ -33,6 +35,12 @@ export async function phase1(suiteContext: {
 
   const inventory = await client.listTools();
   assert.ok(inventory.tools.length >= 13);
+  const names = inventory.tools.map((tool) => tool.name);
+  for (const retired of ["js", "js_reset"])
+    assert.ok(
+      !names.includes(retired),
+      `retired tool is published: ${retired}`,
+    );
   steps.push({ toolCount: inventory.tools.length });
   const permissions = (await call("macos_permissions")).data;
   assert.equal(
@@ -155,12 +163,12 @@ export async function phase1(suiteContext: {
       ),
     "background typing readback",
   );
-  await call("js", {
-    code: `var bgApp = await cua.getApp(${JSON.stringify(app)});`,
+  await call("macos_press_key", {
+    observationId: state.observationId,
+    delivery: "background",
+    key: "cmd+a",
   });
-  await call("js", {
-    code: 'await bgApp.pressKey("super+a"); await bgApp.paste("Background pasted"); await bgApp.getAXState();',
-  });
+  await paste("Background pasted", "text");
   await eventually(
     fixtureState,
     (value) => value.text === "Background pasted",
@@ -297,15 +305,16 @@ export async function phase1(suiteContext: {
     },
     "shortcut_requires_foreground",
   );
-  const richRefusal = await call("js", {
-    code: 'try { await bgApp.paste("**x**", {format:"md"}); nodeRepl.write("pasted") } catch (error) { nodeRepl.write(String(error.message)) }',
-  });
-  assert.ok(
-    JSON.stringify(richRefusal.result.content).includes(
-      "rich_paste_requires_foreground",
-    ),
-    "formatted background paste is refused, not silently dropped",
-  );
+  const beforeRefusal = await fixtureState();
+  await paste("**x**", "md", "rich_paste_requires_foreground");
+  const afterRefusal = await fixtureState();
+  for (const key of ["richText", "pasteCalls"]) {
+    assert.deepEqual(
+      afterRefusal[key],
+      beforeRefusal[key],
+      `refused formatted paste kept ${key}`,
+    );
+  }
   // Line breaks into an AppKit text area are typed with a real Return between the lines, as a
   // person types them (docs/features/tool-loop.md, section 11i).
   await fixtureCommand("clearevents");

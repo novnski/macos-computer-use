@@ -4,7 +4,7 @@ import { scenario39 } from "./native-actions-case-39-a-capture-that-fails-after-
 import { scenario40 } from "./native-actions-case-40-an-app-that-quits-during-a-click-is-reported-as-terminated.js";
 import { scenario41 } from "./native-actions-case-41-quit-with-unsaved-changes-reports-the-save-prompt-and-forces-not.js";
 import { scenario42 } from "./native-actions-case-42-quit-refuses-system-ui-and-the-worker-itself.js";
-import { scenario43 } from "./native-actions-case-43-cua-typetext-options-drag-path-hover-and-contextmenu.js";
+import { scenario43 } from "./native-actions-case-43-typing-and-hover-guards.js";
 import { scenario44 } from "./native-actions-case-44-the-user-s-foreground-and-pointer-are-untouched.js";
 export async function phase5(suiteContext: {
   check: typeof import("./native-actions.js").check;
@@ -22,9 +22,7 @@ export async function phase5(suiteContext: {
   unverified: typeof import("./native-actions.js").unverified;
   focusKept: typeof import("./native-actions.js").focusKept;
   fixtureCommand: typeof import("./native-actions.js").fixtureCommand;
-  app: typeof import("./native-actions.js").app;
   probeText: typeof import("./native-actions.js").probeText;
-  client: typeof import("./native-actions.js").client;
   started: typeof import("./native-actions.js").started;
   baseline: typeof import("./native-actions.js").baseline;
   userFront: typeof import("./native-actions.js").userFront;
@@ -49,10 +47,6 @@ export async function phase5(suiteContext: {
     workerPid,
     unverified,
     focusKept,
-    fixtureCommand,
-    app,
-    probeText,
-    client,
     started,
     userFront,
     domainState,
@@ -111,13 +105,12 @@ export async function phase5(suiteContext: {
   );
   await focusKept("quit");
 
-  // ---- 9. cua bindings ----
   await check(
-    "cua typeText options, drag path, hover and contextMenu",
-    async () => scenario43({ fixtureCommand, app, probeText, client }),
+    "protected typing followed by guarded replacement and background hover",
+    async () => scenario43(suiteContext),
   );
 
-  // ---- 10. The user's foreground and pointer ----
+  // ---- The user's foreground and pointer ----
   await check("the user's foreground and pointer are untouched", async () =>
     scenario44({
       ok,

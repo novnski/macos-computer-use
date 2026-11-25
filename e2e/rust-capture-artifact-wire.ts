@@ -4,10 +4,9 @@ import { createConnection, createServer, type Socket } from "node:net";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { processEnv } from "./rust-action-settle-helpers.js";
+import { processEnv, resultText } from "./rust-action-settle-helpers.js";
 import type { Artifact } from "./rust-capture-artifacts-support.js";
 import { hash } from "./rust-capture-artifacts-support.js";
-import { resultText } from "./rust-js-connection.js";
 
 type Json = Record<string, unknown>;
 export type Exchange = {
@@ -139,7 +138,6 @@ export async function publicCaptureClient(
       MACOS_COMPUTER_USE_ENGINE_SESSION_ID: session,
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
-      // js is parked: the default profile no longer publishes it.
       MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_IMAGE_OUTPUT: mode,
     },
@@ -182,43 +180,39 @@ export async function assertOutputArtifacts(
   return digests;
 }
 
-export async function verifyCaptureReset(
+export async function verifyFreshCaptures(
   client: Client,
   exchanges: readonly Exchange[],
   app: string,
 ) {
-  const ids = () =>
-    exchanges
-      .filter((row) => row.method === "perceive")
-      .flatMap((row) => row.artifacts.map((artifact) => artifact.artifactId));
-  const js = (code: string) =>
-    client.callTool({ name: "js", arguments: { code } }, { timeout: 20000 });
-  const appCode = `var resetApp=await cua.getApp(${JSON.stringify(app)});`;
-  const pixelCode =
-    "nodeRepl.write(JSON.stringify(await resetApp.getPixel(0,0)));";
-  const start = ids().length;
-  const initial = await js(
-    `${appCode}await resetApp.getScreenshot({emit:false,format:"png"});${pixelCode}`,
-  );
-  assert.notEqual(initial.isError, true, resultText(initial));
-  assert.match(resultText(initial), /"hex":"#[0-9a-f]{6}"/);
-  const first = ids();
-  assert.equal(
-    first.length,
-    start + 1,
-    "getPixel uses the retained screenshot before reset",
-  );
-  const reset = await client.callTool({ name: "js_reset", arguments: {} });
-  assert.notEqual(reset.isError, true, resultText(reset));
-  const refreshed = await js(`${appCode}${pixelCode}`);
-  assert.notEqual(refreshed.isError, true, resultText(refreshed));
-  assert.match(resultText(refreshed), /"hex":"#[0-9a-f]{6}"/);
-  const second = ids();
-  assert.equal(
-    second.length,
-    first.length + 1,
-    "getPixel captures fresh pixels after reset",
-  );
-  assert.notEqual(second.at(-1), first.at(-1));
-  return { beforeReset: first.at(-1), afterReset: second.at(-1) };
+  const capture = async () => {
+    const start = exchanges.length;
+    const result = await client.callTool(
+      { name: "macos_screenshot", arguments: { app, format: "png" } },
+      { timeout: 20000 },
+    );
+    assert.notEqual(result.isError, true, resultText(result));
+    const reads = exchanges
+      .slice(start)
+      .filter((row) => row.method === "perceive");
+    assert.equal(
+      reads.length,
+      1,
+      "one native perception request per screenshot",
+    );
+    assert.equal(reads[0].artifactRequested, true);
+    assert.equal(reads[0].artifacts.length, 1);
+    const [artifact] = reads[0].artifacts;
+    await assertOutputArtifacts(result, [artifact]);
+    return {
+      artifactId: artifact.artifactId,
+      captureId: artifact.captureId,
+      sha256: artifact.sha256,
+    };
+  };
+  const first = await capture();
+  const second = await capture();
+  assert.notEqual(first.artifactId, second.artifactId);
+  assert.notEqual(first.captureId, second.captureId);
+  return { first, second };
 }

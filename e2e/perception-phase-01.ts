@@ -121,7 +121,7 @@ export async function phase1(suiteContext: {
     click?.description,
   );
   // "" is an unset profile: the default must be core.
-  for (const profile of ["core", "js-only", ""] as const) {
+  for (const profile of ["core", ""] as const) {
     const session = await connect(server, {
       MACOS_COMPUTER_USE_TOOL_PROFILE: profile,
     });
@@ -134,23 +134,21 @@ export async function phase1(suiteContext: {
         JSON.stringify([...toolProfiles[profile || "core"]].sort()),
       entry.names,
     );
-    if (profile !== "js-only") {
-      // The default publishes short descriptions and everyday arguments only.
-      const click = tools.find((tool) => tool.name === "macos_click");
-      const published = Object.keys(
-        (click?.inputSchema as { properties?: object } | undefined)
-          ?.properties ?? {},
-      );
-      const bytes = Buffer.byteLength(JSON.stringify(tools));
-      check(
-        `${label} profile publishes slim definitions under 10 KB`,
-        tools.every((tool) => !tool.outputSchema) &&
-          published.includes("elementId") &&
-          !published.includes("pointerRoute") &&
-          bytes < 10_000,
-        { published, bytes },
-      );
-    }
+    // The default publishes short descriptions and everyday arguments only.
+    const click = tools.find((tool) => tool.name === "macos_click");
+    const published = Object.keys(
+      (click?.inputSchema as { properties?: object } | undefined)?.properties ??
+        {},
+    );
+    const bytes = Buffer.byteLength(JSON.stringify(tools));
+    check(
+      `${label} profile publishes slim definitions under 10 KB`,
+      tools.every((tool) => !tool.outputSchema) &&
+        published.includes("elementId") &&
+        !published.includes("pointerRoute") &&
+        bytes < 10_000,
+      { published, bytes },
+    );
     if (profile === "core") {
       // A real read through the published arguments, then one through an unpublished one.
       const seen = await observe(session, { filter: "interactive", limit: 20 });
@@ -177,6 +175,15 @@ export async function phase1(suiteContext: {
     await session.client.close();
     sessions.pop();
   }
+  const retired = await refusesToStart(
+    { MACOS_COMPUTER_USE_TOOL_PROFILE: "js-only" },
+    "js-only is unavailable",
+  );
+  check(
+    "the retired js-only profile is refused",
+    retired.refused,
+    retired.stderr,
+  );
   const bogus = await refusesToStart(
     { MACOS_COMPUTER_USE_TOOL_PROFILE: "everything" },
     "MACOS_COMPUTER_USE_TOOL_PROFILE must be",
@@ -184,7 +191,7 @@ export async function phase1(suiteContext: {
   check(
     "an unknown profile stops the server with the valid values",
     bogus.refused &&
-      ["core", "full", "js-only"].every((name) => bogus.stderr.includes(name)),
+      ["core", "full"].every((name) => bogus.stderr.includes(name)),
     bogus.stderr,
   );
 

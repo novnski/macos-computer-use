@@ -1,0 +1,240 @@
+{
+  "commands": [
+    ["universal", "bun run e2e:universal", "explicit"],
+    ["retained-contracts", "bun e2e/retained-contracts.ts"],
+    ["eval-spend", "bun e2e/eval-spend.ts", "parked"],
+    ["build-accounting", "python3 e2e/build-accounting.py"],
+    ["marks-electron", "bun e2e/marks-electron.ts", "parked"],
+    ["workflow-maintenance", "bun e2e/workflow-maintenance.ts"],
+    ["workflow-prepared", "bun e2e/workflow-prepared.ts"],
+    ["workflow-benchmark", "bun e2e/workflow-benchmark.ts", "parked"],
+    ["rust-build-cache", "python3 e2e/rust-build-cache.py", "explicit"],
+    ["vm-workflow", "bun e2e/vm-workflow.ts"],
+    ["benchmark-iteration", "bun e2e/benchmark-iteration.ts", "parked"],
+    [
+      "bench",
+      "rm -rf artifacts/bench-vm && MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
+      "explicit"
+    ],
+    [
+      "inventory-identity-census",
+      "bun e2e/inventory-identity-census.ts",
+      "explicit"
+    ],
+    ["native", "bun run e2e"],
+    ["native-daemon", "bun run e2e:native"],
+    ["paste", "bun e2e/paste.ts"],
+    ["intervention", "bun e2e/intervention.ts"],
+    ["coherence", "bun e2e/coherence.ts"],
+    ["permissions", "bun e2e/permissions.ts"],
+    ["system-ui", "bun e2e/system-ui.ts", "parked"],
+    ["ocr", "bun e2e/ocr.ts", "parked"],
+    ["ax-actions", "bun e2e/ax-actions.ts"],
+    ["waits", "bun e2e/waits.ts"],
+    ["worker-health", "bun e2e/worker-health.ts"],
+    ["rust-engine-loss", "bun e2e/rust-engine-loss.ts"],
+    ["blockers", "bun e2e/blockers.ts"],
+    ["topology", "bun e2e/topology.ts", "parked"],
+    ["agent-desk", "bun e2e/agent-desk.ts", "explicit"],
+    ["agent-desk-crash", "bun e2e/agent-desk.ts crash", "explicit"],
+    ["agent-desk-guard", "bun e2e/agent-desk.ts guard"],
+    ["agent-desk-exclusion", "bun e2e/agent-desk-exclusion.ts"],
+    ["recording-idle-duration", "bun e2e/recording-idle-duration.ts", "parked"],
+    ["lease-video", "bun e2e/lease-video.ts", "parked"],
+    ["chromium-input", "bun e2e/chromium-input.ts"],
+    ["setup-ui-preview", "bun e2e/rust-operator-ui.ts", "retained"],
+    ["cancellation", "bun e2e/cancellation.ts", "parked"],
+    ["gateway", "bun e2e/gateway.ts --native"],
+    ["gateway-rust", "bun e2e/gateway.ts --native"],
+    ["rust-app", "bun e2e/rust-app.ts"],
+    [
+      "native-distribution",
+      "./dist/mcu-dev verify-native --evidence artifacts/native-distribution/result.json"
+    ],
+    ["rust-distribution", "bun e2e/rust-distribution.ts"],
+    ["rust-distribution-upgrade", "bun e2e/rust-distribution.ts --no-capture"],
+    ["rust-operator-ui", "bun e2e/rust-operator-ui.ts"],
+    ["rust-distribution-installers", "bun e2e/rust-distribution-installers.ts"],
+    ["rust-distribution-package", "bun e2e/rust-distribution-package.ts"],
+    ["rust-foundation", "bun e2e/rust-foundation.ts"],
+    ["rust-production", "bun e2e/rust-production.ts"],
+    ["rust-presentation", "bun e2e/rust-production.ts --headed", "parked"],
+    ["rust-telemetry", "bun e2e/rust-telemetry.ts"],
+    ["rust-observe", "bun e2e/rust-observe.ts"],
+    ["rust-capture", "bun e2e/rust-capture.ts"],
+    ["restricted-prefix", "bun e2e/restricted-prefix.ts"],
+    [
+      "rust-capture-artifacts-followthrough",
+      "bun e2e/rust-capture-artifacts-followthrough.ts",
+      "parked"
+    ],
+    ["rust-capture-artifacts", "bun e2e/rust-capture-artifacts.ts", "parked"],
+    [
+      "rust-cli-capture-artifacts",
+      "bun e2e/rust-cli-capture-artifacts.ts",
+      "parked"
+    ],
+    ["rust-perception", "bun e2e/rust-perception.ts"],
+    ["rust-search-projection", "bun e2e/rust-search-projection.ts"],
+    ["rust-policy-cache", "bun e2e/rust-policy-cache.ts"],
+    ["rust-display-capture", "bun e2e/rust-display-capture.ts"],
+    ["rust-recording", "bun e2e/rust-recording.ts", "parked"],
+    ["rust-capture-confirmation", "bun e2e/rust-capture-confirmation.ts"],
+    ["rust-capture-displays", "bun e2e/rust-capture-displays.ts", "explicit"],
+    ["rust-capture-perf", "bun e2e/rust-capture-perf.ts", "explicit"],
+    [
+      "rust-capture-perf-contract",
+      "bun e2e/rust-capture-perf-contract.ts",
+      "explicit"
+    ],
+    ["rust-blockers", "bun e2e/rust-blockers.ts"],
+    ["rust-system-lifecycle", "bun e2e/rust-system-lifecycle.ts"],
+    ["rust-start-window-wait", "bun e2e/rust-start-window-wait.ts"],
+    [
+      "rust-start-window-wait-expiry",
+      "bun e2e/rust-start-window-wait.ts --expiry",
+      "explicit"
+    ],
+    ["rust-system-authority-revoke", "bun e2e/rust-system-authority-revoke.ts"],
+    ["rust-publication-authority", "bun e2e/rust-publication-authority.ts"],
+    ["rust-late-ax-negatives", "bun e2e/rust-late-ax-negatives.ts"],
+    ["rust-native-batch-transport", "bun e2e/rust-native-batch-transport.ts"],
+    ["rust-retained-contracts", "bun e2e/rust-retained-contracts.ts"],
+    ["rust-quit-protected", "bun e2e/rust-quit-protected.ts", "parked"],
+    ["rust-desktop-surfaces", "bun e2e/rust-desktop-surfaces.ts"],
+    [
+      "rust-desktop-agent-desk",
+      "bun e2e/rust-desktop-surfaces.ts --deferred-agent-desk",
+      "explicit"
+    ],
+    [
+      "rust-desktop-space-guard",
+      "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
+      "explicit"
+    ],
+    ["rust-engine-lifecycle", "bun e2e/rust-engine-lifecycle.ts"],
+    [
+      "rust-startup-install-admission",
+      "bun e2e/rust-startup-install-admission.ts"
+    ],
+    ["rust-cli-session-enrollment", "bun e2e/rust-cli-session-enrollment.ts"],
+    [
+      "rust-release-performance",
+      "bun e2e/rust-release-performance.ts",
+      "explicit"
+    ],
+    [
+      "legacy-baseline-verification",
+      "MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/legacy-baseline-verification.ts",
+      "explicit"
+    ],
+    ["rust-distractions", "bun e2e/rust-distractions.ts"],
+    ["rust-lookalikes", "bun e2e/rust-lookalikes.ts"],
+    ["rust-web-lookalikes", "bun e2e/rust-web-lookalikes.ts"],
+    ["rust-press", "bun e2e/rust-press.ts"],
+    ["rust-workflows", "bun e2e/rust-workflows.ts", "parked"],
+    ["rust-saved-workflows", "bun e2e/rust-saved-workflows.ts", "parked"],
+    ["rust-structured-actions", "bun e2e/rust-structured-actions.ts", "parked"],
+    ["rust-native-compatibility", "bun e2e/rust-native-compatibility.ts"],
+    ["rust-ax-primitives", "bun e2e/rust-ax-primitives.ts"],
+    ["rust-values", "bun e2e/rust-values.ts"],
+    ["rust-actions", "bun e2e/rust-actions.ts"],
+    ["rust-set-value", "bun e2e/rust-set-value.ts", "parked"],
+    ["rust-select-text", "bun e2e/rust-select-text.ts", "parked"],
+    ["rust-insert-text", "bun e2e/rust-insert-text.ts"],
+    ["rust-type-text", "bun e2e/rust-type-text.ts"],
+    ["rust-type-text-d2", "bun e2e/rust-type-text-d2.ts"],
+    ["rust-type-text-d3", "bun e2e/rust-type-text-d3.ts"],
+    ["rust-read-budget", "bun e2e/rust-read-budget.ts"],
+    ["rust-protected-target", "bun e2e/rust-protected-target.ts"],
+    ["rust-blocklist", "bun e2e/rust-blocklist.ts"],
+    ["rust-intervention", "bun e2e/rust-intervention.ts"],
+    ["rust-key", "bun e2e/rust-key.ts"],
+    ["rust-action-settle", "bun e2e/rust-action-settle.ts"],
+    ["rust-successor-faults", "bun e2e/rust-successor-faults.ts"],
+    [
+      "rust-action-perf-main",
+      "rm -rf artifacts/rust-action-perf-main && bun e2e/rust-action-bench.ts --role main --out artifacts/rust-action-perf-main",
+      "explicit"
+    ],
+    [
+      "rust-action-perf",
+      "rm -rf artifacts/rust-action-perf-candidate && bun e2e/rust-action-bench.ts --role candidate --out artifacts/rust-action-perf-candidate",
+      "explicit"
+    ],
+    ["rust-engine-ipc", "bun e2e/rust-engine-ipc.ts"],
+    ["rust-engine-deadline", "bun e2e/rust-engine-deadline.ts"],
+    ["rust-engine-read-cancel", "bun e2e/rust-engine-read-cancel.ts"],
+    ["rust-operator-state", "bun e2e/rust-operator-state.ts"],
+    ["rust-focus-guard", "bun e2e/rust-focus-guard.ts"],
+    ["rust-foreground-policy", "bun e2e/rust-foreground-policy.ts"],
+    ["rust-dock-role-policy", "bun e2e/rust-dock-role-policy.ts"],
+    ["rust-foreground-lease", "bun e2e/rust-foreground-lease.ts"],
+    ["rust-key-window-lease", "bun e2e/rust-key-window-lease.ts"],
+    ["rust-key-routing", "bun e2e/rust-key-routing.ts"],
+    ["rust-menus", "bun e2e/rust-menus.ts"],
+    ["rust-pointer-routing", "bun e2e/rust-pointer-routing.ts"],
+    ["rust-drag-routing", "bun e2e/rust-drag-routing.ts"],
+    ["rust-drag-foreground", "bun e2e/rust-drag-foreground.ts"],
+    ["rust-drag-slider", "bun e2e/rust-drag-slider.ts"],
+    ["rust-chromium-pointer", "bun e2e/rust-chromium-pointer.ts"],
+    ["rust-scroll-routing", "bun e2e/rust-scroll-routing.ts"],
+    ["rust-pointer-cleanup", "bun e2e/rust-pointer-cleanup.ts"],
+    ["rust-pointer-foreground", "bun e2e/rust-pointer-foreground.ts"],
+    ["batch", "bun run e2e:batch"],
+    ["perception", "bun run e2e:perception"],
+    ["perception-fingerprint", "bun e2e/perception-fingerprint.ts"],
+    ["foreign-popup", "bun e2e/foreign-popup.ts"],
+    ["native-actions", "bun run e2e:native-actions"],
+    ["consent", "bun run e2e:consent"],
+    ["activity", "bun run e2e:activity", "parked"],
+    ["interface", "bun run e2e:interface"],
+    ["workflows", "bun run e2e:workflows", "parked"],
+    ["teach", "bun run e2e:teach", "parked"],
+    ["capture-privacy", "bun run e2e:capture-privacy"],
+    ["protocol", "bun run e2e:protocol"],
+    ["structured-actions", "bun run e2e:structured-actions", "parked"],
+    ["marks", "bun run e2e:marks", "parked"],
+    ["cli", "bun run e2e:cli"],
+    ["installers", "bun e2e/rust-distribution-installers.ts", "retained"],
+    ["doctor", "bun run e2e:doctor"],
+    ["cli-diagnostics", "bun e2e/cli-diagnostics.ts"],
+    ["lifecycle", "bun scripts/install.ts && bun run e2e:lifecycle"],
+    [
+      "legacy-baseline-setup-ui-preview",
+      "MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/setup-ui.ts preview",
+      "baseline"
+    ],
+    [
+      "legacy-baseline-installers",
+      "MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/installers.ts",
+      "baseline"
+    ]
+  ],
+  "crateSuites": {
+    "mcu-gateway": ["gateway"],
+    "mcu-image": ["native-distribution", "rust-display-capture"],
+    "mcu-telemetry": ["rust-telemetry"],
+    "mcu-tool-schema": ["native-distribution", "rust-search-projection"]
+  },
+  "performance": [
+    "bench",
+    "rust-action-perf-main",
+    "rust-action-perf",
+    "rust-capture-perf",
+    "rust-capture-perf-contract"
+  ],
+  "dependencies": {
+    "rust-action-perf": ["rust-action-perf-main"],
+    "rust-action-perf-main": ["rust-action-perf"],
+    "rust-capture-perf": ["rust-capture-perf-contract"],
+    "rust-capture-perf-contract": ["rust-capture-perf"]
+  },
+  "aliases": {
+    "gateway-rust": "gateway"
+  },
+  "guestTools": {
+    "chrome": ["chromium-input", "rust-chromium-pointer", "rust-type-text-d2"],
+    "electron": ["marks", "marks-electron"]
+  }
+}

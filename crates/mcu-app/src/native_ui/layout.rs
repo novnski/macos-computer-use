@@ -33,7 +33,6 @@ impl NativeUi {
                     self.permissions.screen_recording
                         && !self.permissions.screen_capture.unresolved,
                 ),
-                (3, "Browser · optional", !self.browsers.is_empty()),
             ] {
                 sidebar.label(
                     &format!("setup.step.{i}"),

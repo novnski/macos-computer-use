@@ -12,7 +12,7 @@ fn checked_output_path(block: &ContentBlock) -> Result<std::path::PathBuf, Strin
 impl MigrationServer {
     async fn check_output_lifecycle(
         &self,
-        image: &mcu_js::JsImage,
+        image: &crate::production_images::NativeImage,
         delivered_file: &std::path::Path,
         app: &str,
     ) -> Result<Value, String> {
@@ -93,7 +93,7 @@ impl MigrationServer {
             .map_err(|error| error.to_string())?;
         let (replaced, replaced_delivery) = shape.apply(
             "adapter-check",
-            "js",
+            "macos_screenshot",
             CallToolResult::success(vec![replacement]),
         );
         if shape.image_available(&replaced, &replaced_delivery, 0)
@@ -110,7 +110,7 @@ impl MigrationServer {
             .map_err(|error| error.message)?;
         let late_path = checked_output_path(&late)?;
         let (mut late, late_delivery) =
-            shape.apply("adapter-check", "js", CallToolResult::success(vec![late]));
+            shape.apply("adapter-check", "macos_screenshot", CallToolResult::success(vec![late]));
         self.public_request("diagnostic", json!({"operation":"capture_artifacts","command":{"action":"set_excluded","key":app,"excluded":true}}), CancellationToken::new()).await.map_err(|error| error.message)?;
         shape.redact_unavailable_images(&mut result, &delivery);
         let privacy_result = if shape.redact_unavailable_images(&mut late, &late_delivery)

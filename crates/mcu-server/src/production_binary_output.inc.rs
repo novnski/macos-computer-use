@@ -30,7 +30,7 @@ impl ResultShape {
         let path = &file.path;
         let mut image =
             json!({"path":path,"mimeType":mime,"bytes":bytes.len(),"expiresInSeconds":1800});
-        if let Ok((width, height, _)) = mcu_js::image_dimensions(bytes) {
+        if let Ok((width, height, _)) = mcu_image::image_dimensions(bytes) {
             image["width"] = json!(width);
             image["height"] = json!(height);
         }
@@ -40,22 +40,22 @@ impl ResultShape {
     pub(super) fn binary_image(
         &self,
         name: &str,
-        image: &mcu_js::JsImage,
+        image: &NativeImage,
         source: usize,
-    ) -> Result<ContentBlock, mcu_js::JsError> {
+    ) -> Result<ContentBlock, ImageOutputError> {
         image.validate()?;
         if image.bytes.is_empty() || image.bytes.len() > 32 * 1024 * 1024 {
-            return Err(mcu_js::JsError::new(
+            return Err(ImageOutputError::new(
                 "invalid_image",
                 "image exceeds encoded byte budget",
             ));
         }
         let (block, file) = if self.file_images(name) {
             let saved = self.save_bytes(&image.bytes, image.mime_type)
-                .map_err(|error| mcu_js::JsError::new("image_output_failed", error))?;
+                .map_err(|error| ImageOutputError::new("image_output_failed", error))?;
             let witness = match self.witness(&saved, source) {
                 Ok(witness) => witness,
-                Err(error) => { saved.file.remove_unpublished(); return Err(mcu_js::JsError::new("image_output_failed", error)); }
+                Err(error) => { saved.file.remove_unpublished(); return Err(ImageOutputError::new("image_output_failed", error)); }
             };
             if let Err(error) = image.validate() { saved.file.remove_unpublished(); return Err(error); }
             (ContentBlock::text(saved.public.to_string()), Some(witness))
@@ -66,6 +66,6 @@ impl ResultShape {
             (ContentBlock::image(encoded, image.mime_type), None)
         };
         self.record_materialization(block, source, image.provenance.clone(), file)
-            .map_err(|error| mcu_js::JsError::new("image_output_failed", error))
+            .map_err(|error| ImageOutputError::new("image_output_failed", error))
     }
 }

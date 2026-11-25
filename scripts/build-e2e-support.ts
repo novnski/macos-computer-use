@@ -14,7 +14,11 @@ import {
 } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { prepareUpgradeInputs } from "./build-upgrade-inputs.js";
-import { productExecutable, rustBuildManifest } from "./product-entrypoints.js";
+import {
+  productExecutable,
+  rustBuildManifest,
+  verifyNativeProducts,
+} from "./product-entrypoints.js";
 import { createSwiftCompilerCache } from "./swift-compiler-cache.js";
 
 const args = process.argv.slice(2);
@@ -49,6 +53,7 @@ if (args[0] === "--prepare-previous") {
 const root = await realpath(resolve(args[1] ?? resolve(import.meta.dir, "..")));
 const app = resolve(root, "build/macOS Computer Use Worker.app");
 const manifest = rustBuildManifest(app);
+verifyNativeProducts(manifest);
 const manifestPath = resolve(
   app,
   "Contents/Resources/rust-build-manifest.json",
@@ -73,15 +78,17 @@ const command = [
   "build",
   "--release",
   "--locked",
-  "--bins",
-  "--examples",
+  "--example",
+  "telemetry-probe",
+  "--example",
+  "rm044_transport_fixture",
+  "--example",
+  "owner_protocol_fixture",
   ...(target ? ["--target", target] : []),
   "-p",
   "mcu-engine",
   "-p",
   "mcu-telemetry",
-  "-p",
-  "mcu-browser",
   "-p",
   "mcu-substitution-guard",
 ];
@@ -131,24 +138,24 @@ async function copy(source: string, path: string, origin: string) {
     source: origin,
   });
 }
-// Remove only the obsolete generated relocation of the bundle-sealed main.
-await rm(resolve(root, "dist/mcu-app"), { force: true });
-for (const [name, alias] of [
-  ["mcu-server", "mcu-server"],
-  ["mcu-gateway", "mcu-gateway"],
-  ["mcu-substitution-guard", "mcu-substitution-guard"],
-  ["mcu-browser-host", "mcu-browser-host"],
-] as const)
+// Retired generated aliases must not survive an incremental build or enter guest sync.
+for (const name of ["mcu-app", "mcu-browser-host", "mcu-browser-probe"])
+  await rm(resolve(root, "dist", name), { force: true });
+await copy(
+  resolve(root, "target/debug/mcu-dev"),
+  "dist/mcu-dev",
+  "guarded-rust-build:mcu-dev",
+);
+for (const name of ["mcu-server", "mcu-gateway", "mcu-substitution-guard"])
   await copy(
     productExecutable(root, name, env),
-    `dist/${alias}`,
+    `dist/${name}`,
     `signed-bundle:${name}`,
   );
 for (const [source, path] of [
   ["examples/telemetry-probe", "build/rust-telemetry-probe"],
   ["examples/rm044_transport_fixture", "dist/rm044-transport-fixture"],
   ["examples/owner_protocol_fixture", "dist/mcu-owner-protocol-fixture"],
-  ["mcu-browser-probe", "dist/mcu-browser-probe"],
 ] as const)
   await copy(resolve(output, source), path, `guarded-rust-build:${source}`);
 await buildClipboardBridge();

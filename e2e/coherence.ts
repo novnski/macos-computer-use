@@ -143,6 +143,7 @@ export type State = {
     bounds: { X: number; Y: number; Width: number; Height: number };
   }[];
   screenshot: {
+    captureId: string;
     windowId: number;
     pixelWidth: number;
     pixelHeight: number;

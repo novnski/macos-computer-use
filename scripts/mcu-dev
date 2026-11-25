@@ -1,0 +1,22 @@
+#!/bin/sh
+# Bootstrap the native developer tool. The macOS VM receives this host-built executable.
+set -eu
+project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [ "${MACOS_COMPUTER_USE_E2E_VM:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" = 1 ]; then
+    exec "$project/dist/mcu-dev" "$@"
+fi
+tool="$project/target/debug/mcu-dev"
+stamp="$project/target/debug/.mcu-dev-inputs"
+inputs() (
+    cd "$project"
+    /usr/bin/shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml package.json scripts/vm-suites.json \
+        crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs
+)
+current=$(inputs)
+if [ ! -x "$tool" ] || [ ! -f "$stamp" ] || [ "$current" != "$(cat "$stamp")" ]; then
+    (cd "$project" && python3 scripts/cargo.py build --locked -p mcu-dev) >&2
+    [ "$current" = "$(inputs)" ] || { echo 'Developer tool sources changed during compilation' >&2; exit 1; }
+    printf '%s\n' "$current" > "$stamp.$$"
+    mv -f "$stamp.$$" "$stamp"
+fi
+exec "$tool" "$@"

@@ -27,9 +27,6 @@ export async function phase2(suiteContext: {
   second: Record<string, unknown>;
   blocked: typeof import("./permissions.js").blocked;
   launched: FixtureReport;
-  client: typeof import("./permissions.js").client;
-  version: typeof import("./permissions.js").version;
-  machine: typeof import("./permissions.js").machine;
   workerSession: typeof import("./permissions.js").workerSession;
 }) {
   const {
@@ -41,9 +38,6 @@ export async function phase2(suiteContext: {
     second,
     blocked,
     launched,
-    client,
-    version,
-    machine,
     workerSession,
   } = suiteContext;
 
@@ -201,38 +195,6 @@ export async function phase2(suiteContext: {
       screen.windowTitles !== "hidden",
       screen,
     );
-
-  // cua.getState() carries the capability summary.
-  const state = await client.callTool({
-    name: "js",
-    arguments: {
-      code: "const s = await cua.getState({emit:false}); nodeRepl.write('E2E:'+JSON.stringify(s.capabilities ?? null))",
-      timeout_ms: 20000,
-    },
-  });
-  const stateText = (state.content as { type: string; text?: string }[])
-    .filter((item) => item.type === "text")
-    .map((item) => item.text ?? "")
-    .find((text) => text.startsWith("E2E:"));
-  const summary = JSON.parse(stateText?.slice(4) ?? "null") as {
-    os: string;
-    arch: string;
-    translated: boolean;
-    available: string[];
-    unavailable: string[];
-  } | null;
-  evidence.getStateCapabilities = summary;
-  check(
-    "cua.getState() includes the capability summary",
-    summary !== null &&
-      summary.os === version &&
-      summary.arch === machine &&
-      JSON.stringify(summary.available) ===
-        JSON.stringify(capabilities.available) &&
-      JSON.stringify(summary.unavailable) ===
-        JSON.stringify(capabilities.unavailable),
-    summary,
-  );
 
   // Mandatory feedback: passive calls leave the menu-bar item hidden; a non-passive call runs
   // inside a feedback frame, so its session shows the item until the turn ends.

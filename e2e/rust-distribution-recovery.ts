@@ -201,14 +201,18 @@ export async function stagedRecovery(context: RecoveryContext) {
   const destination = resolve(parent, "macOS Computer Use Worker.app");
   const rollback = resolve(parent, ".macos-computer-use-rollback.app");
   const moved = resolve(parent, "Moved Aside.app");
-  await call(["install", previous, "--destination", destination], 0);
+  await context.mcu(
+    ["install", previous, "--destination", destination],
+    0,
+    resolve(previous, "Contents/MacOS/mcu"),
+  );
   await call(["install", candidate, "--destination", destination], 0);
   assert.equal(sourceBuildId(rollback), old.sourceBuildId);
   await rename(destination, moved);
   await symlink(resolve(parent, "missing.app"), destination);
   try {
     const refused = await call(
-      ["install", previous, "--destination", destination],
+      ["install", candidate, "--destination", destination],
       1,
     );
     assert.equal(refused.error?.code, "io_error", JSON.stringify(refused));

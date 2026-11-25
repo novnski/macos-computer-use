@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFile, rename, symlink, unlink, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { resolve } from "node:path";
+import { resultText } from "./rust-action-settle-helpers.js";
 import {
   assertOutputArtifacts,
   captureWire,
   publicCaptureClient,
   publicData,
-  verifyCaptureReset,
+  verifyFreshCaptures,
 } from "./rust-capture-artifact-wire.js";
 import {
   type Artifact,
+  assertCaptureFileIdentity,
   engineCall,
   type Lease,
 } from "./rust-capture-artifacts-support.js";
@@ -21,7 +23,6 @@ import {
   waitForEngineCaptureWindow,
 } from "./rust-capture-readiness.js";
 import { fixtureSessions } from "./rust-fixture-sessions.js";
-import { resultText } from "./rust-js-connection.js";
 import { data, eventually, setup } from "./rust-system-lifecycle-helpers.js";
 import { socketPath } from "./socket-dir.js";
 
@@ -509,18 +510,10 @@ try {
   assert.ok(opened.ok && opened.data);
   const lease = opened.data.data.lease;
   await release(lease.token);
-  const backup = resolve(dirname(lease.path), `${randomUUID()}.capture`);
-  await rename(lease.path, backup);
-  try {
-    await symlink(backup, lease.path);
-    assert.equal((await acquire(immutable)).ok, false);
-    await unlink(lease.path);
-    await writeFile(lease.path, await readFile(backup), { mode: 0o600 });
-    assert.equal((await acquire(immutable)).ok, false);
-  } finally {
-    await unlink(lease.path).catch(() => {});
-    await rename(backup, lease.path);
-  }
+  await assertCaptureFileIdentity(
+    lease.path,
+    async () => (await acquire(immutable)).ok,
+  );
   pass("symlink and inode substitution are refused", {
     artifactId: immutable.artifactId,
   });
@@ -573,23 +566,23 @@ try {
     childReceipt.artifact.artifactId,
   );
 
-  const resetRelay = await captureWire(
-    socketPath("capture-reset.sock"),
+  const freshRelay = await captureWire(
+    socketPath("capture-fresh.sock"),
     lab.socket,
   );
-  closers.push(resetRelay.close);
-  const resetClient = await publicCaptureClient(
+  closers.push(freshRelay.close);
+  const freshClient = await publicCaptureClient(
     lab.root,
-    socketPath("capture-reset.sock"),
-    "capture-reset",
+    socketPath("capture-fresh.sock"),
+    "capture-fresh",
     "inline",
   );
-  closers.push(resetClient.close);
+  closers.push(freshClient.close);
   pass(
-    "JS reset forces fresh native pixels",
-    await verifyCaptureReset(
-      resetClient.client,
-      resetRelay.exchanges,
+    "successive public screenshots return fresh native captures",
+    await verifyFreshCaptures(
+      freshClient.client,
+      freshRelay.exchanges,
       String(pid),
     ),
   );

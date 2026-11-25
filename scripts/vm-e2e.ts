@@ -16,8 +16,10 @@ import {
 import { fresh } from "./vm-e2e-fresh.js";
 import {
   command,
+  configuredDisplay,
   guest,
   guestRepo,
+  nativeDistributionSession,
   out,
   rest,
   root,
@@ -30,7 +32,7 @@ import {
   tools,
   vm,
 } from "./vm-e2e-host.js";
-import { allSuites, ordinarySuites } from "./vm-e2e-suites.js";
+import { allSuites, ordinarySuites, uniqueSuites } from "./vm-e2e-suites.js";
 import { approveCapture, pinDisplay } from "./vm-e2e-swift.js";
 import {
   marksAwareSuiteLine,
@@ -137,25 +139,17 @@ async function terminal(stamp: string, body: string[], timeoutMs: number) {
   return dir;
 }
 
-/** The VM's configured display mode, which the guest is pinned to before the suites. */
-function configuredDisplay(): [number, number] {
-  const row = JSON.parse(tart(["get", vm, "--format", "json"])) as {
-    Display?: string;
-  };
-  const match = row.Display?.match(/^(\d+)x(\d+)/);
-  return match ? [Number(match[1]), Number(match[2])] : [1920, 1080];
-}
-
 async function run(selected: string[]) {
   const [displayWidth, displayHeight] = configuredDisplay();
-  const names = selected.length ? selected : ordinarySuites();
+  const names = selected.length ? uniqueSuites(selected) : ordinarySuites();
   const rustForegroundSuites =
     productRuntime() === "rust" &&
     names.some((name) =>
       ["native-actions", "system-ui", "agent-desk-guard"].includes(name),
     );
   for (const name of names)
-    if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
+    if (!Object.hasOwn(allSuites, name))
+      throw new Error(`Unknown suite ${name}`);
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const exchangeDirectory = resolve(out, stamp);
   await markArtifactRun(exchangeDirectory);
@@ -218,8 +212,6 @@ async function run(selected: string[]) {
             `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,
           ]
         : []),
-      // The browser suites read the native-messaging manifest a local install writes.
-      `bun run install:browser > ${logs}/install-browser.log 2>&1`,
       `approve=$(bun scripts/vm-guest-helper.ts approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
       `display=$(bun scripts/vm-guest-helper.ts display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
       ...names.map((name) =>
@@ -487,12 +479,12 @@ async function prepare() {
   await checkArtifactCapacity(out); // Capacity failure must happen before boot or guest mutation.
   await timed("boot", () => start(false));
   await timed("sync", sync);
-  guest(
-    `${tools}; cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; await stageTestWorker(process.cwd());'`,
+  const stagedApp = guest(
+    `${tools}; cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 bun -e 'import { stageTestWorker } from "./e2e/test-worker.ts"; process.stdout.write(await stageTestWorker(process.cwd()));'`,
   );
   const sip = guest("csrutil status", { timeoutMs: 10000 });
   if (/disabled/.test(sip)) console.log(timedSync("guest-grants", trust));
-  const worker = timedSync("worker-readiness", status);
+  const worker = timedSync("worker-readiness", () => status(stagedApp));
   console.log(worker);
   if (!worker.includes("worker accessibility=true screenRecording=true"))
     throw new Error(
@@ -516,9 +508,34 @@ else if (command === "prepare") {
 } else if (command === "run" || command === "session") {
   // Validate selections before boot or any guest mutation.
   for (const name of rest)
-    if (!allSuites[name]) throw new Error(`Unknown suite ${name}`);
-  await prepare();
-  await run(rest);
+    if (!Object.hasOwn(allSuites, name))
+      throw new Error(`Unknown suite ${name}`);
+  const nativeSession = nativeDistributionSession;
+  if (nativeSession) {
+    await checkArtifactCapacity(out);
+    await timed("boot", () => start(false));
+    await timed("native-distribution", async () => {
+      const runner = Bun.spawn(
+        [
+          resolve(root, "dist/mcu-dev"),
+          "guest-distribution",
+          "--session",
+          nativeSession,
+        ],
+        {
+          cwd: root,
+          stdout: "inherit",
+          stderr: "inherit",
+          timeout: 20 * 60_000,
+        },
+      );
+      if ((await runner.exited) !== 0)
+        throw new Error("Native distribution verification failed");
+    });
+  } else {
+    await prepare();
+    await run(rest);
+  }
 } else {
   console.error(`Unknown command ${command}`);
   process.exit(2);

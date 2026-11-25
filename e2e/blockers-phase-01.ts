@@ -37,7 +37,6 @@ export async function phase1(suiteContext: {
   clickPoint: typeof import("./blockers.js").clickPoint;
   sleep: typeof import("./blockers.js").sleep;
   scenario: typeof import("./blockers.js").scenario;
-  steps: typeof import("./blockers.js").steps;
   button: typeof import("./blockers.js").button;
   command: typeof import("./blockers.js").command;
   settingsLike: typeof import("./blockers.js").settingsLike;
@@ -71,7 +70,6 @@ export async function phase1(suiteContext: {
     clickPoint,
     sleep,
     scenario,
-    steps,
     button,
     command,
     settingsLike,
@@ -197,9 +195,6 @@ export async function phase1(suiteContext: {
       state,
       clickElement,
       until,
-      client,
-      fixtureId,
-      steps,
     }),
   );
 

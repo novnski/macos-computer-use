@@ -159,22 +159,6 @@ export async function phase2(suiteContext: {
   await stableWindows((value) => value.windows.length === 1);
   suiteContext.state = await pair("primary-pair", primaryWindow);
 
-  await call("js", {
-    code: `var coherentApp = await cua.getApp(${JSON.stringify(app)});`,
-  });
-  const jsPair = await call("js", {
-    code: "var paired = await coherentApp.getAXStateAndScreenshot({disableDiffing:true});",
-  });
-  assert.equal(
-    jsPair.result.content.filter((item) => item.type === "image").length,
-    1,
-  );
-  assert.ok(
-    jsPair.result.content.some(
-      (item) =>
-        item.type === "text" && item.text.includes("Coherence ready 42"),
-    ),
-  );
   suiteContext.state = (await call("macos_observe", { app }))
     .data as unknown as State;
   // Only a status text value changes (100 times a second): the pair is accepted on its layout,

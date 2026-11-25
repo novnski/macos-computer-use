@@ -25,7 +25,11 @@ import {
   symlink,
 } from "node:fs/promises";
 import { resolve } from "node:path";
-import { packageProblems, rustBuildManifest } from "./product-entrypoints.js";
+import {
+  predecessorPackageProblems,
+  rustBuildManifest,
+  verifyNativeProducts,
+} from "./product-entrypoints.js";
 
 export const upgradeApps = [
   "dist/rust-previous.app",
@@ -115,11 +119,19 @@ async function staleness(root: string, commit: string, expected: Identity) {
       else if (!sameIdentity(identity(app), expected))
         problems.push(`${name} has another designated requirement`);
     }
-    if (packageProblems(previous, rustBuildManifest(previous).resources).length)
+    if (
+      predecessorPackageProblems(
+        previous,
+        rustBuildManifest(previous).resources,
+      ).length
+    )
       problems.push("previous package is incomplete");
     if (
       JSON.stringify(
-        packageProblems(incomplete, rustBuildManifest(incomplete).resources),
+        predecessorPackageProblems(
+          incomplete,
+          rustBuildManifest(incomplete).resources,
+        ),
       ) !== JSON.stringify(incompleteProblems)
     )
       problems.push(`incomplete bundle must lack only ${removed}`);
@@ -288,7 +300,9 @@ export async function prepareUpgradeInputs(
   const selection = selectPredecessor(root, ref);
   const { commit } = selection;
   const candidate = resolve(root, "build/macOS Computer Use Worker.app");
-  const candidateBuildId = rustBuildManifest(candidate).buildId;
+  const manifest = rustBuildManifest(candidate);
+  verifyNativeProducts(manifest);
+  const candidateBuildId = manifest.buildId;
   const built = source(candidate);
   const remove = async (skipped: string) => {
     for (const path of upgradeApps)
@@ -298,8 +312,11 @@ export async function prepareUpgradeInputs(
   // An unmodified checkout of an explicit predecessor has nothing to upgrade from.
   if (built.commit === commit && built.diff === emptyDiff)
     return remove("candidate-is-predecessor");
-  const expected = identity(candidate);
   // `mcu install` refuses ad-hoc code, so an ad-hoc candidate cannot take part in an upgrade.
+  const signature = codesign(["-dv", "--verbose=3", candidate]);
+  if (signature.ok && /^Signature=adhoc$/m.test(signature.text))
+    return remove("adhoc-candidate");
+  const expected = identity(candidate);
   if (expected.worker.includes("cdhash")) return remove("adhoc-candidate");
   const stale = await staleness(root, commit, expected);
   if (stale.length) await build(root, commit);

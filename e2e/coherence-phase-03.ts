@@ -200,145 +200,43 @@ export async function phase3(suiteContext: {
     { observationId: oldObservation, elementId: button.elementId },
     "stale_observation",
   );
-  const failedPair = await call(
-    "js",
-    { code: "await coherentApp.getAXStateAndScreenshot();" },
-    true,
+  const beforeRefusals = await fixtureState();
+  await call(
+    "macos_click",
+    { observationId: oldObservation, x: 50, y: 50 },
+    "stale_observation",
   );
-  assert.equal(
-    failedPair.result.content.filter((item) => item.type === "image").length,
-    0,
-  );
-  assert.match(
-    JSON.stringify(failedPair.result.content),
-    /observation_changed/,
-  );
-  // Coordinates from the earlier image are refused after the failed capture; element actions,
-  // which read state first, still run (docs/features/tool-loop.md, section 2a).
-  const refused = await call(
-    "js",
-    { code: "await coherentApp.click([50,50]);" },
-    true,
-  );
-  assert.ok(
-    JSON.stringify(refused.result.content).includes("screenshot_required"),
-  );
-  // The same refusal applies when the binding has never held a successful screenshot.
-  const firstCapture = await call(
-    "js",
+  await call(
+    "macos_drag",
     {
-      code: 'var firstCaptureApp = await cua.getApp("dev.novnski.macos-computer-use.fixture"); await firstCaptureApp.getScreenshot();',
+      observationId: oldObservation,
+      points: [
+        { x: 50, y: 50 },
+        { x: 55, y: 55 },
+      ],
     },
-    true,
+    "stale_observation",
   );
-  assert.equal(
-    firstCapture.result.content.filter((item) => item.type === "image").length,
-    0,
+  const afterRefusals = await fixtureState();
+  assert.equal(afterRefusals.clicks, beforeRefusals.clicks);
+  assert.equal(afterRefusals.text, beforeRefusals.text);
+  // Only fresh AX authority may dispatch after the animated capture failed.
+  const freshTree = (await call("macos_observe", { app }))
+    .data as unknown as State;
+  const matches = freshTree.elements.filter(
+    (element) => element.role === "AXButton" && element.title === "Increment",
   );
-  assert.match(
-    JSON.stringify(firstCapture.result.content),
-    /observation_changed/,
-  );
-  const firstCoordinates = await call(
-    "js",
-    { code: "await firstCaptureApp.click([50,50]);" },
-    true,
-  );
-  assert.ok(
-    JSON.stringify(firstCoordinates.result.content).includes(
-      "screenshot_required",
-    ),
-  );
-  const beforeRefusedDrags = await fixtureState();
-  const firstCoordinateDrag = await call(
-    "js",
-    { code: "await firstCaptureApp.drag([50,50], [55,55]);" },
-    true,
-  );
-  assert.match(
-    JSON.stringify(firstCoordinateDrag.result.content),
-    /screenshot_required/,
-  );
-  assert.equal(
-    firstCoordinateDrag.result.content.filter((item) => item.type === "image")
-      .length,
-    0,
-  );
-  assert.equal((await fixtureState()).clicks, beforeRefusedDrags.clicks);
-  assert.equal((await fixtureState()).text, beforeRefusedDrags.text);
-  const firstElementDrag = await call(
-    "js",
-    {
-      code: String.raw`
-        var firstDragMatches = (await firstCaptureApp.getAXState({emit:false, disableDiffing:true}))
-          .split("\n")
-          .map((line) => line.match(/^\s*\[(\d+)\]\s+@\S+\s+AXButton\s+title="Increment"(?:\s|$)/))
-          .filter(Boolean);
-        if (firstDragMatches.length !== 1) throw new Error("fixture_assertion: expected exactly one full-read Increment button");
-        var firstDragIndex = Number(firstDragMatches[0][1]);
-        await firstCaptureApp.drag(firstDragIndex, [55,55]);
-      `,
-    },
-    true,
-  );
-  assert.match(
-    JSON.stringify(firstElementDrag.result.content),
-    /screenshot_required/,
-  );
-  assert.equal(
-    firstElementDrag.result.content.filter((item) => item.type === "image")
-      .length,
-    0,
-  );
-  assert.equal((await fixtureState()).clicks, beforeRefusedDrags.clicks);
-  assert.equal((await fixtureState()).text, beforeRefusedDrags.text);
-  await call("js", {
-    code: String.raw`
-      var incrementMatches = (await coherentApp.getAXState({emit:false, disableDiffing:true}))
-        .split("\n")
-        .map((line) => line.match(/^\s*\[(\d+)\]\s+@\S+\s+AXButton\s+title="Increment"(?:\s|$)/))
-        .filter(Boolean);
-      if (incrementMatches.length !== 1) throw new Error("fixture_assertion: expected exactly one full-read Increment button");
-      var incrementIndex = Number(incrementMatches[0][1]);
-      await coherentApp.click(incrementIndex);
-    `,
+  assert.equal(matches.length, 1, "unique Increment button in current window");
+  await call("macos_click", {
+    observationId: freshTree.observationId,
+    elementId: matches[0].elementId,
   });
   await until(fixtureState, (value) => value.clicks === 2);
-  const oldCoordinates = await call(
-    "js",
-    { code: "await coherentApp.click([50,50]);" },
-    true,
-  );
-  assert.ok(
-    JSON.stringify(oldCoordinates.result.content).includes(
-      "screenshot_required",
-    ),
-  );
-  assert.equal((await fixtureState()).clicks, 2);
   await command("animate off\nresize 760 680");
   await until(fixtureState, (value) => !value.animating);
   await stableWindows((value) => value.windows[0]?.bounds.Width === 760);
   suiteContext.state = await pair("resized-pair", primaryWindow);
   assert.equal(suiteContext.state.screenshot.bounds.width, 760);
-  await call("js", {
-    code: "await coherentApp.getAXStateAndScreenshot({emit:false});",
-  });
-  const beforeMalformedDrags = await fixtureState();
-  for (const code of [
-    "await coherentApp.drag([50], [55,55]);",
-    "await coherentApp.drag([50,50], [Infinity,55]);",
-  ]) {
-    const malformedDrag = await call("js", { code }, true);
-    assert.match(
-      JSON.stringify(malformedDrag.result.content),
-      /coordinates must be \[finite x, finite y\]/,
-    );
-    assert.equal((await fixtureState()).clicks, beforeMalformedDrags.clicks);
-    assert.equal((await fixtureState()).text, beforeMalformedDrags.text);
-    await call("js", {
-      code: "await coherentApp.getAXStateAndScreenshot({emit:false});",
-    });
-  }
   const currentButton = suiteContext.state.elements.find(
     (element) => element.title === "Increment",
   );
@@ -355,16 +253,14 @@ export async function phase3(suiteContext: {
       suiteContext.state.screenshot.bounds.y) *
       suiteContext.state.screenshot.pixelHeight) /
     suiteContext.state.screenshot.bounds.height;
-  await call("js", { code: `await coherentApp.click([${x},${y}]);` });
+  const captureId = suiteContext.state.screenshot.captureId;
+  assert.equal(typeof captureId, "string");
+  await call("macos_click", { observationId: captureId, x, y });
   await until(fixtureState, (value) => value.clicks === 3);
-  const changedState = await call(
-    "js",
-    { code: `await coherentApp.click([${x},${y}]);` },
-    true,
-  );
-  assert.match(JSON.stringify(changedState.result.content), /screenshot_stale/);
-  assert.ok(
-    JSON.stringify(changedState.result.content).includes("app state changed"),
+  await call(
+    "macos_click",
+    { observationId: captureId, x, y },
+    "stale_observation",
   );
   assert.equal((await fixtureState()).clicks, 3);
   // The independent fixture projects only stable content, including its secure field.

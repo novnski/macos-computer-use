@@ -1,8 +1,9 @@
 import AppKit
 
 // The drawn app icon (design 1C, "Path"): a graphite squircle, the agent dart, and the curved path
-// it travelled as a gradient tube with three action beats. The build uses it for the .icns and the
-// extension icons; macOS 26+ shows the layered Liquid Glass version from assets/AppIcon.icon, which
+// it travelled as a gradient tube with three action beats. After changing the artwork, render
+// an iconset with this script and copy icon_NxN.png to extension/iconN.png for N = 16, 32, 128.
+// macOS 26+ shows the layered Liquid Glass version from assets/AppIcon.icon, which
 // is the same geometry (design/Prototypes/Icon/IconDesigns.swift).
 let directory = CommandLine.arguments[1]
 try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)

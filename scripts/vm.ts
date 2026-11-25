@@ -24,6 +24,7 @@ import {
   allSuites,
   ordinarySuites,
   performanceSuites,
+  uniqueSuites,
 } from "./vm-e2e-suites.js";
 import {
   acquireVmLease,
@@ -91,7 +92,7 @@ if (benchmark && suites.includes("--plan")) {
 }
 const help = `bun run vm status                    # readiness, owned storage, latest result
 bun run vm prepare [--prepared path]  # host checks/build or validate prior preparation
-bun run vm verify [--plan] [--all] [--suite name] [--os version] [--prepared path]
+bun run vm verify [--plan] [--all] [--suite name] [--crate name] [--os version] [--prepared path]
 bun run vm maintain --plan [--worktree path]
 bun run vm maintain --retire path --approved-sha256 digest
 bun run vm status|check|recover
@@ -132,7 +133,8 @@ if (action === "help" || action === "--help") {
   )
     throw new Error(help);
   const vm = managedVm(version);
-  if (action === "run" && !suites.length) suites = ordinarySuites();
+  if (action === "run")
+    suites = suites.length ? uniqueSuites(suites) : ordinarySuites();
   if (
     action === "run" &&
     suites.some((name) => performanceSuites.has(name)) &&
@@ -143,20 +145,25 @@ if (action === "help" || action === "--help") {
     );
   if (action === "run")
     for (const suite of suites)
-      if (!allSuites[suite]) throw new Error(`Unknown suite ${suite}`);
+      if (!Object.hasOwn(allSuites, suite))
+        throw new Error(`Unknown suite ${suite}`);
   acquireVmLease(`${action} ${vm} ${suites.join(" ")}`);
   // Refuse before creating more session/build logs. Stop remains available at capacity.
   if (action !== "stop") {
     await checkSessionCapacity(resolve(vmState, "sessions"));
     assertOwnedStorage(root);
   }
+  const focusedDistribution =
+    action === "run" &&
+    suites.length === 1 &&
+    suites[0] === "native-distribution";
   const directory = resolve(
     vmState,
     "sessions",
     new Date().toISOString().replaceAll(/[:.]/g, "-"),
   );
   await mkdir(directory, { recursive: true });
-  const source = sourceIdentity(root);
+  const source = plan?.source ?? sourceIdentity(root);
   await writeFile(
     resolve(directory, "source-snapshot.json"),
     JSON.stringify(source, null, 2),
@@ -194,6 +201,8 @@ if (action === "help" || action === "--help") {
       env: {
         ...process.env,
         ANTHROPIC_API_KEY: modelApiKey ?? "",
+        MCU_NATIVE_DISTRIBUTION_SESSION:
+          name === "guest" && focusedDistribution ? directory : "",
         ...(name === "build"
           ? { MCU_PRODUCT_BUILD_PHASE_DIRECTORY: directory }
           : {}),
@@ -346,6 +355,20 @@ if (action === "help" || action === "--help") {
       failure ??= "Source changed during session; coverage receipt invalid";
     if (inventory.some((row) => row.Name === vm && row.State === "running"))
       failure ??= "Guest still running after stop";
+    let nativeDistribution: { path: string; sha256: string } | undefined;
+    if (focusedDistribution) {
+      const path = resolve(directory, "native-distribution.json");
+      const file = Bun.file(path);
+      if (await file.exists()) {
+        const bytes = await file.arrayBuffer();
+        nativeDistribution = {
+          path,
+          sha256: new Bun.CryptoHasher("sha256").update(bytes).digest("hex"),
+        };
+      } else {
+        failure ??= "Native distribution receipt is missing";
+      }
+    }
     await writeFile(
       resolve(directory, "result.json"),
       JSON.stringify(
@@ -358,6 +381,7 @@ if (action === "help" || action === "--help") {
             wallMs: Math.round(performance.now() - sessionStarted),
             preparationValidationMs,
           },
+          nativeDistribution,
           benchmark: benchmarkResult,
           coverage:
             plan?.coverage ??

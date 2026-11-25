@@ -61,12 +61,11 @@ fn main() -> std::process::ExitCode {
     let Ok(request) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
         return std::process::ExitCode::from(65);
     };
-    let language = request["language"].as_str().unwrap_or("AppleScript");
     let source = request["source"].as_str().unwrap_or("");
     let pid = request["targetPid"].as_i64().unwrap_or(0);
     let timeout = request["timeoutMs"].as_u64().unwrap_or(10000);
     let maximum = request["maxOutputBytes"].as_u64().unwrap_or(65536);
-    if !["AppleScript", "JavaScript"].contains(&language)
+    if request["language"] != "AppleScript"
         || source.is_empty()
         || source.len() > 1_048_576
         || !(1..=i32::MAX as i64).contains(&pid)

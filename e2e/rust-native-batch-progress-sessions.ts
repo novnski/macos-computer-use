@@ -20,7 +20,7 @@ type Rpc = {
   };
 };
 type Note = { progress: number; total?: number; message?: string };
-type ToolResponse = Awaited<ReturnType<Client["callTool"]>>;
+type Catalog = Awaited<ReturnType<Client["listTools"]>>;
 
 /** Zero-byte optional progress is suppressed while real terminal and unrelated calls survive. */
 export async function congestedOutput(input: {
@@ -38,7 +38,7 @@ export async function congestedOutput(input: {
   const transport = new ValvedStdio(resolve(input.root, "dist/mcu-server"), {
     ...processEnv(),
     MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
-    // js is parked: the default profile no longer publishes it.
+    // Full catalog replies fill the output pipe without issuing any engine requests.
     MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
     MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
     MACOS_COMPUTER_USE_ENGINE_SOCKET: input.proxyPath,
@@ -49,7 +49,7 @@ export async function congestedOutput(input: {
   let terminalReplies = 0,
     malformedErrors = 0,
     exited = false;
-  const fillers: Promise<ToolResponse | undefined>[] = [];
+  const fillers: Promise<Catalog | undefined>[] = [];
   const notes: Note[] = [];
   try {
     await client.connect(transport);
@@ -106,13 +106,7 @@ export async function congestedOutput(input: {
     for (let index = 0; index < 16; index++) {
       fillers.push(
         client
-          .callTool(
-            {
-              name: "js",
-              arguments: { code: `nodeRepl.write('x'.repeat(16000));` },
-            },
-            { timeout: 20000 },
-          )
+          .listTools(undefined, { timeout: 20000, cacheMode: "bypass" })
           .catch(() => undefined),
       );
     }
@@ -158,7 +152,7 @@ export async function congestedOutput(input: {
       "known terminal survives unstarted optional-note suppression",
     );
     assert(
-      fillerResults.some((value) => value && value.isError !== true),
+      fillerResults.some((value) => value && value.tools.length > 0),
       "an unrelated MCP call also completes",
     );
     assert.equal(

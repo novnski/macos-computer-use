@@ -353,34 +353,3 @@ export async function foregroundHover(suite: {
     finalFront,
   };
 }
-
-// Run independently of the foreground popup assertion, so a failure there does not mask JS coverage.
-export async function explicitHoverJs(suite: {
-  state: typeof import("./native-actions.js").state;
-  client: typeof import("./native-actions.js").client;
-}) {
-  const { state, client } = suite;
-  const fixturePid = (await state()).pid;
-  const code = `
-    var hoverApp = await cua.getApp(${JSON.stringify(String(fixturePid))});
-    var hoverTree = await hoverApp.getAXState({emit:false, disableDiffing:true});
-    var hoverLine = hoverTree.split("\\n").find(line => line.includes("Tool tip button"));
-    if (!hoverLine) throw new Error("missing tooltip target in JS observation");
-    var hoverRef = hoverLine.match(/@[^ ]+/)[0];
-    var hoverValue = await hoverApp.hover(hoverRef, {pointerRoute:"pid", durationMs:100});
-    nodeRepl.write("HOVER_RESULT:" + JSON.stringify(hoverValue));
-  `;
-  const js = await client.callTool({ name: "js", arguments: { code } });
-  const jsText = js.content
-    .map((item) => (item.type === "text" ? item.text : ""))
-    .join("\n");
-  assert.equal(js.isError ?? false, false, jsText);
-  const marker = jsText.match(/HOVER_RESULT:(\{[^\n]*\})/);
-  assert.ok(marker, jsText);
-  const jsResult = JSON.parse(marker[1]) as {
-    hover?: { help?: string; route?: string };
-  };
-  assert.equal(jsResult.hover?.help, "Fixture tool tip text");
-  assert.equal(jsResult.hover?.route, "per_process");
-  return jsResult;
-}

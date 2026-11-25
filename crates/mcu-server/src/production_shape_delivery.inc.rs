@@ -109,28 +109,4 @@ impl ResultShape {
         if failed { result.is_error = Some(true); }
         failed
     }
-
-    /// Verify a JS sidecar's absolute pre-shape content index survived shaping.
-    pub(super) fn source_available(
-        &self,
-        result: &CallToolResult,
-        delivery: &ShapeDelivery,
-        source: usize,
-    ) -> bool {
-        if delivery
-            .text_sources
-            .iter()
-            .any(|(index, _)| *index == source)
-        {
-            return self.text_available(result, delivery, source);
-        }
-        let Some(&position) = delivery.source_positions.get(source) else {
-            return false;
-        };
-        delivery
-            .image_positions
-            .iter()
-            .position(|candidate| *candidate == position)
-            .is_some_and(|ordinal| self.image_available(result, delivery, ordinal))
-    }
 }

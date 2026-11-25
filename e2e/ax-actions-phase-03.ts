@@ -6,12 +6,12 @@ import {
   scenario27,
 } from "./ax-actions-case-27-an-observation-free-shortcut-on-an-app-the-user-stopped-reads-no.js";
 import { scenario28 } from "./ax-actions-case-28-after-a-window-arrangement-an-observation-free-command-waits-for.js";
-import { scenario29 } from "./ax-actions-case-29-cua-scrollto-scrollintoview-scrollpage-getmenu-invokemenu.js";
+import { scenario29 } from "./ax-actions-case-29-scroll-and-menu.js";
 import { scenario30 } from "./ax-actions-case-30-strategy-comparison-menu-validation-without-activation.js";
 import { scenario31 } from "./ax-actions-case-31-the-fixture-never-became-active-and-the-user-s-state-was-kept.js";
 import { verifyDelayedLookRace } from "./ax-actions-freshness-race.js";
-import { jsMenuImage } from "./ax-actions-js-menu-image.js";
-import { jsPublication } from "./ax-actions-js-publication.js";
+import { menuImage } from "./ax-actions-menu-image.js";
+import { nativePublication } from "./ax-actions-publication.js";
 export async function phase3(suiteContext: {
   check: typeof import("./ax-actions.js").check;
   fixtureCommand: typeof import("./ax-actions.js").fixtureCommand;
@@ -182,25 +182,26 @@ export async function phase3(suiteContext: {
         ranAfter,
       }),
   );
-  await check("JS look publication, clipping and reset race", async () =>
-    jsPublication({
-      connectSession: suiteContext.connectSession,
-      callOn: suiteContext.callOn,
-      socket: suiteContext.socket,
-      app,
-      state,
-      dir,
-      root,
-    }),
+  await check(
+    "an explicit observation publishes a look and raw pixels leave the gate closed",
+    async () =>
+      nativePublication({
+        connectSession: suiteContext.connectSession,
+        callOn: suiteContext.callOn,
+        socket: suiteContext.socket,
+        app,
+        state,
+        dir,
+        root,
+      }),
   );
   await focusKept("observation-free menu commands");
-  // ---- cua API ----
   await check(
-    "cua scrollTo/scrollIntoView/scrollPage/getMenu/invokeMenu",
-    async () => scenario29({ call, app, state, until }),
+    "position, reveal and page scrolling followed by a background menu command",
+    async () => scenario29({ observe, ok, app, state, until, find }),
   );
 
-  await focusKept("cua API");
+  await focusKept("scrolling and background menu");
   // ---- Rejected validation strategies, measured from a separate AX client ----
   await check(
     "strategy comparison: menu validation without activation",
@@ -224,8 +225,8 @@ export async function phase3(suiteContext: {
   await focusKept("validation strategies");
   // No later menu actions: image-output failures must not lead to replay.
   await check(
-    "cua invokeMenu preserves its action image and post-dispatch errors",
-    async () => jsMenuImage({ call, app, state, until, dir }),
+    "a background menu action returns its paired image and runs exactly once",
+    async () => menuImage({ connectSession, app, state, until, dir }),
   );
   // ---- Disturbance ----
   await check(

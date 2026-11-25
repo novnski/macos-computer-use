@@ -12,23 +12,11 @@ import { scenario20 } from "./batch-case-20-stop-from-the-menu-during-a-batch.js
 import { scenario21 } from "./batch-case-21-wall-time-one-batch-versus-the-same-steps-as-single-calls.js";
 import { scenario22 } from "./batch-case-22-a-target-resized-in-place-is-still-pressed.js";
 import { scenario23 } from "./batch-case-23-observing-an-app-between-windows-waits-for-one.js";
-import { scenario24 } from "./batch-case-24-js-getpixel-reads-the-latest-screenshot-s-pixels.js";
 import { scenario25 } from "./batch-case-25-a-qt-app-s-no-effect-click-names-the-next-route.js";
 import { captureContentIndices } from "./batch-content-indices.js";
-import {
-  actionImageNoop,
-  actionImageOutputFailure,
-  actionImageSuccess,
-} from "./batch-js-action-image.js";
-import { actionImageEviction } from "./batch-js-action-image-eviction.js";
-import { constructorImageSafety } from "./batch-js-constructor-image.js";
-import { noopOutputFailure } from "./batch-js-noop-output-failure.js";
-import { prototypeImageSafety } from "./batch-js-prototype-image.js";
-import { rawBatchImage } from "./batch-js-raw-batch-image.js";
 import { batchOriginalGeneration } from "./batch-original-generation.js";
 import { batchResizeSafety } from "./batch-resize-safety.js";
 import {
-  bundleId,
   cancelWaitMs,
   center,
   countLabel,
@@ -317,76 +305,22 @@ export async function phase2(suiteContext: {
     }),
   );
 
-  await run("js: getPixel reads the latest screenshot's pixels", async () =>
-    scenario24({ reset, dir, call, bundleId, ok, decodePng, magentaBox }),
+  // Last: the worker remembers a Qt app for the life of its process.
+  await run("a Qt app's no-effect click names the next route", async () =>
+    scenario25({
+      reset,
+      dir,
+      command,
+      eventually,
+      readState,
+      events,
+      observe,
+      element,
+      center,
+      call,
+      ok,
+    }),
   );
-
-  // Stop before further fixture actions if a post-dispatch image check fails. An uncertain
-  // action or output failure must never be replayed.
-  await run(
-    "js: action and batch images preserve authority and failure guidance",
-    async () => {
-      const context = {
-        reset,
-        dir,
-        call,
-        app,
-        bundleId,
-        ok,
-        decodePng,
-        magentaBox,
-        readState,
-        eventually,
-        events,
-      };
-      const success = await actionImageSuccess(context);
-      const noop = await actionImageNoop(context);
-      const noopFailure = await noopOutputFailure(context);
-      const failure = await actionImageOutputFailure(context);
-      const rawBatch = await rawBatchImage(context);
-      const prototype = await prototypeImageSafety(context);
-      const constructorSafety = await constructorImageSafety(context);
-      const eviction = await actionImageEviction(context);
-      return {
-        success,
-        noop,
-        noopFailure,
-        failure,
-        rawBatch,
-        prototype,
-        constructorSafety,
-        eviction,
-      };
-    },
-  );
-  const imageCase = cases.at(-1);
-  if (imageCase?.status === "failed" || imageCase?.status === "blocked") {
-    cases.push({
-      name: "a Qt app's no-effect click names the next route",
-      status: "skipped",
-      ms: 0,
-      details: {
-        reason: "earlier action-image case failed; no later fixture actions",
-      },
-    });
-  } else {
-    // Last: the worker remembers a Qt app for the life of its process.
-    await run("a Qt app's no-effect click names the next route", async () =>
-      scenario25({
-        reset,
-        dir,
-        command,
-        eventually,
-        readState,
-        events,
-        observe,
-        element,
-        center,
-        call,
-        ok,
-      }),
-    );
-  }
 
   // A test app taking the foreground fails; the user switching apps is only reported.
   cases.push({

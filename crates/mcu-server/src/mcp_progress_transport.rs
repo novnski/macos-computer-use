@@ -1,16 +1,13 @@
 //! Session-scoped progress-token ownership around the official rmcp stdio transport.
 use rmcp::{
     RoleServer,
-    model::{
-        ClientNotification, ClientRequest, JsonRpcMessage, ProgressToken, RequestId,
-        ServerNotification,
-    },
+    model::{ClientNotification, JsonRpcMessage, ProgressToken, RequestId, ServerNotification},
     service::{RxJsonRpcMessage, TxJsonRpcMessage},
     transport::Transport,
 };
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     io,
     sync::{
         Arc, Mutex,
@@ -161,25 +158,6 @@ impl ProgressTicket {
 }
 
 tokio::task_local! { static WRITING_PROGRESS: Arc<ProgressTicket>; }
-tokio::task_local! { static CELL_TURN: Mutex<Option<CellTurn>>; }
-
-/// Runs a cell handler holding its turn; the turn passes on at queueing or when this ends.
-pub(super) async fn with_cell_turn<F: std::future::Future>(
-    turn: Option<CellTurn>,
-    handler: F,
-) -> F::Output {
-    CELL_TURN.scope(Mutex::new(turn), handler).await
-}
-
-/// Called once the cell is queued with its isolate.
-pub(super) fn pass_cell_turn() {
-    let turn = CELL_TURN.try_with(|slot| {
-        slot.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-    });
-    drop(turn);
-}
 pub(super) fn writing_progress() -> Option<Arc<ProgressTicket>> {
     WRITING_PROGRESS.try_with(Clone::clone).ok()
 }
@@ -206,79 +184,11 @@ struct State {
     ids: HashMap<Key, Entry>,
     tokens: HashSet<ProgressToken>,
     loss_reported: bool,
-    // JavaScript cell requests in arrival order (docs/features/rust-javascript-runtime.md).
-    cells: VecDeque<Key>,
 }
 #[derive(Default)]
-pub(super) struct ProgressRegistry(Mutex<State>, tokio::sync::Notify);
-
-/// A cell request's place at the front of its connection's order. Dropping it passes the turn
-/// to the next cell, so every early return releases it.
-pub(super) struct CellTurn {
-    registry: Arc<ProgressRegistry>,
-    id: Key,
-}
-impl Drop for CellTurn {
-    fn drop(&mut self) {
-        self.registry.cell_left(self.id);
-    }
-}
-
-fn is_cell(request: &ClientRequest) -> bool {
-    matches!(request, ClientRequest::CallToolRequest(call)
-        if call.params.name == "js" || call.params.name == "mcu_rust_js")
-}
+pub(super) struct ProgressRegistry(Mutex<State>);
 
 impl ProgressRegistry {
-    fn cell_arrived(&self, id: &RequestId) {
-        if let Ok(mut state) = self.0.lock() {
-            state.cells.push_back(key(id));
-        }
-    }
-
-    fn cell_left(&self, id: Key) {
-        if let Ok(mut state) = self.0.lock()
-            && let Some(index) = state.cells.iter().position(|cell| *cell == id)
-        {
-            state.cells.remove(index);
-            drop(state);
-            self.1.notify_waiters();
-        }
-    }
-
-    /// Waits until this request is its connection's oldest recorded cell. A request the
-    /// transport never recorded is not ordered. A cancelled or dropped wait leaves the order.
-    pub(super) async fn cell_turn(
-        self: &Arc<Self>,
-        id: &RequestId,
-        cancellation: &CancellationToken,
-    ) -> Option<CellTurn> {
-        // Removes this request from the order on every exit except handing it back as the turn.
-        let place = CellTurn {
-            registry: self.clone(),
-            id: key(id),
-        };
-        loop {
-            let changed = self.1.notified();
-            tokio::pin!(changed);
-            changed.as_mut().enable();
-            {
-                let state = self.0.lock().ok()?;
-                if !state.cells.contains(&place.id) {
-                    return None;
-                }
-                if state.cells.front() == Some(&place.id) {
-                    drop(state);
-                    return Some(place);
-                }
-            }
-            tokio::select! {
-                () = &mut changed => {}
-                () = cancellation.cancelled() => return None,
-            }
-        }
-    }
-
     fn begin(&self, id: &RequestId, loss_exit: &CancellationToken) -> Result<bool, ()> {
         let mut state = self.0.lock().map_err(|_| ())?;
         if loss_exit.is_cancelled() {
@@ -404,8 +314,6 @@ impl ProgressRegistry {
         {
             entry.terminal_started = true;
         }
-        // A cell whose handler never took its turn (an rmcp-level refusal) leaves here.
-        self.cell_left(key(id));
     }
 
     fn terminal_done(&self, id: &RequestId, engine_lost: bool, loss_exit: &CancellationToken) {
@@ -430,9 +338,7 @@ impl ProgressRegistry {
         if let Ok(mut state) = self.0.lock() {
             state.ids.clear();
             state.tokens.clear();
-            state.cells.clear();
         }
-        self.1.notify_waiters();
     }
 }
 

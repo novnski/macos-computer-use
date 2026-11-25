@@ -1,9 +1,8 @@
 // Failure inventory: client comments/other servers/env lost, corrupt files overwritten, dry-run
-// writes, repeated installs churn backups, symlink target overwritten, foreign native host replaced,
-// browser launcher depends on Node/Bun, skill frontmatter lost. Real native CLI subprocesses only.
+// writes, repeated installs churn backups, symlink target overwritten,
+// skill frontmatter lost. Real native CLI subprocesses only.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
 import {
   cp,
   lstat,
@@ -39,22 +38,14 @@ await mkdir(artifact, { recursive: true });
 const home = await mkdtemp(resolve(tmpdir(), "mcu-installers-"));
 const candidate =
   process.env.MACOS_COMPUTER_USE_RUST_DISTRIBUTION_APP ??
-  resolve(
-    root,
-    existsSync(resolve(root, "build/rust/macOS Computer Use Worker.app"))
-      ? "build/rust/macOS Computer Use Worker.app"
-      : "build/macOS Computer Use Worker.app",
-  );
+  resolve(root, "build/macOS Computer Use Worker.app");
 const cli = resolve(candidate, "Contents/MacOS/mcu");
-const browserApps = resolve(home, "BrowserApps");
-await mkdir(browserApps);
 const env = {
   ...process.env,
   HOME: home,
   CODEX_HOME: resolve(home, ".codex"),
   CLAUDE_CONFIG_DIR: home,
   XDG_CONFIG_HOME: resolve(home, ".config"),
-  MACOS_COMPUTER_USE_BROWSER_APP_DIRS: browserApps,
 };
 type ResultData = {
   runtime: string;
@@ -63,8 +54,6 @@ type ResultData = {
   action: string;
   backup: string;
   ok: boolean;
-  launcher: string;
-  extensionId: string;
   results: {
     id?: string;
     target?: string;
@@ -267,13 +256,12 @@ try {
     1,
     resolve(cached, "Contents/MacOS/mcu"),
   );
-  await mcu(["install-browser"], 1, resolve(cached, "Contents/MacOS/mcu"));
   assert.equal(
     await readFile(resolve(home, ".claude.json"), "utf8"),
     beforeConfig,
   );
   checks.push(
-    "npx cache client/browser registration refused without changing configuration",
+    "npx cache client registration refused without changing configuration",
   );
   const skill = await mcu(["install-skill", "all"]);
   assert.equal(skill.results.length, 2);
@@ -328,89 +316,6 @@ try {
   );
   checks.push(
     "edited skill backup and symlink refusal/forced copy preserve external target",
-  );
-  for (const [name, bundle] of [
-    ["Google Chrome", "com.google.Chrome"],
-    ["Microsoft Edge", "com.microsoft.edgemac"],
-    ["Arc", "company.thebrowser.Browser"],
-    ["Helium", "net.imput.helium"],
-    ["Brave Browser", "example.impostor"],
-  ])
-    await seed(
-      resolve(browserApps, `${name}.app/Contents/Info.plist`),
-      `<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${bundle}</string></dict></plist>`,
-    );
-  const listed = await mcu(["browsers"]);
-  assert.deepEqual(
-    listed.results.filter((row) => row.installed).map((row) => row.id),
-    ["chrome", "edge", "arc", "helium"],
-  );
-  await mcu(["install-browser", "--dry-run"]);
-  assert.equal(
-    existsSync(
-      resolve(
-        home,
-        "Library/Application Support/Google/Chrome/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-      ),
-    ),
-    false,
-  );
-  await mcu(["install-browser", "--browser", "not-a-browser"], 64);
-  const foreign = resolve(
-    home,
-    "Library/Application Support/net.imput.helium/NativeMessagingHosts/dev.novnski.macos_computer_use.json",
-  );
-  const foreignText =
-    '{"name":"dev.novnski.macos_computer_use","path":"/foreign/host","type":"stdio","allowed_origins":[]}\n';
-  await seed(foreign, foreignText);
-  const partial = await mcu(["install-browser"], 1);
-  assert.equal(partial.ok, false);
-  assert.equal(await readFile(foreign, "utf8"), foreignText);
-  const browser = await mcu(["install-browser", "--replace"]);
-  const replaced = browser.results.find((row) => row.id === "helium");
-  assert.ok(replaced?.backup);
-  assert.equal(await readFile(replaced.backup, "utf8"), foreignText);
-  assert.equal(browser.ok, true);
-  assert.ok(browser.launcher.endsWith("/mcu-browser-host"));
-  const native = Bun.spawn([browser.launcher], {
-    env,
-    stdin: "pipe",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const hello = Buffer.from(
-    JSON.stringify({
-      type: "hello",
-      instanceId: "rust-distribution-installers",
-      protocolVersion: 1,
-      browserPid: process.pid,
-      extensionId: browser.extensionId,
-    }),
-  );
-  const header = Buffer.alloc(4);
-  header.writeUInt32LE(hello.length);
-  native.stdin.write(header);
-  native.stdin.write(hello);
-  native.stdin.end();
-  const nativeBytes = Buffer.from(
-    await new Response(native.stdout).arrayBuffer(),
-  );
-  await native.exited;
-  assert.ok(nativeBytes.length > 4);
-  const ready = JSON.parse(
-    nativeBytes.subarray(4, 4 + nativeBytes.readUInt32LE(0)).toString(),
-  );
-  assert.equal(ready.type, "ready");
-  const manifests = await mcu(["install-browser"]);
-  assert.ok(
-    manifests.results
-      .filter((row) => row.installed)
-      .every((row) => row.action === "unchanged"),
-  );
-  checks.push("browser foreign refusal/replace/native binary hello/unchanged");
-  await writeFile(
-    resolve(artifact, "native-ready.json"),
-    `${JSON.stringify(ready, null, 2)}\n`,
   );
   assert.ok((await readdir(home)).length > 0);
 } catch (error) {

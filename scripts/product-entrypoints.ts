@@ -1,13 +1,7 @@
 import { execFileSync } from "node:child_process";
 // Selection only: scenarios use the real public transports, never an emulated tool or worker.
 import { createHash } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  lstatSync,
-  readdirSync,
-  readFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
 type Environment = Record<string, string | undefined>;
@@ -79,28 +73,51 @@ const executableRoles: Record<string, PackageRole> = {
   "Contents/MacOS/mcu": "cli",
   "Contents/MacOS/mcu-server": "server",
   "Contents/MacOS/mcu-gateway": "gateway",
-  "Contents/MacOS/mcu-browser-host": "browser-host",
   "Contents/MacOS/mcu-substitution-guard": "substitution-guard",
   [`${scriptsHelper}/Contents/MacOS/macos-computer-use-scripts`]:
     "scripts-helper",
 };
 // Added by `stapler staple`, which runs after every signature and hash already exist.
 const staplerTicket = "Contents/CodeResources";
-function packageRole(path: string): PackageRole | undefined {
+const historicalHost = "Contents/MacOS/mcu-browser-host";
+const historicalExtension = "Contents/Resources/mcp/extension/";
+function packageRole(
+  path: string,
+  historical = false,
+): PackageRole | undefined {
+  if (historical) {
+    if (path === historicalHost) return "browser-host";
+    if (path.startsWith(historicalExtension)) return "extension";
+  } else if (
+    path === historicalHost ||
+    path.startsWith(historicalExtension) ||
+    /\.(?:[cm]?[jt]s|[jt]sx)(?:\.map)?$/i.test(path)
+  )
+    return undefined;
   const executable = executableRoles[path];
   if (executable) return executable;
   if (path === "Contents/Resources/rust-build-manifest.json")
     return "build-manifest";
-  if (path.endsWith("/_CodeSignature/CodeResources")) return "bundle-seal";
-  if (path.endsWith("Contents/Info.plist")) return "bundle-metadata";
+  if (
+    path === "Contents/_CodeSignature/CodeResources" ||
+    path === `${scriptsHelper}/Contents/_CodeSignature/CodeResources`
+  )
+    return "bundle-seal";
+  if (
+    path === "Contents/Info.plist" ||
+    path === `${scriptsHelper}/Contents/Info.plist`
+  )
+    return "bundle-metadata";
   if (/^Contents\/Resources\/(AppIcon\.icns|Assets\.car)$/.test(path))
     return "app-icon";
-  if (path.startsWith("Contents/Resources/mcp/extension/")) return "extension";
   if (path.startsWith("Contents/Resources/mcp/skills/")) return "skill";
   return undefined;
 }
 function roleMode(role: PackageRole | undefined) {
-  return role && Object.values(executableRoles).includes(role) ? 0o755 : 0o644;
+  return role &&
+    (role === "browser-host" || Object.values(executableRoles).includes(role))
+    ? 0o755
+    : 0o644;
 }
 function bundleFiles(app: string) {
   const files: string[] = [];
@@ -119,38 +136,6 @@ function bundleFiles(app: string) {
   walk(app);
   return files;
 }
-/** Gives every staged file the one mode its role allows. */
-export function normalizePackageModes(app: string) {
-  for (const path of bundleFiles(app))
-    chmodSync(resolve(app, path), roleMode(packageRole(path)));
-}
-/** Records what the staged bundle contains. Call before outer signing. */
-export function inventoryPackage(app: string): PackageResource[] {
-  const seen = new Set(bundleFiles(app));
-  // The outer seal and the manifest do not exist yet; they are still shipped files.
-  for (const path of sealedFiles) seen.add(path);
-  return [...seen].sort().map((path) => {
-    const role = packageRole(path);
-    if (!role) throw new Error(`Package inventory has no role for ${path}`);
-    if (sealedFiles.has(path))
-      return {
-        path,
-        kind: "file" as const,
-        role,
-        mode: roleMode(role),
-        sealedByBundle: true,
-      };
-    const bytes = readFileSync(resolve(app, path));
-    return {
-      path,
-      kind: "file" as const,
-      role,
-      mode: lstatSync(resolve(app, path)).mode & 0o777,
-      bytes: bytes.length,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-    };
-  });
-}
 function safePackagePath(path: unknown): path is string {
   return (
     typeof path === "string" &&
@@ -165,7 +150,30 @@ export function packageProblems(
   resources: PackageResource[] | undefined,
   { sealed = true }: { sealed?: boolean } = {},
 ) {
+  return validatePackage(app, resources, sealed, false);
+}
+
+/** Called only for the signed historical upgrade fixtures. */
+export function predecessorPackageProblems(
+  app: string,
+  resources: PackageResource[] | undefined,
+) {
+  return validatePackage(
+    app,
+    resources,
+    true,
+    resources?.some((entry) => entry.path === historicalHost) === true,
+  );
+}
+
+function validatePackage(
+  app: string,
+  resources: PackageResource[] | undefined,
+  sealed: boolean,
+  historical: boolean,
+) {
   if (!Array.isArray(resources)) return ["manifest has no resources inventory"];
+  const found = bundleFiles(app);
   const problems: string[] = [];
   const declared = new Set<string>();
   for (const entry of resources) {
@@ -177,7 +185,8 @@ export function packageProblems(
     declared.add(entry.path);
     if (entry.kind !== "file")
       problems.push(`unsupported kind ${entry.kind} for ${entry.path}`);
-    if (packageRole(entry.path) !== entry.role)
+    const expectedRole = packageRole(entry.path, historical);
+    if (!expectedRole || expectedRole !== entry.role)
       problems.push(`wrong role ${entry.role} for ${entry.path}`);
     if (entry.mode !== roleMode(entry.role))
       problems.push(`declared mode is wrong for ${entry.path}`);
@@ -203,7 +212,7 @@ export function packageProblems(
     )
       problems.push(`content differs for ${entry.path}`);
   }
-  for (const path of bundleFiles(app))
+  for (const path of found)
     if (!declared.has(path) && path !== staplerTicket)
       problems.push(`undeclared file ${path}`);
   // Required by role, not by what happened to be emitted: a build can lose a file and an
@@ -218,21 +227,28 @@ export function packageProblems(
     "Contents/Resources/AppIcon.icns",
     "Contents/Resources/Assets.car",
     "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
-    "Contents/Resources/mcp/extension/manifest.json",
-    "Contents/Resources/mcp/extension/setup.html",
+    ...(historical
+      ? [
+          historicalHost,
+          `${historicalExtension}manifest.json`,
+          `${historicalExtension}setup.html`,
+        ]
+      : []),
   ])
     if (!declared.has(path)) problems.push(`missing required ${path}`);
-  problems.push(...extensionProblems(app, declared));
+  if (historical) problems.push(...historicalExtensionProblems(app, declared));
   return problems;
 }
 /** Final bytes of every shipped file, including what only exists after outer signing. */
 export function packageFiles(app: string) {
   return bundleFiles(app).map((path) => {
     const absolute = resolve(app, path);
+    const role = path === staplerTicket ? "stapler-ticket" : packageRole(path);
+    if (!role) throw new Error(`Unexpected product file ${path}`);
     const bytes = readFileSync(absolute);
     return {
       path,
-      role: packageRole(path) ?? "stapler-ticket",
+      role,
       mode: lstatSync(absolute).mode & 0o777,
       bytes: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
@@ -256,7 +272,7 @@ export function packageDifferences(left: string, right: string) {
   return differences;
 }
 /** Follows Chromium's own declarations so a file the extension names cannot be left out. */
-function extensionProblems(app: string, declared: Set<string>) {
+function historicalExtensionProblems(app: string, declared: Set<string>) {
   const base = "Contents/Resources/mcp/extension";
   const manifestPath = resolve(app, base, "manifest.json");
   if (!existsSync(manifestPath)) return [];
@@ -281,6 +297,37 @@ function extensionProblems(app: string, declared: Set<string>) {
     .filter((name): name is string => typeof name === "string")
     .filter((name) => !declared.has(`${base}/${name}`))
     .map((name) => `missing extension declaration ${name}`);
+}
+/** Match every native executable's product receipt to the independently sealed resource inventory. */
+export function verifyNativeProducts(manifest: RustBuildManifest) {
+  const expected = new Set(Object.keys(executableRoles));
+  for (const product of manifest.products) {
+    if (!expected.delete(product.path))
+      throw new Error(`Unexpected or duplicate native product ${product.path}`);
+    const resource = manifest.resources?.find(
+      (entry) => entry.path === product.path,
+    );
+    if (
+      !resource ||
+      resource.role !== executableRoles[product.path] ||
+      (resource.role === "main-executable"
+        ? !(
+            resource.sealedByBundle &&
+            product.sealedByBundle &&
+            product.sha256 === undefined
+          )
+        : !(
+            resource.sha256 &&
+            resource.sha256 === product.sha256 &&
+            !product.sealedByBundle
+          ))
+    )
+      throw new Error(
+        `Native product differs from bundle inventory: ${product.path}`,
+      );
+  }
+  if (expected.size)
+    throw new Error(`Missing native products: ${[...expected].join(", ")}`);
 }
 export function rustBuildManifest(app: string): RustBuildManifest {
   const path = resolve(app, "Contents/Resources/rust-build-manifest.json");

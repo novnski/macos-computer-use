@@ -1,4 +1,4 @@
-// Released engine, CLI-backed MCP and JS refuse before any Agent Desk mutation.
+// Released engine and CLI-backed MCP refuse before any Agent Desk mutation.
 import assert from "node:assert/strict";
 import { lstat, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -7,7 +7,6 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
 import { desktopLab } from "./rust-desktop-lab.js";
 import { privateEngineEnvironment } from "./rust-environment.js";
-import { resultText } from "./rust-js-connection.js";
 import { data, eventually } from "./rust-system-lifecycle-helpers.js";
 
 const lab = await desktopLab("agent-desk-exclusion");
@@ -254,22 +253,12 @@ try {
   ] as const) {
     const result = await client.callTool({ name, arguments: args });
     receipts.push({ name, args, result });
-    assert.equal(result.isError, true, resultText(result));
+    assert.equal(result.isError, true, JSON.stringify(result.content));
     const output = result.structuredContent as
       | { error?: { code?: string } }
       | undefined;
     assert.equal(output?.error?.code, "agent_desk_unavailable");
     await unchanged(`CLI-backed MCP ${name} refused`);
-  }
-  for (const code of [
-    'await cua.agentDesk({ action: "enable" });',
-    `await cua.launch(${JSON.stringify(appPath)}, { onAgentDesk: true });`,
-  ]) {
-    const result = await client.callTool({ name: "js", arguments: { code } });
-    receipts.push({ code, result });
-    assert.equal(result.isError, true, resultText(result));
-    assert.match(resultText(result), /\bagent_desk_unavailable\b/);
-    await unchanged("CLI-backed JavaScript Desk request refused");
   }
 } catch (error) {
   failures.push(error);

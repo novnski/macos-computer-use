@@ -172,12 +172,12 @@ if (action === "build") {
       "--prepared",
       receipt,
       "--suite",
-      "rust-js",
+      "rust-saved-workflows",
       "--plan",
     ]),
   );
   assert.equal(plan.preparedReceipt, receipt);
-  assert(plan.suites.includes("rust-js"));
+  assert(plan.suites.includes("rust-saved-workflows"));
   assert.equal(plan.coverage, "selected");
 
   await writeFile(

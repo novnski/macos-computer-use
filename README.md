@@ -1,47 +1,50 @@
 # macOS Computer Use MCP
 
-Daily development separates coding/preparation from VM verification:
+Use the native developer tool to build the app. Check one feature crate during editing
+and pick its E2E by name when it is ready for the VM.
 
 ```sh
-bun run vm status                 # VMs, storage owners/budgets, last result
-bun run vm prepare                # host checks/build now; no VM boot
-bun run vm verify --plan          # inspect source identity and selected coverage
-bun run vm verify                 # checks, build, guest E2Es, evidence, stop
-bun run vm maintain --plan        # protected maintenance preview
+python3 scripts/cargo.py check --locked -p mcu-image       # image decoding and validation
+python3 scripts/cargo.py check --locked -p mcu-tool-schema # tool inputs and profiles
+./scripts/mcu-dev app                                     # signed app only
+./scripts/mcu-dev plan --crate mcu-image                   # inspect the feature's E2Es
+bun run vm verify --crate mcu-image                        # build and test in the guest
+bun run vm verify --suite native-distribution               # exercise the packaged native app
 ```
 
-To test an already prepared candidate later, use `bun run vm verify --prepared
+If you need several runs on the same candidate, `bun run vm prepare` runs the host
+checks and full build once. To use that preparation later, run `bun run vm verify --prepared
 /absolute/session/prepared.json --suite <name>` with the receipt printed by `prepare`.
 Repeat `--suite` to batch coverage into one VM session. Source, dependencies, toolchain or
 product drift refuses reuse. Preparation alone is not a runtime pass.
 
-Use `verify --suite <name>` for deliberate focused coverage, `--all` for the full ordinary
-release matrix and `--os 14` (or 15/26) for compatibility. Performance lanes require explicit
-approval and a cost cap. Each session retains immutable source/build receipts and timings.
-One reusable VM per OS serves every worktree; only one runs at a time.
+The [suite registry](scripts/vm-suites.json) lists the supported `--crate` selections
+under `crateSuites`. Use `--suite NAME`
+to run one suite, or repeat it to batch suites. Explicit suites include their declared
+prerequisites. `verify --plan` previews automatic
+coverage for local edits. `verify --all` selects the full ordinary release matrix.
+Performance lanes require explicit approval and a cost cap. Each session retains
+source and build receipts and timings. All worktrees use the same macOS 27 VM.
 See [workflow maintenance](docs/features/workflow-maintenance.md) and
 [VM recovery](docs/features/reusable-vm.md).
-Rust edit loop: `python3 scripts/cargo.py check --locked -p <changed-crate>`.
 Linked worktrees share the huacnlee/cargo compiler store and the existing build queue, with checkout-local binary paths.
 See [Rust cache and storage](docs/features/rust-build-cache.md).
 
-A standalone macOS computer-use MCP server with a signed Rust app, an embedded
-QuickJS JavaScript runtime, and a Chromium extension. The installed app, server,
-gateway, browser host and native `mcu` CLI need no Node, Bun or Swift runtime.
-They do not use Codex, ChatGPT, or LUNA at runtime.
+The signed Rust app owns macOS observation, capture, and input. The MCP server,
+gateway and CLI use that engine. Native Accessibility and ScreenCaptureKit work with
+browser windows as they do with other macOS applications.
 
 ## Install
 
-The installed product requires macOS 14.2 or later, but development and testing currently
-cover macOS 27 on Apple Silicon only. Source builds and verification
-also require Xcode command-line tools, Bun, the pinned Rust toolchain, Node 22–25
-for development tooling, and a local Apple Development or Developer ID signing
-identity. These build and test tools are not copied into the app.
+The installed product requires macOS 14.2 or later. Development and testing currently
+cover macOS 27 on Apple Silicon. The native app build uses the pinned Rust toolchain, the project's Python Cargo guard, Xcode tools, and a
+local Apple Development or Developer ID signing identity. Existing VM suites and
+benchmarks also use Bun and Node 22–25 as development tools.
 
 ```sh
-bun install
-bun run build
-bun run install:local
+./scripts/mcu-dev app
+app="$PWD/build/macOS Computer Use Worker.app"
+"$app/Contents/MacOS/mcu" install "$app"
 "$HOME/.local/bin/mcu" setup
 ```
 
@@ -53,7 +56,7 @@ identity changes with the binary.
 
 `bun run build` produces `build/macOS Computer Use Worker.app` and separate E2E
 support artifacts. `install:local` uses the app's native transactional installer,
-then registers the installed browser host. It refuses a busy owner, preserves the
+which refuses a busy owner, preserves the
 signing identity and retains one predecessor for rollback. It creates the native
 `~/.local/bin/mcu` link; add `~/.local/bin` to your shell's PATH if needed.
 
@@ -66,30 +69,21 @@ old binary's hash. Remove only that old macOS Computer Use Worker entry in each 
 list and add the signed app from `~/Applications`. Subsequent builds retain the
 same designated requirement; installation rejects a changed signing identity.
 
-Browsers are optional. `bun run install:browser` (or `mcu install-browser`) registers the
-extension's native host for every installed Chromium browser: Google Chrome (and Beta, Dev,
-Canary), Chromium, Microsoft Edge, Brave, Arc, Vivaldi, Opera and Helium. The command
-reports detected browsers and their extension-page URLs. Load the extension unpacked
-from `~/Applications/macOS Computer Use Worker.app/Contents/Resources/mcp/extension`
-in each browser the agent should use. A registration alone is not proof of a live
-extension connection. The extension is not published in the Chrome Web Store.
-
 `bun run release` prepares a locally signed universal Rust app, DMG, native npm
 package and stage-only Homebrew cask without publishing. Public notarization is a
 separate explicit `--notarize` operation with Developer ID credentials; a local
 signature is not a notarization claim. See [Rust distribution](docs/features/rust-distribution.md).
 
-The release scope is local signing, VM display coverage and documented/exercised
-JavaScript APIs. Physical rotated/mixed-density display validation, public
-notarization and arbitrary native Node addons are outside that scope. Host checks
-and packaging do not establish VM or benchmark acceptance; consult the immutable
-receipts for exact coverage in the [release harness](docs/features/rust-release-harness.md).
+Prior releases offered a Chromium extension, JavaScript tools, and JXA. These
+interfaces have been retired. Browser interaction uses macOS windows, accessible
+elements and native input. Existing browser extensions installed by a user can be
+removed through that browser's extension settings. Native scripting accepts AppleScript.
 
 ## Settings
 
 **Settings…** (⌘,) in the menu-bar menu: launch at login, the menu-bar icon, sounds, how the agent
 cursor looks (size, colour, label, motion) and the soft shadow around the window an agent uses,
-blocked apps and websites (refused at once, never with a prompt), activity history and capture privacy.
+blocked apps, activity history and capture privacy.
 Start-of-task notices are off by default; the menu-bar menu lists every working agent with the app it
 uses, Stop for each app, Stop all (⌃⌥⌘.) and Pause. See [interface](docs/features/interface.md).
 
@@ -102,10 +96,9 @@ durable installed copy. It calls the same app-owned engine as the tools, prints 
 exits 0 ok, 1 error, 2 worker unreachable, 3 outcome unknown (observe; never replay), 64 usage.
 
 ```sh
-mcu doctor                           # install, signature, live grants, worker, browsers, gateway
+mcu doctor                           # install, signature, live grants, worker, gateway
 mcu install-client claude            # or claude-desktop, codex, cursor, gemini, opencode, vscode
 mcu install-skill                    # skills/macos-computer-use into Claude Code and Codex
-mcu install-browser                  # native host for every installed Chromium browser
 mcu status                           # inspect the current app owner without launching it
 mcu install /path/to/NEW.app          # transactional upgrade; busy work refuses replacement
 mcu rollback                         # restore the retained predecessor
@@ -148,25 +141,16 @@ connects to it. `MACOS_COMPUTER_USE_APP_PATH` can explicitly select another sign
 bundle for development. Internal raw-worker and migration-probe transports are
 verification surfaces, not the agent setup command.
 
-`MACOS_COMPUTER_USE_TOOL_PROFILE` chooses the published tools: `core` (the default
-observe/find/action/capture/menu/wait/batch set, 16 tools), `full` (the complete
-public catalog) or `js-only` (`js`, `js_reset`, `turn_ended`). Everything outside `core`,
-including the JavaScript runtime and the browser API, is parked: `full` exists for its
-suites, not as a supported setup. `core` publishes short definitions, under 10 KB with the
-server instructions; every other documented argument still works
-([tool budget](docs/features/tool-budget.md)). An unknown value stops the server; `bun run check` keeps each profile
-within its budget. Results are shaped for the connected client: Codex gets each result once as
+`MACOS_COMPUTER_USE_TOOL_PROFILE` selects `core` (the 16 default native tools) or
+`full` (the extended native catalog). Core publishes short tool definitions under
+10 KB including server instructions. Calls still validate against each tool's full
+argument schema. Run `./scripts/mcu-dev check-catalog --report` to inspect both profiles.
+Results are shaped for the connected client: Codex gets each result once as
 `content` with its images (it would otherwise see only `structuredContent`), and sessions of
 the gateway (Executor) get images as private files with a path instead of inline base64.
 `MACOS_COMPUTER_USE_STRUCTURED_CONTENT` (`auto`, `on`, `off`) and
 `MACOS_COMPUTER_USE_IMAGE_OUTPUT` (`auto`, `inline`, `file`) override that choice. See
 [perception budget](docs/features/perception-budget.md).
-
-Under `full` or `js-only`, the `js` and `js_reset` tools expose persistent `cua` bindings. Start with
-`await cua.getState()` or `var app = await cua.getApp("TextEdit")` and read the
-returned API documentation. Native and browser tools also expose direct calls.
-Images are returned as MCP image content; `nodeRepl.emitImage` accepts bytes,
-byte objects, data URLs, and local file URLs.
 
 ### Executor and other clients that reconnect for every call
 
@@ -176,16 +160,12 @@ writes the native gateway command. Executor closes each stdio process after a ca
 so the Rust gateway keeps session MCP runtimes alive in its local daemon.
 
 1. Call `session_open` once per chat and retain its returned `session_id`.
-2. Pass that ID to every `js`, `js_reset`, native-tool and `turn_ended` call.
-   Initialize `cua` normally on the first `js` call.
-3. Call `turn_ended` to release task feedback and temporary tabs while retaining
-   bindings; call `session_close` when the session is no longer needed.
+2. Pass that ID to every native tool and to `turn_ended`.
+3. Call `turn_ended` to release task feedback and captures. Call `session_close` to close the session.
 
-Different IDs have separate evaluator contexts, bindings, observations
-and browser ownership. Work on separate targets can overlap. Calls within one
-gateway session are serialized, including reset/close. Cancelled queued calls
-are discarded; an already-dispatched action can still have an uncertain outcome.
-Never replay it automatically.
+Each session has independent observations and target ownership. The gateway serializes
+calls within a session. Cancellation removes queued work. An already-dispatched action
+can have an uncertain outcome, so observe again before deciding what to do.
 
 The gateway uses an owned private Unix socket (no TCP listener),
 starts on demand, and permits up to eight live sessions. Sessions expire after
@@ -200,19 +180,6 @@ After updating gateway code, close active sessions and restart its daemon.
 Do not share a session ID between unrelated chats. The local session IDs are
 isolation handles for trusted clients, not a sandbox or a remote authorization
 mechanism.
-
-Browser objects also expose tabs/user collections, history, session naming,
-clipboard, DOM and coordinate APIs, dialogs, logs, and capability discovery.
-File chooser uploads support multiple local files. Explicit download waits collect
-the selected tab's original response or Blob into a verified local artifact, with
-task ownership, bounded cancellation and no browser-wide download settings change.
-Reload an already loaded extension after upgrading. An incompatible loaded version
-refuses operations that require the newer native-host protocol.
-See [browser and execution APIs](docs/BROWSER-API.md) for the contracts and
-provider limits. Tabs also offer compact ref snapshots, `find`, traces, GIF recordings, a
-explicit user site blocks and an isolated logged-out profile ([browser features](docs/features/browser.md)). The JavaScript evaluator and computer-use bindings now run in
-separate processes. Calls already issued through the bridge settle before the
-cell reports completion, including its error path.
 
 Background control works while you keep using other apps, including a full-screen
 app on its own Space: windows on other Spaces can be observed, captured and clicked.
@@ -254,33 +221,15 @@ failed capture invalidates previous image coordinates. This checks the observabl
 state before and after capture; it does not suspend the app or claim an atomic
 snapshot of app content that Accessibility does not expose.
 
-Call `turn_ended` when the task finishes. MCP does not define a universal agent
-turn-end event: this explicit signal or client shutdown releases task feedback,
-captures and temporary browser tabs. Existing tabs and marked deliverables stay
-open. The menu-bar icon appears only while computer use is active or paused; use
-it to pause or stop. Pausing ends browser connections; the next browser call after
-Resume reconnects. `js_reset` replaces that session's JavaScript context. A `js` cell returns
-only after its own code finishes; errors thrown by its timers are reported as
-background errors, and work a cell leaves running after it returns (timers,
-unawaited promises, event handlers it registered) cannot act on apps or tabs through
-`cua` or any Playwright object it holds; a later running cell may reuse those objects.
-The embedded QuickJS runtime provides the documented `cua`, `nodeRepl` and selected
-JavaScript utility APIs, including bounded filesystem helpers. It does not implement
-the Node ABI or every Node builtin; native addons and unsupported modules fail
-explicitly. Read the returned guide and [utility scope](docs/features/rust-javascript-utilities.md)
-rather than assuming a Node process. This environment is not a security sandbox.
-Never replay an input action automatically after a timeout or disconnected transport.
-
-Reset or timeout also discards cells already queued behind the interrupted cell.
-Cancelling an MCP JavaScript request discards it if queued; if already running, it
-ends that runtime and reports an uncertain outcome. New calls can start a fresh runtime.
+Call `turn_ended` when the task finishes. This signal or client shutdown releases
+task feedback and captures. The menu-bar icon appears while computer use is active
+or paused. Use it to pause or stop. After a timeout or disconnect, observe before
+retrying an input action.
 
 The menu lists the actual apps in use with their icons. **Stop using <app>** blocks
 that app for tasks already running, releases its input/captures and lets other
 apps continue. A new task may use it again. **Stop all computer use** ends current
-activity and pauses until Resume. Separate sessions can work in different browser
-tabs alongside native tasks; simultaneous conflicting native input is refused
-with `action_busy`. See the [ownership and Stop contract](docs/research-map/FOLLOWUPS.md).
+activity and pauses until Resume. Simultaneous conflicting native input returns `action_busy`. See the [ownership and Stop contract](docs/research-map/FOLLOWUPS.md).
 
 ## Never disturbing the user
 

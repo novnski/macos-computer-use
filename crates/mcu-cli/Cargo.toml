@@ -10,7 +10,6 @@ name = "mcu"
 path = "src/main.rs"
 
 [dependencies]
-base64.workspace = true
 libc.workspace = true
 mcu-engine = { path = "../mcu-engine" }
 mcu-protocol = { path = "../mcu-protocol" }

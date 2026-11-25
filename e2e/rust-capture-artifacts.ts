@@ -150,31 +150,36 @@ try {
   };
 
   for (const format of ["png", "jpeg"] as const) {
+    const directory = resolve(lab.artifact, `adapters-${format}`);
     const { report: result, inspection } = await adapterCheck(
       resolve(lab.root, "dist/mcu-server"),
       lab.socket,
       app,
       format,
-      resolve(lab.artifact, "adapters-" + format),
+      directory,
       async (result) => {
         assert.equal(
           result.captures,
           1,
-          "both adapters and JS consume the same native capture",
+          "inline and file output come from one native capture",
+        );
+        assert.equal(
+          dirname(dirname(result.file.path)),
+          resolve(directory, "images"),
         );
         const fileStat = await lstat(result.file.path);
         assert.ok(fileStat.isFile() && fileStat.uid === process.getuid?.());
         assert.equal(fileStat.mode & 0o777, 0o600);
         const inline = Buffer.from(result.inline.data, "base64");
         const file = await readFile(result.file.path);
-        const js = Buffer.from(result.js.bytes);
         assert.equal(hash(inline), result.artifact.sha256);
         assert.equal(hash(file), result.artifact.sha256);
-        assert.equal(hash(js), result.artifact.sha256);
+        assert.equal(result.file.bytes, result.artifact.byteLength);
+        assert.equal(file.length, result.artifact.byteLength);
         assert.equal(inline.length, result.artifact.byteLength);
         assert.equal(result.inline.mimeType, `image/${format}`);
         assert.equal(result.file.mimeType, result.inline.mimeType);
-        assert.equal(result.js.mimeType, result.inline.mimeType);
+        assert.equal(result.artifact.mimeType, result.inline.mimeType);
         assert.equal(result.file.expiresInSeconds, 1800);
         assert.equal(
           (await stat(dirname(result.file.path))).mode & 0o777,
@@ -191,12 +196,31 @@ try {
         assert.equal(decoded.readUInt32BE(20), result.artifact.pixelHeight);
         assert.equal(result.conversions.internalBase64Encode, 0);
         assert.equal(result.conversions.internalBase64Decode, 0);
+        assert.deepEqual(result.witnesses, {
+          receiptReplayRefused: true,
+          bareFileRefused: true,
+          shiftedSourceRefused: true,
+          modifiedFileRefused: true,
+        });
+        assert.deepEqual(result.outputLifecycle, {
+          twoImageOrdinalsPreserved: true,
+          failedFirstCopyRemoved: true,
+          receiptCapCopyRemoved: true,
+          substitutedFilePreserved: true,
+          latePrivateCopyRemoved: true,
+          completedPublicFileRetained: true,
+        });
+        assert.equal(result.fileGrowth.rejected, true);
+        assert.equal(result.fileGrowth.readBytes, result.fileGrowth.limit);
         const inspected = await lstat(result.file.path);
         assert.equal(inspected.dev, fileStat.dev);
         assert.equal(inspected.ino, fileStat.ino);
         assert.equal(inspected.uid, fileStat.uid);
         return {
-          hashes: [hash(inline), hash(file), hash(js)],
+          hashes: { inline: hash(inline), file: hash(file) },
+          witnesses: result.witnesses,
+          outputLifecycle: result.outputLifecycle,
+          fileGrowth: result.fileGrowth,
           fileIdentity: {
             device: fileStat.dev,
             inode: fileStat.ino,
@@ -206,7 +230,7 @@ try {
       },
     );
     await assert.rejects(lstat(result.file.path), { code: "ENOENT" });
-    pass("same " + format + " artifact through inline/file/JS", {
+    pass(`same ${format} artifact through native inline and file output`, {
       artifact: result.artifact,
       file: result.file,
       ...inspection,

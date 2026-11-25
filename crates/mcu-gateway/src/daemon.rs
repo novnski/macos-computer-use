@@ -224,7 +224,7 @@ impl DaemonState {
                 sessions: self.sessions.read().await.len(),
                 idle_ms: self.config.idle_timeout.as_millis() as u64,
                 runtime: "rust",
-                session_runtime: self.config.runtime.name(),
+                session_runtime: crate::runtime::SessionRuntime::NAME,
                 runtime_identity: self.config.runtime_identity.clone(),
             })
             .map_err(|error| error.to_string()),

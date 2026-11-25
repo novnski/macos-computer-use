@@ -9,7 +9,6 @@ use mcu_engine::{
     PressKeyOptions, PressOptions, ScrollDirection, ScrollOptions, SelectTextOptions,
     SetValueOptions, TextRoute, TextSelection, TypeTextMode, TypeTextOptions,
 };
-use mcu_js::JsSession;
 use mcu_protocol::{Outcome, TraceContext};
 use mcu_telemetry::{Level, SafeLabel, Telemetry, TelemetryConfig};
 use rmcp::{
@@ -23,14 +22,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 mod engine_call;
-mod js_browser;
-mod js_native;
-mod js_native_actions;
-mod js_native_compat;
-mod js_native_extra;
-mod js_output_shape;
 mod mcp_progress_transport;
-mod native_documentation;
 mod production;
 mod production_actions;
 mod production_catalog;
@@ -44,10 +36,10 @@ mod production_reads;
 mod production_recording;
 mod production_resources;
 mod production_shape;
-mod production_validation;
 mod production_windows;
 mod publication_fence;
 mod runtime_session;
+mod stdio_transport;
 mod worker_control;
 mod worker_daemon;
 mod worker_dispatch;
@@ -62,12 +54,11 @@ struct MigrationServer {
     remote_engine: Option<EngineSocketClient>,
     lifetime: CancellationToken,
     session_id: String,
-    javascript: JsSession,
     migration_probe: bool,
     catalog: Arc<production_catalog::Catalog>,
     result_shape: Arc<production_shape::ResultShape>,
     client_label: Arc<std::sync::Mutex<Option<String>>>,
-    native_bridge: Arc<js_native::NativeJsBridge>,
+    publication_fence: Arc<publication_fence::PublicationFence>,
     progress_registry: Arc<mcp_progress_transport::ProgressRegistry>,
     mcp_abort: CancellationToken,
     mcp_progress_supported: Arc<std::sync::atomic::AtomicBool>,
@@ -100,7 +91,7 @@ impl MigrationServer {
             session_id: self.session_id.clone(),
             telemetry: self.telemetry.clone(),
             client_label: self.client_label.clone(),
-            fence: self.native_bridge.caller.fence.clone(),
+            fence: self.publication_fence.clone(),
         }
     }
 
@@ -463,7 +454,6 @@ include!("blocker_router.inc.rs");
 include!("permissions_router.inc.rs");
 include!("menu_router.inc.rs");
 include!("tools.inc.rs");
-include!("js_tools.inc.rs");
 include!("scroll_router.inc.rs");
 include!("drag_router.inc.rs");
 include!("read_tools.inc.rs");
@@ -490,7 +480,6 @@ impl MigrationServer {
             + Self::recording_tool_router()
             + Self::permissions_tool_router()
             + Self::menu_tool_router()
-            + Self::js_tool_router()
     }
 }
 

@@ -41,12 +41,7 @@ fn runtime_check() -> Value {
     let native = executable.as_deref().is_some_and(native_executable);
     let mut products = Vec::new();
     if let Some(parent) = executable.as_deref().and_then(Path::parent) {
-        for name in [
-            "mcu-server",
-            "mcu-gateway",
-            "mcu-browser-host",
-            "mcu-substitution-guard",
-        ] {
+        for name in ["mcu-server", "mcu-gateway", "mcu-substitution-guard"] {
             let path = parent.join(name);
             products.push(json!({"path":path,"nativeExecutable":native_executable(&path)}));
         }
@@ -269,15 +264,6 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
         }
     };
     checks.insert("consent".into(), consent);
-    let browser_args = Arguments {
-        command: "browsers".into(),
-        positional: vec![],
-        options: Default::default(),
-    };
-    checks.insert("browsers".into(), match crate::browser::run(&browser_args) {
-        Ok(value)=>json!({"status":"info","summary":"Browser registration inventory","detail":value}),
-        Err(error)=>json!({"status":"warn","summary":"Browser inventory could not be read","detail":{"code":error.code}}),
-    });
     let clients: Vec<_> = [
         "claude",
         "claude-desktop",
@@ -353,7 +339,6 @@ fn doctor_report(checks: serde_json::Map<String, Value>, status: &str, exit: u8)
                 "accessibility" => "Accessibility".to_owned(),
                 "screen_recording" => "Screen Recording".to_owned(),
                 "consent" => "App rules".to_owned(),
-                "browsers" => "Browsers".to_owned(),
                 "clients" => "MCP clients".to_owned(),
                 "skill" => "Agent skill".to_owned(),
                 "gateway" => "Gateway".to_owned(),

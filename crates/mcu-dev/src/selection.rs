@@ -1,0 +1,294 @@
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+#[derive(Deserialize)]
+struct Suite(String, String, #[serde(default)] Option<String>);
+
+#[derive(Deserialize)]
+struct Registry {
+    commands: Vec<Suite>,
+    #[serde(rename = "crateSuites")]
+    crate_suites: HashMap<String, Vec<String>>,
+    aliases: HashMap<String, String>,
+    performance: HashSet<String>,
+    dependencies: HashMap<String, Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    scripts: Option<HashMap<String, String>>,
+}
+
+fn package_scripts(root: &Path) -> Result<HashMap<String, String>> {
+    match fs::read(root.join("package.json")) {
+        Ok(data) => {
+            if let Some(scripts) = serde_json::from_slice::<Manifest>(&data)?.scripts {
+                return Ok(scripts);
+            }
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    // A synthetic guest repository can omit the manifest. Its suites are still
+    // executed by the runner built from this checkout.
+    serde_json::from_str::<Manifest>(include_str!("../../../package.json"))?
+        .scripts
+        .context("Runner package.json has no scripts")
+}
+
+fn changed_paths(root: &Path) -> Result<Vec<String>> {
+    let mut seen = HashSet::new();
+    let mut paths = Vec::new();
+    // Both names of a rename must contribute to impact, including a move into docs/.
+    for args in [
+        &["diff", "--no-renames", "--name-only", "-z", "HEAD"][..],
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    ] {
+        let output = Command::new("git").current_dir(root).args(args).output()?;
+        ensure!(
+            output.status.success(),
+            "git {}: {}",
+            args[0],
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        for path in std::str::from_utf8(&output.stdout)?.split_terminator('\0') {
+            if seen.insert(path.to_owned()) {
+                paths.push(path.to_owned());
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn add_suite(suites: &mut Vec<String>, name: &str) {
+    if !suites.iter().any(|suite| suite == name) {
+        suites.push(name.to_owned());
+    }
+}
+
+impl Registry {
+    fn add_explicit(&self, selected: &mut Vec<String>, name: &str) -> Result<()> {
+        ensure!(
+            self.commands.iter().any(|Suite(suite, _, _)| suite == name),
+            "Unknown suite {name}"
+        );
+        add_suite(selected, name);
+        Ok(())
+    }
+
+    fn deduplicate_aliases(&self, suites: &mut Vec<String>) {
+        // Standalone aliases keep their receipt names. A batch gives the
+        // canonical name precedence when both names select the same command.
+        let redundant: HashSet<_> = self
+            .aliases
+            .iter()
+            .filter(|(_, canonical)| suites.contains(canonical))
+            .map(|(alias, _)| alias.as_str())
+            .collect();
+        suites.retain(|name| !redundant.contains(name.as_str()));
+    }
+
+    fn ordinary(&self) -> Vec<String> {
+        let mut ordinary: Vec<_> = self
+            .commands
+            .iter()
+            .filter(|Suite(_, _, category)| category.is_none())
+            .map(|Suite(name, _, _)| name.clone())
+            .collect();
+        self.deduplicate_aliases(&mut ordinary);
+        ordinary
+    }
+
+    fn entrypoints(
+        &self,
+        ordinary: &[String],
+        scripts: &HashMap<String, String>,
+    ) -> HashMap<String, Vec<String>> {
+        let mut paths: HashMap<String, Vec<String>> = HashMap::new();
+        for Suite(name, command, _) in &self.commands {
+            if !ordinary.contains(name) {
+                continue;
+            }
+            let words: Vec<_> = command.split_whitespace().collect();
+            let mut commands = vec![command.as_str()];
+            for words in words.windows(3) {
+                if let ["bun", "run", alias] = words
+                    && let Some(script) = scripts.get(*alias)
+                {
+                    commands.push(script);
+                }
+            }
+            for path in commands
+                .iter()
+                .flat_map(|cmd| cmd.split_whitespace())
+                .filter(|s| s.starts_with("e2e/"))
+            {
+                add_suite(paths.entry(path.to_owned()).or_default(), name);
+            }
+        }
+        paths
+    }
+
+    fn expand(&self, suites: &mut Vec<String>) {
+        let mut i = 0;
+        while i < suites.len() {
+            if let Some(dependencies) = self.dependencies.get(&suites[i]) {
+                for dep in dependencies {
+                    add_suite(suites, dep);
+                }
+            }
+            i += 1;
+        }
+        self.deduplicate_aliases(suites);
+        if let Some(index) = suites.iter().position(|s| s == "rust-action-perf-main") {
+            let baseline = suites.remove(index);
+            let candidate = suites
+                .iter()
+                .position(|s| s == "rust-action-perf")
+                .unwrap_or(suites.len());
+            suites.insert(candidate, baseline);
+        }
+    }
+}
+
+// Only map isolated implementations to their real guest coverage. Shared engine,
+// build and runner inputs fall through to the full ordinary matrix.
+fn implementation_suite(path: &str) -> Option<&'static str> {
+    match path {
+        "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs" => {
+            Some("rust-capture-confirmation")
+        }
+        "crates/mcu-engine/src/substitutions/preferences.inc.rs" => Some("rust-type-text-d3"),
+        "scripts/workflow-prepared.ts" => Some("workflow-prepared"),
+        "scripts/workflow-maintain.ts" => Some("workflow-maintenance"),
+        _ => None,
+    }
+}
+
+fn receipt_path(path: &str) -> Result<PathBuf> {
+    // Resolve relative to the invoking operator, before the receipt exists on disk.
+    let mut resolved = PathBuf::new();
+    for part in std::env::current_dir()?.join(path).components() {
+        match part {
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::CurDir => {}
+            other => resolved.push(other),
+        }
+    }
+    Ok(resolved)
+}
+
+pub fn select(root: &Path, args: &[String]) -> Result<Value> {
+    let registry: Registry = serde_json::from_str(include_str!("../../../scripts/vm-suites.json"))?;
+    let mut explicit = Vec::new();
+    let mut prepared = None;
+    let mut full = false;
+    let mut approved = false;
+    let mut cap = None;
+    let mut args = args.iter().map(String::as_str);
+    while let Some(arg) = args.next() {
+        match arg {
+            "--plan" => {}
+            "--all" => full = true,
+            "--approved" => approved = true,
+            "--prepared" => {
+                let path = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"));
+                let error = "--prepared requires one preparation receipt path";
+                ensure!(prepared.is_none(), "{error}");
+                prepared = Some(receipt_path(path.context(error)?)?);
+            }
+            "--suite" => {
+                let name = args.next().unwrap_or("undefined");
+                registry.add_explicit(&mut explicit, name)?;
+            }
+            "--crate" => {
+                let name = args
+                    .next()
+                    .filter(|s| !s.is_empty() && !s.starts_with("--"))
+                    .context("--crate requires a crate name")?;
+                let suites = registry
+                    .crate_suites
+                    .get(name)
+                    .with_context(|| format!("Unsupported crate {name}"))?;
+                ensure!(
+                    !suites.is_empty(),
+                    "No verification suites configured for crate {name}"
+                );
+                for suite in suites {
+                    registry.add_explicit(&mut explicit, suite)?;
+                }
+            }
+            "--max-usd" => cap = args.next().and_then(|s| s.parse::<f64>().ok()),
+            _ => bail!("Unknown verification option {arg}"),
+        }
+    }
+    let approved_performance = approved && cap.is_some_and(|n| n.is_finite() && n > 0.0);
+    ensure!(
+        approved_performance || !explicit.iter().any(|s| registry.performance.contains(s)),
+        "Performance suites require explicit approval and cost cap (--approved --max-usd)"
+    );
+    let changed = changed_paths(root)?;
+    let ordinary = registry.ordinary();
+    let mut reasons = Vec::new();
+    let mut suites = Vec::new();
+    if explicit.is_empty() && !full {
+        suites.extend(
+            [
+                "vm-workflow",
+                "workflow-maintenance",
+                "native",
+                "rust-foundation",
+            ]
+            .map(str::to_owned),
+        );
+        let entrypoints = registry.entrypoints(&ordinary, &package_scripts(root)?);
+        for path in &changed {
+            if path == "README.md" || path.starts_with("docs/") {
+                continue;
+            }
+            if let Some(name) = implementation_suite(path)
+                && ordinary.iter().any(|s| s == name)
+            {
+                add_suite(&mut suites, name);
+            } else if let Some(owners) = entrypoints.get(path) {
+                for owner in owners {
+                    add_suite(&mut suites, owner);
+                }
+            } else {
+                full = true;
+                reasons.push(format!(
+                    "Broad/unknown change requires full ordinary coverage: {path}"
+                ));
+            }
+        }
+    }
+    if full {
+        suites = ordinary;
+    }
+    for name in explicit {
+        add_suite(&mut suites, &name);
+    }
+    registry.expand(&mut suites);
+    let mut plan = json!({
+        "version": 1,
+        "coverage": if full { "full-ordinary" } else { "selected" },
+        "suites": suites, "changed": changed, "reasons": reasons,
+        "approvedPerformance": approved_performance,
+        "costCapUsd": cap.filter(|n| n.is_finite() && *n != 0.0),
+    });
+    if let Some(path) = prepared {
+        plan["preparedReceipt"] = json!(path);
+    }
+    Ok(plan)
+}

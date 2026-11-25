@@ -8,10 +8,5 @@
     "types": ["bun", "chrome"],
     "skipLibCheck": true
   },
-  "include": [
-    "src/**/*.ts",
-    "scripts/**/*.ts",
-    "e2e/**/*.ts",
-    "extension/**/*.ts"
-  ]
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "e2e/**/*.ts"]
 }

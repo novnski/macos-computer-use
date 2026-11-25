@@ -113,10 +113,6 @@ where
                         return None;
                     }
                 }
-                // Requests arrive here in order, so this is the cell order handlers must keep.
-                if is_cell(&request.request) {
-                    self.registry.cell_arrived(&request.id);
-                }
             }
             JsonRpcMessage::Notification(notification) => {
                 if let ClientNotification::CancelledNotification(cancelled) =

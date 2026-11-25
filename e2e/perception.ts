@@ -5,7 +5,6 @@ import {
   clientCell,
   forwarded,
   imageOf,
-  jsOutput,
   metaOf,
   textOf,
   tokens,
@@ -19,7 +18,6 @@ export {
   clientCell,
   forwarded,
   imageOf,
-  jsOutput,
   metaOf,
   textOf,
   tokens,
@@ -461,7 +459,7 @@ try {
     imageOf,
     fails,
   });
-  const { found, zoomRegion, zoomMeta, cuaClicks } = await phase3({
+  const found = await phase3({
     shot,
     dir,
     check,
@@ -478,20 +476,14 @@ try {
     fails,
     fixtureState,
     until,
-    jsOutput,
   });
   const { gridWindow } = await phase4({
     until,
     fixtureState,
-    cuaClicks,
     check,
-    jsOutput,
     ok,
     after,
-    zoomRegion,
     dir,
-    zoomMeta,
-    ocr,
     observe,
     textOf,
     interactive,

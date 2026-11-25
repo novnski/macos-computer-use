@@ -1,4 +1,4 @@
-// Real connected stdio E2E, invoked by rust-js-app after the app-owned engine is ready.
+// Real connected stdio E2E, invoked by rust-production after the app-owned engine is ready.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { readFile, stat, writeFile } from "node:fs/promises";
@@ -14,7 +14,7 @@ export async function verifyProductionCatalog(
   socket: string,
   appPid: number,
   evidencePath: string,
-  readCount: () => Promise<number>,
+  fixtureState: () => Promise<{ count: number; name: string }>,
 ) {
   assert.equal(
     process.env.MACOS_COMPUTER_USE_E2E_VM,
@@ -119,11 +119,6 @@ export async function verifyProductionCatalog(
     const invalid = await call(direct, "macos_observe", {});
     assert.equal(invalid.isError, true);
     assert.match(resultText(invalid), /invalid_input/);
-    const jsOnly = await open("rust-production-js-only", "js-only");
-    assert.deepEqual(
-      (await jsOnly.listTools()).tools.map((row) => row.name),
-      ["js", "js_reset", "turn_ended"],
-    );
     const codex = await open("codex-mcp-client");
     assert.ok(
       (await codex.listTools()).tools.every(
@@ -139,6 +134,43 @@ export async function verifyProductionCatalog(
     const observation = JSON.parse(resultText(observed)).data;
     assert.ok(observation.observationId);
     assert.ok(observation.elements.length);
+    const field = observation.elements.find(
+      (element: { role: string }) => element.role === "AXTextField",
+    );
+    assert.ok(field?.elementId, "fixture text field");
+    const set = await call(codex, "macos_set_value", {
+      observationId: observation.observationId,
+      elementId: field.elementId,
+      text: "Rust native value",
+    });
+    assert.notEqual(set.isError, true, resultText(set));
+    await eventually(
+      fixtureState,
+      (state) => state.name === "Rust native value",
+      "native text readback",
+    );
+    const before = (await fixtureState()).count;
+    for (const increment of [1, 2]) {
+      const found = await call(codex, "macos_find", {
+        app: String(appPid),
+        role: "button",
+        title: "Increment",
+        format: "json",
+      });
+      assert.notEqual(found.isError, true, resultText(found));
+      const { observationId, matches } = JSON.parse(resultText(found)).data;
+      assert.equal(matches.length, 1, "unique fixture increment button");
+      const click = await call(codex, "macos_click", {
+        observationId,
+        elementId: matches[0].elementId,
+      });
+      assert.notEqual(click.isError, true, resultText(click));
+      await eventually(
+        fixtureState,
+        (state) => state.count === before + increment,
+        "native click readback",
+      );
+    }
     const image = await call(codex, "macos_screenshot", {
       app: String(appPid),
       maxLongEdge: 512,
@@ -170,62 +202,6 @@ export async function verifyProductionCatalog(
     assert.equal((await stat(imagePath)).mode & 0o777, 0o600);
     assert.equal((await stat(dirname(imagePath))).mode & 0o777, 0o700);
     assert.ok((await readFile(imagePath)).length > 0);
-    assert.equal(
-      resultText(
-        await call(direct, "js", {
-          code: "var productionCounter=40; ++productionCounter",
-          title: "Production JS compatibility",
-        }),
-      ),
-      "41",
-    );
-    assert.equal(
-      resultText(await call(direct, "js", { code: "++productionCounter" })),
-      "42",
-    );
-    assert.equal(
-      resultText(
-        await call(jsOnly, "js", { code: "typeof productionCounter" }),
-      ),
-      "undefined",
-    );
-    const countBefore = await readCount();
-    await call(direct, "js", {
-      code: `var productionApp=await cua.getApp(${JSON.stringify(String(appPid))}); var productionTree=await productionApp.getAXState({emit:false,disableDiffing:true}); var incrementIndex=Number(productionTree.split('\\n').find(line=>line.includes('AXButton')&&line.includes('"Increment"')).match(/\\[(\\d+)\\]/)[1]); await productionApp.press(incrementIndex); await productionApp.press(incrementIndex);`,
-    });
-    const countAfter = await readCount();
-    assert.equal(
-      countAfter,
-      countBefore + 2,
-      "production sequential numeric actions re-observe and revalidate without requiring a manual tree read",
-    );
-    records.push({
-      scenario: "production-numeric-sequencing",
-      countBefore,
-      countAfter,
-    });
-    const resources = await open("claude-code", "js-only", {
-      MACOS_COMPUTER_USE_RESULT_LINK_CHARS: "24000",
-    });
-    const long = await call(resources, "js", {
-      code: 'nodeRepl.write("x".repeat(24500))',
-    });
-    assert.ok(
-      long.content.every((item) => item.type !== "resource_link"),
-      "JS stays within its cell output cap and never becomes a resource link",
-    );
-    assert.equal(resultText(long), "x".repeat(24500));
-    await call(direct, "js_reset");
-    const fresh = await call(direct, "js", {
-      code: "typeof productionCounter",
-    });
-    const texts = fresh.content.filter((item) => item.type === "text");
-    assert.ok(
-      texts.some((item) =>
-        item.text.includes("Computer Use: persistent JavaScript"),
-      ),
-    );
-    assert.equal(texts.at(-1)?.text, "undefined");
     await executor.close();
     await eventually(
       async () => !existsSync(imagePath ?? ""),

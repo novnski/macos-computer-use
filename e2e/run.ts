@@ -8,6 +8,7 @@ import {
   productLaunch,
   productRuntime,
 } from "../scripts/product-entrypoints.js";
+import { NativeError, NativeWorker } from "../src/native.js";
 import {
   type BackgroundApp,
   foregroundTests,
@@ -85,19 +86,16 @@ export const foregroundPolicy =
   daemonRun && foregroundTests
     ? await privateForegroundPolicy(directory)
     : undefined;
+process.env.MACOS_COMPUTER_USE_WORKER_MODE ??= "stdio";
+if (foregroundPolicy)
+  process.env.MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE = foregroundPolicy;
+const pasteWorker = new NativeWorker();
 export const client = new Client({
   name: "macos-computer-use-e2e",
   version: "0.1.0",
 });
 export const transport = new StdioClientTransport({
-  ...productLaunch(root, "mcp", {
-    ...process.env,
-    ...(foregroundPolicy
-      ? { MACOS_COMPUTER_USE_FOREGROUND_POLICY_FILE: foregroundPolicy }
-      : {}),
-    MACOS_COMPUTER_USE_WORKER_MODE:
-      process.env.MACOS_COMPUTER_USE_WORKER_MODE ?? "stdio",
-  } as Record<string, string>),
+  ...productLaunch(root, "mcp"),
   stderr: "pipe",
 });
 await client.connect(transport);
@@ -404,27 +402,35 @@ export async function wrongWayScroll(measured: Record<string, unknown>) {
     await observe();
   }
 }
-// An action's successor is private to its own cell: a later cell cannot refresh from it, and
-// the refused paste delivers nothing (docs/features/rust-javascript.md).
-async function jsSuccessorStaysInItsCell() {
-  await call("js", {
-    code: "await bgApp.getAXState({emit:false,disableDiffing:true}); void 0;",
+// Paste is an operation on the signed native worker. Its observation belongs to the same
+// worker connection as the input; a token from the public MCP client would have another owner.
+export async function paste(
+  text: string,
+  format: "text" | "md",
+  expectedError?: string,
+) {
+  const observed = await pasteWorker.request("observe", { app });
+  assert.equal(typeof observed.observationId, "string");
+  const action = pasteWorker.request("act", {
+    observationId: observed.observationId,
+    operation: "paste",
+    text,
+    format,
   });
-  const first = await call("js", {
-    code: 'await bgApp.pressKey("super+a"); nodeRepl.write(JSON.stringify({successor:(await bgApp.getLastResult()).requiresObservation===false}));',
+  if (expectedError) {
+    await assert.rejects(
+      action,
+      (error: unknown) =>
+        error instanceof NativeError && error.code === expectedError,
+    );
+  } else {
+    await action;
+  }
+  steps.push({
+    operation: "paste",
+    format,
+    outcome: expectedError ?? "dispatched",
   });
-  const before = await fixtureState();
-  const refused = await call("js", {
-    code: 'var crossCell; try { await bgApp.paste("must-not-paste"); crossCell="unexpected-success"; } catch (error) { crossCell=String(error.code)+" "+String(error.message); } nodeRepl.write(crossCell);',
-  });
-  const text = JSON.stringify(refused.result.content);
-  const detail = `${JSON.stringify(first.result.content).slice(-200)} ${text.slice(-200)}`;
-  assert.ok(!text.includes("unexpected-success"), detail);
-  assert.match(text, /stale_observation|observation_required/, detail);
-  await Bun.sleep(300);
-  const after = await fixtureState();
-  for (const key of ["text", "richText", "pasteCalls"])
-    assert.deepEqual(after[key], before[key], `refused paste kept ${key}`);
 }
 export let outcome = "failed";
 export let failure: string | undefined;
@@ -454,6 +460,7 @@ try {
     },
     fixtureBundle,
     directory,
+    paste,
     fixtureState,
     eventually,
     observe,
@@ -461,7 +468,6 @@ try {
     element,
     fixtureCommand,
   });
-  await jsSuccessorStaysInItsCell();
   state = await observe();
   await phase2({
     typedLines,
@@ -514,6 +520,7 @@ try {
     },
     observe,
     element,
+    paste,
     clipboardText,
     fixtureCommand,
     scrollDirections,
@@ -567,6 +574,7 @@ try {
   companion?.kill();
   fixture?.kill();
   if (fixture) await fixture.exited;
+  pasteWorker.close();
   await client.close();
   if (privateSocket) {
     const { queryWorker } = await import("../src/native.js");

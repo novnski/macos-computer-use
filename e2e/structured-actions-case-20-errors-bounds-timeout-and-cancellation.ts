@@ -114,9 +114,9 @@ export async function scenario20(suiteContext: {
     timeoutMs: 1500,
   });
   check(
-    "a timed-out script that walks entire contents points to Node's fs",
+    "a timed-out script that walks entire contents suggests a bounded request",
     walk.error?.code === "script_timeout" &&
-      String(walk.error?.message).includes("Node's fs"),
+      String(walk.error?.message).includes("bounded set of items"),
     walk.error,
   );
   const recovered = await b.call("macos_script", {

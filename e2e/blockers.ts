@@ -471,7 +471,6 @@ try {
     clickPoint,
     sleep,
     scenario,
-    steps,
     button,
     command,
     settingsLike,

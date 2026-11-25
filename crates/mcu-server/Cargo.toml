@@ -9,10 +9,10 @@ repository.workspace = true
 base64.workspace = true
 libc.workspace = true
 mcu-engine = { path = "../mcu-engine" }
-mcu-browser = { path = "../mcu-browser" }
-mcu-js = { path = "../mcu-js" }
+mcu-image = { path = "../mcu-image" }
 mcu-protocol = { path = "../mcu-protocol" }
 mcu-telemetry = { path = "../mcu-telemetry" }
+mcu-tool-schema = { path = "../mcu-tool-schema" }
 rmcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true

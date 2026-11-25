@@ -244,51 +244,20 @@ impl MigrationServer {
         name: &str,
         args: Value,
         cancellation: CancellationToken,
-    ) -> (
-        CallToolResult,
-        Vec<super::js_output_shape::JsPublication>,
-        bool,
-    ) {
+    ) -> CallToolResult {
         let args = match self.catalog.normalize(name, args) {
             Ok(args) => args,
-            Err(error) => return (PublicError::invalid(error).result(), vec![], false),
+            Err(error) => return PublicError::invalid(error).result(),
         };
-        if name == "js" {
-            let code = args["code"].as_str().unwrap_or("").to_owned();
-            return self
-                .rust_js_with_publication(
-                    super::Parameters(super::RustJsParams {
-                        code,
-                        timeout_ms: args["timeout_ms"].as_u64(),
-                        title: args["title"].as_str().map(str::to_owned),
-                    }),
-                    cancellation,
-                )
-                .await;
-        }
-        let image_cancellation = cancellation.clone();
-        let result = match name {
-            "js_reset" => {
-                self.javascript.reset();
-                match self.javascript_settled().await {
-                    Ok(()) => CallToolResult::success(vec![ContentBlock::text(
-                        "JavaScript runtime reset. Existing apps and browser tabs remain open.",
-                    )]),
-                    Err(error) => CallToolResult::error(vec![ContentBlock::text(format!(
-                        "reset_unconfirmed: {}",
-                        error.message
-                    ))]),
-                }
-            }
-            _ => match self.production_native(name, args, cancellation).await {
-                Ok(result) => super::production_observations::compact_successor(result),
-                Err(error) => error.result(),
-            },
+        let result = match self
+            .production_native(name, args, cancellation.clone())
+            .await
+        {
+            Ok(result) => super::production_observations::compact_successor(result),
+            Err(error) => error.result(),
         };
-        let result = self
-            .prepare_artifact_result(name, result, image_cancellation)
-            .await;
-        (result, vec![], false)
+        self.prepare_artifact_result(name, result, cancellation)
+            .await
     }
 
     pub(super) async fn production_native(

@@ -1,5 +1,5 @@
 //! Interrupted-install recovery and the read-only state doctor reports.
-use super::verify;
+use super::{verify, verify_package};
 use crate::{Failure, Result, runtime};
 use serde_json::{Value, json};
 use std::{
@@ -95,11 +95,25 @@ pub(super) fn recover(parent: &Path, destination: &Path, rollback: &Path) -> Res
     };
     let stage = managed("stage", ".macos-computer-use-stage-")?;
     let retired = managed("retired", ".macos-computer-use-retired-")?;
+    // The journal is written only after the source and its private stage have been verified.
+    // Older journals predate the current layout. Recovery only discards that stage or checks
+    // the already-installed destination; it never promotes a journaled stage into place.
+    let installed_predecessor = match state.get("installedPredecessor") {
+        None => true,
+        Some(Value::Bool(value)) => *value,
+        _ => {
+            return Err(Failure::new(
+                "unsafe_installation",
+                "Invalid installation journal layout",
+                1,
+            ));
+        }
+    };
     // Not committed: the stage never moved, or a failure removed it before a destination existed.
     // A first install has no predecessor to restore, so both restores depend on what is present.
     if stage.exists() || !destination.exists() {
         if stage.exists() {
-            verify(&stage, true)?;
+            verify_package(&stage, true, installed_predecessor)?;
         }
         if !destination.exists() && rollback.exists() {
             verify(rollback, false)?;
@@ -113,7 +127,7 @@ pub(super) fn recover(parent: &Path, destination: &Path, rollback: &Path) -> Res
             fs::remove_dir_all(stage)?;
         }
     } else {
-        verify(destination, true)?;
+        verify_package(destination, true, installed_predecessor)?;
         if retired.exists() {
             verify(&retired, false)?;
             fs::remove_dir_all(retired)?;

@@ -379,12 +379,19 @@ export async function verifyVolatileStatus(
       readiness,
     );
     evidence.geometry = { bounds, button, secure };
-    const jsImage = await call("js", {
-      code: `var volatileApp = await cua.getApp(${JSON.stringify(bundle)}); await volatileApp.getAXStateAndScreenshot({disableDiffing:true,windowId:${initial.windowId}});`,
+    const pair = await call("macos_observe", {
+      app: bundle,
+      windowId: initial.windowId,
+      includeScreenshot: true,
+      format: "json",
     });
-    const images = jsImage.result.content.filter(
-      (item) => item.type === "image",
-    );
+    const screenshot = pair.data.screenshot as {
+      captureId: string;
+      windowId: number;
+    };
+    assert.equal(screenshot.windowId, initial.windowId);
+    assert.equal(typeof screenshot.captureId, "string");
+    const images = pair.result.content.filter((item) => item.type === "image");
     assert.equal(images.length, 1);
     const image = images[0];
     assert.equal(image.mimeType, "image/png");
@@ -454,7 +461,7 @@ export async function verifyVolatileStatus(
     const x = (button.x + button.width / 2 - bounds.x) * sx;
     const y = (button.y + button.height / 2 - bounds.y) * sy;
     assert.ok(x >= 0 && x < width && y >= 0 && y < height);
-    await call("js", { code: `await volatileApp.click([${x},${y}]);` });
+    await call("macos_click", { observationId: screenshot.captureId, x, y });
     const after = await until(
       (state) => state.clicks === 1,
       "one click from unchanged layout",

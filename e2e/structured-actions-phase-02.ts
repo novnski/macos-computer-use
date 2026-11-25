@@ -6,7 +6,6 @@ import { scenario17 } from "./structured-actions-case-17-static-refusals-other-a
 import { scenario18 } from "./structured-actions-case-18-read-only-standard-additions-and-class-names-that-start-with-app.js";
 import { scenario19 } from "./structured-actions-case-19-runtime-refusals-commands-in-the-runner-itself.js";
 import { scenario20 } from "./structured-actions-case-20-errors-bounds-timeout-and-cancellation.js";
-import { scenario21 } from "./structured-actions-case-21-js-cua-runscript.js";
 import { scenario22 } from "./structured-actions-case-22-activity-timeline-records-script-runs-without-content.js";
 import { scenario23 } from "./structured-actions-case-23-scripts-follow-host-approval-without-per-app-tiers.js";
 import type { CallResult } from "./structured-actions-support.js";
@@ -78,10 +77,6 @@ export async function phase2(suiteContext: {
       helperProcesses,
       sleep,
     }),
-  );
-
-  await step("js: cua.runScript", async () =>
-    scenario21({ b, scripted, check }),
   );
 
   await step(

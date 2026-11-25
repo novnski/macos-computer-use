@@ -111,39 +111,6 @@ impl NativeUi {
             "Restart to apply Screen Recording…",
             Action::Restart,
         );
-        f.section("3  Browser connections");
-        if self.browsers.is_empty() {
-            f.note("No available browser connection. Load the extension, then refresh.");
-        }
-        for browser in &self.browsers {
-            f.note(&format!(
-                "{} · {}",
-                browser.name,
-                if browser.protocol < 4 {
-                    "Extension reload needed"
-                } else if !browser.policy_ready {
-                    "Reconnect extension to this app"
-                } else {
-                    "Connected"
-                }
-            ));
-            if let Some(app) = self
-                .snapshot
-                .applications
-                .running
-                .iter()
-                .find(|app| u32::try_from(app.pid) == Ok(browser.pid))
-            {
-                let key = app_key(app);
-                if !key.is_empty() {
-                    f.button(
-                        &format!("setup.browser.stop.{}", browser.pid),
-                        &format!("Stop using {}", browser.name),
-                        Action::StopTarget(key, browser.name.clone()),
-                    );
-                }
-            }
-        }
         f.button(
             "setup.refresh",
             if self.checking {
@@ -330,16 +297,10 @@ impl NativeUi {
         );
     }
     fn blocked(&self, f: &mut Form) {
-        f.title("Blocked apps and sites");
+        f.title("Blocked apps");
         self.setting(f, "blockPasswordManagers", "Password managers and Keychain");
         self.setting(f, "blockFinance", "Finance apps");
         self.setting(f, "blockDeveloperTools", "Terminals and editors");
-        f.button("blocked.sites", "Edit blocked websites…", Action::Sites);
-        if let Some(sites) = self.settings["blockedSites"].as_array() {
-            for site in sites {
-                f.note(site.as_str().unwrap_or(""));
-            }
-        }
         let blocked = self.settings["blockedApps"]
             .as_array()
             .cloned()

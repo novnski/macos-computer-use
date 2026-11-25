@@ -18,12 +18,7 @@ export type UpgradeReceipt = {
 export function distributionInputs(root: string) {
   const candidate =
     process.env.MACOS_COMPUTER_USE_RUST_DISTRIBUTION_APP ??
-    resolve(
-      root,
-      existsSync(resolve(root, "build/rust/macOS Computer Use Worker.app"))
-        ? "build/rust/macOS Computer Use Worker.app"
-        : "build/macOS Computer Use Worker.app",
-    );
+    resolve(root, "build/macOS Computer Use Worker.app");
   const previous =
     process.env.MACOS_COMPUTER_USE_RUST_PREVIOUS_APP ??
     (existsSync(resolve(root, "dist/rust-previous.app"))

@@ -60,7 +60,7 @@ impl MigrationServer {
             Ok(value) => value,
             Err(_) => (
                 before["data"].clone(),
-                Err(mcu_js::JsError::new(
+                Err(crate::production_images::ImageOutputError::new(
                     "image_output_failed",
                     "image resolver did not complete; do not replay",
                 )),

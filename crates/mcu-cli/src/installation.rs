@@ -86,7 +86,6 @@ fn verify_package(
             "mcu",
             "mcu-server",
             "mcu-gateway",
-            "mcu-browser-host",
             "mcu-substitution-guard",
             "macos-computer-use-worker",
         ] {
@@ -429,7 +428,7 @@ pub fn run(args: &Arguments) -> Result<Value> {
     runtime::atomic_file(
         &journal,
         &serde_json::to_vec(
-            &json!({"destination":destination,"stage":stage.file_name().and_then(std::ffi::OsStr::to_str),"retired":retired.file_name().and_then(std::ffi::OsStr::to_str)}),
+            &json!({"destination":destination,"stage":stage.file_name().and_then(std::ffi::OsStr::to_str),"retired":retired.file_name().and_then(std::ffi::OsStr::to_str),"installedPredecessor":installed_predecessor}),
         )?,
         false,
     )?;

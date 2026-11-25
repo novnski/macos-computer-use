@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { foregroundSkipReason, foregroundTests } from "./focus-guard.js";
 import type { Reply } from "./native-actions.js";
-import {
-  explicitHoverJs,
-  foregroundHover,
-} from "./native-actions-case-25-foreground-hover.js";
+import { foregroundHover } from "./native-actions-case-25-foreground-hover.js";
 import { scenario25 } from "./native-actions-case-25-scenario.js";
 import { scenario26 } from "./native-actions-case-26-hover-web-content.js";
 import { scenario27 } from "./native-actions-case-27-background-hover-in-an-appkit-app-is-refused-with-the-tool-tip-t.js";
@@ -20,7 +17,6 @@ export async function phase2(suiteContext: {
   refused: typeof import("./native-actions.js").refused;
   unverified: typeof import("./native-actions.js").unverified;
   dir: typeof import("./native-actions.js").dir;
-  client: typeof import("./native-actions.js").client;
   focusKept: typeof import("./native-actions.js").focusKept;
   hardwareInterruptions: typeof import("./native-actions.js").hardwareInterruptions;
   call: typeof import("./native-actions.js").call;
@@ -40,7 +36,6 @@ export async function phase2(suiteContext: {
     refused,
     unverified,
     dir,
-    client,
     focusKept,
     hardwareInterruptions,
     call,
@@ -105,10 +100,6 @@ export async function phase2(suiteContext: {
           state,
           dir,
         }),
-    );
-    await check(
-      "explicit hover JS returns observed AXHelp and route",
-      async () => explicitHoverJs({ state, client }),
     );
   } else {
     unverified.push(

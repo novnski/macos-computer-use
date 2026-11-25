@@ -3,7 +3,7 @@ impl MigrationServer {
         &self,
         image: PerceptionImage,
         cancellation: CancellationToken,
-    ) -> PublicResult<mcu_js::JsImage> {
+    ) -> PublicResult<crate::production_images::NativeImage> {
         let engine = self.engine.clone();
         let session = self.session_id.clone();
         let control = mcu_engine::RequestControl::with_timeout_for_session(

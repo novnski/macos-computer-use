@@ -1,35 +1,20 @@
-# Homebrew cask template. scripts/release.ts renders it into the release folder with the version,
-# the notarized DMG's SHA-256 and its download URL. Not published: copy the rendered file into a
-# tap (for example novnski/homebrew-tap/Casks/macos-computer-use.rb) only after a notarized release.
 cask "macos-computer-use" do
   version "{{VERSION}}"
   sha256 "{{SHA256}}"
-
   url "{{URL}}"
   name "macOS Computer Use"
-  desc "Background computer use for AI agents over MCP"
-  homepage "{{HOMEPAGE}}"
-
+  desc "Native background computer use for AI agents over MCP"
+  homepage "https://github.com/novnski/macos-computer-use"
   depends_on macos: ">= :sonoma"
-  depends_on formula: "node"
-
-  app "macOS Computer Use Worker.app"
-  binary "#{appdir}/macOS Computer Use Worker.app/Contents/Resources/mcp/dist/cli.js", target: "mcu"
-
-  uninstall quit: "dev.novnski.macos-computer-use.worker"
-
-  zap trash: [
-    "~/Library/Application Support/macOS Computer Use MCP",
-    "~/Library/Application Support/macos-computer-use",
-    "~/Library/Caches/macos-computer-use",
-  ]
-
+  stage_only true
   caveats <<~EOS
-    Open macOS Computer Use Worker once to allow Accessibility and Screen Recording.
-    Then connect your agent and check the setup:
-      mcu install-client claude    # or codex, cursor, gemini, opencode, vscode
-      mcu install-skill
-      mcu doctor
-    Browsers: mcu install-browser, then load the extension unpacked in each browser.
+    This cask stages the signed app. Install or upgrade it with the native transaction:
+      "#{staged_path}/macOS Computer Use Worker.app/Contents/MacOS/mcu" install
+    Then use the durable installed command:
+      ~/.local/bin/mcu setup
+      ~/.local/bin/mcu doctor
+      ~/.local/bin/mcu install-client <client>
+    To remove the installed app, run ~/.local/bin/mcu uninstall.
+    brew uninstall removes the staged download only.
   EOS
 end

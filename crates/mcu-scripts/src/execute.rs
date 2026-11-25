@@ -95,7 +95,7 @@ pub fn run(request: Value, shared: Arc<Shared>) {
         run.prompted = true;
         run.permission(true);
     }
-    let language = NSString::from_str(request["language"].as_str().unwrap_or("AppleScript"));
+    let language = NSString::from_str("AppleScript");
     let language: *mut AnyObject =
         unsafe { msg_send![class!(OSALanguage),languageForName:&*language] };
     if language.is_null() {

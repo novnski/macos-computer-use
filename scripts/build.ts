@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { lstat, realpath, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { packageFiles, rustBuildManifest } from "./product-entrypoints.js";
+import {
+  packageFiles,
+  rustBuildManifest,
+  verifyNativeProducts,
+} from "./product-entrypoints.js";
 import { vmState } from "./vm-policy.js";
 import { sourceIdentity } from "./workflow-plan.js";
 
@@ -15,15 +19,16 @@ if (
 )
   throw new Error("usage: bun scripts/build.ts [--source-checkout PATH]");
 const root = await realpath(resolve(args[1] ?? resolve(import.meta.dir, "..")));
-const productBuilder = resolve(root, "scripts/build-rust-app.ts");
+const productBuilder = resolve(root, "scripts/mcu-dev");
 const supportBuilder = resolve(root, "scripts/build-e2e-support.ts");
 for (const script of [productBuilder, supportBuilder]) {
   if (!existsSync(script))
     throw new Error(`Production build support is missing: ${script}`);
 }
 const command = (script: string) => [
-  process.execPath,
-  script,
+  ...(script === productBuilder
+    ? [productBuilder, "app"]
+    : [process.execPath, script]),
   "--source-checkout",
   root,
 ];
@@ -113,6 +118,7 @@ async function recordProductPhase(requestedDirectory: string) {
       const manifest = rustBuildManifest(app) as ReturnType<
         typeof rustBuildManifest
       > & { source?: { commit: string; dirty: boolean } };
+      verifyNativeProducts(manifest);
       assert.equal(manifest.source?.commit, before.commit);
       assert.equal(manifest.source?.dirty, before.dirty);
       const files = packageFiles(app);

@@ -7,7 +7,7 @@ import { previewSwiftcArgs } from "../e2e/setup-preview-sources";
 const root = resolve(import.meta.dir, "..");
 const result = spawnSync(
   "xcrun",
-  ["swiftc", "-typecheck", ...previewSwiftcArgs],
+  ["swiftc", "-typecheck", "-whole-module-optimization", ...previewSwiftcArgs],
   {
     cwd: root,
     encoding: "utf8",

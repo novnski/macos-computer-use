@@ -84,13 +84,7 @@ async fn create_inner_client(
     Ok((service, peer, child, pid, current))
 }
 
-async fn load_catalog(config: &Config, telemetry: &Telemetry) -> Result<Vec<Tool>, String> {
-    if config.runtime.name() == "legacy" {
-        telemetry
-            .event(Level::Warn, "compatibility_fallback", None)
-            .label("component", SafeLabel::from_static("legacy_server_catalog"))
-            .emit();
-    }
+async fn load_catalog(config: &Config) -> Result<Vec<Tool>, String> {
     let catalog_session = Uuid::new_v4().to_string();
     let (mut service, peer, mut child, _, _) =
         create_inner_client(config, "macos-computer-use-gateway".to_string(), &catalog_session).await?;
@@ -111,7 +105,7 @@ async fn load_catalog(config: &Config, telemetry: &Telemetry) -> Result<Vec<Tool
 
 pub async fn run(config: Config, telemetry: Telemetry) -> Result<(), GatewayError> {
     config.prepare_private_directory()?;
-    let catalog = load_catalog(&config, &telemetry)
+    let catalog = load_catalog(&config)
         .await
         .map_err(GatewayError::Daemon)?;
     let listener = UnixListener::bind(&config.socket_path)?;

@@ -110,8 +110,7 @@ export async function verifyRustGateway(
     assert.equal(status.sessionRuntime, "rust");
     assert.match(status.runtimeIdentity, /^rust-/);
     assert.equal(status.sessions, 2);
-    // The Rust-only build ships no dist/server.js (only build-legacy.ts makes one). The legacy
-    // runtime's identity needs a regular file to name; the refusal comes before anything runs it.
+    // A refused legacy runtime request names a regular fixture file; the gateway never runs it.
     const standIn = resolve(dirname(evidencePath), "legacy-server-stand-in.js");
     await writeFile(standIn, "process.exit(97);\n", { mode: 0o600 });
     const mismatches = [

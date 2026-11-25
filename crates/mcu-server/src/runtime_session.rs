@@ -1,15 +1,10 @@
-use super::{
-    MigrationServer, engine_call::EngineCaller, js_native::NativeJsBridge,
-    production_catalog::Catalog, production_shape::ResultShape,
-};
+use super::{MigrationServer, production_catalog::Catalog, production_shape::ResultShape};
 use mcu_engine::{
     EngineRequest, EngineResponse, EngineService, EngineSocketClient, RequestControl,
 };
-use mcu_js::JsSession;
 use mcu_protocol::TraceContext;
 use mcu_telemetry::Telemetry;
 use std::{
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -20,7 +15,6 @@ pub(super) struct SessionFactory {
     pub telemetry: Telemetry,
     pub engine: Arc<dyn EngineService>,
     pub remote_engine: Option<EngineSocketClient>,
-    pub socket: Option<PathBuf>,
     pub migration_probe: bool,
     pub catalog: Arc<Catalog>,
 }
@@ -75,29 +69,11 @@ impl SessionFactory {
         }
         let lifetime = CancellationToken::new();
         let client_label = Arc::new(Mutex::new(None));
-        let native_bridge = Arc::new(NativeJsBridge {
-            caller: EngineCaller {
-                engine: self.engine.clone(),
-                remote_engine: self.remote_engine.clone(),
-                lifetime: lifetime.clone(),
-                session_id: session_id.clone(),
-                telemetry: self.telemetry.clone(),
-                client_label: client_label.clone(),
-                fence: Default::default(),
-            },
-            runtime: tokio::runtime::Handle::current(),
-            observations: Mutex::new(Default::default()),
-            cells: Default::default(),
-            images: Mutex::new(Default::default()),
-            production_compatibility: !self.migration_probe,
-            browser: mcu_browser::BrowserSession::new(session_id.clone(), self.socket.as_deref()),
-        });
         Ok(MigrationServer {
             telemetry: self.telemetry.clone(),
             engine: self.engine.clone(),
             remote_engine: self.remote_engine.clone(),
-            javascript: JsSession::new(native_bridge.clone(), lifetime.clone()),
-            native_bridge,
+            publication_fence: Default::default(),
             migration_probe: self.migration_probe,
             catalog: self.catalog.clone(),
             result_shape,
@@ -113,24 +89,6 @@ impl SessionFactory {
 
 pub(super) async fn cleanup(server: MigrationServer) -> Result<(), String> {
     server.lifetime.cancel();
-    server.javascript.reset();
-    server.javascript_settled().await.map_err(|error| {
-        format!(
-            "JavaScript publication drain did not settle: {}",
-            error.message
-        )
-    })?;
-    server
-        .javascript
-        .wait_for_idle(Duration::from_secs(10))
-        .await
-        .map_err(|error| format!("JavaScript cleanup did not settle: {}", error.message))?;
-    server
-        .native_bridge
-        .browser
-        .shutdown()
-        .await
-        .map_err(|error| format!("browser cleanup did not settle: {error}"))?;
     let owner_lost = || {
         server
             .remote_engine

@@ -14,7 +14,6 @@ const SCHEMA_VERSION: u8 = 1;
 const CHECKS: &[&str] = &[
     "accessibility",
     "app",
-    "browsers",
     "clients",
     "consent",
     "gateway",
@@ -156,7 +155,6 @@ fn manifest(args: &Arguments) -> Result<Value> {
         "counts": {
             "clientsRegistered": count(&report, "clients", "clients", "registered"),
             "skillsPresent": count(&report, "skill", "targets", "present"),
-            "browsersRegistered": count(&report, "browsers", "browsers", "registered"),
         },
         "telemetry": telemetry,
     }))

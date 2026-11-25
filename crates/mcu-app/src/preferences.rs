@@ -98,7 +98,7 @@ fn cf_value(value: &Value) -> Result<CFType, String> {
 }
 pub fn read() -> Result<Value, String> {
     let dict = dictionary()?;
-    let mut result = json!({"cursorScale":1.0,"cursorColor":"wallpaper","cursorLabel":"client","cursorThinking":true,"clickRipples":true,"windowShadow":true,"menuBarAlways":false,"soundsEnabled":false,"soundName":"Tink","soundEvents":["finished","blocked","stopped"],"blockedApps":[],"blockedSites":[],"blockPasswordManagers":false,"blockFinance":false,"blockDeveloperTools":false,"rustHistoryDays":30,"rustHistoryEnabled":true,"rustCursorEnabled":true});
+    let mut result = json!({"cursorScale":1.0,"cursorColor":"wallpaper","cursorLabel":"client","cursorThinking":true,"clickRipples":true,"windowShadow":true,"menuBarAlways":false,"soundsEnabled":false,"soundName":"Tink","soundEvents":["finished","blocked","stopped"],"blockedApps":[],"blockPasswordManagers":false,"blockFinance":false,"blockDeveloperTools":false,"rustHistoryDays":30,"rustHistoryEnabled":true,"rustCursorEnabled":true});
     let keys = result
         .as_object()
         .expect("settings defaults")
@@ -146,10 +146,8 @@ pub fn read() -> Result<Value, String> {
             result[key] = json!(fallback);
         }
     }
-    for (key, limit) in [("blockedApps", 500), ("blockedSites", 1000)] {
-        if let Some(rows) = result[key].as_array_mut() {
-            rows.truncate(limit);
-        }
+    if let Some(rows) = result["blockedApps"].as_array_mut() {
+        rows.truncate(500);
     }
     let activity = crate::activity_settings::read()?;
     if let Some(values) = activity.as_object() {
@@ -238,21 +236,6 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
                 .ok_or("Retention must be 1 to 365 days")?;
             value = json!(n);
         }
-        "blockedSites" => {
-            let rows = value
-                .as_array()
-                .filter(|r| r.len() <= 1000)
-                .ok_or("At most 1000 sites")?;
-            let mut sites = Vec::new();
-            for row in rows {
-                let site = mcu_browser::policy::normalize_site(row.as_str().ok_or("Invalid site")?)
-                    .map_err(|_| "Invalid site pattern")?;
-                if !sites.contains(&site) {
-                    sites.push(site);
-                }
-            }
-            value = json!(sites);
-        }
         "blockedApps" => {
             let rows = value
                 .as_array()
@@ -333,7 +316,6 @@ pub fn reset() -> Result<(), String> {
         ("soundName", json!("Tink")),
         ("soundEvents", json!(["finished", "blocked", "stopped"])),
         ("blockedApps", json!([])),
-        ("blockedSites", json!([])),
         ("blockPasswordManagers", json!(false)),
         ("blockFinance", json!(false)),
         ("blockDeveloperTools", json!(false)),

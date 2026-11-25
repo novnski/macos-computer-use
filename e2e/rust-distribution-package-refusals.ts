@@ -15,9 +15,9 @@ import {
 } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
-  extension,
   helper,
   type packageHarness,
+  sha256,
 } from "./rust-distribution-package-support.js";
 import { signForTests } from "./sign.js";
 
@@ -79,11 +79,6 @@ export async function checkRefusals({
   const removed = [
     "Contents/MacOS/mcu-server",
     `${helper}/Contents/MacOS/macos-computer-use-scripts`,
-    `${extension}/background.js`,
-    `${extension}/setup.js`,
-    `${extension}/icon16.png`,
-    `${extension}/icon32.png`,
-    `${extension}/icon128.png`,
     "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
   ];
   for (const path of removed)
@@ -94,8 +89,22 @@ export async function checkRefusals({
     chmod(resolve(app, "Contents/MacOS/mcu-gateway"), 0o644),
   );
   await installRefused("stale-extra", (app) =>
-    writeFile(resolve(app, `${extension}/stale.js`), "stale"),
+    writeFile(resolve(app, "Contents/Resources/mcp/skills/stale.js"), "stale"),
   );
+  await installRefused("declared-javascript", async (app) => {
+    const path = "Contents/Resources/mcp/skills/macos-computer-use/extra.MJS";
+    const bytes = Buffer.from("export {};");
+    await writeFile(resolve(app, path), bytes, { mode: 0o644 });
+    const resource = {
+      path,
+      role: "skill",
+      kind: "file",
+      mode: 0o644,
+      bytes: bytes.length,
+      sha256: sha256(bytes),
+    };
+    await editManifest(app, (value) => value.resources.push(resource));
+  });
   await installRefused("altered-helper", (app) =>
     appendFile(
       resolve(app, `${helper}/Contents/MacOS/macos-computer-use-scripts`),

@@ -10,14 +10,11 @@ import type {
   Reply,
   Row,
   Structured,
-  ZoomMeta,
 } from "./perception.js";
 export async function phase4(suiteContext: {
   until: typeof import("./perception.js").until;
   fixtureState: typeof import("./perception.js").fixtureState;
-  cuaClicks: number;
   check: typeof import("./perception.js").check;
-  jsOutput: typeof import("./perception.js").jsOutput;
   ok: typeof import("./perception.js").ok;
   after: {
     client: Client;
@@ -32,10 +29,7 @@ export async function phase4(suiteContext: {
     }>;
     stderr: () => string;
   };
-  zoomRegion: { x: number; y: number; width: number; height: number };
   dir: typeof import("./perception.js").dir;
-  zoomMeta: ZoomMeta;
-  ocr: typeof import("./perception.js").ocr;
   observe: typeof import("./perception.js").observe;
   textOf: typeof import("./perception.js").textOf;
   interactive: { reply: Reply; row: Row };
@@ -55,15 +49,10 @@ export async function phase4(suiteContext: {
   const {
     until,
     fixtureState,
-    cuaClicks,
     check,
-    jsOutput,
     ok,
     after,
-    zoomRegion,
     dir,
-    zoomMeta,
-    ocr,
     observe,
     textOf,
     interactive,
@@ -75,70 +64,6 @@ export async function phase4(suiteContext: {
     fails,
     command,
   } = suiteContext;
-
-  await until(
-    fixtureState,
-    (value) => value.clicks === cuaClicks + 1,
-    "cua click at a scaled-screenshot pixel",
-  );
-  check("cua click([x,y]) maps scaled pixels to the button", true);
-  const cuaZoom = Buffer.from(
-    jsOutput(
-      await ok(after, "js", {
-        code: `await perception.getScreenshot({emit:false}); var zoomed = await perception.zoom([${zoomRegion.x}, ${zoomRegion.y}, ${zoomRegion.width}, ${zoomRegion.height}], {emit:false}); nodeRepl.write(Buffer.from(zoomed).toString("base64"));`,
-      }),
-    ),
-    "base64",
-  );
-  const cuaZoomPath = resolve(dir, "after-cua-zoom.png");
-  await writeFile(cuaZoomPath, cuaZoom);
-  check(
-    "cua zoom returns the full-density region",
-    validateImage(cuaZoom).width === zoomMeta.pixelWidth &&
-      ocr(cuaZoomPath).some((line) => line.text.includes("Increment")),
-    validateImage(cuaZoom),
-  );
-  const cuaJpeg = jsOutput(
-    await ok(after, "js", {
-      code: `var j = Buffer.from(await perception.getScreenshot({emit:false, format:"jpeg"})); nodeRepl.write(j.subarray(0, 2).toString("hex"));`,
-    }),
-  );
-  const cuaBad = await after.call("js", {
-    code: "await perception.getScreenshot({emit:false, maxLongEdge: 10});",
-  });
-  // The public contract is invalid_input, not a promise to name a particular field.
-  // Exercise the uncaught MCP error and the catchable native code independently.
-  const cuaCaught = await after.call("js", {
-    code: `try { await perception.getScreenshot({emit:false, maxLongEdge: 10}); nodeRepl.write(JSON.stringify({unexpectedSuccess:true})); } catch (error) { nodeRepl.write(JSON.stringify({code:error.code, nativeCode:error.details?.nativeCode})); }`,
-  });
-  const errorText = cuaBad.content
-    .filter(
-      (item): item is Extract<Content, { type: "text" }> =>
-        item.type === "text",
-    )
-    .map((item) => item.text)
-    .join("\n");
-  let caught: { code?: string; nativeCode?: string } | undefined;
-  try {
-    caught = JSON.parse(jsOutput(cuaCaught)) as {
-      code?: string;
-      nativeCode?: string;
-    };
-  } catch {
-    // Preserve the complete malformed or failed reply in the check evidence.
-  }
-  check(
-    "cua passes jpeg through and refuses invalid options",
-    cuaJpeg === "ffd8" &&
-      cuaBad.isError === true &&
-      /\binvalid_input:/.test(errorText) &&
-      !cuaBad.content.some((item) => item.type === "image") &&
-      cuaCaught.isError === false &&
-      caught?.code === "invalid_input" &&
-      caught.nativeCode === "invalid_input" &&
-      !cuaCaught.content.some((item) => item.type === "image"),
-    { cuaJpeg, cuaBad, cuaCaught, caught },
-  );
 
   // Compact observations: text ids are real targets; structuredContent keeps the full JSON.
   const textReply = await observe(after);

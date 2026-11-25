@@ -1,0 +1,248 @@
+//! Guest CLI regressions: accidental smoke suites in an explicit run, lost dependency order,
+//! under-testing mixed or renamed sources, and implicit selection of parked suites.
+//! Crate selection must cover its validating callers, deduplicate explicit overlaps,
+//! and reject unmapped crates without falling back to otherwise unrelated coverage.
+use std::{env, fs, path::Path, process::Command};
+
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+
+fn git(root: &Path, args: &[&str]) -> Result<()> {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args([
+            "-c",
+            "user.name=MCU E2E",
+            "-c",
+            "user.email=plan@example.invalid",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .output()?;
+    ensure!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    let binary = env::current_exe()?;
+    let write = |path: &str| -> Result<()> {
+        let file = repo.join(path);
+        fs::create_dir_all(file.parent().context("Missing fixture parent")?)?;
+        fs::write(file, "// planner fixture\n")?;
+        Ok(())
+    };
+    let mut plan = |name: &str, args: &[&str], expected_error: Option<&str>| -> Result<Value> {
+        let output = Command::new(&binary)
+            .current_dir(root)
+            .args(["plan", "--source-checkout"])
+            .arg(repo)
+            .args(args)
+            .output()?;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = serde_json::from_slice::<Value>(&output.stdout);
+        evidence.push(
+            json!({"scenario": name, "args": args, "exit": output.status.code(),
+            "plan": stdout.as_ref().ok(), "stderr": stderr}),
+        );
+        if let Some(message) = expected_error {
+            ensure!(
+                !output.status.success() && stderr.contains(message),
+                "{name}: expected {message}"
+            );
+            return Ok(Value::Null);
+        }
+        ensure!(output.status.success(), "{name}: {stderr}");
+        stdout.with_context(|| format!("{name}: invalid plan output"))
+    };
+    git(repo, &["init", "-b", "main"])?;
+    write("native/Shared.swift")?;
+    git(repo, &["add", "."])?;
+    git(repo, &["commit", "-m", "Fixture baseline"])?;
+
+    let baseline = plan("clean checkout", &[], None)?;
+    let full = plan("ordinary matrix", &["--all"], None)?;
+    let image = plan("image crate", &["--crate", "mcu-image"], None)?;
+    ensure!(
+        image["coverage"] == "selected"
+            && image["suites"] == json!(["native-distribution", "rust-display-capture"]),
+        "Unexpected image crate suites"
+    );
+    let schema = plan(
+        "tool schema crate and overlapping suite",
+        &[
+            "--crate",
+            "mcu-tool-schema",
+            "--suite",
+            "native-distribution",
+        ],
+        None,
+    )?;
+    ensure!(
+        schema["coverage"] == "selected"
+            && schema["suites"] == json!(["native-distribution", "rust-search-projection"]),
+        "Unexpected tool schema crate suites"
+    );
+    let all_image = plan(
+        "ordinary matrix plus image crate",
+        &["--all", "--crate", "mcu-image"],
+        None,
+    )?;
+    let mut expected_all = full["suites"]
+        .as_array()
+        .context("Missing ordinary suites")?
+        .clone();
+    for suite in image["suites"].as_array().context("Missing image suites")? {
+        if !expected_all.contains(suite) {
+            expected_all.push(suite.clone());
+        }
+    }
+    ensure!(
+        all_image["coverage"] == "full-ordinary" && all_image["suites"] == json!(expected_all),
+        "Full matrix lost crate coverage"
+    );
+    plan(
+        "unmapped crate",
+        &["--crate", "mcu-engine"],
+        Some("Unsupported crate mcu-engine"),
+    )?;
+    plan(
+        "missing crate",
+        &["--crate"],
+        Some("--crate requires a crate name"),
+    )?;
+    plan(
+        "unknown suite",
+        &["--suite", "constructor"],
+        Some("Unknown suite"),
+    )?;
+    let paired = plan(
+        "approved performance pair",
+        &[
+            "--suite",
+            "rust-action-perf",
+            "--approved",
+            "--max-usd",
+            "1",
+        ],
+        None,
+    )?;
+    ensure!(
+        paired["suites"] == json!(["rust-action-perf-main", "rust-action-perf"]),
+        "Unexpected paired suites"
+    );
+
+    for path in [
+        "e2e/rust-press.ts",
+        "e2e/protocol.ts",
+        "scripts/workflow-prepared.ts",
+        "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs",
+        "crates/mcu-engine/src/substitutions/preferences.inc.rs",
+    ] {
+        write(path)?;
+    }
+    let known = plan("mixed known changes", &[], None)?;
+    let mut expected: Vec<String> = serde_json::from_value(baseline["suites"].clone())?;
+    expected.extend(
+        [
+            "rust-press",
+            "protocol",
+            "workflow-prepared",
+            "rust-capture-confirmation",
+            "rust-type-text-d3",
+        ]
+        .map(str::to_owned),
+    );
+    expected.sort();
+    let mut actual: Vec<String> = serde_json::from_value(known["suites"].clone())?;
+    actual.sort();
+    ensure!(
+        known["coverage"] == "selected" && actual == expected,
+        "Unexpected mixed change coverage"
+    );
+
+    let original = "native/Shared.swift";
+    let renamed = "docs/renamed\nsource.md";
+    fs::create_dir(repo.join("docs"))?;
+    git(repo, &["mv", original, renamed])?;
+    let moved = plan("runtime source renamed into docs", &[], None)?;
+    let paths = moved["changed"]
+        .as_array()
+        .context("Missing changed paths")?;
+    ensure!(
+        moved["coverage"] == "full-ordinary"
+            && moved["suites"] == full["suites"]
+            && [original, renamed]
+                .iter()
+                .all(|p| paths.contains(&json!(p))),
+        "Rename lost coverage or a filename"
+    );
+    let focused = plan(
+        "explicit overrides mixed changes",
+        &[
+            "--suite",
+            "protocol",
+            "--suite",
+            "rust-press",
+            "--suite",
+            "protocol",
+        ],
+        None,
+    )?;
+    ensure!(
+        focused["coverage"] == "selected" && focused["suites"] == json!(["protocol", "rust-press"]),
+        "Unexpected focused suites"
+    );
+    git(repo, &["mv", renamed, original])?;
+
+    let shared = "scripts/vm-unknown.ts";
+    write(shared)?;
+    ensure!(
+        plan("unknown shared runner", &[], None)?["coverage"] == "full-ordinary",
+        "Shared runner lost coverage"
+    );
+    fs::remove_file(repo.join(shared))?;
+    write("e2e/rust-recording.ts")?;
+    let parked = plan("parked suite change", &[], None)?;
+    ensure!(
+        !parked["suites"]
+            .as_array()
+            .context("Missing parked selection")?
+            .contains(&json!("rust-recording")),
+        "Parked suite selected implicitly"
+    );
+    Ok(())
+}
+
+pub fn run(root: &Path, artifact: &Path) -> Result<()> {
+    ensure!(
+        env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1"),
+        "verify-plan is guest-only"
+    );
+    let vm = Command::new("/usr/sbin/sysctl")
+        .args(["-n", "kern.hv_vmm_present"])
+        .output()?;
+    ensure!(
+        vm.status.success() && vm.stdout.trim_ascii() == b"1",
+        "verify-plan is guest-only"
+    );
+    let artifact = root.join(artifact);
+    let dir = artifact.parent().context("Expected an evidence file")?;
+    fs::create_dir_all(dir)?;
+    let mut evidence = Vec::new();
+    let result = scenarios(root, &mut evidence);
+    let receipt = json!({"outcome": if result.is_ok() { "passed" } else { "failed" },
+        "failure": result.as_ref().err().map(|err| format!("{err:#}")), "checks": evidence});
+    let file = tempfile::NamedTempFile::new_in(dir)?;
+    serde_json::to_writer_pretty(file.as_file(), &receipt)?;
+    file.persist(&artifact)?;
+    result
+}

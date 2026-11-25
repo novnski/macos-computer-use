@@ -141,8 +141,6 @@ const tokens = (bytes: number) => Math.round(bytes / 4);
 
 // The reviewed hints (docs/features/protocol.md, item 15): readOnly, destructive, idempotent, openWorld.
 const expected: Record<string, [boolean, boolean, boolean, boolean]> = {
-  js: [false, true, false, true],
-  js_reset: [false, false, true, false],
   turn_ended: [false, false, true, false],
   macos_feedback: [true, false, true, false],
   macos_permissions: [true, false, true, false],
@@ -355,28 +353,6 @@ try {
       },
     );
   });
-
-  // Result links never replace a cell's output; the cell runtime cuts it at 24 KB with its own
-  // note (docs/features/tool-loop.md, section 2e).
-  await step(
-    "js output is the cell's own: no link, the cell's cap",
-    async () => {
-      const cell = await call(claude, "js", {
-        code: 'nodeRepl.write("x".repeat(70000))',
-        timeout_ms: 20000,
-      });
-      const text = cell.texts.join("");
-      check(
-        "a 70,000-character js output gets no link and is cut by the cell's 24 KB cap",
-        cell.links.length === 0 &&
-          text.includes(
-            "[output truncated: 70,000 bytes of text, the first 24,576 shown",
-          ) &&
-          text.length < 26000,
-        text.length,
-      );
-    },
-  );
 
   await step("gateway: the whole text as a private file", async () => {
     const gateway = await connect(

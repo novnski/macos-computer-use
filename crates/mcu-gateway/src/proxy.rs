@@ -319,14 +319,6 @@ fn tool_timeout(name: &str, arguments: &Map<String, Value>) -> u64 {
             Value::from(batch_budget(arguments)),
         )]));
     }
-    if name == "js" || name == "mcu_rust_js" {
-        let timeout = positive(arguments.get("timeout_ms")).unwrap_or(30_000);
-        return if name == "mcu_rust_js" {
-            timeout.min(300_000)
-        } else {
-            timeout
-        };
-    }
     native_timeout(arguments)
 }
 

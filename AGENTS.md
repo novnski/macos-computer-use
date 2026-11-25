@@ -1,13 +1,65 @@
 # macOS Computer Use MCP
 
+## From a feature request to a verified change
+
+The requester supplies the desired outcome and any product constraints. The agent owns
+code discovery, implementation, verification and recovery from routine failures.
+Ask the requester when a product decision changes the outcome or an action needs
+their authorization. Routine choices of files, crates and suites belong to the agent.
+
+1. Identify the observable behavior that must change and the failure that would prove
+   it is wrong. Find the public entry point and the nearest E2E that exercises it.
+   If coverage is missing, add a repeatable case with independent readback.
+   Inspect the working tree before editing so other work survives.
+2. Follow the operation to its owner. Start with the table below, then follow the actual
+   call across process boundaries when necessary. Use the project's guarded crate
+   check during editing.
+3. Plan coverage with `./scripts/mcu-dev plan`. Read its JSON `coverage`, `suites`,
+   `changed` and `reasons`. For a known feature, pass `--crate <name>` or
+   `--suite <name>`. Explicit selection overrides other working-tree changes.
+   [The suite registry](scripts/vm-suites.json) supplies the supported crate mappings,
+   suite names and prerequisites. For a shared change, inspect the automatic plan
+   and include affected consumers.
+4. Run `bun run vm verify` with the chosen selectors. Repeat `--suite` to batch related
+   work in one guest boot. The gate runs host checks and builds before guest execution.
+   For multiple runs against identical inputs, `bun run vm prepare` prints a receipt
+   accepted by `verify --prepared <path>`. A preparation receipt proves host preparation
+   only. Use `verify --all` for the ordinary release matrix.
+5. Read the `result.json` path printed by **this invocation**. Check the exit status,
+   `outcome`, `source.digest`, executed `suites`, and the receipt for the behavior
+   under test. For UI actions, verify the fixture's state after the action. On failure,
+   read the failing step's log, fix or isolate the cause, and rerun the affected scope.
+   Report the observed result, its evidence path and any scope still blocked.
+
+| Behavior in the request | Start in |
+| --- | --- |
+| Observe, capture, native input, permissions, target and session authority | `crates/mcu-engine` |
+| MCP dispatch, public results and publication | `crates/mcu-server` |
+| Input schema and profile selection | `crates/mcu-tool-schema` |
+| Image decoding and bounds | `crates/mcu-image` |
+| Menu-bar app, settings and operator controls | `crates/mcu-app` |
+| CLI commands, diagnosis, installation and rollback | `crates/mcu-cli` |
+| Reconnecting clients and session routing | `crates/mcu-gateway` |
+| Shared wire framing and deadlines | `crates/mcu-protocol` |
+| AppleScript helper | `crates/mcu-scripts` |
+| Text substitution guard | `crates/mcu-substitution-guard` |
+| Trace output | `crates/mcu-telemetry` |
+| Product packaging, plan selection and native distribution verification | `crates/mcu-dev` |
+
+## Product boundaries
+
 Independent macOS computer-use server. Never depend on Codex, ChatGPT, Luna,
 their binaries, private sockets, credentials, or JavaScript packages at runtime.
 Research artifacts stay outside the distributable implementation.
 
-Use Bun, TypeScript, the official MCP SDK, and a Swift worker. Prefer public macOS APIs;
-isolate any undocumented behavior with provenance and explicit runtime/E2E coverage.
-Run `bun run build`, `bun run check`, and `bun run e2e` after changes.
-Use end-to-end tests against the included native fixture; do not add unit tests.
+Implement new product, build, and test-runner behavior in Rust. Use a native macOS
+API or C/C++ library when the feature calls for it. Give cohesive features their own
+crate when they can compile independently. Keep dependencies pointing from the app
+toward feature crates. The distributed app contains native executables and resources. Keep script engines,
+JXA, browser extensions and Node-backed runtime fallbacks out of it. Browser windows use native macOS APIs. Use `./scripts/mcu-dev app` for the product build.
+Prefer public macOS APIs and cover undocumented behavior with provenance and E2Es.
+The VM verification gate owns the build and E2E sequence. Use end-to-end tests
+against the included native fixture; do not add unit tests.
 UI verification requires Accessibility permission; report blocked verification honestly.
 Do not replay actions after uncertain results. Observe again before deciding what to do.
 Do not push, publish, or change another repository without authorization.
@@ -31,11 +83,10 @@ Never clone/pull/create a VM during routine testing or recovery.
    target, run `mbx setup/adopt/clean`, or delete another worker's outputs. Inspect
    `bun run build:status`; the fork collects automatically. `bun run build:gc`
    only collects the project action store when explicitly using legacy mbx.
-2. Run `bun run vm run 27 vm-workflow native <touched-suites...>`. This runs host checks,
-   Rust lint, eval typecheck and the build BEFORE boot, then refreshes the existing guest,
-   verifies permissions, runs the selected E2Es and stops it, retaining a session report.
-   No suite arguments selects the full ordinary matrix; use it for final release validation,
-   not after each small edit.
+2. Use the selected verification gate above. Native GUI suites refresh the existing
+   guest and verify its grants. Selecting `native-distribution` alone verifies the
+   packaged binaries in a private guest directory. Both paths stop the VM and retain
+   a session report.
 3. `bun run vm refresh 27` reinstalls an existing build in place and verifies grants.
    Guest grants are automatic because SIP is off in this guest. Never change host permissions,
    security or VPN settings.
