@@ -19,31 +19,38 @@ if (
 )
   throw new Error("rust-production is VM-only");
 const headed = process.argv.includes("--headed");
+const measure = process.argv.includes("--measure-interaction");
 const h = await harness({
-  suite: headed ? "rust-presentation" : "rust-production",
+  suite: measure
+    ? "native-interaction-loop"
+    : headed
+      ? "rust-presentation"
+      : "rust-production",
 });
 const socket = socketPath("production-engine.sock");
 const ready = resolve(h.privateDir, "ready");
 const stop = resolve(h.privateDir, "stop");
 const trace = resolve(h.privateDir, "host.jsonl");
+const ownerEnv = privateEngineEnvironment(
+  h.root,
+  {
+    ...processEnv(),
+    MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
+    MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(h.privateDir, "activity"),
+    MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
+      "dev.novnski.macos-computer-use.worker.e2e",
+    MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
+    MACOS_COMPUTER_USE_READY_FILE: ready,
+    MACOS_COMPUTER_USE_STOP_FILE: stop,
+    MACOS_COMPUTER_USE_TRACE_FILE: trace,
+    MACOS_COMPUTER_USE_LOG_STDERR: "0",
+  },
+  headed ? "app" : "engine-host",
+);
+const ownerStarted = performance.now();
 const host = spawn(appBinary(h.root), headed ? [] : ["--engine-host"], {
   cwd: h.root,
-  env: privateEngineEnvironment(
-    h.root,
-    {
-      ...processEnv(),
-      MACOS_COMPUTER_USE_RUST_APP_PREVIEW: "1",
-      MACOS_COMPUTER_USE_ACTIVITY_DIR: resolve(h.privateDir, "activity"),
-      MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN:
-        "dev.novnski.macos-computer-use.worker.e2e",
-      MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
-      MACOS_COMPUTER_USE_READY_FILE: ready,
-      MACOS_COMPUTER_USE_STOP_FILE: stop,
-      MACOS_COMPUTER_USE_TRACE_FILE: trace,
-      MACOS_COMPUTER_USE_LOG_STDERR: "0",
-    },
-    headed ? "app" : "engine-host",
-  ),
+  env: ownerEnv,
   stdio: ["ignore", "ignore", "pipe"],
 });
 let hostError = "";
@@ -57,27 +64,59 @@ try {
     Boolean,
     "Rust engine ready",
   );
-  await verifyProductionCatalog(
-    h.root,
-    socket,
-    h.fixture.pid,
-    resolve(h.privateDir, "production-catalog.json"),
-    h.readState,
-  );
-  h.scenarios.push({
-    scenario: "public MCP catalog, native actions and image readback",
-    evidence: "private/production-catalog.json",
-  });
-  await verifyProductionWorker(
-    h.root,
-    socket,
-    h.fixture.pid,
-    resolve(h.privateDir, "production-worker.json"),
-  );
-  h.scenarios.push({
-    scenario: "native worker stdio and socket transport",
-    evidence: "private/production-worker.json",
-  });
+  const ownerReadyMs = performance.now() - ownerStarted;
+  if (measure) {
+    const evidence = resolve(h.artifact, "interaction.json");
+    execFileSync(
+      resolve(h.root, "dist/mcu-dev"),
+      [
+        "measure-interaction",
+        "--fixture-state",
+        resolve(h.privateDir, "fixture.json"),
+        "--evidence",
+        evidence,
+      ],
+      {
+        env: {
+          ...ownerEnv,
+          MACOS_COMPUTER_USE_APP_PATH: resolve(appBinary(h.root), "../../.."),
+        },
+        cwd: h.root,
+        timeout: 180_000,
+        stdio: "inherit",
+      },
+    );
+    const result = JSON.parse(await readFile(evidence, "utf8"));
+    assert.equal(result.outcome, "passed");
+    h.scenarios.push({
+      scenario: "connected public observe, click and readback",
+      ownerReadyMs,
+      evidence: "interaction.json",
+      ...result.summary,
+    });
+  } else {
+    await verifyProductionCatalog(
+      h.root,
+      socket,
+      h.fixture.pid,
+      resolve(h.privateDir, "production-catalog.json"),
+      h.readState,
+    );
+    h.scenarios.push({
+      scenario: "public MCP catalog, native actions and image readback",
+      evidence: "private/production-catalog.json",
+    });
+    await verifyProductionWorker(
+      h.root,
+      socket,
+      h.fixture.pid,
+      resolve(h.privateDir, "production-worker.json"),
+    );
+    h.scenarios.push({
+      scenario: "native worker stdio and socket transport",
+      evidence: "private/production-worker.json",
+    });
+  }
   if (headed) {
     await eventually(
       async () =>

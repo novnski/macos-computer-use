@@ -57,6 +57,11 @@
     ["rust-distribution-installers", "bun e2e/rust-distribution-installers.ts"],
     ["rust-distribution-package", "bun e2e/rust-distribution-package.ts"],
     ["rust-foundation", "bun e2e/rust-foundation.ts"],
+    [
+      "native-interaction-loop",
+      "bun e2e/rust-production.ts --measure-interaction",
+      "explicit"
+    ],
     ["rust-production", "bun e2e/rust-production.ts"],
     ["rust-presentation", "bun e2e/rust-production.ts --headed", "parked"],
     ["rust-telemetry", "bun e2e/rust-telemetry.ts"],

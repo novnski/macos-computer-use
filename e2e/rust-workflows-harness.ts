@@ -52,6 +52,7 @@ export async function harness(
   options: {
     suite?:
       | "rust-workflows"
+      | "native-interaction-loop"
       | "rust-production"
       | "rust-late-ax-negatives"
       | "rust-presentation"

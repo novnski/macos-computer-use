@@ -2,8 +2,10 @@ mod check_catalog;
 mod check_sources;
 mod contract;
 mod guest_distribution;
+mod interaction;
 mod inventory;
 mod macho;
+mod mcp;
 mod package;
 mod provenance;
 mod resources;
@@ -19,6 +21,7 @@ mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
+mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -84,6 +87,14 @@ fn run() -> Result<()> {
         }
         "check-catalog" if rest.is_empty() || rest == ["--report"] => {
             check_catalog::run(&root, !rest.is_empty())
+        }
+        "measure-interaction"
+            if rest.len() == 4 && rest[0] == "--fixture-state" && rest[2] == "--evidence" =>
+        {
+            interaction::run(
+                std::path::Path::new(&rest[1]),
+                std::path::Path::new(&rest[3]),
+            )
         }
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {
             verify_native::run(&root, std::path::Path::new(&rest[1]))

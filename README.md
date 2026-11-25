@@ -23,6 +23,7 @@ under `crateSuites`. Use `--suite NAME`
 to run one suite, or repeat it to batch suites. Explicit suites include their declared
 prerequisites. `verify --plan` previews automatic
 coverage for local edits. `verify --all` selects the full ordinary release matrix.
+The [native interaction loop](docs/features/interaction-loop.md) measures one public observe, click and independent readback against the app-owned engine.
 Performance lanes require explicit approval and a cost cap. Each session retains
 source and build receipts and timings. All worktrees use the same macOS 27 VM.
 See [workflow maintenance](docs/features/workflow-maintenance.md) and
