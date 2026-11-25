@@ -145,6 +145,7 @@ const serverTransport = (traceFile: string) =>
     command: resolve(root, "dist/mcu-server"),
     env: migrationProbeEnvironment({
       ...processEnv(),
+      MACOS_COMPUTER_USE_TOOL_PROFILE: "full",
       MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
       MACOS_COMPUTER_USE_ENGINE_SOCKET: socketPath,
       MACOS_COMPUTER_USE_TRACE_FILE: traceFile,
@@ -295,8 +296,32 @@ try {
   });
   await clientA.connect(transportA);
   await clientB.connect(transportB);
+  // Public reads and probe reads share the same app-owned engine.
+  const publicRead = async (name: string) => {
+    const reply = await clientA.callTool({ name, arguments: {} });
+    const text = reply.content.find((row) => row.type === "text")?.text ?? "";
+    assert.notEqual(reply.isError, true, text);
+    return (reply.structuredContent ?? JSON.parse(text)).data;
+  };
+  const inventory = await publicRead("macos_list_apps");
+  assert.ok(
+    inventory.apps.some(
+      (row: { pid: number; bundleId: string; isRunning: boolean }) =>
+        row.pid === fixture?.pid && row.bundleId === bundleId && row.isRunning,
+    ),
+  );
+  const permissions = await publicRead("macos_permissions");
+  assert.equal(permissions.accessibility, true);
+  assert.equal(
+    permissions.pid,
+    app.pid,
+    "permissions identify the app-owned engine",
+  );
+  const initial = await observe(clientA);
+  assert.equal(initial.app.pid, fixture.pid);
   observationA = await observe(clientA);
   observationB = await observe(clientB);
+  assert.notEqual(initial.observationId, observationA.observationId);
   assert.equal(observationA.app.pid, fixture.pid);
   assert.equal(observationB.app.pid, fixture.pid);
   assert.notEqual(observationA.observationId, observationB.observationId);
@@ -401,8 +426,8 @@ const mcpEngineSpans = appEngineSpans.filter(
 const operationCount = (operation: string) =>
   mcpEngineSpans.filter((event) => event.fields?.operation === operation)
     .length;
-// Two direct observes plus JS native.observe, the cross-session and the accepted press, JS listApps and
-// getState's permission read. The only other MCP children are publication commits.
+// Three observes, one cross-session refusal and one accepted press. Lifecycle status
+// returns before engine span admission; the permission result independently checks its PID.
 assert.deepEqual(
   {
     observe: operationCount("engine.observe"),
@@ -420,7 +445,13 @@ assert.deepEqual(
         ].includes(event.fields?.operation ?? ""),
     ).length,
   },
-  { observe: 3, press: 2, inventory: 1, permissions: 1, other: 0 },
+  {
+    observe: 3,
+    press: 2,
+    inventory: 1,
+    permissions: 1,
+    other: 0,
+  },
   JSON.stringify(mcpEngineSpans),
 );
 assert.ok(
