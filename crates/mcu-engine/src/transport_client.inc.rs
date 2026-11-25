@@ -64,7 +64,7 @@ impl EngineSocketClient {
                 "mismatched engine health reply".into(),
             ));
         };
-        let owner = owner_from_health(&health)
+        let owner = EngineOwner::from_health(&health)
             .ok_or_else(|| EngineError::Transport("invalid engine health owner".into()))?;
         self.owner
             .expected

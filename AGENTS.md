@@ -6,6 +6,9 @@ The requester supplies the desired outcome and any product constraints. The agen
 code discovery, implementation, verification and recovery from routine failures.
 Ask the requester when a product decision changes the outcome or an action needs
 their authorization. Routine choices of files, crates and suites belong to the agent.
+In a fresh clone, enable the [tracked commit hook](.githooks/README.md) with
+`git config --local core.hooksPath .githooks`. Run `bun run check:staged-size`
+on the staged changes before committing.
 
 1. Identify the observable behavior that must change and the failure that would prove
    it is wrong. Find the public entry point and the nearest E2E that exercises it.

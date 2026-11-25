@@ -4,8 +4,6 @@
 //! correlation and error envelopes here prevents each process boundary from inventing subtly
 //! different timeout and uncertain-outcome behavior.
 
-pub mod engine;
-
 use std::{
     collections::BTreeMap,
     io::Write,
