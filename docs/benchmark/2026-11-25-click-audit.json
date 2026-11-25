@@ -1,0 +1,678 @@
+{
+  "checkpoint": "9ef0818c48cf29f8461810e0335127a3cb0c34ea",
+  "environment": "macOS 27 arm64 guest, private ad-hoc development bundles, no model calls",
+  "products": {
+    "baseline": {
+      "contentsBytes": 35380117,
+      "buildId": "d4b55a107563f97b",
+      "files": 14,
+      "serverSha256": "b0624f37bc0c1023984d7c0f370dccea50dbd0d37ae4001ea96229306b564787"
+    },
+    "candidate": {
+      "contentsBytes": 35411892,
+      "files": 14,
+      "buildId": "4ac44d035ac58884",
+      "serverSha256": "0536416084992ffdb36075e375ca96c04a08ff5d00bed2d9cccfb18184e1a956"
+    }
+  },
+  "workload": {
+    "archivedTrials": 168,
+    "diagnosticTrials": 252,
+    "trialsPerLaunch": 21,
+    "warmTrialsPerLaunch": 20,
+    "preliminaryValidationTrials": 168,
+    "lockOnlyComparisonTrials": 168,
+    "finalValidationTrials": 168,
+    "excludedUnexportedLockTrials": 168
+  },
+  "historicalWorst": {
+    "order": "BAAB",
+    "run": "checkpoint-b",
+    "i": 2,
+    "click": 1384.71,
+    "total": 1509.09,
+    "engine": 1299.59,
+    "wait": 0,
+    "beforeDelivery": 18.4,
+    "afterDelivery": 1281.2,
+    "settle": 160,
+    "reads": 2,
+    "first": 52,
+    "last": 24,
+    "slowest": 52,
+    "settled": true,
+    "overshoot": 8,
+    "candidate": true,
+    "confirm": false,
+    "extra": 0,
+    "postSettle": 0.32,
+    "deliveryToSettleStart": 1120.88
+  },
+  "diagnostic": {
+    "handler": {
+      "trials": 84,
+      "sampleFileSha256": "f133e106b9ed3ece2fa5abe210d90b86fb9ed0961643041d90b03d9225ef2e2e",
+      "guestReceiptManifestSha256": "54f51c6d56a18fae45f7ae3b91a2f9edd9f69c3c4ac4a436cfbc02c1d76311eb",
+      "phaseMs": {
+        "ax_perform_start..ax_perform_return": {
+          "p50": 101.494,
+          "p95": 108.265,
+          "max": 247.819
+        },
+        "successor_read..successor_read_done": {
+          "p50": 54.263,
+          "p95": 68.551,
+          "max": 98.774
+        },
+        "quiet_start..quiet_done": {
+          "p50": 78.876,
+          "p95": 81.096,
+          "max": 82.3
+        },
+        "lock_clear..lock_cleared": {
+          "p50": 0.052,
+          "p95": 0.105,
+          "max": 49.331
+        }
+      }
+    },
+    "socket": {
+      "trials": 84,
+      "sampleFileSha256": "9af6be1a43adaa1ceb90499650f884237c4420456e8a040c3a2b8604637c17fa",
+      "guestReceiptManifestSha256": "f631af8735ac795f7a8fe012aef1e6a1462e85f0312ad3253467b4b37cf1005a",
+      "phaseMs": {
+        "ax_perform_start..ax_perform_return": {
+          "p50": 101.856,
+          "p95": 122.362,
+          "max": 529.436
+        },
+        "successor_read..successor_read_done": {
+          "p50": 58.54,
+          "p95": 68.494,
+          "max": 189.493
+        },
+        "quiet_start..quiet_done": {
+          "p50": 78.905,
+          "p95": 81.21,
+          "max": 82.602
+        },
+        "lock_clear..lock_cleared": {
+          "p50": 0.05,
+          "p95": 0.078,
+          "max": 537.483
+        }
+      },
+      "fourCallsPerInteraction": {
+        "completedReplyJoinMs": {
+          "p50": 169.473,
+          "p95": 180.638,
+          "max": 190.622
+        },
+        "connectToDispatchMs": {
+          "p50": 33.522,
+          "p95": 43.173,
+          "max": 48.91
+        },
+        "operations": [
+          "engine.perceive",
+          "engine.observation_published",
+          "engine.compatibility_action",
+          "engine.observation_published"
+        ]
+      }
+    },
+    "detail": {
+      "trials": 84,
+      "sampleFileSha256": "673085165725e4c5ffd2d7f848b019070aac1d18904fb88affcbdc695ea077a4",
+      "guestReceiptManifestSha256": "6ceed36febb41c1fc745e36470c91a9af4793eadb8e049ca7a534b71a995ef4d",
+      "phaseMs": {
+        "ax_perform_start..ax_perform_return": {
+          "p50": 101.394,
+          "p95": 103.169,
+          "max": 104.445
+        },
+        "successor_read..successor_read_done": {
+          "p50": 53.63,
+          "p95": 65.223,
+          "max": 74.684
+        },
+        "quiet_start..quiet_done": {
+          "p50": 79.016,
+          "p95": 81.381,
+          "max": 82.922
+        },
+        "lock_clear..lock_cleared": {
+          "p50": 0.045,
+          "p95": 0.094,
+          "max": 32.918
+        },
+        "p_screen..p_snapshot": {
+          "p50": 12.893,
+          "p95": 17.282,
+          "max": 21.914
+        },
+        "focus_inventory..focus_identity": {
+          "p50": 0.517,
+          "p95": 0.781,
+          "max": 1.043
+        }
+      }
+    }
+  },
+  "comparison": {
+    "summary": {
+      "checkpoint": {
+        "warm": 80,
+        "metrics": {
+          "verifiedMs": {
+            "p50": 457.28,
+            "p95": 747.58,
+            "max": 1025.52
+          },
+          "clickMs": {
+            "p50": 333.58,
+            "p95": 542.23,
+            "max": 702.27
+          },
+          "observeMs": {
+            "p50": 121.88,
+            "p95": 161.57,
+            "max": 638.1
+          },
+          "engineActionMs": {
+            "p50": 254.06,
+            "p95": 420.09,
+            "max": 603.59
+          },
+          "successorPollMs": {
+            "p50": 131,
+            "p95": 139,
+            "max": 225
+          },
+          "nativeActionMs": {
+            "p50": 111.94,
+            "p95": 182.48,
+            "max": 441.85
+          },
+          "successorReads": {
+            "p50": 2,
+            "p95": 2,
+            "max": 2
+          },
+          "inputWaitMs": {
+            "p50": 0,
+            "p95": 4,
+            "max": 55
+          },
+          "extraObservations": {
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          }
+        }
+      },
+      "candidate": {
+        "warm": 80,
+        "metrics": {
+          "verifiedMs": {
+            "p50": 251.06,
+            "p95": 262.94,
+            "max": 298.76
+          },
+          "clickMs": {
+            "p50": 230.52,
+            "p95": 241.94,
+            "max": 279.22
+          },
+          "observeMs": {
+            "p50": 20.51,
+            "p95": 22.1,
+            "max": 22.64
+          },
+          "engineActionMs": {
+            "p50": 227.49,
+            "p95": 238.75,
+            "max": 276.0
+          },
+          "successorPollMs": {
+            "p50": 121,
+            "p95": 127,
+            "max": 128
+          },
+          "nativeActionMs": {
+            "p50": 104.53,
+            "p95": 105.89,
+            "max": 132.53
+          },
+          "successorReads": {
+            "p50": 2,
+            "p95": 2,
+            "max": 2
+          },
+          "inputWaitMs": {
+            "p50": 0,
+            "p95": 2,
+            "max": 45
+          },
+          "extraObservations": {
+            "p50": 0,
+            "p95": 0,
+            "max": 0
+          }
+        }
+      }
+    },
+    "runs": [
+      {
+        "order": "ABBA",
+        "build": "checkpoint-a",
+        "verified": {
+          "p50": 454.05,
+          "p95": 823.79,
+          "max": 963.43
+        },
+        "first": 602.14,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "3d2f033a29692ef66ec11a3f207427fe1c8890ca44ca7eedd66513a45796360e",
+          "interaction.json": "7f91860cded1b39d63858c16bc92e9f24253c3b2db925363d1997ea150e9477e",
+          "private/fixture.json": "05bd5772c47473d192dd2330c3a6bb910fcfc013d782343968c8b5b6823702e7",
+          "private/host.jsonl": "11409022eb9e087e94781fbdb6b27d50813d44c73a8b499e6fb44fb7ca944165"
+        }
+      },
+      {
+        "order": "ABBA",
+        "build": "candidate-a",
+        "verified": {
+          "p50": 250.79,
+          "p95": 260.02,
+          "max": 288.72
+        },
+        "first": 341.47,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "956f22010d305634a8ec939b67b6177c68c57a8fc2562eb35c5adf677c9dbf4c",
+          "interaction.json": "93db1cae4499e25683fb4227964d1a306f72c7d3fd58a9c565ad046debb3e663",
+          "private/fixture.json": "15639eae756587bfce29e525f1967aa8bd5127cae79e2598216fac2b3aaf1116",
+          "private/host.jsonl": "8949d81f09d7fa87916efa0241c91d8978b3ca76233a19c2bbd7f3897e2c3b6b"
+        }
+      },
+      {
+        "order": "ABBA",
+        "build": "candidate-b",
+        "verified": {
+          "p50": 250.36,
+          "p95": 262.94,
+          "max": 298.76
+        },
+        "first": 361.51,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "8cb618ebc213d35a7feb69878d268bff359d31c36870f0ffe190b45d9c5c308a",
+          "interaction.json": "223c2db8a558a615899112c2e7ca5382e558ea66bb501f605955d965910a9402",
+          "private/fixture.json": "c018402418d33bcd8a2069f60a17c68d444d0a7eb9e88425f7360abdbeec1288",
+          "private/host.jsonl": "4db2ca6f60c97cc586df53c851aab05373b3b5a529712f51dd17fa85500da674"
+        }
+      },
+      {
+        "order": "ABBA",
+        "build": "checkpoint-b",
+        "verified": {
+          "p50": 457.01,
+          "p95": 510.78,
+          "max": 807.33
+        },
+        "first": 549.16,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "ccb63325f2e1739054b52de6c440ce52d8990d34522ef76e9bc4feb8ac9d7304",
+          "interaction.json": "16e2256a1fcca48cdd7a6e2314c92a1f97db242aecea8db1d46a110f28935f2b",
+          "private/fixture.json": "28b1e97549017d4b86759ffe57ec8c47a1366addf829b795c310c567c932fed2",
+          "private/host.jsonl": "f6ff4de9640d13653affe9628c8c9d945d7093f9579c02df84300060206bb910"
+        }
+      },
+      {
+        "order": "BAAB",
+        "build": "candidate-c",
+        "verified": {
+          "p50": 252.22,
+          "p95": 261.85,
+          "max": 270.57
+        },
+        "first": 330.28,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "fd4139fce73e940a4f384317211c60af82df641383132580f11c59b8633ed9e8",
+          "interaction.json": "0ba61c1557e6bfd04bb877755c6ca85393327a772a10bc5d3d5e3811972aec5b",
+          "private/fixture.json": "12b590aeb7847af514a82f572b72e3c715a93b67c0eae04b261e5b6a2333c089",
+          "private/host.jsonl": "af099098debf4b6c45f44d270bf2b7e4a16dd6f054fbb07ea43ae251f8ed39e8"
+        }
+      },
+      {
+        "order": "BAAB",
+        "build": "checkpoint-c",
+        "verified": {
+          "p50": 455.97,
+          "p95": 548.66,
+          "max": 1025.52
+        },
+        "first": 548.91,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "f666695801264b754077e6f93e8563c6d88bf9814f46f81e37efda3acc40e6c9",
+          "interaction.json": "37b6a95560417642eb6eab0b75f0e10ef191b4b5d882ffffb5f7fc3f809baf1b",
+          "private/fixture.json": "02ae61f045c43a867f46e1fa42e1e114c083bf8a77b9b8b254ed0a6eab816bfe",
+          "private/host.jsonl": "4e6a44720cafa54596bf86d4a9f1c2147799cec8adb4848dc28cfa502f8e2c80"
+        }
+      },
+      {
+        "order": "BAAB",
+        "build": "checkpoint-d",
+        "verified": {
+          "p50": 458.32,
+          "p95": 709.96,
+          "max": 747.58
+        },
+        "first": 552.65,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "430f82d5e1f31d2c2a55b4e1acd5804a217123458f558e319608ada87f83a60f",
+          "interaction.json": "72bb8bfc97942032e5ff27219697af73bd55b1b724d846f1a063bf19c6bf9134",
+          "private/fixture.json": "c92abd4293b4f3b98dbb7b903f059b6f9705d9c6e4edd3d0a8026cdca7bf56e9",
+          "private/host.jsonl": "ce2d66a567a4d1384ab4865f7fbb7c232c6e63859641cfa1e2b784486dab996b"
+        }
+      },
+      {
+        "order": "BAAB",
+        "build": "candidate-d",
+        "verified": {
+          "p50": 250.26,
+          "p95": 256.18,
+          "max": 277.79
+        },
+        "first": 326.06,
+        "fixtureIncrements": 21,
+        "extraObservations": 0,
+        "hashes": {
+          "report.json": "053161f85942cf20416656042a42700872c95d9651aea7e0fb1e661a681b7e99",
+          "interaction.json": "628e6f52a6f44a85d93181d14d4f860dbb4ae5638cc81b5ac99a495e08914c18",
+          "private/fixture.json": "cb6924507eac0e668f5857b36e140cf225c25d41872f8ebd3b85292267e102b0",
+          "private/host.jsonl": "e23314798dfa6a1c8f51e1ece43fb06a85430fbb0f6d3790ee85bd60bbabeb33"
+        }
+      }
+    ],
+    "slowest": {
+      "checkpoint": [
+        {
+          "order": "BAAB",
+          "run": "checkpoint-c",
+          "trial": 19,
+          "traceId": "d2bd9d62-82fd-4f0a-81b5-473bec189459",
+          "fixtureDeliveryMs": 16.4,
+          "afterPollingMs": 0.26,
+          "verifiedMs": 1025.52,
+          "clickMs": 542.23,
+          "observeMs": 483.23,
+          "engineActionMs": 420.09,
+          "successorPollMs": 147,
+          "nativeActionMs": 264.43,
+          "successorReads": 2,
+          "inputWaitMs": 0,
+          "extraObservations": 0
+        }
+      ],
+      "candidate": [
+        {
+          "order": "ABBA",
+          "run": "candidate-b",
+          "trial": 2,
+          "traceId": "fb2af52e-8775-43cd-b744-a0258f393f0c",
+          "fixtureDeliveryMs": 51.01,
+          "afterPollingMs": 0.31,
+          "verifiedMs": 298.76,
+          "clickMs": 279.22,
+          "observeMs": 19.48,
+          "engineActionMs": 276.0,
+          "successorPollMs": 123,
+          "nativeActionMs": 104.91,
+          "successorReads": 2,
+          "inputWaitMs": 45,
+          "extraObservations": 0
+        }
+      ]
+    }
+  },
+  "guards": {
+    "ABBA": {
+      "manifestSha256": "2a9db5ecc460afaac696aeea45ccbb2064067dd884af11be1cf7f9da94bb5840",
+      "suites": {
+        "candidate-a": 0,
+        "candidate-b": 0,
+        "candidate-control": 0,
+        "checkpoint-a": 0,
+        "checkpoint-b": 0,
+        "checkpoint-control": 0,
+        "lock-observer": 0,
+        "previous-client": 0,
+        "previous-owner": 0,
+        "rust-engine-read-cancel": 0,
+        "rust-press": 0
+      },
+      "serverSha256": "9c2409b82c703b6960153808f1c7b56497f61b91a0708065cec5f34e4d3c20f8",
+      "ownership": {
+        "distinctHolders": 8,
+        "idleRecordCleared": true,
+        "malformedRecords": 0,
+        "methods": [
+          "press"
+        ],
+        "passed": true,
+        "sampledRecords": 417
+      }
+    },
+    "BAAB": {
+      "manifestSha256": "ef931ec397368c77b86cd1688587fdbfbb54a307ac05559117c6e90a2a2110b0",
+      "suites": {
+        "batch-transport": 0,
+        "candidate-a": 0,
+        "candidate-b": 0,
+        "checkpoint-a": 0,
+        "checkpoint-b": 0,
+        "lifecycle": 1
+      },
+      "serverSha256": "9c2409b82c703b6960153808f1c7b56497f61b91a0708065cec5f34e4d3c20f8"
+    },
+    "lifecycleRetry": {
+      "outcome": "passed",
+      "manifestSha256": "cc3f5329305be9b30df976223f2813fce531bca5b55e523eeb34b51696f37f82",
+      "firstAttempt": "The fixture rejected the noncanonical /private/tmp path before launching an engine. Repeated unchanged under /Users/Shared."
+    },
+    "final": {
+      "manifestSha256": "889d8a8f841631630cbe9c7f329f29c3997645c0ef8b5f8efff087edcd688795",
+      "suites": {
+        "candidate-a": 0,
+        "candidate-b": 0,
+        "candidate-c": 0,
+        "candidate-control": 0,
+        "candidate-d": 0,
+        "checkpoint-a": 0,
+        "checkpoint-b": 0,
+        "checkpoint-c": 0,
+        "checkpoint-control": 0,
+        "checkpoint-d": 0,
+        "lock-observer": 0,
+        "previous-client": 0,
+        "previous-owner": 1,
+        "rust-engine-lifecycle": 0,
+        "rust-engine-read-cancel": 0,
+        "rust-native-batch-transport": 0,
+        "rust-press": 1,
+        "terminal": 0
+      },
+      "ownership": {
+        "distinctHolders": 3,
+        "idleRecordCleared": true,
+        "malformedRecords": 0,
+        "methods": [
+          "press"
+        ],
+        "passed": true,
+        "sampledRecords": 87
+      },
+      "batchCases": 15,
+      "previousOwnerRetry": {
+        "outcome": "passed",
+        "guestManifestSha256": "dbce8a93762e13c4df741613b09316523fea108c44a30ef161aae33ecfa34602",
+        "firstAttempt": "Previous owner startup missed the five second readiness check before any client request. Same final client, previous owner and unmodified E2E passed in a new guest session."
+      },
+      "pressRetries": {
+        "outcome": "passed twice",
+        "manifestSha256": "c88de15fe1aae6ed04bb386525eadf7db05249f115f569bb5330895d047299b3",
+        "firstAttempt": "A 962 ms gap from publication to two presses exceeded the fixture TTL of 750 ms. Both were refused with zero input. Removed intermediate diagnostic progress writes while authority was live; retained expiry, concurrency and independent fixture assertions."
+      }
+    }
+  },
+  "rustSourcePatchSha256": "4608dd862e1af48c699732779ee97d4dc9faf5e0e6dc455b70ffbf700368cde5",
+  "pressFixtureDriverSha256": "4f8de91bbf3f6b7b4fb4d88482b68cd24b29604123fcadcaf7f9b823a6c988dc",
+  "preliminaryComparison": {
+    "purpose": "Candidate before restoring watchdog ownership reporting during record publication",
+    "warmMetrics": {
+      "checkpoint": {
+        "verifiedMs": {
+          "p50": 450.61,
+          "p95": 500.64,
+          "max": 507.3
+        },
+        "inputWaitMs": {
+          "p50": 0,
+          "p95": 0,
+          "max": 8
+        }
+      },
+      "candidate": {
+        "verifiedMs": {
+          "p50": 254.92,
+          "p95": 368.53,
+          "max": 1028.32
+        },
+        "inputWaitMs": {
+          "p50": 0,
+          "p95": 93,
+          "max": 312
+        }
+      }
+    }
+  },
+  "lockOnlyComparison": {
+    "warmTrialsPerMode": 80,
+    "changedRuntimeFiles": [
+      "action_lock.rs",
+      "action_lock_health.rs"
+    ],
+    "guestManifestSha256": "dbce8a93762e13c4df741613b09316523fea108c44a30ef161aae33ecfa34602",
+    "warmMetrics": {
+      "reuse": {
+        "verifiedMs": {
+          "p50": 261.833,
+          "p95": 431.687,
+          "max": 558.454
+        },
+        "inputWaitMs": {
+          "p50": 0,
+          "p95": 30,
+          "max": 167
+        },
+        "engineActionMs": {
+          "p50": 237.102,
+          "p95": 406.266,
+          "max": 533.653
+        },
+        "nativeActionMs": {
+          "p50": 105.11,
+          "p95": 152.695,
+          "max": 335.593
+        },
+        "successorPollMs": {
+          "p50": 129,
+          "p95": 137,
+          "max": 144
+        },
+        "afterPollingMs": {
+          "p50": 0.268,
+          "p95": 0.34,
+          "max": 2.225
+        }
+      },
+      "truncate": {
+        "verifiedMs": {
+          "p50": 262.435,
+          "p95": 420.125,
+          "max": 1048.673
+        },
+        "inputWaitMs": {
+          "p50": 0,
+          "p95": 0,
+          "max": 50
+        },
+        "engineActionMs": {
+          "p50": 236.988,
+          "p95": 396.042,
+          "max": 1024.02
+        },
+        "nativeActionMs": {
+          "p50": 105.29,
+          "p95": 110.441,
+          "max": 676.56
+        },
+        "successorPollMs": {
+          "p50": 129,
+          "p95": 138,
+          "max": 143
+        },
+        "afterPollingMs": {
+          "p50": 0.268,
+          "p95": 7.406,
+          "max": 205.207
+        }
+      }
+    },
+    "fileOperations": {
+      "unit": "microseconds",
+      "sha256": "f2e9a7dfe8a826850762de447c4dbbd07856be7caa7fd09d8ed0cfdd81277493",
+      "warmTrialsPerMode": 1024,
+      "methods": {
+        "reuse": {
+          "publishNs": {
+            "p50": 1.417,
+            "p95": 1.834,
+            "max": 12.292
+          },
+          "clearNs": {
+            "p50": 1.125,
+            "p95": 1.417,
+            "max": 12.75
+          }
+        },
+        "truncate": {
+          "publishNs": {
+            "p50": 4.75,
+            "p95": 8.042,
+            "max": 19.75
+          },
+          "clearNs": {
+            "p50": 3.958,
+            "p95": 5.416,
+            "max": 16.542
+          }
+        }
+      }
+    }
+  }
+}

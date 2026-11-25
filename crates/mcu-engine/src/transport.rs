@@ -144,6 +144,7 @@ pub struct EngineSocketHost {
     path: PathBuf,
     identity: FileIdentity,
     stopping: Arc<AtomicBool>,
+    accept_wake: UnixStream,
     active: Arc<AtomicUsize>,
     controls: Arc<Mutex<HashMap<Uuid, RequestControl>>>,
     pending_cancels: Arc<Mutex<HashSet<Uuid>>>,
@@ -173,6 +174,8 @@ impl EngineSocketHost {
         let owner = EngineOwner::from_health(&engine.worker_health());
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
+        let (accept_wake, stop_reader) =
+            UnixStream::pair().map_err(|error| EngineError::Transport(error.to_string()))?;
         let active = Arc::new(AtomicUsize::new(0));
         let thread_active = active.clone();
         let controls = Arc::new(Mutex::new(HashMap::new()));
@@ -222,7 +225,22 @@ impl EngineSocketHost {
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(10));
+                            // Either a new connection or host teardown wakes the accept loop.
+                            let mut fds =
+                                [listener.as_raw_fd(), stop_reader.as_raw_fd()].map(|fd| {
+                                    libc::pollfd {
+                                        fd,
+                                        events: libc::POLLIN,
+                                        revents: 0,
+                                    }
+                                });
+                            let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
+                            if ready < 0
+                                && std::io::Error::last_os_error().kind()
+                                    != std::io::ErrorKind::Interrupted
+                            {
+                                break;
+                            }
                         }
                         Err(_) => break,
                     }
@@ -233,6 +251,7 @@ impl EngineSocketHost {
             path,
             identity,
             stopping,
+            accept_wake,
             active,
             controls,
             pending_cancels,
@@ -249,6 +268,7 @@ impl EngineSocketHost {
 impl Drop for EngineSocketHost {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
+        let _ = self.accept_wake.shutdown(Shutdown::Both);
         for control in self
             .controls
             .lock()

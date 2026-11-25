@@ -277,7 +277,7 @@
         element_id: &str,
         typing_deadline: Option<Instant>,
     ) -> Result<ValidatedTarget, EngineError> {
-        if !permissions().accessibility {
+        if !accessibility_granted() {
             return Err(EngineError::AccessibilityNotAllowed);
         }
         let expected = state

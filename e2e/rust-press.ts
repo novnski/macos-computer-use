@@ -181,7 +181,6 @@ try {
 
   await mark("observing_for_press");
   observation = await observe();
-  await mark("observed_for_press");
   assert.match(observation.observationId, /^[0-9a-f-]{36}$/);
   assert.equal(observation.expiresInMs, 750);
   const increment = observation.elements.find(
@@ -195,18 +194,14 @@ try {
   );
 
   // A pre-dispatch refusal sends nothing and leaves the observation usable.
-  await mark("refusing_unknown_element");
   const invalid = await press(observation.observationId, "r999999");
-  await mark("unknown_element_refused");
   invalidText =
     invalid.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(invalid.isError, true, invalidText);
   assert.match(invalidText, /element_not_observed/);
   assert.equal((await readState()).count, 0);
 
-  await mark("pressing_increment");
   const pressed = await press(observation.observationId, increment?.id ?? "");
-  await mark("increment_pressed");
   const pressedText =
     pressed.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(pressed.isError, false, pressedText);
@@ -236,9 +231,7 @@ try {
     "AXPress kept the fixture in background",
   );
 
-  await mark("replaying_consumed_observation");
   const replay = await press(observation.observationId, increment?.id ?? "");
-  await mark("replay_refused");
   replayText = replay.content.find((item) => item.type === "text")?.text ?? "";
   assert.equal(replay.isError, true, replayText);
   assert.match(replayText, /stale_observation/);
@@ -254,7 +247,6 @@ try {
     increment?.id,
     "the same native element keeps its id in the successor",
   );
-  await mark("pressing_from_successor");
   const chained = await press(
     result.observationId ?? "",
     successorIncrement?.id ?? "",
@@ -274,11 +266,9 @@ try {
     (state) => state.count === 2,
     "the successor observation authorizes the next AXPress",
   );
-  await mark("successor_press_completed");
 
   await mark("observing_for_expiry");
   const expiring = await observe();
-  await mark("observed_for_expiry");
   const expiringIncrement = expiring.elements.find(
     (element) => element.identifier === "batch.increment",
   );
@@ -304,7 +294,6 @@ try {
     (element) => element.identifier === "batch.increment",
   );
   assert.ok(concurrentIncrement, "concurrent observation contains Increment");
-  await mark("racing_concurrent_presses");
   const concurrentResults = await Promise.all([
     press(concurrent.observationId, concurrentIncrement?.id ?? ""),
     press(concurrent.observationId, concurrentIncrement?.id ?? ""),

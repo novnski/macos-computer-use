@@ -72,11 +72,11 @@ fn desktop_current_spaces() -> Option<Vec<(u32, i64)>> {
     (!current.is_empty()).then_some(current)
 }
 pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> {
-    if !permissions().accessibility {
+    if !accessibility_granted() {
         return None;
     }
     let hardware_generation = desktop_hardware_generation();
-    let app = applications().ok()?.frontmost?;
+    let app = foreground_application(super::focus::frontmost_pid()?)?;
     let identity = desktop_process_identity(&app).ok()?;
     let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
     let root = AXUIElement::application(app.pid);

@@ -20,7 +20,10 @@ identities across the trial. Any error stops the run without replaying a click.
 
 The suite's `report.json` records owner process startup and the signed product
 identity. Its `interaction.json` records MCP initialization, the first trial,
-20 warm trials, nearest-rank p50 and p95, and extra observations. The end-to-end
+20 warm trials, nearest-rank p50 and p95, and extra observations. Each sample
+retains its engine trace ID, native action duration, engine action duration,
+successor polling duration and read count. The Rust driver reads the private
+owner trace after the trials. The end-to-end
 sample includes observe, click, any extra observation, and independent count
 verification. Foreground checks and fixture compilation are outside that timer.
 Process startup is measured with the current OS caches. These measurements do
@@ -48,3 +51,5 @@ this workload and the mixed-peer checks before promotion. The current experiment
 did not remove the embedded migration engine from the server.
 
 [Per-run timings, package sizes and verified receipt hashes](../benchmark/2026-11-25-native-interaction.json)
+
+[Native click audit, source locations and repeatable verification](../benchmark/2026-11-25-click-audit.md)

@@ -241,13 +241,16 @@
         }
     }
 
-    pub fn permissions() -> Permissions {
+    fn accessibility_granted() -> bool {
         // SAFETY: AXIsProcessTrusted is a parameterless, read-only system permission query.
-        let simulated=super::simulated_missing_grants();
-        let accessibility = !simulated&&unsafe { AXIsProcessTrusted() };
+        !super::simulated_missing_grants() && unsafe { AXIsProcessTrusted() }
+    }
+
+    pub fn permissions() -> Permissions {
+        let accessibility = accessibility_granted();
         Permissions {
             accessibility,
-            screen_recording: !simulated&&ScreenCaptureAccess.preflight(),
+            screen_recording: !super::simulated_missing_grants() && ScreenCaptureAccess.preflight(),
             passive: true,
             screen_capture: capture_consent_snapshot(),
             automation_prompt: if structured_automation_prompt(){super::AutomationPromptDefault::Allow}else{super::AutomationPromptDefault::Never},
@@ -258,6 +261,15 @@
         let mut current = permissions();
         current.screen_capture = capture_consent_status(current.accessibility);
         current
+    }
+
+    fn foreground_application(pid: i32) -> Option<RunningApplication> {
+        let mut front = system_native_application(pid).as_deref().and_then(application)?;
+        if protected_kind(&front).is_some() || is_worker(&front) {
+            return None;
+        }
+        front.active = true;
+        Some(front)
     }
 
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
@@ -272,11 +284,7 @@
             .filter(visible)
             .collect::<Vec<_>>();
         let frontmost = front_pid.and_then(|pid| {
-            let mut front = system_native_application(pid)
-                .as_deref()
-                .and_then(application)
-                .filter(visible)?;
-            front.active = true;
+            let front = foreground_application(pid)?;
             if !running.iter().any(|app| app.pid == pid) {
                 running.push(front.clone());
             }
@@ -330,7 +338,7 @@
         successor_deadline: Option<Instant>,
         prior_elements: Option<&[ObservedElement]>,
     ) -> Result<(Observation, bool), EngineError> {
-        if !permissions().accessibility {
+        if !accessibility_granted() {
             return Err(EngineError::AccessibilityNotAllowed);
         }
         let started = Instant::now();

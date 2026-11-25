@@ -155,8 +155,89 @@ fn trial(peer: &mut Mcp, path: &Path, pid: u32, before: u64, focus: &[u8]) -> Re
     );
     Ok(
         json!({"before":before,"after":expected,"observeMs":observe_ms,"clickMs":click_ms,"clientReadbackMs":visible_ms,
+        "nativeActionMs":action["elapsedMs"].as_f64().context("missing native action duration")?,
         "verifiedMs":verified_ms,"extraObservations":usize::from(!usable)}),
     )
+}
+
+// This private owner handles one sequential click per trial. Join its buffered trace only after
+// the measured trials, so trace reads and flushing cannot inflate the next sample.
+fn attach_owner_timings(samples: &mut [Value]) -> Result<()> {
+    let path = env::var_os("MACOS_COMPUTER_USE_TRACE_FILE").context("owner trace required")?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let bytes = fs::read(&path)?;
+        let mut marks = Vec::new();
+        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+            if !line.ends_with(b"\n") {
+                break; // The owner can still be flushing the tail.
+            }
+            let event: Value = serde_json::from_slice(line)?;
+            if event["component"] == "mcu-app"
+                && (event["event"] == "successor_reads"
+                    || event["fields"]["operation"] == "engine.compatibility_action")
+            {
+                marks.push(event);
+            }
+        }
+        let completed = marks
+            .iter()
+            .filter(|event| event["event"] == "span_end")
+            .count();
+        if completed < samples.len() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(25));
+            continue;
+        }
+        ensure!(
+            completed == samples.len(),
+            "incomplete or ambiguous click trace"
+        );
+        let spans = marks.split_inclusive(|event| event["event"] == "span_end");
+        for (sample, span) in samples.iter_mut().zip(spans) {
+            let [start, polling @ .., end] = span else {
+                anyhow::bail!("incomplete owner span")
+            };
+            ensure!(
+                start["event"] == "span_start"
+                    && end["event"] == "span_end"
+                    && end["fields"]["outcome"] == "success"
+                    && start["spanId"].is_string()
+                    && start["spanId"] == end["spanId"]
+                    && start["processInstanceId"].is_string()
+                    && start["processInstanceId"] == end["processInstanceId"],
+                "ambiguous owner action"
+            );
+            let mut poll_ms = 0;
+            let mut reads = 0;
+            for event in polling {
+                ensure!(
+                    event["event"] == "successor_reads"
+                        && event["processInstanceId"] == start["processInstanceId"],
+                    "ambiguous successor timing"
+                );
+                poll_ms += event["fields"]["elapsedMs"]
+                    .as_u64()
+                    .context("missing successor duration")?;
+                reads += event["fields"]["reads"]
+                    .as_u64()
+                    .context("missing successor reads")?;
+            }
+            sample["traceId"] = json!(end["traceId"].as_str().context("missing trace ID")?);
+            sample["engineActionMs"] = json!(
+                end["fields"]["durationMs"]
+                    .as_f64()
+                    .context("missing engine duration")?
+            );
+            sample["inputWaitMs"] = json!(
+                end["fields"]["inputWaitMs"]
+                    .as_u64()
+                    .context("missing input acquisition duration")?
+            );
+            sample["successorPollMs"] = json!((!polling.is_empty()).then_some(poll_ms));
+            sample["successorReads"] = json!((!polling.is_empty()).then_some(reads));
+        }
+        return Ok(());
+    }
 }
 
 fn measure(path: &Path, report: &mut Value) -> Result<()> {
@@ -223,6 +304,11 @@ fn measure(path: &Path, report: &mut Value) -> Result<()> {
             && front()? == focus,
         "final fixture or foreground mismatch"
     );
+    attach_owner_timings(
+        report["samples"]
+            .as_array_mut()
+            .context("missing trial samples")?,
+    )?;
     warm.sort_by(f64::total_cmp);
     let samples = report["samples"].as_array().unwrap();
     report["summary"] = json!({"firstVerifiedMs":samples[0]["verifiedMs"],"warmSamples":warm.len(),

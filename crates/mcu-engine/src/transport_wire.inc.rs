@@ -252,7 +252,9 @@ fn handle_connection(
                             != 0
                             || peer_closed(&monitor_stream))
                     {
-                        monitor_control.cancel();
+                        if !monitor_done.load(Ordering::Acquire) {
+                            monitor_control.cancel();
+                        }
                         break;
                     }
                     if result < 0
@@ -309,9 +311,9 @@ fn handle_connection(
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&id);
     monitor_done.store(true, Ordering::Release);
-    if let Some(monitor) = monitor {
-        let _ = monitor.join();
-    }
+    // Each connection carries one request. Wake the cloned reader after dispatch completes;
+    // the write half still carries the terminal reply and any pending progress.
+    let _ = stream.shutdown(Shutdown::Read);
     let accepted_shutdown = match &reply.data {
         Some(EngineResponse::Lifecycle(status)) if status.accepted => Some(status.instance_id),
         _ => None,
@@ -329,6 +331,9 @@ fn handle_connection(
     // orphaned. Never publish exit readiness before the accepted reply is attempted.
     if let Some(instance_id) = accepted_shutdown {
         engine.lifecycle_reply_drained(instance_id);
+    }
+    if let Some(monitor) = monitor {
+        let _ = monitor.join();
     }
 }
 

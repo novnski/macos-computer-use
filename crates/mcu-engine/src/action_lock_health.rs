@@ -3,7 +3,7 @@ use crate::{EngineError, RequestControl, health};
 use std::{
     fs::{File, OpenOptions},
     os::unix::{
-        fs::{MetadataExt, OpenOptionsExt},
+        fs::{FileExt, MetadataExt, OpenOptionsExt},
         io::AsRawFd,
     },
     sync::Arc,
@@ -16,33 +16,68 @@ pub(crate) fn path() -> std::path::PathBuf {
             libc::getuid()
         }))
 }
+const EMPTY_RECORD: [u8; 4096] = [b' '; 4096];
+
 pub(crate) struct LockHealth {
+    oversized: bool,
     request: Option<Arc<health::ActiveRequest>>,
 }
 impl LockHealth {
-    pub(crate) fn acquired(file: &File, control: &RequestControl) -> Self {
-        let request = health::lock_request(control);
-        if let Some(request) = &request {
+    pub(crate) fn acquired(file: &File, control: &RequestControl) -> Result<Self, EngineError> {
+        let mut health = Self {
+            request: health::lock_request(control),
+            oversized: false,
+        };
+        // The watchdog must see ownership even if serializing or writing the record stalls.
+        // Drop balances hold on every error before the caller releases the flock.
+        if let Some(request) = &health.request {
             request.hold();
         }
-        let (method, client) = request.as_ref().map_or(
+        let (method, client) = health.request.as_ref().map_or(
             ("native_action", control.activity_client().unwrap_or("")),
             |request| request.lock_labels(),
         );
         let now = uptime_ms();
-        let owner = request.as_ref().and_then(|request| request.owner_receipt());
+        let owner = health
+            .request
+            .as_ref()
+            .and_then(|request| request.owner_receipt());
         let row = serde_json::json!({"pid":std::process::id(),"start":health::process_start(std::process::id() as i32).unwrap_or(0),"since":now,"lockId":uuid::Uuid::new_v4().to_string(),"owner":owner,"deadline":now.saturating_add(control.remaining().unwrap_or(Duration::from_secs(60)).as_millis().min(u128::from(u64::MAX)) as u64),"method":method,"client":client});
-        if let Ok(bytes) = serde_json::to_vec(&row) {
-            unsafe {
-                libc::ftruncate(file.as_raw_fd(), 0);
-                libc::pwrite(file.as_raw_fd(), bytes.as_ptr().cast(), bytes.len(), 0);
+        let unavailable =
+            |error: std::io::Error| EngineError::ActionLockUnavailable(error.to_string());
+        let bytes = serde_json::to_vec(&row)
+            .map_err(|error| EngineError::ActionLockUnavailable(error.to_string()))?;
+        health.oversized = bytes.len() > EMPTY_RECORD.len();
+        let write_record = || -> std::io::Result<()> {
+            // Existing readers accept JSON followed by whitespace. Replace the complete record in
+            // one positional write, so readers cannot see a shorter owner with an older suffix.
+            if health.oversized || file.metadata()?.len() > EMPTY_RECORD.len() as u64 {
+                file.set_len(0)?;
             }
+            let mut slot = EMPTY_RECORD;
+            let record = if health.oversized {
+                bytes.as_slice()
+            } else {
+                slot[..bytes.len()].copy_from_slice(&bytes);
+                &slot
+            };
+            if file.write_at(record, 0)? != record.len() {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            Ok(())
+        };
+        if let Err(error) = write_record() {
+            file.set_len(0).map_err(unavailable)?;
+            return Err(unavailable(error));
         }
-        Self { request }
+        Ok(health)
     }
     pub(crate) fn clear(&mut self, file: &File) {
-        unsafe {
-            libc::ftruncate(file.as_raw_fd(), 0);
+        // A blank slot contains no holder identity. Reuse its allocated blocks on the next action.
+        if self.oversized
+            || !matches!(file.write_at(&EMPTY_RECORD, 0), Ok(n) if n == EMPTY_RECORD.len())
+        {
+            let _ = file.set_len(0);
         }
         if let Some(request) = self.request.take() {
             request.release();
@@ -70,7 +105,7 @@ fn uptime_ms() -> u64 {
         .saturating_add(u64::try_from(value.tv_nsec).unwrap_or(0) / 1_000_000)
 }
 fn holder(file: &File) -> Option<serde_json::Value> {
-    let mut buffer = [0_u8; 4096];
+    let mut buffer = [0_u8; EMPTY_RECORD.len()];
     let count = unsafe {
         libc::pread(
             file.as_raw_fd(),

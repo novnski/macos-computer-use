@@ -81,7 +81,7 @@ impl ActionLock {
             control.check_before_dispatch()?;
             let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
             if result == 0 {
-                let health = crate::action_lock_health::LockHealth::acquired(&file, control);
+                let health = crate::action_lock_health::LockHealth::acquired(&file, control)?;
                 let guard = Self(file, health);
                 // Cancellation can arrive between the precheck and lock acquisition.
                 control.check_before_dispatch()?;
@@ -101,7 +101,7 @@ impl ActionLock {
             }
             if wait.is_zero() {
                 if crate::action_lock_health::recover_abandoned(&file, control)? {
-                    let health = crate::action_lock_health::LockHealth::acquired(&file, control);
+                    let health = crate::action_lock_health::LockHealth::acquired(&file, control)?;
                     return Ok(Self(file, health));
                 }
                 return Err(crate::action_lock_health::busy(&file));

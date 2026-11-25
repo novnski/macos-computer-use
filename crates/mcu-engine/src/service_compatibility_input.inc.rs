@@ -172,7 +172,7 @@ impl LocalEngine {
                             let identity = stored.app.bundle_id.as_deref().unwrap_or(&stored.app.name);
                             EngineError::Remote {
                                 code: "outside_app_window".into(),
-                                message: format!("{} has no window to capture or click by coordinates. Nothing was sent. Use its elements from macos_observe {{app: \"{identity}\"}} instead (a Dock item: macos_click its element to open it, cua performSecondaryAction(index, \"AXShowMenu\") in js for its menu).", stored.app.name),
+                                message: format!("{} has no window to capture or click by coordinates. Nothing was sent. Use its elements from macos_observe {{app: \"{identity}\"}} instead (a Dock item: macos_click its element to open it, use macos_secondary_action in the full tool profile with the observationId, elementId and action \"AXShowMenu\" for its menu).", stored.app.name),
                                 outcome: Outcome::Refused,
                             }
                         } else { EngineError::PointerOutsideWindow });
