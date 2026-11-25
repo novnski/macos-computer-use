@@ -219,6 +219,7 @@
   "crateSuites": {
     "mcu-gateway": ["gateway"],
     "mcu-image": ["native-distribution", "rust-display-capture"],
+    "mcu-protocol": ["rust-engine-ipc", "gateway"],
     "mcu-telemetry": ["rust-telemetry"],
     "mcu-tool-schema": ["native-distribution", "rust-search-projection"]
   },

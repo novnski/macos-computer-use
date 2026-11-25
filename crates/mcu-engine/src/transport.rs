@@ -13,8 +13,8 @@ use std::sync::{
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use mcu_protocol::engine::{EngineOwner, EngineTarget};
 use mcu_protocol::{Outcome, ProtocolError, TraceContext, write_json_line};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
@@ -61,7 +61,9 @@ fn monotonic_nanos() -> Option<u64> {
     )
 }
 
-include!("transport_types.inc.rs");
+type EngineMessage = mcu_protocol::engine::EngineMessage<EngineRequest>;
+type EngineReply = mcu_protocol::engine::EngineReply<EngineResponse>;
+type EngineProgressFrame = mcu_protocol::engine::EngineProgressFrame<crate::BatchProgress>;
 include!("transport_progress.inc.rs");
 include!("transport_health.inc.rs");
 
@@ -73,52 +75,12 @@ pub struct EngineSocketClient {
     owner: Arc<EngineOwnerBinding>,
 }
 
-/// Session destination reported by Health. The socket peer may be a relay.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EngineOwner {
-    pid: i32,
-    process_start: u64,
-    instance_id: Uuid,
-}
-
-impl EngineOwner {
-    fn from_health(health: &crate::WorkerHealth) -> Option<Self> {
-        Some(Self {
-            pid: i32::try_from(health.pid).ok().filter(|pid| *pid > 0)?,
-            process_start: (health.process_start > 0).then_some(health.process_start)?,
-            instance_id: Uuid::parse_str(&health.instance_id).ok()?,
-        })
-    }
-}
-
-// Bind within a required field so a legacy receiver rejects the frame instead of ignoring
-// an unknown optional field. Unbound callers retain the legacy scalar representation.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(untagged)]
-enum EngineTarget<T> {
-    Bound {
-        id: T,
-        #[serde(rename = "expectedOwner")]
-        expected_owner: EngineOwner,
-    },
-    Unbound(T),
-}
-
-impl<T> EngineTarget<T> {
-    fn new(id: T, expected_owner: Option<EngineOwner>) -> Self {
-        match expected_owner {
-            Some(expected_owner) => Self::Bound { id, expected_owner },
-            None => Self::Unbound(id),
-        }
-    }
-
-    fn into_parts(self) -> (T, Option<EngineOwner>) {
-        match self {
-            Self::Bound { id, expected_owner } => (id, Some(expected_owner)),
-            Self::Unbound(id) => (id, None),
-        }
-    }
+fn owner_from_health(health: &crate::WorkerHealth) -> Option<EngineOwner> {
+    Some(EngineOwner {
+        pid: i32::try_from(health.pid).ok().filter(|pid| *pid > 0)?,
+        process_start: (health.process_start > 0).then_some(health.process_start)?,
+        instance_id: Uuid::parse_str(&health.instance_id).ok()?,
+    })
 }
 
 #[derive(Default)]
@@ -170,7 +132,7 @@ impl EngineSocketHost {
         let identity = file_identity(&path)?;
         engine.health.bind_endpoint(&path)?;
         engine.session_socket_bound(&path);
-        let owner = EngineOwner::from_health(&engine.worker_health());
+        let owner = owner_from_health(&engine.worker_health());
         let stopping = Arc::new(AtomicBool::new(false));
         let thread_stop = stopping.clone();
         let active = Arc::new(AtomicUsize::new(0));
