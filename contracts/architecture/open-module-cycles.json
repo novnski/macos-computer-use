@@ -5,7 +5,6 @@
     "mcu-engine:lib:mcu_engine::health"
   ],
   [
-    "mcu-engine:lib:mcu_engine::desktop",
     "mcu-engine:lib:mcu_engine::focus",
     "mcu-engine:lib:mcu_engine::foreground",
     "mcu-engine:lib:mcu_engine::native"

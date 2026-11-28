@@ -40,12 +40,12 @@ impl LocalEngine {
         let interventions = Arc::new(intervention::InterventionMonitor::new());
         let focus_guard = focus::FocusGuard::new();
         let foreground_policy = Arc::new(foreground::ForegroundPolicy::new());
-        let desktop = Arc::new(desktop::DesktopRegistry::new(
-            operator.clone(),
-            interventions.clone(),
-            focus_guard.clone(),
-            foreground_policy.clone(),
-        ));
+        let desktop = Arc::new(desktop::DesktopRegistry::start(|commands, active| {
+            #[cfg(target_os = "macos")]
+            native::desktop_spawn(commands, operator.clone(), interventions.clone(), focus_guard.clone(), foreground_policy.clone(), active);
+            #[cfg(not(target_os = "macos"))]
+            drop((commands, active));
+        }));
         Self {
             health: health::HealthState::new(),
             capture_artifacts: Arc::new(capture_artifact_runtime::CaptureArtifactRuntime::default()),

@@ -1,5 +1,5 @@
 //! Desktop surfaces use one serial owner for remote AX proxies and virtual-display objects.
-use crate::{AppTarget, EngineError, RequestControl, focus, intervention, operator};
+use crate::{AppTarget, EngineError, RequestControl};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, mpsc};
@@ -131,27 +131,12 @@ pub(crate) struct DesktopRegistry {
     active: Arc<std::sync::atomic::AtomicBool>,
 }
 impl DesktopRegistry {
-    pub(crate) fn new(
-        operator: Arc<operator::OperatorState>,
-        interventions: Arc<intervention::InterventionMonitor>,
-        focus: Arc<focus::FocusGuard>,
-        foreground: Arc<crate::foreground::ForegroundPolicy>,
+    pub(crate) fn start(
+        launch: impl FnOnce(mpsc::Receiver<DesktopCommand>, Arc<std::sync::atomic::AtomicBool>),
     ) -> Self {
         let (sender, receiver) = mpsc::channel();
         let active = Arc::new(std::sync::atomic::AtomicBool::new(true));
-        #[cfg(target_os = "macos")]
-        crate::native::desktop_spawn(
-            receiver,
-            operator,
-            interventions,
-            focus,
-            foreground,
-            active.clone(),
-        );
-        #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (receiver, operator, interventions, focus, foreground);
-        }
+        launch(receiver, active.clone());
         Self { sender, active }
     }
     fn call(

@@ -95,3 +95,9 @@ The panel registry owns presentation acknowledgement, session matching, answer c
 ## Operator commands and presentation
 
 AppKit controls, menus, teach panels and sheets send the same typed commands to the GPUI event loop. Their payloads own the dialog permit through asynchronous delivery. App startup shares one journal with the controller, presentation and bounded quit flush. The controller publishes its last accepted settings snapshot separately from the editable window state. The presentation loop reads that snapshot. The previous global also held an unread revision and required asynchronous discovery of the sender. Both are removed. Existing native control identifiers, selectors, modal responses and revision checks stay at their original boundaries.
+
+## Native identity, activation and desktop ownership
+
+Process birth and UID reads share the exact-size kernel query. Session enrollment still rejects a mismatched PID and settled zombies. Existing lock and health receipts keep their saturating microsecond encoding. Installed-bundle discovery owns its ordered directory list, cap, sorting and deduplication. Capture capability advertisement and operation both read the production flag on the capture artifact contract.
+
+Native frontmost-process readback and activation now have a single platform owner. The focus guard and foreground lease decide when restoration is allowed. The engine starts the serial desktop owner with its real operator, intervention, focus and background policies. Its registry retains the sender, activity flag and shutdown behavior. This removes the registry’s construction dependency on four unrelated state owners.
