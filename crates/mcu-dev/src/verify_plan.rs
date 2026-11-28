@@ -65,6 +65,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     };
     git(repo, &["init", "-b", "main"])?;
     write("native/Shared.swift")?;
+    write("literal^{commit}/entry")?;
     git(repo, &["add", "."])?;
     git(repo, &["commit", "-m", "Fixture baseline"])?;
 
@@ -196,7 +197,16 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     // Agents often commit a feature before asking the VM gate to select its suites.
     git(
         repo,
-        &["tag", "-a", "fixture-base", "-m", "comparison baseline"],
+        &[
+            "-c",
+            "tag.gpgSign=true",
+            "tag",
+            "--no-sign",
+            "-a",
+            "fixture-base",
+            "-m",
+            "comparison baseline",
+        ],
     )?;
     git(repo, &["add", "e2e/rust-press.ts"])?;
     git(repo, &["commit", "-m", "Committed press fixture"])?;
@@ -235,6 +245,11 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     plan(
         "comparison base must be a commit",
         &["--base", "HEAD:e2e/rust-press.ts"],
+        Some("comparison base"),
+    )?;
+    plan(
+        "literal path suffix cannot make a tree a comparison commit",
+        &["--base", "HEAD:literal"],
         Some("comparison base"),
     )?;
     plan(

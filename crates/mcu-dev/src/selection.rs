@@ -270,17 +270,10 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                     .next()
                     .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
                     .context(error)?;
-                let commit = super::provenance::git(
-                    root,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        "--end-of-options",
-                        &format!("{revision}^{{commit}}"),
-                    ],
-                )
-                .with_context(|| format!("invalid comparison base {revision:?}"))?;
-                base = Some(commit.trim().to_owned());
+                base = Some(
+                    super::provenance::comparison_commit(root, revision)
+                        .with_context(|| format!("invalid comparison base {revision:?}"))?,
+                );
             }
             "--prepared" => {
                 let path = args

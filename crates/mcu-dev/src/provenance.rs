@@ -12,7 +12,7 @@ pub fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-pub(super) fn git(root: &Path, args: &[&str]) -> Result<String> {
+fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .args(args)
         .current_dir(root)
@@ -26,6 +26,22 @@ pub(super) fn git(root: &Path, args: &[&str]) -> Result<String> {
         String::from_utf8_lossy(&output.stderr).trim_end()
     );
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Resolve the user expression before peeling. In REV:path syntax, a suffix appended
+/// directly to the expression could be interpreted as part of a literal path.
+pub(super) fn comparison_commit(root: &Path, revision: &str) -> Result<String> {
+    let object = git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", revision],
+    )?;
+    let peeled = format!("{}^{{commit}}", object.trim());
+    Ok(git(
+        root,
+        &["rev-parse", "--verify", "--end-of-options", &peeled],
+    )?
+    .trim()
+    .to_owned())
 }
 
 fn file_identity(path: &Path) -> io::Result<(u32, String)> {
