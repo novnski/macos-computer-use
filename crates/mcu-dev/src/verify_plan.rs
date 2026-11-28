@@ -76,6 +76,21 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             && image["suites"] == json!(["native-distribution", "rust-display-capture"]),
         "Unexpected image crate suites"
     );
+    for (requested, expected) in [
+        (vec!["gateway-rust"], vec!["gateway-rust"]),
+        (vec!["gateway", "gateway-rust"], vec!["gateway"]),
+        (vec!["gateway-rust", "gateway"], vec!["gateway"]),
+    ] {
+        let args: Vec<_> = requested
+            .iter()
+            .flat_map(|name| ["--suite", *name])
+            .collect();
+        let selected = plan("standalone and paired compatibility alias", &args, None)?;
+        ensure!(
+            selected["suites"] == json!(expected),
+            "Alias changed for {requested:?}"
+        );
+    }
     let guard = plan(
         "substitution guard crate",
         &["--crate", "mcu-substitution-guard"],

@@ -63,3 +63,7 @@ A separate list of input names in front of a second match forced each new action
 **Accepted.** CFPreferences owns interface keys. The activity JSON store owns its own defaults, including notice position and retention. Settings read and reset consume those ordered entries. Legacy history keys in the public snapshot and updates remain aliases over activity retention and recording.
 
 An operation spanning both stores is not atomic today. Preserve reset's existing order and per-key readback, so a failed write has the same observable boundary. Rewriting a preferences dictionary or JSON file entirely from defaults would erase opaque keys from older and newer clients.
+
+## 12. Keep pre-build suite discovery available
+
+**Accepted.** Both the pre-build VM scripts and the compiled Rust planner project the same registry into an ordinary suite list. Direct VM and guest commands need the list before a host tool may be built. Requiring another compiler or subprocess at module load would change their startup requirements. Keep the short bootstrap projection and compare its ordered output against the real Rust planner in the maintenance gate. A standalone compatibility alias retains its name, and the canonical name takes precedence when both are selected.

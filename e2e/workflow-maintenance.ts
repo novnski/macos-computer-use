@@ -118,9 +118,8 @@ try {
     map.output
       .trim()
       .split("\n")
-      .map((s) => s.split("|")[0])
-      .sort(),
-    [...full.suites].sort(),
+      .map((s) => s.split("|")[0]),
+    full.suites,
   );
   await cli(["verify", "--suite", "unknown", "--plan"], /Unknown suite/);
   await cli(
