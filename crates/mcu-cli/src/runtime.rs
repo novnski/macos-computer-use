@@ -205,13 +205,13 @@ pub struct Worker {
     capture_support: OnceLock<bool>,
 }
 impl Worker {
-    /// App readiness for transport bootstrap only. Passive lifecycle controls use their
-    /// existing stateless path; neither this helper nor those controls enroll a tool owner.
     /// The immutable owner snapshot and launch result from this connection's readiness check.
     pub(super) fn readiness_receipt(&self) -> (&Value, bool) {
         (&self.owner, self.launched)
     }
 
+    /// App readiness for transport bootstrap only. Passive lifecycle controls use their
+    /// existing stateless path; neither this helper nor those controls enroll a tool owner.
     pub fn ensure_ready(args: &Arguments) -> Result<()> {
         Self::prepare_owner(args).map(|_| ())
     }

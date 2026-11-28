@@ -81,3 +81,9 @@ An operation spanning both stores is not atomic today. Preserve reset's existing
 **Accepted by delegated product decision.** A newly appeared foreign window is useful context even without its contents. Ordinary notices carry owner/window metadata, timing, bounds and overlap. Only a validated non-Apple window classified as a system lookalike may publish the existing bounded static text and button labels. Text fields, secure values and foreign action handles remain excluded. If classification cannot finish, emit only metadata. Existing owner/policy exclusions remain in force.
 
 Publishing all successfully read foreign labels conflicted with the ordinary Rust fixture. Removing warning evidence entirely would discard a tested capability. Keep classification and evidence selection together in the foreign-window producer so every public adapter sees the same visibility policy.
+
+## 16. Make transport and diagnostic dependencies directional
+
+**Accepted.** Public errors belong to the error-mapping module; descriptor provenance and native image resolution belong to image output. The server transport owns both connection phases and uses the control protocol's existing framing and health rules. The fenced engine caller privately owns its raw dispatch. The CLI doctor and diagnostics consume a worker's read-only readiness receipt. Direct commands and waits consume selectors. These moves leave serialization, cancellation, public error messages and receipt contents at their existing boundaries.
+
+**Pending larger designs.** The GPUI coordinator, native engine and teaching workflow have remaining mutual dependencies. Extracting a global event enum or introducing a trait solely to remove a graph edge would leave lifecycle and state ownership unresolved. The next design must assign the actual lifetimes as well as their types.
