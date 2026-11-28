@@ -23,7 +23,7 @@ use std::{env, path::PathBuf};
 const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
 mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
-mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
+mcu-dev plan [--base COMMIT] [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
 mcu-dev architecture [--check | --modules]\n\
 mcu-dev check-installed-worker --app PATH\n\

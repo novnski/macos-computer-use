@@ -64,6 +64,7 @@ type Selection = {
   approvedPerformance: boolean;
   costCapUsd: number | null;
   preparedReceipt?: string;
+  baseCommit?: string;
 };
 
 function nativeResult<T>(

@@ -117,3 +117,7 @@ The support build explicitly stages the three Rust examples through the native d
 ## The native developer tool builds the independent pasteboard fixture
 
 The two Swift files remain the independent test oracle. The Rust driver owns compilation, cache validation and staging. It compiles an immutable snapshot of the exact sources recorded in the cache key and signs a private copy with the established fixture identifier and timestamp policy. Cache hits use bytes verified in memory. Compilation, signing and public output updates use one writer per checkout. The support packager receives the same manifest entry and the historical baseline still reads its own pinned sources.
+
+## Verification can follow a committed agent change
+
+The native planner compares the checkout to HEAD by default. Agents that commit before testing can specify `--base COMMIT` on the existing plan or VM verification entry point. Resolve the reference to a commit once, record its object ID, and compare with the working tree so staged, unstaged and untracked edits are also covered. Use the same suite selection, dependencies, release matrix and cost rules for both comparisons. Explicit suite or crate selection keeps its existing precedence.

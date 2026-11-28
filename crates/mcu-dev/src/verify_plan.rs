@@ -193,6 +193,61 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         "Unexpected mixed change coverage"
     );
 
+    // Agents often commit a feature before asking the VM gate to select its suites.
+    git(
+        repo,
+        &["tag", "-a", "fixture-base", "-m", "comparison baseline"],
+    )?;
+    git(repo, &["add", "e2e/rust-press.ts"])?;
+    git(repo, &["commit", "-m", "Committed press fixture"])?;
+    let working = plan("working tree excludes the committed edit", &[], None)?;
+    ensure!(
+        working.get("baseCommit").is_none()
+            && !working["changed"]
+                .as_array()
+                .context("changed paths")?
+                .contains(&json!("e2e/rust-press.ts")),
+        "Default planner included an already committed edit"
+    );
+    let anchored = plan(
+        "committed and untracked edits against an annotated tag",
+        &["--base", "fixture-base"],
+        None,
+    )?;
+    let mut anchored_suites: Vec<String> = serde_json::from_value(anchored["suites"].clone())?;
+    anchored_suites.sort();
+    let resolved = Command::new("git")
+        .current_dir(repo)
+        .args(["rev-parse", "HEAD^"])
+        .output()?;
+    ensure!(
+        resolved.status.success()
+            && anchored["baseCommit"] == String::from_utf8(resolved.stdout)?.trim()
+            && anchored["coverage"] == "selected"
+            && anchored_suites == expected,
+        "Commit baseline changed focused coverage or failed to record its exact hash"
+    );
+    plan(
+        "unknown comparison base",
+        &["--base", "no-such-fixture-ref"],
+        Some("comparison base"),
+    )?;
+    plan(
+        "comparison base must be a commit",
+        &["--base", "HEAD:e2e/rust-press.ts"],
+        Some("comparison base"),
+    )?;
+    plan(
+        "duplicate base",
+        &["--base", "HEAD", "--base", "HEAD"],
+        Some("--base requires"),
+    )?;
+    plan(
+        "missing base value",
+        &["--base", "--all"],
+        Some("--base requires"),
+    )?;
+
     let original = "native/Shared.swift";
     let renamed = "docs/renamed\nsource.md";
     fs::create_dir(repo.join("docs"))?;
@@ -209,6 +264,32 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
                 .all(|p| paths.contains(&json!(p))),
         "Rename lost coverage or a filename"
     );
+    let anchored_move = plan(
+        "base retains both sides of a staged rename",
+        &["--base", "fixture-base"],
+        None,
+    )?;
+    let changed = anchored_move["changed"]
+        .as_array()
+        .context("changed paths")?;
+    ensure!(
+        anchored_move["suites"] == full["suites"]
+            && [original, renamed, "e2e/rust-press.ts"]
+                .iter()
+                .all(|path| changed.contains(&json!(path))),
+        "Mixed committed and staged paths lost full coverage"
+    );
+    let explicit_base = plan(
+        "explicit selection retains base evidence",
+        &["--base", "fixture-base", "--suite", "protocol"],
+        None,
+    )?;
+    ensure!(
+        explicit_base["baseCommit"] == anchored["baseCommit"]
+            && explicit_base["suites"] == json!(["protocol"]),
+        "Explicit selection or comparison baseline lost"
+    );
+
     let focused = plan(
         "explicit overrides mixed changes",
         &[

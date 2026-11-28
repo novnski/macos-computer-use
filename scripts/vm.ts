@@ -93,7 +93,7 @@ if (benchmark && suites.includes("--plan")) {
 }
 const help = `bun run vm status                    # readiness, owned storage, latest result
 bun run vm prepare [--prepared path]  # host checks/build or validate prior preparation
-bun run vm verify [--plan] [--all] [--suite name] [--crate name] [--os version] [--prepared path]
+bun run vm verify [--plan] [--base COMMIT] [--all] [--suite name] [--crate name] [--os version] [--prepared path]
 bun run vm maintain --plan [--worktree path]
 bun run vm maintain --retire path --approved-sha256 digest
 bun run vm status|check|recover

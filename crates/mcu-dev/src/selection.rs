@@ -54,12 +54,12 @@ fn package_scripts(root: &Path) -> Result<HashMap<String, String>> {
         .context("Runner package.json has no scripts")
 }
 
-fn changed_paths(root: &Path) -> Result<Vec<String>> {
+fn changed_paths(root: &Path, base: &str) -> Result<Vec<String>> {
     let mut seen = HashSet::new();
     let mut paths = Vec::new();
     // Both names of a rename must contribute to impact, including a move into docs/.
     for args in [
-        &["diff", "--no-renames", "--name-only", "-z", "HEAD"][..],
+        &["diff", "--no-renames", "--name-only", "-z", base, "--"][..],
         &["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
         let output = Command::new("git").current_dir(root).args(args).output()?;
@@ -253,6 +253,7 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
     let registry = Registry::parse(include_bytes!("../../../scripts/vm-suites.json"))?;
     let mut explicit = Vec::new();
     let mut prepared = None;
+    let mut base = None;
     let mut full = false;
     let mut approved = false;
     let mut cap = None;
@@ -262,6 +263,25 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
             "--plan" => {}
             "--all" => full = true,
             "--approved" => approved = true,
+            "--base" => {
+                let error = "--base requires one commit or reference";
+                ensure!(base.is_none(), "{error}");
+                let revision = args
+                    .next()
+                    .filter(|arg| !arg.is_empty() && !arg.starts_with('-'))
+                    .context(error)?;
+                let commit = super::provenance::git(
+                    root,
+                    &[
+                        "rev-parse",
+                        "--verify",
+                        "--end-of-options",
+                        &format!("{revision}^{{commit}}"),
+                    ],
+                )
+                .with_context(|| format!("invalid comparison base {revision:?}"))?;
+                base = Some(commit.trim().to_owned());
+            }
             "--prepared" => {
                 let path = args
                     .next()
@@ -296,7 +316,7 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
         }
     }
     let approved_performance = approved && cap.is_some_and(|n| n.is_finite() && n > 0.0);
-    let changed = changed_paths(root)?;
+    let changed = changed_paths(root, base.as_deref().unwrap_or("HEAD"))?;
     let ordinary = registry.ordinary();
     let mut reasons = Vec::new();
     let mut suites = Vec::new();
@@ -349,6 +369,9 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
         "approvedPerformance": approved_performance,
         "costCapUsd": cap.filter(|n| n.is_finite() && *n != 0.0),
     });
+    if let Some(commit) = base {
+        plan["baseCommit"] = json!(commit);
+    }
     if let Some(path) = prepared {
         plan["preparedReceipt"] = json!(path);
     }
