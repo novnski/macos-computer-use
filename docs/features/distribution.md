@@ -52,7 +52,10 @@ without it.
 Screen Recording alert on its first capture; `rust-distribution` answers it with Allow and leaves no
 alert behind, so it no longer has to run after other capturing suites.
 
-## Contract
+## Historical TypeScript distribution contract
+
+The source paths and JavaScript entry points below describe the retained implementation and its fixtures. For the current native CLI and doctor, use `crates/mcu-cli` and the [project README](../../README.md). The signed package contract above applies to the Rust product.
+
 
 ### `mcu` (src/cli.ts)
 

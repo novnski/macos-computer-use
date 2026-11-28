@@ -7,7 +7,7 @@ passes do not certify this candidate. The failure inventory was written before i
 
 ## Catalog source and selectors
 
-The audit captured all 42 tools from the current TypeScript SDK registrations in `src/server.ts`
+The audit captured all 42 tools from the historical TypeScript SDK registrations in `src/server.ts`
 and its registration modules at source commit d8fe0c5. The immutable independent baseline in
 `e2e/fixtures/public-catalog/` records the catalog SHA256, source module/lockfile hashes and capture
 program commit. That historical capture performed only initialize/tools/list, never invoked a tool

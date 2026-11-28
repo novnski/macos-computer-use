@@ -56,3 +56,5 @@ The baseline contained 1,845 tracked paths, including 841 TypeScript, 497 Rust a
 ## Reproducing the wider source inventory
 
 Use `git ls-files -z` for the tracked-file census. `./scripts/mcu-dev snapshot` records the path, mode and SHA-256 of every tracked or relevant untracked source. Use `bun x tsc --noEmit --traceResolution` to inspect TypeScript resolution, including fixture imports. The compiled suite commands, aliases, prerequisites and support classes are in `scripts/vm-suites.json`; `./scripts/mcu-dev plan --all` reports the ordinary matrix. Independent guest package inventory verifies what actually ships. Historical feature coverage is indexed under `docs/research-map`, at the explicitly recorded historical revision.
+
+[Public capabilities, alternate implementations and retained source callers](capabilities.md)
