@@ -1,17 +1,11 @@
 //! User-only asynchronous AppKit sheets. No nested runModal while GPUI borrows its App.
-use crate::native_ui::Action;
+use crate::operator_controls::{Action, Confirmation, ModalPermit};
 use futures::channel::mpsc::UnboundedSender;
 use mcu_engine::LocalEngine;
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Weak};
 use objc2_app_kit::{NSAlert, NSOpenPanel, NSSavePanel, NSTextField, NSWindow};
 use objc2_foundation::{NSBundle, NSPoint, NSRect, NSSize, NSString};
 use std::sync::Arc;
-pub type ModalPermit = Arc<mcu_engine::OperatorModalGuard>;
-#[derive(Clone, Copy)]
-pub enum Confirmation {
-    Clear,
-    Reset,
-}
 fn prepare(
     engine: &LocalEngine,
     window: &NSWindow,

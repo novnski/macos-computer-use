@@ -34,7 +34,7 @@ impl NativeUi {
             "settings_state" => match crate::preferences::read() {
                 Ok(value) => {
                     self.settings = value;
-                    self.publish(cx);
+                    self.publish();
                     self.rebuild();
                 }
                 Err(e) => self.error = Some(e),

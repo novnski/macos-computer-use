@@ -14,58 +14,8 @@ mod layout;
 mod pages;
 mod test_control;
 mod timeline;
-pub(crate) mod widgets;
-use widgets::{Form, Target, rect};
+use crate::operator_controls::{Action, Form, Page, Target, rect};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Page {
-    Status,
-    General,
-    Appearance,
-    Blocked,
-    Activity,
-    Advanced,
-    CapturePrivacy,
-}
-#[derive(Clone)]
-pub enum Action {
-    Page(Page),
-    PickPage,
-    PickSetting(String),
-    SettingsLoaded(u64, Result<Value, String>),
-    Occlusion,
-    Closed(u64),
-    Refresh,
-    Status(u64, Box<Result<crate::status::Status, String>>, Permissions),
-    Setting(String, Value),
-    Pause,
-    Resume,
-    Stop,
-    StopTarget(String, String),
-    Privacy(&'static str),
-    ScreenRequest,
-    ScreenVerify,
-    Restart,
-    Login(bool),
-    ChooseApp(bool),
-    AppChosen(String, String, bool, crate::dialogs::ModalPermit),
-    RetentionEdited(String, crate::dialogs::ModalPermit),
-    Confirmed(crate::dialogs::Confirmation, crate::dialogs::ModalPermit),
-    ExportTo(std::path::PathBuf, crate::dialogs::ModalPermit),
-    BlockApp(String, String, bool),
-    NeverCapture(String, bool),
-    Foreground(mcu_engine::ForegroundMode),
-    Retention,
-    Export,
-    Clear,
-    Reset,
-    Filter,
-    SessionFilter(Option<String>),
-    AppFilter(Option<String>),
-    Quit,
-    Notice(Result<String, String>),
-    TeachAnswer(String, String, String),
-}
 pub struct NativeUi {
     engine: LocalEngine,
     pub journal: Arc<crate::journal::Journal>,
@@ -90,6 +40,7 @@ pub struct NativeUi {
     window_generation: u64,
     table_view: Option<Retained<objc2_app_kit::NSTableView>>,
     test_mode: bool,
+    published_settings: Value,
     settings_revision: u64,
     operator_action_revision: u64,
     operator_action_last: Option<&'static str>,
@@ -100,12 +51,20 @@ pub fn install(
     engine: LocalEngine,
     snapshot: EngineSnapshot,
     test_mode: bool,
+    journal: Arc<crate::journal::Journal>,
 ) -> UnboundedSender<Action> {
     let (sender, mut receiver) = mpsc::unbounded();
+    let stored = crate::preferences::read();
+    let published_settings = stored.as_ref().cloned().unwrap_or_else(|_| {
+        json!({
+            "rustCursorEnabled":false,"enabled":false,"notices":false,"displayAwakeAllowed":false,
+            "maxAgeDays":30,"maxEntries":5000
+        })
+    });
     cx.set_global(NativeUi {
         worker: crate::status::StatusWorker::new(engine.clone()),
         engine,
-        journal: cx.global::<crate::presentation::SharedUi>().journal.clone(),
+        journal,
         sender: sender.clone(),
         window: None,
         delegate: None,
@@ -115,7 +74,8 @@ pub fn install(
         permissions: snapshot.permissions,
         stored_screen_grant: None,
         snapshot,
-        settings: crate::preferences::read().unwrap_or_default(),
+        settings: stored.unwrap_or_default(),
+        published_settings,
         error: None,
         status_error: None,
         status_revision: 0,
@@ -152,6 +112,9 @@ impl NativeUi {
     }
     pub fn operator_action_probe(&self) -> Value {
         json!({"revision":self.operator_action_revision,"last":self.operator_action_last})
+    }
+    pub fn published_settings(&self) -> &Value {
+        &self.published_settings
     }
     pub fn settings_revision(&self) -> u64 {
         self.settings_revision
@@ -233,18 +196,18 @@ impl NativeUi {
             let _ = std::fs::write(path, format!("{page:?}"));
         }
     }
-    fn save(&mut self, key: &str, value: Value, cx: &mut App) {
+    fn save(&mut self, key: &str, value: Value) {
         self.settings_revision = self.settings_revision.wrapping_add(1);
         match crate::preferences::update(key, value) {
             Ok(value) => {
                 self.settings = value;
                 self.error = None;
-                self.publish(cx);
+                self.publish();
             }
             Err(e) => self.error = Some(e),
         }
     }
-    fn publish(&self, cx: &mut App) {
+    fn publish(&mut self) {
         self.journal.configure(
             self.settings["enabled"].as_bool().unwrap_or(false),
             self.settings["maxAgeDays"].as_u64().unwrap_or(30),
@@ -253,9 +216,7 @@ impl NativeUi {
         );
         self.engine
             .operator_set_display_awake_allowed(self.settings["displayAwakeAllowed"] == true);
-        cx.update_global::<crate::presentation::SharedUi, _>(|s, _| {
-            s.settings = self.settings.clone()
-        });
+        self.published_settings.clone_from(&self.settings);
         self.engine.refresh_presentation();
     }
     fn exit_block_reason(&self) -> Option<String> {

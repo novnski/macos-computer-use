@@ -178,7 +178,7 @@ impl NativeUi {
     pub(super) fn export_to(
         &mut self,
         path: std::path::PathBuf,
-        permit: crate::dialogs::ModalPermit,
+        permit: crate::operator_controls::ModalPermit,
         cx: &mut App,
     ) {
         let rows = self.filtered_rows();
@@ -200,14 +200,18 @@ impl NativeUi {
                 &self.engine,
                 window,
                 self.sender.clone(),
-                crate::dialogs::Confirmation::Clear,
+                crate::operator_controls::Confirmation::Clear,
                 "Clear activity history?",
                 "This deletes retained metadata and every thumbnail. Your settings are kept.",
             )
             .err();
         }
     }
-    pub(super) fn clear_confirmed(&mut self, permit: crate::dialogs::ModalPermit, cx: &mut App) {
+    pub(super) fn clear_confirmed(
+        &mut self,
+        permit: crate::operator_controls::ModalPermit,
+        cx: &mut App,
+    ) {
         self.engine.clear_activity();
         let journal = self.journal.clone();
         let engine = self.engine.clone();

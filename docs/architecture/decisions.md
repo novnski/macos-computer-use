@@ -91,3 +91,7 @@ Publishing all successfully read foreign labels conflicted with the ordinary Rus
 ## Teaching and demonstration panel lifetime
 
 The panel registry owns presentation acknowledgement, session matching, answer consumption, timeout, abandonment and the native close acknowledgement. Both teaching and demonstration use the same drop guard. Clients that poll across requests keep the explicit close operation. The workflow selector continues to own the target matching shared by teaching. Only moving the guard would leave the registry split between the two clients. The public request types and serialized fields remain stable.
+
+## Operator commands and presentation
+
+AppKit controls, menus, teach panels and sheets send the same typed commands to the GPUI event loop. Their payloads own the dialog permit through asynchronous delivery. App startup shares one journal with the controller, presentation and bounded quit flush. The controller publishes its last accepted settings snapshot separately from the editable window state. The presentation loop reads that snapshot. The previous global also held an unread revision and required asynchronous discovery of the sender. Both are removed. Existing native control identifiers, selectors, modal responses and revision checks stay at their original boundaries.

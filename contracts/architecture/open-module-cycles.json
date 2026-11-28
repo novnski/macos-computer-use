@@ -1,13 +1,5 @@
 [
   [
-    "mcu-app:bin:mcu-app::dialogs",
-    "mcu-app:bin:mcu-app::native_ui",
-    "mcu-app:bin:mcu-app::operator_menu",
-    "mcu-app:bin:mcu-app::presentation",
-    "mcu-app:bin:mcu-app::system_ui",
-    "mcu-app:bin:mcu-app::teach_panels"
-  ],
-  [
     "mcu-engine:lib:mcu_engine::action_contract",
     "mcu-engine:lib:mcu_engine::action_lock",
     "mcu-engine:lib:mcu_engine::action_lock_health",

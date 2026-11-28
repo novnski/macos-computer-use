@@ -19,7 +19,7 @@ impl NativeUi {
                         }
                         self.settings_revision = self.settings_revision.wrapping_add(1);
                         self.settings = value;
-                        self.publish(cx);
+                        self.publish();
                     }
                     Err(error) => {
                         if self.error.as_ref() == Some(&error) {
@@ -69,7 +69,7 @@ impl NativeUi {
                 match crate::preferences::read() {
                     Ok(value) => {
                         self.settings = value;
-                        self.publish(cx);
+                        self.publish();
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -134,7 +134,7 @@ impl NativeUi {
                 .update_global::<crate::teach_panels::TeachPanels, _>(|panels, _| {
                     panels.answer(&self.engine, &id, &session, &choice)
                 }),
-            Action::Setting(key, value) => self.save(&key, value, cx),
+            Action::Setting(key, value) => self.save(&key, value),
             Action::Pause => {
                 self.engine.apply_operator_command(OperatorCommand::Pause);
                 self.record_operator_action("pause");
@@ -197,7 +197,7 @@ impl NativeUi {
                 if blocked {
                     rows.push(json!({"key":key,"name":name}));
                 }
-                self.save("blockedApps", json!(rows), cx);
+                self.save("blockedApps", json!(rows));
             }
             Action::ChooseApp(capture) => {
                 if let Some(window) = &self.window {
@@ -220,14 +220,14 @@ impl NativeUi {
                         .unwrap_or_default();
                     rows.retain(|r| r["key"] != key);
                     rows.push(json!({"key":key,"name":name}));
-                    self.save("blockedApps", json!(rows), cx);
+                    self.save("blockedApps", json!(rows));
                 }
             }
             Action::RetentionEdited(text, _permit) => match text.trim().parse::<u64>() {
-                Ok(days) => self.save("maxAgeDays", json!(days), cx),
+                Ok(days) => self.save("maxAgeDays", json!(days)),
                 Err(_) => self.error = Some("Enter a whole number from 1 to 365".into()),
             },
-            Action::Confirmed(crate::dialogs::Confirmation::Reset, _permit) => {
+            Action::Confirmed(crate::operator_controls::Confirmation::Reset, _permit) => {
                 self.settings_revision = self.settings_revision.wrapping_add(1);
                 self.error = crate::preferences::reset().err();
                 self.settings = crate::preferences::read().unwrap_or_default();
@@ -236,9 +236,9 @@ impl NativeUi {
                         mode: mcu_engine::ForegroundMode::WhenIdle,
                         idle_seconds: 30,
                     });
-                self.publish(cx);
+                self.publish();
             }
-            Action::Confirmed(crate::dialogs::Confirmation::Clear, permit) => {
+            Action::Confirmed(crate::operator_controls::Confirmation::Clear, permit) => {
                 self.clear_confirmed(permit, cx)
             }
             Action::ExportTo(path, permit) => self.export_to(path, permit, cx),
@@ -274,7 +274,7 @@ impl NativeUi {
             Action::Clear => self.clear(cx),
             Action::Reset => {
                 if let Some(window) = &self.window {
-                    self.error=crate::dialogs::confirm(&self.engine,window,self.sender.clone(),crate::dialogs::Confirmation::Reset,
+                    self.error=crate::dialogs::confirm(&self.engine,window,self.sender.clone(),crate::operator_controls::Confirmation::Reset,
                     "Reset all settings?",
                     "Activity history is kept. Interface, activity and foreground preferences return to their defaults.",
                 ).err();

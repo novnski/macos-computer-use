@@ -1,8 +1,5 @@
 //! Anchored, session-owned teaching panels with real native geometry/focus/close readback.
-use crate::native_ui::{
-    Action,
-    widgets::{Target, rect},
-};
+use crate::operator_controls::{Action, Target, rect};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::Global;
 use mcu_engine::LocalEngine;

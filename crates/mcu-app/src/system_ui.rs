@@ -20,7 +20,7 @@ pub struct SystemUi {
 impl SystemUi {
     pub fn new(
         engine: LocalEngine,
-        sender: futures::channel::mpsc::UnboundedSender<crate::native_ui::Action>,
+        sender: futures::channel::mpsc::UnboundedSender<crate::operator_controls::Action>,
     ) -> Option<Self> {
         let mtm = MainThreadMarker::new()?;
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(28.);
@@ -50,7 +50,7 @@ impl SystemUi {
                     } else {
                         engine.refresh_presentation();
                     }
-                    let _ = sender.unbounded_send(crate::native_ui::Action::Occlusion);
+                    let _ = sender.unbounded_send(crate::operator_controls::Action::Occlusion);
                 });
             let observer = unsafe {
                 NSWorkspace::sharedWorkspace()

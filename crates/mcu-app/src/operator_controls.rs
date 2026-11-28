@@ -1,5 +1,6 @@
-use super::{Action, Page};
+//! Shared AppKit controls and the commands they send to the operator event loop.
 use futures::channel::mpsc::UnboundedSender;
+use mcu_engine::Permissions;
 use objc2::{
     DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained,
     runtime::AnyObject, sel,
@@ -11,7 +12,64 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
 };
+use serde_json::Value;
+use std::sync::Arc;
 
+pub type ModalPermit = Arc<mcu_engine::OperatorModalGuard>;
+#[derive(Clone, Copy)]
+pub enum Confirmation {
+    Clear,
+    Reset,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Page {
+    Status,
+    General,
+    Appearance,
+    Blocked,
+    Activity,
+    Advanced,
+    CapturePrivacy,
+}
+#[derive(Clone)]
+pub enum Action {
+    Page(Page),
+    PickPage,
+    PickSetting(String),
+    SettingsLoaded(u64, Result<Value, String>),
+    Occlusion,
+    Closed(u64),
+    Refresh,
+    Status(u64, Box<Result<crate::status::Status, String>>, Permissions),
+    Setting(String, Value),
+    Pause,
+    Resume,
+    Stop,
+    StopTarget(String, String),
+    Privacy(&'static str),
+    ScreenRequest,
+    ScreenVerify,
+    Restart,
+    Login(bool),
+    ChooseApp(bool),
+    AppChosen(String, String, bool, ModalPermit),
+    RetentionEdited(String, ModalPermit),
+    Confirmed(Confirmation, ModalPermit),
+    ExportTo(std::path::PathBuf, ModalPermit),
+    BlockApp(String, String, bool),
+    NeverCapture(String, bool),
+    Foreground(mcu_engine::ForegroundMode),
+    Retention,
+    Export,
+    Clear,
+    Reset,
+    Filter,
+    SessionFilter(Option<String>),
+    AppFilter(Option<String>),
+    Quit,
+    Notice(Result<String, String>),
+    TeachAnswer(String, String, String),
+}
 pub struct TargetState {
     pub sender: UnboundedSender<Action>,
     pub action: Action,

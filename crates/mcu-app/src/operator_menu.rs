@@ -1,8 +1,5 @@
 //! The 6C menu. Rows are built on menu open; native NSMenuItems provide keyboard and VoiceOver actions.
-use crate::native_ui::{
-    Action, Page,
-    widgets::{Target, rect},
-};
+use crate::operator_controls::{Action, Page, Target, rect};
 use futures::channel::mpsc::UnboundedSender;
 use mcu_engine::{ActivityTask, LocalEngine, OperatorStatus};
 use objc2::{

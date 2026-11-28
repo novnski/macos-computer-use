@@ -20,6 +20,7 @@ mod main_queue;
 mod menu_art;
 mod native_panels;
 mod native_ui;
+mod operator_controls;
 mod operator_menu;
 mod power;
 mod preferences;
@@ -234,9 +235,9 @@ fn main() -> ExitCode {
             && objc2_app_kit::NSApplication::sharedApplication(mtm).isActive()
             && let Some(ui) = cx.try_global::<native_ui::NativeUi>()
         {
-            let _ = ui
-                .sender()
-                .unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
+            let _ = ui.sender().unbounded_send(operator_controls::Action::Page(
+                operator_controls::Page::Status,
+            ));
         }
     });
     application.run(move |cx: &mut App| {
@@ -247,10 +248,9 @@ fn main() -> ExitCode {
         let quit_host = app_host.clone();
         let quit_telemetry = app_telemetry.clone();
         let quit_process = app_process.clone();
-        cx.on_app_quit(move |cx| {
-            let journal = cx
-                .try_global::<presentation::SharedUi>()
-                .map(|s| s.journal.clone());
+        let journal = journal::Journal::new(engine.clone());
+        let quit_journal = journal.clone();
+        cx.on_app_quit(move |_| {
             if let Some(host) = quit_host
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -263,7 +263,8 @@ fn main() -> ExitCode {
             }
             // Synchronous on purpose: GPUI drops the returned future after 100 ms and AppKit then
             // exits, so nothing after this observer is guaranteed to run.
-            if let Some(journal) = journal {
+            {
+                let journal = quit_journal.clone();
                 let (done, flushed) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
                     let _ = done.send(journal.flush());
@@ -283,8 +284,14 @@ fn main() -> ExitCode {
             async {}
         })
         .detach();
-        presentation::install(cx, engine.clone());
-        let sender = native_ui::install(cx, engine.clone(), snapshot.clone(), private.is_some());
+        let sender = native_ui::install(
+            cx,
+            engine.clone(),
+            snapshot.clone(),
+            private.is_some(),
+            journal.clone(),
+        );
+        presentation::install(cx, engine.clone(), journal, sender.clone());
         if let Err(error) = main_queue::install(cx, engine.clone()) {
             eprintln!("Main queue initialization failed: {}", error.code());
             // Record the failure before quitting; the quit observer then finds no guard to mark.
@@ -303,12 +310,12 @@ fn main() -> ExitCode {
             if pause {
                 cx.on_action(move |_: &Pause, _| {
                     engine.apply_operator_command(OperatorCommand::Pause);
-                    let _ = sender.unbounded_send(native_ui::Action::Refresh);
+                    let _ = sender.unbounded_send(operator_controls::Action::Refresh);
                 });
             } else if resume {
                 cx.on_action(move |_: &Resume, _| {
                     engine.apply_operator_command(OperatorCommand::Resume);
-                    let _ = sender.unbounded_send(native_ui::Action::Refresh);
+                    let _ = sender.unbounded_send(operator_controls::Action::Refresh);
                 });
             }
         }
@@ -316,31 +323,39 @@ fn main() -> ExitCode {
         let stop_sender = sender.clone();
         cx.on_action(move |_: &StopAll, _| {
             stop_engine.apply_operator_command(OperatorCommand::StopAll);
-            let _ = stop_sender.unbounded_send(native_ui::Action::Refresh);
+            let _ = stop_sender.unbounded_send(operator_controls::Action::Refresh);
         });
         let s = sender.clone();
         cx.on_action(move |_: &RefreshStatus, _| {
-            let _ = s.unbounded_send(native_ui::Action::Refresh);
+            let _ = s.unbounded_send(operator_controls::Action::Refresh);
         });
         let s = sender.clone();
         cx.on_action(move |_: &ShowControl, _| {
-            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
+            let _ = s.unbounded_send(operator_controls::Action::Page(
+                operator_controls::Page::Status,
+            ));
         });
         let s = sender.clone();
         cx.on_action(move |_: &ShowSettings, _| {
-            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::General));
+            let _ = s.unbounded_send(operator_controls::Action::Page(
+                operator_controls::Page::General,
+            ));
         });
         let s = sender.clone();
         cx.on_action(move |_: &ShowActivity, _| {
-            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::Activity));
+            let _ = s.unbounded_send(operator_controls::Action::Page(
+                operator_controls::Page::Activity,
+            ));
         });
         let s = sender.clone();
         cx.on_action(move |_: &ShowCapturePrivacy, _| {
-            let _ = s.unbounded_send(native_ui::Action::Page(native_ui::Page::CapturePrivacy));
+            let _ = s.unbounded_send(operator_controls::Action::Page(
+                operator_controls::Page::CapturePrivacy,
+            ));
         });
         let s = sender.clone();
         cx.on_action(move |_: &Quit, _| {
-            let _ = s.unbounded_send(native_ui::Action::Quit);
+            let _ = s.unbounded_send(operator_controls::Action::Quit);
         });
         cx.on_action(|_: &AccessibilitySettings, cx| {
             cx.open_url(
@@ -376,7 +391,9 @@ fn main() -> ExitCode {
             ],
         }]);
         if show {
-            let _ = sender.unbounded_send(native_ui::Action::Page(native_ui::Page::Status));
+            let _ = sender.unbounded_send(operator_controls::Action::Page(
+                operator_controls::Page::Status,
+            ));
         }
         cx.spawn(async move |cx| {
             loop {
