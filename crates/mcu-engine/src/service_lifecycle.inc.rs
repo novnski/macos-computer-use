@@ -93,7 +93,7 @@ impl LocalEngine {
         let plan = native::prepare_start(&options, control)?;
         self.require_operator(control, &plan.app)?;
         let previous = native::applications()?.frontmost;
-        let previous_space = native::desktop_focus_baseline();
+        let previous_space = self.focus_guard.capture_space();
         let read = previous
             .as_ref()
             .map(|previous| self.interventions.begin(previous.pid));

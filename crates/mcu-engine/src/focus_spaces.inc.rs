@@ -31,14 +31,14 @@ impl FocusGuard {
                         .space_baseline
                         .as_ref()
                         .filter(|baseline| {
-                            crate::native::desktop_focus_baseline_pid(baseline) == front_pid
+                            baseline.owner_pid() == front_pid
                         })
                         .map(|baseline| (*pid, baseline.clone()))
                 })
                 .collect::<Vec<_>>()
         };
         for (target_pid, baseline) in candidates {
-            if !crate::native::desktop_space_changed(&baseline) {
+            if !baseline.changed() {
                 continue;
             }
             {
@@ -62,7 +62,7 @@ impl FocusGuard {
                 recent.push(now);
                 state.incident_until = Some(now + Duration::from_secs(1));
             }
-            let restored = crate::native::desktop_restore_focus_baseline(&baseline);
+            let restored = baseline.restore();
             let mut state = self
                 .state
                 .lock()

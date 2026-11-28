@@ -38,7 +38,7 @@ impl LocalEngine {
         native::initialize_type_text_stage_diagnostics();
         let operator = Arc::new(operator::OperatorState::default());
         let interventions = Arc::new(intervention::InterventionMonitor::new());
-        let focus_guard = focus::FocusGuard::new();
+        let focus_guard = focus::FocusGuard::new(native::capture_guard_space);
         let foreground_policy = Arc::new(foreground_policy::ForegroundPolicy::new());
         let desktop = Arc::new(desktop::DesktopRegistry::start(|commands, active| {
             #[cfg(target_os = "macos")]

@@ -121,3 +121,9 @@ The two Swift files remain the independent test oracle. The Rust driver owns com
 ## Verification can follow a committed agent change
 
 The native planner compares the checkout to HEAD by default. Agents that commit before testing can specify `--base COMMIT` on the existing plan or VM verification entry point. Resolve the reference to a commit once, record its object ID, and compare with the working tree so staged, unstaged and untracked edits are also covered. Use the same suite selection, dependencies, release matrix and cost rules for both comparisons. Explicit suite or crate selection keeps its existing precedence.
+
+## Focus policy retains a captured Space through a narrow interface
+
+The engine supplies the native capture function when it creates the focus guard. The guard owns session admission, causal windows, polling, and cleanup. A captured Space supplies its recorded PID, a live change check, and exact restoration. Native code owns the immutable window and Space data and the mutex protecting its AX proxy. Target enrollment and polling share one reference-counted snapshot. A foreground lease borrows its own snapshot and validates the hardware generation before preparing a restore. The original input, process, window and Space checks still run inside the native implementation.
+
+Moving desktop ownership would also move lifetime responsibilities for the excluded Agent Desk. Moving the low-level Space reader would expose AX budgets, topology and process identity across several modules. Binding capture at construction leaves each existing launch path in control of when it reads the desktop, and leaves the concrete action guard with its existing owner.

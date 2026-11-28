@@ -22,23 +22,22 @@ fn desktop_hardware_generation() -> u32 {
 }
 
 /// The retained remote window proxy moves from capture to the focus-poll/lease-cleanup thread.
-/// Only this private owner gains Send; it is never shared without the baseline's mutex.
+/// Access remains serialized by the captured baseline’s mutex.
 struct DesktopFocusWindow(AXUIElement);
 
 // SAFETY: AXUIElement is a retained CoreFoundation proxy to another process, not an NSWindow,
 // AppKit object, observer or run-loop source. Exclusive ownership of this remote proxy may
-// move between threads, including its final CFRelease. It is moved into one shared Mutex
+// move between threads, including its final CFRelease. It is moved into one Mutex
 // immediately after capture; every read, timeout change and AXRaise uses that mutex's guard.
 // No Sync implementation is provided: concurrent access to the bare proxy is not authorized.
 unsafe impl Send for DesktopFocusWindow {}
 
 /// Immutable process/window/Space identity captured before an agent target can activate.
-/// Clones share the same proxy owner and mutex, including during owned-input rebasing.
-#[derive(Clone)]
+/// The guard shares this whole snapshot. A lease borrows it when validating a restore.
 pub(crate) struct DesktopSpaceBaseline {
     identity: super::system::AppIdentity,
     window_id: u32,
-    window: std::sync::Arc<Mutex<DesktopFocusWindow>>,
+    window: Mutex<DesktopFocusWindow>,
     spaces: Vec<(u32, i64)>,
     hardware_generation: u32,
 }
@@ -94,39 +93,69 @@ pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> {
     Some(DesktopSpaceBaseline {
         identity,
         window_id,
-        window: std::sync::Arc::new(Mutex::new(DesktopFocusWindow(window))),
+        window: Mutex::new(DesktopFocusWindow(window)),
         spaces,
         hardware_generation,
     })
 }
-pub(crate) fn desktop_space_changed(baseline: &DesktopSpaceBaseline) -> bool {
-    desktop_current_spaces().is_some_and(|spaces| spaces != baseline.spaces)
-}
-pub(crate) fn desktop_focus_baseline_pid(baseline: &DesktopSpaceBaseline) -> i32 {
-    baseline.identity.app.pid
+pub(crate) fn capture_guard_space() -> Option<super::focus::SpaceCheckpoint> {
+    desktop_focus_baseline()
+        .map(|baseline| std::sync::Arc::new(baseline) as super::focus::SpaceCheckpoint)
 }
 
-pub(crate) fn desktop_focus_baseline_window_id(baseline: &DesktopSpaceBaseline) -> u32 {
-    baseline.window_id
-}
-pub(crate) fn desktop_focus_input_unchanged(baseline: &DesktopSpaceBaseline) -> bool {
-    desktop_hardware_generation() == baseline.hardware_generation
-}
-/// A foreground lease may account for its own delivered input only after its original
-/// intervention/ownership checkpoint succeeds. Recording before verify closes the race where
-/// a real input could otherwise be acknowledged between validation and generation capture.
-pub(crate) fn desktop_focus_after_owned_input(
-    baseline: &DesktopSpaceBaseline,
-    verify: impl Fn() -> bool,
-) -> Option<DesktopSpaceBaseline> {
-    let generation = desktop_hardware_generation();
-    if !verify() || desktop_hardware_generation() != generation {
-        return None;
+impl super::focus::CapturedSpace for DesktopSpaceBaseline {
+    fn owner_pid(&self) -> i32 {
+        self.identity.app.pid
     }
-    let mut scoped = baseline.clone();
-    scoped.hardware_generation = generation;
-    Some(scoped)
+
+    fn changed(&self) -> bool {
+        desktop_current_spaces().is_some_and(|spaces| spaces != self.spaces)
+    }
+
+    fn restore(&self) -> bool {
+        self.original_restore().run().0
+    }
 }
+
+/// Only the original capture or a successful owned-input check can create a
+/// restore with a given generation. Both borrow the same window and lock.
+pub(crate) struct DesktopSpaceRestore<'a> {
+    baseline: &'a DesktopSpaceBaseline,
+    generation: u32,
+}
+
+impl DesktopSpaceBaseline {
+    pub(crate) fn window_id(&self) -> u32 {
+        self.window_id
+    }
+
+    pub(crate) fn input_unchanged(&self) -> bool {
+        desktop_hardware_generation() == self.hardware_generation
+    }
+
+    pub(crate) fn original_restore(&self) -> DesktopSpaceRestore<'_> {
+        DesktopSpaceRestore {
+            baseline: self,
+            generation: self.hardware_generation,
+        }
+    }
+
+    /// Sample before verifying ownership, then require the hardware generation to remain stable.
+    pub(crate) fn after_owned_input(
+        &self,
+        verify: impl FnOnce() -> bool,
+    ) -> Option<DesktopSpaceRestore<'_>> {
+        let generation = desktop_hardware_generation();
+        if !verify() || desktop_hardware_generation() != generation {
+            return None;
+        }
+        Some(DesktopSpaceRestore {
+            baseline: self,
+            generation,
+        })
+    }
+}
+
 fn desktop_baseline_window_focused(
     baseline: &DesktopSpaceBaseline,
     expected: &AXUIElement,
@@ -141,73 +170,69 @@ fn desktop_baseline_window_focused(
         CFEqual(focused.as_CFTypeRef(), expected.as_CFTypeRef()) != 0
     }) && budget.structurally_complete()
 }
-pub(crate) fn desktop_restore_focus_baseline(baseline: &DesktopSpaceBaseline) -> bool {
-    desktop_restore_focus_baseline_diagnostic(baseline).0
-}
-
-// The detail records which existing fail-closed gate stopped restoration. It adds no reads,
-// retries, activation or writes; the public lease emits it only in a verified private VM.
-pub(crate) fn desktop_restore_focus_baseline_diagnostic(
-    baseline: &DesktopSpaceBaseline,
-) -> (bool, &'static str) {
-    if desktop_hardware_generation() != baseline.hardware_generation {
-        return (false, "hardware_generation_changed");
-    }
-    if super::app_activation::frontmost_pid() != Some(baseline.identity.app.pid) {
-        return (false, "previous_app_not_frontmost");
-    }
-    if desktop_same_process(&baseline.identity).is_err() {
-        return (false, "previous_process_changed");
-    }
-    let Some(current) = desktop_current_spaces() else {
-        return (false, "space_read_unavailable");
-    };
-    if current.iter().map(|(id, _)| *id).collect::<Vec<_>>()
-        != baseline.spaces.iter().map(|(id, _)| *id).collect::<Vec<_>>()
-    {
-        return (false, "display_set_changed");
-    }
-    let window_owner = baseline
-        .window
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let window = &window_owner.0;
-    if topology_window_id(window) != Some(baseline.window_id) {
-        return (false, "window_id_changed");
-    }
-    if desk_window_owner(baseline.window_id).ok().flatten() != Some(baseline.identity.app.pid) {
-        return (false, "window_owner_unconfirmed");
-    }
-    if current == baseline.spaces && desktop_baseline_window_focused(baseline, window) {
-        return (true, "already_exact");
-    }
-    let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
-    let actions = command_menu_read(&mut budget, window, || window.action_names())
-        .ok()
-        .flatten();
-    if !actions.is_some_and(|actions| actions.iter().any(|action| action.to_string() == "AXRaise")) {
-        return (false, "raise_unavailable");
-    }
-    if desktop_hardware_generation() != baseline.hardware_generation {
-        return (false, "hardware_changed_before_raise");
-    }
-    if window.perform_action(&CFString::from_static_string("AXRaise")).is_err() {
-        return (false, "raise_failed");
-    }
-    let deadline = Instant::now() + Duration::from_millis(1500);
-    while Instant::now() < deadline {
-        if desktop_hardware_generation() != baseline.hardware_generation {
-            return (false, "hardware_changed_during_restore");
+impl DesktopSpaceRestore<'_> {
+    // Diagnostics report which existing test stopped the restore. They perform no extra native reads.
+    pub(crate) fn run(self) -> (bool, &'static str) {
+        let baseline = self.baseline;
+        if desktop_hardware_generation() != self.generation {
+            return (false, "hardware_generation_changed");
         }
         if super::app_activation::frontmost_pid() != Some(baseline.identity.app.pid) {
-            return (false, "frontmost_changed_during_restore");
+            return (false, "previous_app_not_frontmost");
         }
-        if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces)
-            && desktop_baseline_window_focused(baseline, window)
+        if desktop_same_process(&baseline.identity).is_err() {
+            return (false, "previous_process_changed");
+        }
+        let Some(current) = desktop_current_spaces() else {
+            return (false, "space_read_unavailable");
+        };
+        if current.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+            != baseline.spaces.iter().map(|(id, _)| *id).collect::<Vec<_>>()
         {
-            return (true, "raised_exact");
+            return (false, "display_set_changed");
         }
-        std::thread::sleep(Duration::from_millis(20));
+        let window_owner = baseline
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let window = &window_owner.0;
+        if topology_window_id(window) != Some(baseline.window_id) {
+            return (false, "window_id_changed");
+        }
+        if desk_window_owner(baseline.window_id).ok().flatten() != Some(baseline.identity.app.pid) {
+            return (false, "window_owner_unconfirmed");
+        }
+        if current == baseline.spaces && desktop_baseline_window_focused(baseline, window) {
+            return (true, "already_exact");
+        }
+        let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
+        let actions = command_menu_read(&mut budget, window, || window.action_names())
+            .ok()
+            .flatten();
+        if !actions.is_some_and(|actions| actions.iter().any(|action| action.to_string() == "AXRaise")) {
+            return (false, "raise_unavailable");
+        }
+        if desktop_hardware_generation() != self.generation {
+            return (false, "hardware_changed_before_raise");
+        }
+        if window.perform_action(&CFString::from_static_string("AXRaise")).is_err() {
+            return (false, "raise_failed");
+        }
+        let deadline = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < deadline {
+            if desktop_hardware_generation() != self.generation {
+                return (false, "hardware_changed_during_restore");
+            }
+            if super::app_activation::frontmost_pid() != Some(baseline.identity.app.pid) {
+                return (false, "frontmost_changed_during_restore");
+            }
+            if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces)
+                && desktop_baseline_window_focused(baseline, window)
+            {
+                return (true, "raised_exact");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (false, "exact_window_not_restored")
     }
-    (false, "exact_window_not_restored")
 }

@@ -56,6 +56,17 @@ struct PreviousApp {
     pid: i32,
 }
 
+/// A retained checkpoint for the user's previous desktop Space. Platform code owns
+/// the native window, input checks and exact restoration.
+pub(crate) trait CapturedSpace: Send + Sync {
+    /// Read under the focus-state mutex. Return the captured PID without a system call.
+    fn owner_pid(&self) -> i32;
+    /// Return true only when a fresh Space read confirms a change.
+    fn changed(&self) -> bool;
+    fn restore(&self) -> bool;
+}
+pub(crate) type SpaceCheckpoint = Arc<dyn CapturedSpace>;
+
 struct Target {
     name: String,
     bundle_id: Option<String>,
@@ -65,7 +76,7 @@ struct Target {
     causal_until: Instant,
     allowed_until: Instant,
     front_seen: bool,
-    space_baseline: Option<crate::native::DesktopSpaceBaseline>,
+    space_baseline: Option<SpaceCheckpoint>,
 }
 
 #[derive(Default)]
@@ -82,14 +93,16 @@ struct State {
 }
 
 pub(crate) struct FocusGuard {
+    capture: fn() -> Option<SpaceCheckpoint>,
     state: Mutex<State>,
     stopping: AtomicBool,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl FocusGuard {
-    pub(crate) fn new() -> Arc<Self> {
+    pub(crate) fn new(capture: fn() -> Option<SpaceCheckpoint>) -> Arc<Self> {
         let guard = Arc::new(Self {
+            capture,
             state: Mutex::new(State::default()),
             stopping: AtomicBool::new(false),
             thread: Mutex::new(None),
@@ -106,12 +119,16 @@ impl FocusGuard {
         guard
     }
 
+    pub(crate) fn capture_space(&self) -> Option<SpaceCheckpoint> {
+        (self.capture)()
+    }
+
     pub(crate) fn begin(
         self: &Arc<Self>,
         session_id: &str,
         app: &RunningApplication,
     ) -> FocusActionGuard {
-        let baseline = crate::native::desktop_focus_baseline();
+        let baseline = self.capture_space();
         let previous = frontmost_pid()
             .filter(|pid| *pid > 0 && *pid != app.pid)
             .map(|pid| PreviousApp { pid });
@@ -123,7 +140,7 @@ impl FocusGuard {
         session_id: &str,
         app: &RunningApplication,
         previous: Option<PreviousApp>,
-        baseline: Option<crate::native::DesktopSpaceBaseline>,
+        baseline: Option<SpaceCheckpoint>,
         background_launch: bool,
     ) -> FocusActionGuard {
         let mut state = self
@@ -149,7 +166,7 @@ impl FocusGuard {
             causal_until: Instant::now(),
             allowed_until: pending_allowed,
             front_seen: app.active,
-            space_baseline: baseline.clone(),
+            space_baseline: None,
         });
         target.name.clone_from(&app.name);
         target.bundle_id.clone_from(&app.bundle_id);
@@ -202,7 +219,7 @@ impl FocusGuard {
         session: &str,
         app: &RunningApplication,
         previous_pid: Option<i32>,
-        baseline: Option<crate::native::DesktopSpaceBaseline>,
+        baseline: Option<SpaceCheckpoint>,
     ) -> FocusActionGuard {
         self.begin_with_previous(
             session,
@@ -451,14 +468,10 @@ impl FocusGuard {
         let Some((target_pid, previous, baseline)) = decision else {
             return;
         };
-        let space_changed = baseline
-            .as_ref()
-            .is_some_and(crate::native::desktop_space_changed);
+        let space_changed = baseline.as_deref().is_some_and(CapturedSpace::changed);
         let (mut restored, method) = activate_pid(previous.pid);
         if restored && space_changed {
-            restored = baseline
-                .as_ref()
-                .is_some_and(crate::native::desktop_restore_focus_baseline);
+            restored = baseline.as_deref().is_some_and(CapturedSpace::restore);
         }
         let mut state = self
             .state

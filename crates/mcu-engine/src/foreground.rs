@@ -8,7 +8,10 @@ use core_foundation::{
     string::CFString,
 };
 
-use crate::{EngineError, ForegroundLeaseResult, RunningApplication, focus::FocusGuard};
+use crate::{
+    EngineError, ForegroundLeaseResult, RunningApplication,
+    focus::{CapturedSpace, FocusGuard},
+};
 
 mod hid_trace;
 mod restore_report;
@@ -64,9 +67,8 @@ impl ForegroundLease {
         mark_lease_trace(&trace, "begin");
         let was_front = crate::app_activation::frontmost_pid() == Some(target.pid);
         let previous_pid = crate::app_activation::frontmost_pid().filter(|pid| *pid != target.pid);
-        let previous_space = crate::native::desktop_focus_baseline().filter(|baseline| {
-            Some(crate::native::desktop_focus_baseline_pid(baseline)) == previous_pid
-        });
+        let previous_space = crate::native::desktop_focus_baseline()
+            .filter(|baseline| Some(baseline.owner_pid()) == previous_pid);
         mark_lease_trace(&trace, "baseline");
         let previous_window = if previous_space.is_none() {
             previous_pid.and_then(focused_window)
@@ -75,7 +77,7 @@ impl ForegroundLease {
         };
         let previous_key_window_id = previous_space
             .as_ref()
-            .map(crate::native::desktop_focus_baseline_window_id)
+            .map(crate::native::DesktopSpaceBaseline::window_id)
             .or_else(|| {
                 previous_window
                     .as_ref()
@@ -195,7 +197,7 @@ impl ForegroundLease {
     fn exited_target_released_focus(&self) -> bool {
         self.previous_space
             .as_ref()
-            .is_some_and(crate::native::desktop_focus_input_unchanged)
+            .is_some_and(crate::native::DesktopSpaceBaseline::input_unchanged)
             && crate::native::process_terminated(self.target_pid)
     }
 
@@ -232,9 +234,9 @@ impl ForegroundLease {
             .filter(|_| !interrupted)
             .and_then(|baseline| {
                 if self.restore_intervention.is_some() {
-                    crate::native::desktop_focus_after_owned_input(baseline, owns_focus)
+                    baseline.after_owned_input(owns_focus)
                 } else {
-                    Some(baseline.clone())
+                    Some(baseline.original_restore())
                 }
             });
         if !interrupted && self.previous_space.is_some() && previous_space.is_none() {
@@ -255,10 +257,10 @@ impl ForegroundLease {
             Some(previous) => crate::app_activation::activate_pid(previous),
             None => (true, "no_previous_app".to_string()),
         };
-        if let Some(baseline) = previous_space {
+        if let Some(window) = previous_space {
             mark_lease_trace(&self.trace, "pre_gate");
             let (exact, reason) = if restored {
-                crate::native::desktop_restore_focus_baseline_diagnostic(&baseline)
+                window.run()
             } else {
                 (false, "previous_app_activation_failed")
             };

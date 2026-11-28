@@ -169,7 +169,7 @@ impl LocalEngine {
             }
         );
         let starting = matches!(options.action, SystemAction::Start);
-        let previous_space = starting.then(native::desktop_focus_baseline).flatten();
+        let previous_space = starting.then(|| self.focus_guard.capture_space()).flatten();
         let previous_pid = starting
             .then(|| {
                 native::applications()

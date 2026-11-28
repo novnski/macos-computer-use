@@ -6,13 +6,24 @@ mod native {
     pub(super) fn focused_target_id(_state:&super::StoredObservation,_control:&super::RequestControl)->Result<String,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn focused_type_target_id(_state:&super::StoredObservation,_control:&super::RequestControl)->Result<String,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn warm_input_policy(_app:&super::RunningApplication,_control:&super::RequestControl)->Result<(),super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
-    #[derive(Clone)]pub(crate) struct DesktopSpaceBaseline;
-    pub(crate) fn desktop_focus_baseline()->Option<DesktopSpaceBaseline>{None}
-    pub(crate) fn desktop_focus_baseline_pid(_baseline:&DesktopSpaceBaseline)->i32{0}
-    pub(crate) fn desktop_focus_input_unchanged(_baseline:&DesktopSpaceBaseline)->bool{false}
-    pub(crate) fn desktop_space_changed(_baseline:&DesktopSpaceBaseline)->bool{false}
-    pub(crate) fn desktop_restore_focus_baseline(_baseline:&DesktopSpaceBaseline)->bool{false}
-    pub(crate) fn desktop_restore_focus_baseline_diagnostic(_baseline:&DesktopSpaceBaseline)->(bool,&'static str){(false,"unsupported")}
+    pub(crate) struct DesktopSpaceBaseline;
+    pub(crate) struct DesktopSpaceRestore;
+    pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> { None }
+    pub(crate) fn capture_guard_space() -> Option<super::focus::SpaceCheckpoint> { None }
+    impl super::focus::CapturedSpace for DesktopSpaceBaseline {
+        fn owner_pid(&self) -> i32 { 0 }
+        fn changed(&self) -> bool { false }
+        fn restore(&self) -> bool { false }
+    }
+    impl DesktopSpaceBaseline {
+        pub(crate) fn window_id(&self) -> u32 { 0 }
+        pub(crate) fn input_unchanged(&self) -> bool { false }
+        pub(crate) fn original_restore(&self) -> DesktopSpaceRestore { DesktopSpaceRestore }
+        pub(crate) fn after_owned_input(&self, _verify: impl FnOnce() -> bool) -> Option<DesktopSpaceRestore> { None }
+    }
+    impl DesktopSpaceRestore {
+        pub(crate) fn run(self) -> (bool, &'static str) { (false, "unsupported") }
+    }
     pub(super) fn coordinate_window_at_point(_state:&super::StoredObservation,_x:f64,_y:f64,_window_id:Option<u32>,_visible:bool)->Result<super::ObservedWindow,super::EngineError>{Err(super::EngineError::UnsupportedPlatform)}
     pub(super) fn secondary_action(
         _state: &super::StoredObservation,
