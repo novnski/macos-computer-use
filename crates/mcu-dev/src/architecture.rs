@@ -21,6 +21,14 @@ struct Package {
     name: String,
     manifest_path: PathBuf,
     dependencies: Vec<Dependency>,
+    targets: Vec<CargoTarget>,
+}
+
+#[derive(Deserialize)]
+struct CargoTarget {
+    kind: Vec<String>,
+    name: String,
+    src_path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -74,7 +82,7 @@ fn check(graph: &Graph) -> Result<()> {
     Ok(())
 }
 
-pub fn report(root: &Path) -> Result<Value> {
+pub fn report(root: &Path, modules: bool, check_modules: bool) -> Result<Value> {
     let output = Command::new("python3")
         .current_dir(root)
         .args([
@@ -92,8 +100,18 @@ pub fn report(root: &Path) -> Result<Value> {
         "Cargo metadata failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let data: Metadata =
-        serde_json::from_slice(&output.stdout).context("reading Cargo metadata")?;
+    let mut bytes = output.stdout.as_slice();
+    // Historical guard versions wrote these progress lines before Cargo's JSON on stdout.
+    while bytes.starts_with(b"Using huacnlee/cargo; shared store: ")
+        || bytes.starts_with(b"Build queued behind ")
+    {
+        let end = bytes
+            .iter()
+            .position(|b| *b == b'\n')
+            .context("missing metadata after guard progress")?;
+        bytes = &bytes[end + 1..];
+    }
+    let data: Metadata = serde_json::from_slice(bytes).context("reading Cargo metadata")?;
     let packages: Vec<_> = data
         .packages
         .iter()
@@ -109,8 +127,15 @@ pub fn report(root: &Path) -> Result<Value> {
             &package.name,
         );
     }
+    let mut targets = Vec::new();
     let mut graph = Graph::new();
     for package in packages {
+        for target in &package.targets {
+            targets.push((
+                format!("{}:{}:{}", package.name, target.kind.join("+"), target.name),
+                target.src_path.clone(),
+            ));
+        }
         let deps = package
             .dependencies
             .iter()
@@ -120,7 +145,11 @@ pub fn report(root: &Path) -> Result<Value> {
             .collect();
         graph.insert(package.name.clone(), deps);
     }
-    check(&graph)?;
+    let checked = check(&graph);
+    let package_violation = checked.as_ref().err().map(ToString::to_string);
+    if check_modules || !modules {
+        checked?;
+    }
     let mapped = super::selection::mapped_crates(root)?;
     for name in &mapped {
         ensure!(
@@ -128,7 +157,12 @@ pub fn report(root: &Path) -> Result<Value> {
             "verification registry names an unknown Cargo package: {name}"
         );
     }
-    Ok(
-        json!({"workspace":graph,"engineIndependent":ENGINE_INDEPENDENT,"developmentOnly":"mcu-dev","focusedVerificationCrates":mapped}),
-    )
+    let mut result = json!({"workspace":graph,"engineIndependent":ENGINE_INDEPENDENT,"developmentOnly":"mcu-dev","focusedVerificationCrates":mapped});
+    if let Some(problem) = package_violation {
+        result["packageViolation"] = json!(problem);
+    }
+    if modules {
+        result["modules"] = super::module_graph::report(root, &targets, check_modules)?;
+    }
+    Ok(result)
 }

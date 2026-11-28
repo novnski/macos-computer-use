@@ -1,0 +1,28 @@
+[
+  [
+    "mcu-app:bin:mcu-app::dialogs",
+    "mcu-app:bin:mcu-app::native_ui",
+    "mcu-app:bin:mcu-app::operator_menu",
+    "mcu-app:bin:mcu-app::presentation",
+    "mcu-app:bin:mcu-app::system_ui",
+    "mcu-app:bin:mcu-app::teach_panels"
+  ],
+  [
+    "mcu-engine:lib:mcu_engine::action_contract",
+    "mcu-engine:lib:mcu_engine::action_lock",
+    "mcu-engine:lib:mcu_engine::action_lock_health",
+    "mcu-engine:lib:mcu_engine::action_lock_identity",
+    "mcu-engine:lib:mcu_engine::capture_artifact_runtime",
+    "mcu-engine:lib:mcu_engine::desktop",
+    "mcu-engine:lib:mcu_engine::focus",
+    "mcu-engine:lib:mcu_engine::foreground",
+    "mcu-engine:lib:mcu_engine::health",
+    "mcu-engine:lib:mcu_engine::native",
+    "mcu-engine:lib:mcu_engine::structured",
+    "mcu-engine:lib:mcu_engine::transport"
+  ],
+  [
+    "mcu-engine:lib:mcu_engine::saved_workflow",
+    "mcu-engine:lib:mcu_engine::teach"
+  ]
+]
