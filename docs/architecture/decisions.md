@@ -29,3 +29,9 @@ Generating all schemas from the historical oracle would couple the test to the i
 **Accepted.** One typed product table supplies Cargo package and binary names, bundle paths and receipt roles. Both staging and the packaging inventory consume it. The workspace-membership precheck also uses the table, including builds that stage existing binaries.
 
 The installer and guest distribution verifier check the result from the perspective of independently built clients. Sharing the producer table with those consumers would allow a missing executable to disappear from both the build and its acceptance criteria. Their lists remain independent.
+
+## 6. Validate the suite registry before selecting guest work
+
+**Accepted.** The registry owns command names, explicit aliases, prerequisite groups and crate coverage. Rust validates references and expands the selection. Mutual prerequisites are deliberate for paired performance suites. The final expanded selection is subject to the existing approval/cost policy.
+
+Legacy VM entry points still select ordinary suites and preserve standalone alias receipt names. Deleting those active callers or moving compilation into the guest would break supported workflows. The uncalled second implementation of dependency expansion and its unused exports have been removed.

@@ -9,7 +9,16 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 #[derive(Deserialize)]
-struct Suite(String, String, #[serde(default)] Option<String>);
+struct Suite(String, String, #[serde(default)] Option<Exclusion>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Exclusion {
+    Explicit,
+    Parked,
+    Retained,
+    Baseline,
+}
 
 #[derive(Deserialize)]
 struct Registry {
@@ -17,6 +26,8 @@ struct Registry {
     #[serde(rename = "crateSuites")]
     crate_suites: HashMap<String, Vec<String>>,
     aliases: HashMap<String, String>,
+    #[serde(rename = "guestTools")]
+    guest_tools: HashMap<String, Vec<String>>,
     performance: HashSet<String>,
     dependencies: HashMap<String, Vec<String>>,
 }
@@ -74,6 +85,50 @@ fn add_suite(suites: &mut Vec<String>, name: &str) {
 }
 
 impl Registry {
+    fn parse(data: &[u8]) -> Result<Self> {
+        let registry: Self = serde_json::from_slice(data).context("invalid VM suite registry")?;
+        let mut commands = HashMap::new();
+        for Suite(name, command, _) in &registry.commands {
+            ensure!(
+                !name.is_empty() && !command.trim().is_empty(),
+                "empty VM suite name or command"
+            );
+            ensure!(
+                commands.insert(name, command).is_none(),
+                "duplicate VM suite {name}"
+            );
+        }
+        let known = |name: &String| -> Result<()> {
+            ensure!(
+                commands.contains_key(name),
+                "unknown VM suite reference {name}"
+            );
+            Ok(())
+        };
+        for (alias, canonical) in &registry.aliases {
+            known(alias)?;
+            known(canonical)?;
+            ensure!(
+                !registry.aliases.contains_key(canonical) && commands[alias] == commands[canonical],
+                "invalid VM suite alias {alias} -> {canonical}"
+            );
+        }
+        for name in registry.dependencies.keys().chain(&registry.performance) {
+            known(name)?;
+        }
+        for names in registry
+            .dependencies
+            .values()
+            .chain(registry.crate_suites.values())
+            .chain(registry.guest_tools.values())
+        {
+            for name in names {
+                known(name)?;
+            }
+        }
+        Ok(registry)
+    }
+
     fn add_explicit(&self, selected: &mut Vec<String>, name: &str) -> Result<()> {
         ensure!(
             self.commands.iter().any(|Suite(suite, _, _)| suite == name),
@@ -158,6 +213,11 @@ impl Registry {
     }
 }
 
+pub fn check_registry(root: &Path) -> Result<()> {
+    Registry::parse(&fs::read(root.join("scripts/vm-suites.json"))?)?;
+    Ok(())
+}
+
 // Only map isolated implementations to their real guest coverage. Shared engine,
 // build and runner inputs fall through to the full ordinary matrix.
 fn implementation_suite(path: &str) -> Option<&'static str> {
@@ -188,7 +248,7 @@ fn receipt_path(path: &str) -> Result<PathBuf> {
 }
 
 pub fn select(root: &Path, args: &[String]) -> Result<Value> {
-    let registry: Registry = serde_json::from_str(include_str!("../../../scripts/vm-suites.json"))?;
+    let registry = Registry::parse(include_bytes!("../../../scripts/vm-suites.json"))?;
     let mut explicit = Vec::new();
     let mut prepared = None;
     let mut full = false;
@@ -234,10 +294,6 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
         }
     }
     let approved_performance = approved && cap.is_some_and(|n| n.is_finite() && n > 0.0);
-    ensure!(
-        approved_performance || !explicit.iter().any(|s| registry.performance.contains(s)),
-        "Performance suites require explicit approval and cost cap (--approved --max-usd)"
-    );
     let changed = changed_paths(root)?;
     let ordinary = registry.ordinary();
     let mut reasons = Vec::new();
@@ -280,6 +336,10 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
         add_suite(&mut suites, &name);
     }
     registry.expand(&mut suites);
+    ensure!(
+        approved_performance || !suites.iter().any(|s| registry.performance.contains(s)),
+        "Performance suites require explicit approval and cost cap (--approved --max-usd)"
+    );
     let mut plan = json!({
         "version": 1,
         "coverage": if full { "full-ordinary" } else { "selected" },

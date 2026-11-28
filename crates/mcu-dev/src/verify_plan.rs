@@ -76,6 +76,15 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             && image["suites"] == json!(["native-distribution", "rust-display-capture"]),
         "Unexpected image crate suites"
     );
+    let guard = plan(
+        "substitution guard crate",
+        &["--crate", "mcu-substitution-guard"],
+        None,
+    )?;
+    ensure!(
+        guard["suites"] == json!(["native-distribution", "rust-type-text-d3"]),
+        "Guard package changes require distribution and preference restoration coverage"
+    );
     let schema = plan(
         "tool schema crate and overlapping suite",
         &[
@@ -219,6 +228,66 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             .contains(&json!("rust-recording")),
         "Parked suite selected implicitly"
     );
+    // Run the real source gate on a minimal on-disk registry. A misspelled reference must
+    // be caught before an agent gets a plan that would fail only after booting the guest.
+    for dir in ["src", "e2e", "eval", "scripts"] {
+        fs::create_dir_all(repo.join(dir))?;
+    }
+    let valid = json!({"commands":[["tiny","run-tiny"]],"aliases":{},"dependencies":{},
+        "performance":[],"crateSuites":{},"guestTools":{}});
+    for (label, key, value, diagnostic) in [
+        ("valid registry", "aliases", json!({}), None),
+        (
+            "duplicate command",
+            "commands",
+            json!([["tiny", "run-tiny"], ["tiny", "other"]]),
+            Some("duplicate VM suite tiny"),
+        ),
+        (
+            "dangling dependency",
+            "dependencies",
+            json!({"tiny":["typo"]}),
+            Some("unknown VM suite reference typo"),
+        ),
+        (
+            "dangling alias",
+            "aliases",
+            json!({"tiny":"typo"}),
+            Some("unknown VM suite reference typo"),
+        ),
+        (
+            "alias loop",
+            "aliases",
+            json!({"tiny":"tiny"}),
+            Some("invalid VM suite alias"),
+        ),
+        (
+            "unknown crate coverage",
+            "crateSuites",
+            json!({"crate":["typo"]}),
+            Some("unknown VM suite reference typo"),
+        ),
+    ] {
+        let mut registry = valid.clone();
+        registry[key] = value;
+        fs::write(
+            repo.join("scripts/vm-suites.json"),
+            serde_json::to_vec(&registry)?,
+        )?;
+        let output = Command::new(&binary)
+            .current_dir(repo)
+            .arg("check-sources")
+            .output()?;
+        let error = String::from_utf8_lossy(&output.stderr);
+        evidence.push(json!({"scenario":label,"exit":output.status.code(),"stderr":error}));
+        match diagnostic {
+            Some(message) => ensure!(
+                !output.status.success() && error.contains(message),
+                "{label}: {error}"
+            ),
+            None => ensure!(output.status.success(), "{label}: {error}"),
+        }
+    }
     Ok(())
 }
 

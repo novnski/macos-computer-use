@@ -117,6 +117,7 @@ impl Scanner {
 }
 
 pub fn run(root: &Path) -> Result<()> {
+    super::selection::check_registry(root)?;
     // These rules match JavaScript source. Its whitespace includes BOM and excludes U+0085.
     let source_regex = |pattern: &str| {
         Regex::new(&pattern.replace(r"\s", r"[\p{Zs}\t-\r\u{2028}\u{2029}\u{feff}]"))
