@@ -14,7 +14,7 @@ impl NativeUi {
                 }
                 match result {
                     Ok(value) => {
-                        if self.settings == value {
+                        if self.settings == value && self.published_settings == value {
                             return;
                         }
                         self.settings_revision = self.settings_revision.wrapping_add(1);
