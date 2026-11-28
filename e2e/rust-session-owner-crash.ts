@@ -8,6 +8,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { publicData } from "./rust-capture-artifact-wire.js";
 import { privateEngineEnvironment } from "./rust-environment.js";
 import {
   engine,
@@ -112,6 +113,43 @@ async function connect(label: string, sessionId: string) {
   await client.connect(transport);
   return { client, transport, stderr: () => stderr };
 }
+type ObservedControl = {
+  elementId: string;
+  role?: string;
+  title?: string;
+  description?: string;
+  value?: string;
+};
+async function observeFixture(client: Client) {
+  const reply = publicData(
+    await client.callTool({
+      name: "macos_observe",
+      arguments: {
+        app: String(h.fixture.pid),
+        format: "json",
+        limit: 300,
+        max_depth: 24,
+      },
+    }),
+  );
+  assert.equal(reply.ok, true, JSON.stringify(reply.error));
+  const data = reply.data as {
+    observationId: string;
+    elements: ObservedControl[];
+  };
+  assert(data.observationId && Array.isArray(data.elements));
+  return data;
+}
+function button(rows: ObservedControl[], label: string) {
+  const matches = rows.filter(
+    (row) =>
+      row.role === "AXButton" &&
+      [row.title, row.description, row.value].includes(label),
+  );
+  assert.equal(matches.length, 1, `expected one fixture button named ${label}`);
+  assert(matches[0]?.elementId);
+  return matches[0].elementId;
+}
 try {
   const firstHost = startHost(1);
   hosts.push(firstHost);
@@ -153,24 +191,29 @@ try {
   evidence.ownerBinding = { ownerPid, enrolled, foreignClose, foreignWork };
 
   await h.reset();
-  const observation = await h.observe(owner.client);
+  const observation = await observeFixture(owner.client);
+  const elementId = button(observation.elements, "Increment");
+  const waitMs = 10_000;
+  const requestedAt = performance.now();
   let requestSettled = false;
   const pending = h
-    .call(owner.client, "mcu_rust_batch", {
-      observation_id: observation.observationId,
-      name: "owner-death-no-late-input",
-      timeout_ms: 30000,
+    .call(owner.client, "macos_batch", {
+      app: String(h.fixture.pid),
+      observationId: observation.observationId,
       steps: [
-        { kind: "press", identifier: "batch.increment" },
         {
-          kind: "wait",
-          condition: {
-            kind: "element_exists",
-            identifier: "batch.workflow-grow",
+          type: "click",
+          elementId,
+          expect: {
+            wait: {
+              kind: "element",
+              state: "appears",
+              match: { role: "AXButton", identifier: "batch.workflow-grow" },
+            },
+            timeoutMs: waitMs,
           },
-          timeout_ms: 25000,
         },
-        { kind: "press", identifier: "batch.increment" },
+        { type: "click", elementId },
       ],
     })
     .then(
@@ -219,6 +262,10 @@ try {
   // could now send its second press; the fixture independently records any such delivery.
   await h.command("workflow_growing", "workflow_growing");
   const samples: Row[] = [];
+  assert(
+    performance.now() - requestedAt < waitMs,
+    "the fixture revealed the condition before the public expectation could time out",
+  );
   const stableUntil = Date.now() + 3000;
   while (Date.now() < stableUntil) {
     const value = await h.readState();
@@ -252,13 +299,8 @@ try {
   };
 
   const fresh = await connect("fresh", `fresh-${randomUUID()}`);
-  const freshObservation = await h.observe(fresh.client);
-  assert(
-    freshObservation.elements.some(
-      (row) => row.identifier === "batch.workflow-grow",
-    ),
-    "post-death condition is actually visible to the same native observer",
-  );
+  const freshObservation = await observeFixture(fresh.client);
+  button(freshObservation.elements, "Growing increment");
   assert.equal((await h.readState()).count, 1);
   await fresh.client.close();
   const afterFreshClose = await eventually(
