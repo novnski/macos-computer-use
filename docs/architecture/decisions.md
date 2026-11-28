@@ -87,3 +87,7 @@ Publishing all successfully read foreign labels conflicted with the ordinary Rus
 **Accepted.** Public errors belong to the error-mapping module; descriptor provenance and native image resolution belong to image output. The server transport owns both connection phases and uses the control protocol's existing framing and health rules. The fenced engine caller privately owns its raw dispatch. The CLI doctor and diagnostics consume a worker's read-only readiness receipt. Direct commands and waits consume selectors. These moves leave serialization, cancellation, public error messages and receipt contents at their existing boundaries.
 
 **Pending larger designs.** The GPUI coordinator, native engine and teaching workflow have remaining mutual dependencies. Extracting a global event enum or introducing a trait solely to remove a graph edge would leave lifecycle and state ownership unresolved. The next design must assign the actual lifetimes as well as their types.
+
+## Teaching and demonstration panel lifetime
+
+The panel registry owns presentation acknowledgement, session matching, answer consumption, timeout, abandonment and the native close acknowledgement. Both teaching and demonstration use the same drop guard. Clients that poll across requests keep the explicit close operation. The workflow selector continues to own the target matching shared by teaching. Only moving the guard would leave the registry split between the two clients. The public request types and serialized fields remain stable.

@@ -48,9 +48,7 @@ pub(crate) struct SessionRegistry {
     pub released_resources:
         HashMap<(String, Uuid, Uuid), (ProcessOwnerIdentity, crate::SessionResourceStatus)>,
 }
-pub(crate) fn error(code: &str, message: &str) -> EngineError {
-    crate::perception::error(code, message)
-}
+pub(crate) use crate::refused as error;
 impl SessionRegistry {
     pub fn len(&self) -> usize {
         self.sessions.len()

@@ -449,13 +449,7 @@ pub struct PerceptionResult {
     pub capture_attempts: Option<u32>,
 }
 
-pub(crate) fn error(code: &str, message: &str) -> crate::EngineError {
-    crate::EngineError::Remote {
-        code: code.into(),
-        message: message.into(),
-        outcome: mcu_protocol::Outcome::Refused,
-    }
-}
+pub(crate) use crate::refused as error;
 /// IDs and counts only: window titles are application content.
 pub(crate) fn captured_window_absent(
     window_id: u32,

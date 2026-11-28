@@ -20,9 +20,5 @@
     "mcu-engine:lib:mcu_engine::native",
     "mcu-engine:lib:mcu_engine::structured",
     "mcu-engine:lib:mcu_engine::transport"
-  ],
-  [
-    "mcu-engine:lib:mcu_engine::saved_workflow",
-    "mcu-engine:lib:mcu_engine::teach"
   ]
 ]

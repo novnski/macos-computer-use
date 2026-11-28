@@ -29,13 +29,7 @@ pub(crate) struct WorkflowRegistry {
     recordings: Mutex<HashMap<String, recorder::Recording>>,
     demonstrations: Mutex<HashMap<String, demonstration_control::DemoRun>>,
 }
-pub(crate) fn fail(code: &str, message: &str) -> EngineError {
-    EngineError::Remote {
-        code: code.into(),
-        message: message.into(),
-        outcome: mcu_protocol::Outcome::Refused,
-    }
-}
+pub(crate) use crate::refused as fail;
 pub(crate) fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
 }

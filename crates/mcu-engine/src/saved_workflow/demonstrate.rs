@@ -118,11 +118,7 @@ impl LocalEngine {
                     monitor.registrations,
                 );
             }
-            let cleanup = crate::teach::PanelCleanup {
-                engine: self,
-                id: &id,
-                session: control.session_id(),
-            };
+            let cleanup = self.consume_teach_panel_on_drop(&id, control.session_id());
             let mut previous = observation;
             let mut steps = Vec::new();
             let mut notes = Vec::new();

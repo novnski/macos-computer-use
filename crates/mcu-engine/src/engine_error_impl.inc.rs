@@ -1,3 +1,7 @@
+pub(crate) fn refused(code: &str, message: &str) -> EngineError {
+    EngineError::Remote { code: code.into(), message: message.into(), outcome: Outcome::Refused }
+}
+
 impl EngineError {
     pub fn code(&self) -> &str {
         match self {
