@@ -11,8 +11,9 @@ use chrono::Utc;
 use serde_json::{Value, json};
 
 use super::{
+    build_targets::{MAIN, PRODUCTS},
     inventory,
-    macho::{MAIN, PRODUCTS, Signer, stage_products},
+    macho::{Signer, stage_products},
     provenance::{sha256, source},
     resources,
 };

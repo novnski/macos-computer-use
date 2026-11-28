@@ -1,6 +1,6 @@
 //! File receipts for the staged, signed, and stapled app bundle.
 use super::{
-    macho::{MAIN, PRODUCTS},
+    build_targets::{MAIN, PRODUCTS},
     provenance::sha256,
 };
 use anyhow::{Context, Result, bail, ensure};

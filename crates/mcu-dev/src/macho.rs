@@ -7,54 +7,7 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-pub(super) const MAIN: &str = "Contents/MacOS/macos-computer-use-worker";
-
-pub(super) struct Product {
-    pub package: &'static str,
-    binary: &'static str,
-    pub path: &'static str,
-    pub role: &'static str,
-}
-
-// Declaration order is also the order of products in the signed build receipt.
-pub(super) const PRODUCTS: &[Product] = &[
-    Product {
-        package: "mcu-cli",
-        binary: "mcu",
-        path: "Contents/MacOS/mcu",
-        role: "cli",
-    },
-    Product {
-        package: "mcu-app",
-        binary: "mcu-app",
-        path: MAIN,
-        role: "main-executable",
-    },
-    Product {
-        package: "mcu-server",
-        binary: "mcu-server",
-        path: "Contents/MacOS/mcu-server",
-        role: "server",
-    },
-    Product {
-        package: "mcu-gateway",
-        binary: "mcu-gateway",
-        path: "Contents/MacOS/mcu-gateway",
-        role: "gateway",
-    },
-    Product {
-        package: "mcu-substitution-guard",
-        binary: "mcu-substitution-guard",
-        path: "Contents/MacOS/mcu-substitution-guard",
-        role: "substitution-guard",
-    },
-    Product {
-        package: "mcu-scripts",
-        binary: "mcu-scripts",
-        path: "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
-        role: "scripts-helper",
-    },
-];
+use crate::build_targets::{PRODUCTS, build_products};
 
 fn output(command: &mut Command) -> Result<String> {
     let result = command
@@ -173,28 +126,6 @@ impl Signer {
     }
 }
 
-fn build_slice(root: &Path, target: Option<&str>) -> Result<()> {
-    let mut cargo = Command::new("python3");
-    cargo
-        .current_dir(root)
-        .arg("scripts/cargo.py")
-        .args(["build", "--release", "--locked"])
-        .env("MACOSX_DEPLOYMENT_TARGET", "14.2");
-    if let Some(target) = target {
-        cargo.args(["--target", target]);
-    }
-    for product in PRODUCTS {
-        cargo.args(["-p", product.package, "--bin", product.binary]);
-    }
-    // Stream the build log to stderr; stdout belongs to the packager's receipt.
-    let status = cargo
-        .stdout(std::io::stderr())
-        .status()
-        .context("Running guarded Cargo build")?;
-    ensure!(status.success(), "Guarded Cargo build exited with {status}");
-    Ok(())
-}
-
 fn dependencies(path: &Path) -> Result<Vec<String>> {
     let listing = output(
         Command::new("/usr/bin/otool")
@@ -250,7 +181,7 @@ pub fn stage_products(
     let mut slices = Vec::<PathBuf>::new();
     for &target in targets {
         if !skip {
-            build_slice(root, target)?;
+            build_products(root, target)?;
         }
         let release = root
             .join("target")

@@ -73,29 +73,16 @@ const target = manifest.universal
     : "x86_64-apple-darwin"
   : undefined;
 const command = [
-  "python3",
-  resolve(root, "scripts/cargo.py"),
-  "build",
-  "--release",
-  "--locked",
-  "--example",
-  "telemetry-probe",
-  "--example",
-  "rm044_transport_fixture",
-  "--example",
-  "owner_protocol_fixture",
+  resolve(import.meta.dir, "mcu-dev"),
+  "build-fixtures",
+  "--source-checkout",
+  root,
   ...(target ? ["--target", target] : []),
-  "-p",
-  "mcu-engine",
-  "-p",
-  "mcu-telemetry",
-  "-p",
-  "mcu-substitution-guard",
 ];
 const log = resolve(directory, "e2e-support-build.log");
 const child = Bun.spawn(command, {
   cwd: root,
-  env: { ...process.env, MACOSX_DEPLOYMENT_TARGET: "14.2" },
+  env: process.env,
   stdout: "pipe",
   stderr: "pipe",
 });
@@ -152,12 +139,15 @@ for (const name of ["mcu-server", "mcu-gateway", "mcu-substitution-guard"])
     `dist/${name}`,
     `signed-bundle:${name}`,
   );
-for (const [source, path] of [
-  ["examples/telemetry-probe", "build/rust-telemetry-probe"],
-  ["examples/rm044_transport_fixture", "dist/rm044-transport-fixture"],
-  ["examples/owner_protocol_fixture", "dist/mcu-owner-protocol-fixture"],
-] as const)
-  await copy(resolve(output, source), path, `guarded-rust-build:${source}`);
+const examples: { example: string; destination: string }[] = JSON.parse(stdout);
+for (const { example, destination } of examples) {
+  const source = `examples/${example}`;
+  await copy(
+    resolve(output, source),
+    destination,
+    `guarded-rust-build:${source}`,
+  );
+}
 await buildClipboardBridge();
 const upgradeInputs = await prepareUpgradeInputs(root);
 assert.equal(

@@ -105,3 +105,7 @@ Native frontmost-process readback and activation now have a single platform owne
 ## Foreground policy is independent of a foreground lease
 
 The operator’s persisted mode, idle threshold, permission to use the foreground and current idle readback belong to one owner. Desktop menu dispatch and foreground leases both consult it. A lease continues to own temporary focus, action delivery and restoration. The private-VM diagnostic predicate belongs to the existing private-engine configuration owner. The same verified predicate is used at every diagnostic caller.
+
+## Product and E2E fixtures share Cargo dependency features
+
+The Rust developer driver owns the shipping package list and the three development example targets. Both builds select the same product packages so Cargo can reuse the engine library. The app build requests the shipping binaries. The fixture build links the explicitly named examples and returns their staging paths to the support packager. Keep product signing and the support manifest as independent phases so app-only builds stay focused and the measured product phase remains comparable. The support script still verifies signed aliases against the candidate, uses its native slice for a universal package and propagates the build guard’s failure status.
