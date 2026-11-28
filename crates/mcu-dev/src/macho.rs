@@ -103,6 +103,22 @@ impl Signer {
         })
     }
 
+    pub fn sign_fixture(&self, path: &Path, identifier: &str) -> Result<()> {
+        output(
+            Command::new("/usr/bin/codesign")
+                .args([
+                    "--force",
+                    "--sign",
+                    &self.identity,
+                    "--timestamp=none",
+                    "--identifier",
+                    identifier,
+                ])
+                .arg(path),
+        )?;
+        Ok(())
+    }
+
     pub fn sign(&self, path: &Path, id: Option<&str>, entitlements: Option<&Path>) -> Result<()> {
         let mut command = Command::new("/usr/bin/codesign");
         command.args([

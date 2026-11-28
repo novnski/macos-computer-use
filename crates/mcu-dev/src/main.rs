@@ -2,6 +2,7 @@ mod architecture;
 mod build_targets;
 mod check_catalog;
 mod check_sources;
+mod clipboard_fixture;
 mod contract;
 mod guest_distribution;
 mod interaction;
@@ -20,6 +21,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
+mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
 mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
 mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
@@ -69,6 +71,13 @@ fn run() -> Result<()> {
             }
             contract::run(&root, false)?;
             package::build(&root, out.as_deref(), skip)
+        }
+        "stage-clipboard-fixture" if rest.len() == 2 && rest[0] == "--arch" => {
+            println!(
+                "{}",
+                serde_json::to_string(&clipboard_fixture::stage(&root, &rest[1])?)?
+            );
+            Ok(())
         }
         "build-fixtures" => {
             let mut args = rest.as_slice();

@@ -72,16 +72,7 @@ retained for suites that reuse generated helpers. The signed app is
 replaced at the same path with the same signing identity; no developer private key is copied.
 The monthly capture check returns immediately when capture succeeds.
 
-Swift compilation uses `build/swift-cache/`: one unsigned compiler output per executable
-(worker, Scripts helper, clipboard bridge), plus its key/hash. Reuse includes the build entrypoint and cache helper,
-Swift compiler version, selected SDK path/settings, architecture/universal mode, target/flags
-and every explicit Swift/header input. Cached bytes are rehashed before use; a mismatch forces
-compilation. Signing, icons, JS/extension bundling, Cargo's incremental build and the final
-provenance manifest still run on every build. The compiler cache is excluded from guest sync.
-`bun run build` uses it directly; removing that directory requests a cold compile.
-Rust compilation now uses the [bounded cross-worktree cache and queue](rust-build-cache.md).
-Targets stay private; only eligible compiler results are shared. `bun run build:status`
-reports all linked-worktree targets and cache storage before another build is admitted.
+The native build driver caches the unsigned clipboard test helper in `build/swift-cache/`. Its key covers the Rust producer, the two Swift source files, target architecture, compiler flags, Swift compiler identity, and SDK path and settings. The driver checks the hash of the cached bytes before reuse. Each preparation writes the unsigned debug output to `build/clipboard-bridge` and signs a private copy for `dist/clipboard-bridge`. A per-checkout lock serializes fixture writers. Historical baseline builds use their pinned compiler cache implementation.
 
 Source/dependency sync uses incremental rsync over `tart exec -i` (`scripts/tart-rsync.sh`),
 with content checksums so unchanged timestamps cannot hide changed bytes. It bypasses

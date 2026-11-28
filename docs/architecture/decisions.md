@@ -113,3 +113,7 @@ The Rust developer driver owns the shipping package list and the three developme
 ## Guest fixture symbols stay with their Cargo originals
 
 The support build explicitly stages the three Rust examples through the native developer driver. It validates the requested architecture, strips local symbols on private temporary copies and records the hashes of the staged files. All three copies must prepare successfully before a prior destination is replaced. Publication is atomic per file. If a final rename fails, rerun preparation before using those aliases. The VM gate verifies the staged files against the support manifest. The original binaries under the Cargo release examples directory retain their symbols and matching Mach-O UUIDs for debugging. Signed product aliases remain byte-for-byte copies. Compile-only callers may request a different target without replacing their current guest aliases.
+
+## The native developer tool builds the independent pasteboard fixture
+
+The two Swift files remain the independent test oracle. The Rust driver owns compilation, cache validation and staging. It compiles an immutable snapshot of the exact sources recorded in the cache key and signs a private copy with the established fixture identifier and timestamp policy. Cache hits use bytes verified in memory. Compilation, signing and public output updates use one writer per checkout. The support packager receives the same manifest entry and the historical baseline still reads its own pinned sources.

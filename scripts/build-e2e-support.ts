@@ -19,7 +19,6 @@ import {
   rustBuildManifest,
   verifyNativeProducts,
 } from "./product-entrypoints.js";
-import { createSwiftCompilerCache } from "./swift-compiler-cache.js";
 
 const args = process.argv.slice(2);
 assert.ok(
@@ -141,7 +140,21 @@ for (const name of ["mcu-server", "mcu-gateway", "mcu-substitution-guard"])
   );
 const examples: typeof products = JSON.parse(stdout);
 products.push(...examples);
-await buildClipboardBridge();
+products.push(
+  JSON.parse(
+    execFileSync(
+      resolve(import.meta.dir, "mcu-dev"),
+      [
+        "stage-clipboard-fixture",
+        "--source-checkout",
+        root,
+        "--arch",
+        process.arch === "arm64" ? "arm64" : "x86_64",
+      ],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    ),
+  ),
+);
 const upgradeInputs = await prepareUpgradeInputs(root);
 assert.equal(
   createHash("sha256")
@@ -203,79 +216,3 @@ console.log(
     log,
   }),
 );
-
-// The paste and lease-video suites read and restore the clipboard through this independent
-// helper; the product never spawns it (docs/features/permissions.md). Same sources, floor,
-// signer and identifier as the retired legacy build, through the shared Swift compiler cache.
-async function buildClipboardBridge() {
-  const path = "dist/clipboard-bridge";
-  const destination = resolve(root, path);
-  const temporary = `${destination}.${process.pid}.partial`;
-  // A stable unsigned output name: the compiler cache keeps one entry per basename.
-  const compiled = resolve(directory, "clipboard-bridge");
-  const arch = process.arch === "arm64" ? "arm64" : "x86_64";
-  const swiftc = await createSwiftCompilerCache(
-    root,
-    await readFile(import.meta.path),
-    false,
-    async (args, output, target) => {
-      execFileSync(
-        "xcrun",
-        [
-          "swiftc",
-          ...(target ? ["-target", target] : []),
-          ...args,
-          "-o",
-          output,
-        ],
-        { cwd: root, stdio: "inherit" },
-      );
-    },
-  );
-  await swiftc(
-    [
-      "-parse-as-library",
-      "-O",
-      "-framework",
-      "AppKit",
-      "-framework",
-      "UniformTypeIdentifiers",
-      "native/ClipboardCore.swift",
-      "native/Clipboard.swift",
-    ],
-    compiled,
-    `${arch}-apple-macos14.2`,
-  );
-  await copyFile(compiled, temporary);
-  const identities = execFileSync(
-    "security",
-    ["find-identity", "-v", "-p", "codesigning"],
-    { encoding: "utf8" },
-  );
-  const suitable = [
-    ...identities.matchAll(
-      /\b([A-F0-9]{40}) "(?:Apple Development|Developer ID Application):[^"\n]+"/g,
-    ),
-  ].map((match) => match[1] as string);
-  const identity =
-    process.env.MACOS_COMPUTER_USE_SIGNING_IDENTITY ??
-    (suitable.length === 1 ? suitable[0] : undefined);
-  assert.ok(identity, "Select MACOS_COMPUTER_USE_SIGNING_IDENTITY");
-  execFileSync("codesign", [
-    "--force",
-    "--sign",
-    identity,
-    "--timestamp=none",
-    "--identifier",
-    "dev.novnski.macos-computer-use.clipboard",
-    temporary,
-  ]);
-  await rename(temporary, destination);
-  const bytes = await readFile(destination);
-  products.push({
-    path,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-    source: "swift:native/Clipboard.swift",
-  });
-}
