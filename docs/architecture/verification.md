@@ -4,7 +4,7 @@ The [first checkpoint](verification.json) and [ownership verification](ownership
 
 | Boundary | Verified outcome |
 | --- | --- |
-| Cargo and Rust sources | Twelve workspace packages, zero package cycles. The original 497 source files formed eleven explicit named-module groups with cycles. At `c642ea1d`, 500 files formed three. At `dc1e3aea`, 502 files formed two groups of three modules each. Rustc-accepted source layouts, macro arguments, aliases, recursive includes and negative graph cases were checked. |
+| Cargo and Rust sources | Twelve workspace packages, zero package cycles. The original 497 source files formed eleven explicit named-module groups with cycles. At `c642ea1d`, 500 files formed three. At `dc1e3aea`, 502 files formed two groups of three. The later policy split at `77ef82a7` leaves two groups containing five modules across 503 mapped files. Rustc-accepted source layouts, macro arguments, aliases, recursive includes and negative graph cases were checked. |
 | Preference restoration helper | 121 to 24 resolved packages, 19 to 3 directly linked Mach-O libraries. Its 26-case guest suite passed before and after extraction. |
 | Operator storage | Exact ordered reset of 22 values. Clean, legacy and nested settings were exercised on both implementations against real CFPreferences and filesystem storage. Legacy history aliases, opaque plist data and unknown JSON keys survived. |
 | Published tools and packaging | Default, core and full catalogs remained byte-identical. Independent checks cover all 39 full and 16 core tools. The old and new packagers produced the same six executable paths/roles and the same 14-file inventory. Code signing and native distribution verification passed. |
@@ -38,6 +38,12 @@ The [paired fixture index](ownership-verification.json) identifies each tested b
 | `worker-health` | failed | failed |
 
 The unpacked candidate contains 35,493,887 bytes. The same-day baseline contained 35,412,933 bytes.
+
+## Foreground policy and test reporting
+
+The distribution gate passed at `77ef82a7`. The final unpacked bundle measured 35,493,903 bytes. The same-head installed-worker gate selected 101 suites and executed zero. The foreground-lease suite and companion Space/pixel assertion passed on that binary. The worker-health suite read the real worker heartbeat and then stopped before its assertions with `accessibility_permission_required`. The guest also verified that deliberately missing a worker bundle or a compiler input produces a failed JSON receipt with the original error and exit code.
+
+The session-owner fixture previously requested two mutually exclusive launch modes. After correcting the mode, the server identified a second problem: the fixture requested migration-only tools over a public connected session. The rerun at `81364bd2` used the public tools with the same packaged binary and passed. Detailed outcomes and receipt hashes are in the [ownership verification index](ownership-verification.json).
 
 ## Repeat
 

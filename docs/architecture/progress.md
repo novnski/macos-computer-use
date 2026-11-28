@@ -20,7 +20,7 @@ Baseline `1441c4bd`. Work on an isolated branch. Each implementation entry needs
 
 See the [verification scorecard](verification.md) for completed guest checks, failed attempts and remaining acceptance gaps.
 
-At `dc1e3aea`, the teaching and operator UI groups are resolved. Independent GPT-6.2 Astra xhigh review found two stale settings reads. Both fixes are committed. The original twelve-module native group now consists of two three-module groups. Their exact remaining calls, verification requirements and evidence are in the [cycle map](module-cycles.md) and [ownership verification](ownership-verification.json). The normal installed-worker matrix selected 101 suites and ran zero. The private distribution passed in the guest. The requester delegated the remaining design decisions.
+At `77ef82a7`, the teaching and operator UI groups are resolved. Stored foreground policy is also independent of temporary leases. Independent GPT-6.2 Astra xhigh review found two stale settings reads. Both fixes are committed. The original twelve-module native group now consists of two groups containing five modules. Their exact remaining calls, verification requirements and evidence are in the [cycle map](module-cycles.md) and [ownership verification](ownership-verification.json). The normal installed-worker matrix selected 101 suites and ran zero. The private distribution passed in the guest. The requester delegated the remaining design decisions.
 
 ## Rounds
 

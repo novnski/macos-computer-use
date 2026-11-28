@@ -339,5 +339,130 @@
   "operatorCaseParity": {
     "checks": 83,
     "sameOrderedNamesAndOutcomes": true
+  },
+  "foregroundPolicy": {
+    "runtimeCommit": "77ef82a72179d135e4f67b9a9c7d12b6ee91ada7",
+    "distribution": "passed",
+    "suiteResultSha256": "4a745f5a8ef3c76ae046e0712380e206d1cc7dba98c32e601426232a5c285af7",
+    "guestResultSha256": "a48edec0c7a7a2c299018eeb12f0ef9dbbd4b9a5c0c2caf0630fabcf9c5752ed",
+    "manifestSha256": "5a1b7287616f293e58d6c3f7daa395a610e241917bd55a4bec0965e2dff09786",
+    "installerRefusal": {
+      "check": "ad-hoc installation refused",
+      "code": "signature_adhoc",
+      "destinationAbsent": true
+    },
+    "unpackedBundleBytes": 35493903,
+    "installedWorker": {
+      "requested": 101,
+      "executed": 0,
+      "phase": "installed-worker-identity",
+      "receiptSha256": "7419a0e4ce148bde5ea12361e0833ca2aeda70b92b511f30239310ef2f5752aa"
+    },
+    "mappedRustFiles": 503,
+    "writtenEdges": 235,
+    "remainingCycles": [
+      [
+        "mcu-engine:lib:mcu_engine::action_lock",
+        "mcu-engine:lib:mcu_engine::action_lock_health",
+        "mcu-engine:lib:mcu_engine::health"
+      ],
+      [
+        "mcu-engine:lib:mcu_engine::focus",
+        "mcu-engine:lib:mcu_engine::native"
+      ]
+    ],
+    "guestFixtures": {
+      "fixtureCommit": "d49dc01484516293f7378f3db0fbce6c03cb7dc7",
+      "sourceCommit": "77ef82a72179d135e4f67b9a9c7d12b6ee91ada7",
+      "manifestSha256": "b701a0d92eeb31ab3714b1f1f504eaf7b070c7643705417640c77c9a0dc7b984",
+      "suites": {
+        "rust-foreground-lease": {
+          "exit": 0,
+          "reportHashes": {
+            "result.json": "93ddd812c32b19f4c5f16f6f5cd9097ffae27bccbd0fca295ce97517eaf87805"
+          }
+        },
+        "rust-desktop-space-guard": {
+          "exit": 0,
+          "reportHashes": {
+            "summary.json": "9d6cadf41e647c5d36c4b00285a28076e32073cea85dcbe50c4b5eaf21009b81"
+          },
+          "companionSpaceAssertion": true,
+          "passedStages": [
+            "Agent Desk status is passive",
+            "public topology, Dock and notifications preserve focus and pointer",
+            "internal placement read observes real windows without input",
+            "real menu extras select once; cross-session and replay are refused",
+            "foreground fixture exclusion uses hardware pointer/main display",
+            "foreground Space escape restores exact prior companion Space and pixels"
+          ],
+          "reportedOutcome": true
+        },
+        "rust-session-owner-crash": {
+          "exit": 1,
+          "reportHashes": {
+            "report.json": "760e8e0db89c76bf00acc1dd5e570667546b42fd119d74e70d6af39fef8b6460"
+          },
+          "error": "ProtocolError: unknown tool: mcu_rust_observe"
+        },
+        "worker-health": {
+          "exit": 1,
+          "reportHashes": {
+            "result.json": "e3e3db69f2ddf0540f2aac8f3e79b1a1ab3be9b2ce49fe55aaec0047870f57d9"
+          },
+          "ranChecks": 0,
+          "setupError": "{\"code\":\"accessibility_permission_required\",\"message\":\"Accessibility permission is not allowed; no prompt was shown\",\"details\":{\"outcome\":\"error\",\"replay\":false}}\n\nfalse !== true\n"
+        }
+      }
+    },
+    "phaseMs": {
+      "check": 6118,
+      "rust-check": 12936,
+      "eval-check": 164,
+      "build": 290265,
+      "catalog-check": 104,
+      "guest": 153095,
+      "stop": 226
+    }
+  },
+  "connectedOwnerFixture": {
+    "exit": 0,
+    "fixtureCommit": "81364bd278b038495631c159c76855c7edf16464",
+    "runtimeCommit": "77ef82a72179d135e4f67b9a9c7d12b6ee91ada7",
+    "manifestSha256": "086a2c56314c8e48d5382742bbbe3cac844628e006b3b9f24a73cddd7da2c372",
+    "reportSha256": "8f1ff23b58762582d7a64e6134ae4042ba12c06ae52f553b9d91cc03b5e37659",
+    "reportedPass": true,
+    "error": null,
+    "completedEvidence": [
+      "transport",
+      "appMode",
+      "browserGuardianRecoveryRequiredSuite",
+      "pidReuseProtection",
+      "ownerBinding",
+      "sigkill",
+      "acceptedRestartBoundary",
+      "restarted"
+    ],
+    "cleanupFailures": []
+  },
+  "workerHealthSetupFailures": {
+    "candidate-compile": {
+      "sha256": "ecde4a0dbec1756727c9176b4aa7519458f46698c81cfd821157342292c3b1c5",
+      "emittedFailure": true,
+      "checks": 0
+    },
+    "candidate-staging": {
+      "sha256": "0ad8c6e073cbf4fdc1824bb5e66109b7b7728f587c4cafe38898f31eaaa14646",
+      "emittedFailure": true,
+      "checks": 0
+    },
+    "invalidModeRejection": true,
+    "passed": true,
+    "stages": [
+      "worker-staging",
+      "fixture-compilation"
+    ],
+    "controlReportedBoth": false,
+    "candidateReportedBoth": true
   }
 }
