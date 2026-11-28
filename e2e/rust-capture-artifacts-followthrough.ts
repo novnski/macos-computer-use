@@ -393,7 +393,10 @@ try {
       image: { format: "png" },
     },
   );
-  assert.ok(displayed.ok && displayed.data);
+  assert.ok(
+    displayed.ok && displayed.data,
+    `display capture did not return an artifact: ${displayed.error?.code ?? "missing_data"}`,
+  );
   const display = displayed.data.data.artifact;
   assert.deepEqual(
     new Set(display.sourceBindings.map((s) => s.identity.pid)),
