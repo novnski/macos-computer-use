@@ -3,6 +3,7 @@ mod config;
 mod config_json;
 mod diagnostics;
 mod direct;
+mod doctor;
 mod installation;
 mod output;
 mod package_inventory;
@@ -95,7 +96,7 @@ fn run(args: &Arguments) -> Result<(Value, u8)> {
         "install" | "repair" | "rollback" | "uninstall" | "restart" | "stop" => {
             installation::run(args).map(|value| (value, 0))
         }
-        "doctor" => runtime::doctor(args),
+        "doctor" => doctor::run(args),
         "diagnostics" => diagnostics::run(args).map(|value| (value, 0)),
         "status" => Ok((
             readiness::control(

@@ -1,5 +1,5 @@
 //! Real native runtime, app-owned readiness and permission diagnostics. No tool grant is inferred.
-use super::{Worker, app_path, command, enclosing_app, home, sibling, socket_path};
+use crate::runtime::{Worker, app_path, command, enclosing_app, home, sibling, socket_path};
 use crate::{Failure, Result, arguments::Arguments};
 use mcu_engine::{EngineRequest, EngineResponse};
 use serde_json::{Value, json};
@@ -169,9 +169,10 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
             ));
         }
     };
+    let (owner, launched) = worker.readiness_receipt();
     let snapshot = match worker.value(EngineRequest::Snapshot, false) {
         Ok(value) => value,
-        Err(error) => return Ok(unreachable(checks, error, Some(worker.launched))),
+        Err(error) => return Ok(unreachable(checks, error, Some(launched))),
     };
     let permissions = match worker.value(
         EngineRequest::WorkerPermissions {
@@ -180,12 +181,12 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
         false,
     ) {
         Ok(value) => value,
-        Err(error) => return Ok(unreachable(checks, error, Some(worker.launched))),
+        Err(error) => return Ok(unreachable(checks, error, Some(launched))),
     };
     let same_owner = permissions["pid"]
         .as_u64()
         .filter(|pid| *pid > 0 && *pid <= i32::MAX as u64)
-        .is_some_and(|pid| worker.owner["pid"].as_u64() == Some(pid));
+        .is_some_and(|pid| owner["pid"].as_u64() == Some(pid));
     if snapshot["runtime"] != "rust" || !same_owner {
         return Ok(unreachable(
             checks,
@@ -194,7 +195,7 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
                 "Permission readback did not match the verified Rust app owner",
                 2,
             ),
-            Some(worker.launched),
+            Some(launched),
         ));
     }
     let simulated = permissions["simulation"] == "missing_grants_vm_only";
@@ -249,7 +250,7 @@ pub(super) fn run(args: &Arguments) -> Result<(Value, u8)> {
             });
         }
     }
-    checks.insert("worker".into(),json!({"status":"ok","summary":"Rust app owner is reachable and ready","detail":{"socket":socket_path(),"runtime":snapshot["runtime"],"phase":snapshot["phase"],"pid":permissions["pid"],"buildId":worker.owner["buildId"],"instanceId":worker.owner["instanceId"],"sourceBuildId":worker.owner["sourceBuildId"],"ready":worker.owner["ready"],"presentationReady":worker.owner["presentationReady"],"readinessMode":worker.owner["readinessMode"],"launched":worker.launched,"requestedApp":app}}));
+    checks.insert("worker".into(),json!({"status":"ok","summary":"Rust app owner is reachable and ready","detail":{"socket":socket_path(),"runtime":snapshot["runtime"],"phase":snapshot["phase"],"pid":permissions["pid"],"buildId":owner["buildId"],"instanceId":owner["instanceId"],"sourceBuildId":owner["sourceBuildId"],"ready":owner["ready"],"presentationReady":owner["presentationReady"],"readinessMode":owner["readinessMode"],"launched":launched,"requestedApp":app}}));
     let consent = match worker.value(
         EngineRequest::Consent {
             classify: Vec::new(),

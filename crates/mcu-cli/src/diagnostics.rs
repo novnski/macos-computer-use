@@ -125,7 +125,7 @@ fn manifest(args: &Arguments) -> Result<Value> {
         ]
         .into(),
     };
-    let (report, exit) = runtime::doctor(&doctor_args)?;
+    let (report, exit) = crate::doctor::run(&doctor_args)?;
     let checks: Vec<_> = report["checks"]
         .as_array()
         .into_iter()

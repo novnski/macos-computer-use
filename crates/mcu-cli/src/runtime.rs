@@ -19,9 +19,6 @@ use std::{
 mod worker_session;
 use worker_session::SessionLease;
 
-#[path = "doctor.rs"]
-mod doctor_impl;
-
 pub fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
@@ -210,6 +207,11 @@ pub struct Worker {
 impl Worker {
     /// App readiness for transport bootstrap only. Passive lifecycle controls use their
     /// existing stateless path; neither this helper nor those controls enroll a tool owner.
+    /// The immutable owner snapshot and launch result from this connection's readiness check.
+    pub(super) fn readiness_receipt(&self) -> (&Value, bool) {
+        (&self.owner, self.launched)
+    }
+
     pub fn ensure_ready(args: &Arguments) -> Result<()> {
         Self::prepare_owner(args).map(|_| ())
     }
@@ -410,9 +412,6 @@ impl Worker {
         let response = serde_json::to_value(self.request(request, mutation)?)?;
         Ok(response.get("data").cloned().unwrap_or(Value::Null))
     }
-}
-pub fn doctor(args: &Arguments) -> Result<(Value, u8)> {
-    doctor_impl::run(args)
 }
 pub fn atomic_file(path: &Path, bytes: &[u8], replace: bool) -> Result<()> {
     atomic_file_checked(path, bytes, replace, || Ok(()))
