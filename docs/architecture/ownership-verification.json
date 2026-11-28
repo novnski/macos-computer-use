@@ -1,4 +1,6 @@
 {
+  "latestCheckpoint": "foregroundPolicy",
+  "checkpointScope": "Top-level runtimeCommit and moduleGraph describe the dc1e3aea ownership checkpoint.",
   "runtimeCommit": "dc1e3aeaa744b4169c89473db000d1192a85f26f",
   "precedingDistributionCheckpoint": "c642ea1d02613ee4185664945eb3652cbc8bec92",
   "moduleGraph": {
