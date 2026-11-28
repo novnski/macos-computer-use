@@ -26,12 +26,11 @@ Where a package is refused:
 
 | Stage | Check | Failure |
 | --- | --- | --- |
-| Build, before signing and after | `packageProblems` in `scripts/product-entrypoints.ts` | Build fails and nothing is promoted |
-| Release | Same check, plus source commit and version, plus byte and mode equality of the extracted DMG and npm payloads | Release fails; non-empty `--out` is refused |
+| Native build, before signing and after | `inventory::verify` in `crates/mcu-dev/src/inventory.rs` | Build fails and nothing is promoted |
+| Release | Independent distribution checks, plus source commit and version and the extracted DMG/npm payloads | Release fails; non-empty `--out` is refused |
 | `mcu install`, `repair`, `rollback` | `crates/mcu-cli/src/package_inventory.rs`, before the signature checks | `package_incomplete`, exit 1, and the installation is unchanged |
 
-The required files are literal in each checker, so a build that lost a file cannot agree with itself.
-Extension references are followed from `manifest.json` and `setup.html`. Only an app that is already
+The native producer uses the typed executable table in `mcu-dev/src/macho.rs`. The installer and guest verifier have independent required-file expectations. The historical extension packaging checks followed references from `manifest.json` and `setup.html`. Only an app that is already
 installed (`rollback`, or `repair` in place) may predate `resources[]`; a fresh `install` may not.
 
 `bun scripts/release-rust.ts --skip-build --test-package --candidate APP --out DIR` runs every

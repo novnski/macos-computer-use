@@ -3,6 +3,9 @@
 Use the native developer tool to build the app. Check one feature crate during editing
 and pick its E2E by name when it is ready for the VM.
 
+For a feature change, start with the [architecture and ownership map](docs/architecture/README.md).
+`./scripts/mcu-dev architecture` prints the live Cargo graph and the crates with focused verification.
+
 ```sh
 python3 scripts/cargo.py check --locked -p mcu-image       # image decoding and validation
 python3 scripts/cargo.py check --locked -p mcu-tool-schema # tool inputs and profiles
