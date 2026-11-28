@@ -26,28 +26,32 @@ fn requirement(app: &Path) -> Result<String> {
         "/usr/bin/codesign",
         &["--verify", "--deep", "--strict", str_path(app)?],
     )?;
-    let output = runtime::command("/usr/bin/codesign", &["-d", "-r-", str_path(app)?])?;
+    let output = runtime::command(
+        "/usr/bin/codesign",
+        &["-d", "--verbose=2", "-r-", str_path(app)?],
+    )?;
     let requirement = output
         .lines()
-        // codesign prefixes the implicit cdhash requirement of an ad-hoc bundle with "# ".
-        // Recognize that specific spelling only to return the existing ad-hoc refusal below.
-        .find(|line| {
-            line.starts_with("designated =>") || line.starts_with("# designated => cdhash ")
-        })
-        .ok_or_else(|| {
-            Failure::new(
-                "signature_invalid",
-                "Bundle has no designated requirement",
-                1,
-            )
-        })?;
-    if requirement.contains("cdhash") {
+        .find(|line| line.starts_with("designated =>"));
+    if output.lines().any(|line| line.trim() == "Signature=adhoc")
+        || requirement.is_some_and(|line| line.contains("cdhash"))
+        || output
+            .lines()
+            .any(|line| line.starts_with("# designated => cdhash "))
+    {
         return Err(Failure::new(
             "signature_adhoc",
             "Install requires a certificate signature to preserve privacy identity",
             1,
         ));
     }
+    let requirement = requirement.ok_or_else(|| {
+        Failure::new(
+            "signature_invalid",
+            "Bundle has no designated requirement",
+            1,
+        )
+    })?;
     Ok(requirement.into())
 }
 fn verify(app: &Path, rust_required: bool) -> Result<(String, String)> {

@@ -20,6 +20,8 @@ export function productRuntime(env: Environment = process.env): ProductRuntime {
     throw new Error(`Unknown E2E runtime ${JSON.stringify(runtime)}`);
   return runtime;
 }
+export const nativeWorkerBundle = "build/macOS Computer Use Worker.app";
+
 export function productAppPath(root: string, env: Environment = process.env) {
   return resolve(
     env.MACOS_COMPUTER_USE_APP_PATH ??
@@ -27,7 +29,7 @@ export function productAppPath(root: string, env: Environment = process.env) {
         root,
         productRuntime(env) === "legacy-baseline"
           ? "build/legacy/macOS Computer Use Worker.app"
-          : "build/macOS Computer Use Worker.app",
+          : nativeWorkerBundle,
       ),
   );
 }

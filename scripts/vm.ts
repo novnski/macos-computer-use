@@ -1,4 +1,4 @@
-import { productAppPath } from "./product-entrypoints.js";
+import { nativeWorkerBundle } from "./product-entrypoints.js";
 import { benchmarkPlan, runBenchmarkBatch } from "./workflow-benchmark.js";
 import { maintain } from "./workflow-maintain.js";
 import {
@@ -282,7 +282,7 @@ if (action === "help" || action === "--help") {
         resolve(import.meta.dir, "mcu-dev"),
         "check-installed-worker",
         "--app",
-        productAppPath(root),
+        resolve(root, nativeWorkerBundle),
       ]);
     if (action === "run" || action === "refresh")
       await step("guest", [

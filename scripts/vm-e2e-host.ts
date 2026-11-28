@@ -25,6 +25,7 @@ import {
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
+import { nativeWorkerBundle } from "./product-entrypoints.js";
 import { performanceStage } from "./release-performance-staging.js";
 import { guestTools, ordinarySuites } from "./vm-e2e-suites.js";
 import {
@@ -348,7 +349,7 @@ export async function sync() {
   );
   // No trailing slash on the local .app: its spaced basename travels in rsync's binary
   // protocol, while the remote shell's destination remains a simple fixed directory.
-  const buildInputs = [resolve(root, "build/macOS Computer Use Worker.app")];
+  const buildInputs = [resolve(root, nativeWorkerBundle)];
   if (fullPreparation || suites.includes("rust-telemetry"))
     buildInputs.push(resolve(root, "build/rust-telemetry-probe"));
   timedSync("product-sync", () => copy(buildInputs, `${destination}/build/`));
