@@ -35,3 +35,9 @@ The installer and guest distribution verifier check the result from the perspect
 **Accepted.** The registry owns command names, explicit aliases, prerequisite groups and crate coverage. Rust validates references and expands the selection. Mutual prerequisites are deliberate for paired performance suites. The final expanded selection is subject to the existing approval/cost policy.
 
 Legacy VM entry points still select ordinary suites and preserve standalone alias receipt names. Deleting those active callers or moving compilation into the guest would break supported workflows. The uncalled second implementation of dependency expansion and its unused exports have been removed.
+
+## 7. Check dependency direction against Cargo's graph
+
+**Accepted.** The native architecture command reads Cargo metadata through the project build guard. It resolves local dependency paths to workspace members, includes build dependencies and follows transitive workspace edges. Standalone clients and leaf capabilities must continue to compile without the engine. Shipping code must not take a dependency on the developer tool. Crate coverage mappings must name real workspace members.
+
+A checked-in copy of every edge would need to be edited in tandem with each manifest. Cargo already owns those edges. The checker stores only directional restrictions. The source gate calls it on the host, where the pinned toolchain is available. Guest workload selection continues to use the runner's embedded registry.

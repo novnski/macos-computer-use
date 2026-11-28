@@ -213,9 +213,11 @@ impl Registry {
     }
 }
 
-pub fn check_registry(root: &Path) -> Result<()> {
-    Registry::parse(&fs::read(root.join("scripts/vm-suites.json"))?)?;
-    Ok(())
+pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
+    let registry = Registry::parse(&fs::read(root.join("scripts/vm-suites.json"))?)?;
+    let mut crates: Vec<_> = registry.crate_suites.into_keys().collect();
+    crates.sort();
+    Ok(crates)
 }
 
 // Only map isolated implementations to their real guest coverage. Shared engine,

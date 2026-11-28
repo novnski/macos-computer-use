@@ -4,22 +4,22 @@ An agent connects over MCP stdio, optionally through a reconnecting gateway. The
 
 ## Workspace graph
 
-The table records direct workspace dependencies at the audit baseline, `1441c4bd`. Cargo manifests own the live graph. Run `python3 scripts/cargo.py metadata --locked --no-deps --format-version 1` to inspect all targets, target conditions, dependency kinds and package paths. Cargo enforces acyclicity among normal dependencies.
+Run `./scripts/mcu-dev architecture` to emit the complete current workspace dependency graph as JSON. Cargo manifests own the edges, including renamed local packages and target-conditional build dependencies. The graph excludes test-only dependencies. The standard source gate rejects cycles, product dependencies on the developer tool, an engine link from an independent component, and verification mappings for unknown Cargo packages. Each failure reports the dependency path or the missing member.
 
-| Package | Direct workspace dependencies at baseline | Public boundary |
-| --- | --- | --- |
-| mcu-app | engine, protocol, telemetry | App lifecycle, menu, preferences UI, operator Stop/Pause, engine host |
-| mcu-cli | engine, protocol, telemetry | Commands, doctor, installation/rollback, MCP launch |
-| mcu-server | engine, image, protocol, telemetry, tool-schema | MCP catalog, argument adaptation, dispatch, result shaping and publication |
-| mcu-gateway | protocol, telemetry | Reconnecting client sessions and child routing |
-| mcu-engine | protocol, telemetry | Engine service requests, authority, native observation, input and recovery |
-| mcu-image | none | Validate and decode bounded image input |
-| mcu-protocol | none | Framing, deadlines, trace context and result/error envelopes |
-| mcu-telemetry | protocol | Event emission, quotas, buffering and bounded trace storage |
-| mcu-tool-schema | none | Tool profiles and native argument normalization |
-| mcu-scripts | none | AppleScript helper process and Apple events |
-| mcu-substitution-guard | engine | Independent child that temporarily changes app-domain text preferences and restores them |
-| mcu-dev | none | Source identity, contract generation, coverage selection, packaging and artifact verification |
+| Package | Public boundary |
+| --- | --- |
+| mcu-app | App lifecycle, menu, preferences UI, operator Stop/Pause, engine host |
+| mcu-cli | Commands, doctor, installation/rollback, MCP launch |
+| mcu-server | MCP catalog, argument adaptation, dispatch, result shaping and publication |
+| mcu-gateway | Reconnecting client sessions and child routing |
+| mcu-engine | Engine service requests, authority, native observation, input and recovery |
+| mcu-image | Validate and decode bounded image input |
+| mcu-protocol | Framing, deadlines, trace context and result/error envelopes |
+| mcu-telemetry | Event emission, quotas, buffering and bounded trace storage |
+| mcu-tool-schema | Tool profiles and native argument normalization |
+| mcu-scripts | AppleScript helper process and Apple events |
+| mcu-substitution-guard | Independent child that temporarily changes app-domain text preferences and restores them |
+| mcu-dev | Source identity, contract generation, coverage selection, packaging and artifact verification |
 
 ## Data and state
 
@@ -52,3 +52,7 @@ Start at `crates/mcu-engine/src/service_state.inc.rs` for every field owned by `
 | `docs/` | Feature contracts, migration history, release/benchmark evidence and frozen research ledgers. The research map describes its own pinned revision. |
 
 The baseline contained 1,845 tracked paths, including 841 TypeScript, 497 Rust and 209 Swift files. A file count does not establish product reachability. The compile graph, packaged inventory, guest support manifest and fixture imports answer different questions. See [decisions](decisions.md) and the [progress and task pool](progress.md).
+
+## Reproducing the wider source inventory
+
+Use `git ls-files -z` for the tracked-file census. `./scripts/mcu-dev snapshot` records the path, mode and SHA-256 of every tracked or relevant untracked source. Use `bun x tsc --noEmit --traceResolution` to inspect TypeScript resolution, including fixture imports. The compiled suite commands, aliases, prerequisites and support classes are in `scripts/vm-suites.json`; `./scripts/mcu-dev plan --all` reports the ordinary matrix. Independent guest package inventory verifies what actually ships. Historical feature coverage is indexed under `docs/research-map`, at the explicitly recorded historical revision.

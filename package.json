@@ -69,7 +69,7 @@
     "e2e:rust-read-budget": "bun e2e/rust-read-budget.ts",
     "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts",
     "e2e:rust-blocklist": "bun e2e/rust-blocklist.ts",
-    "check:source": "bun run check:set-value-contract && tsc --noEmit && ./scripts/mcu-dev check-sources && bun scripts/check-setup-preview.ts && biome check src scripts e2e package.json tsconfig.json biome.json",
+    "check:source": "bun run check:set-value-contract && tsc --noEmit && ./scripts/mcu-dev architecture --check && ./scripts/mcu-dev check-sources && bun scripts/check-setup-preview.ts && biome check src scripts e2e package.json tsconfig.json biome.json",
     "check:catalog": "./scripts/mcu-dev check-catalog"
   },
   "dependencies": {

@@ -1,3 +1,4 @@
+mod architecture;
 mod check_catalog;
 mod check_sources;
 mod contract;
@@ -19,6 +20,7 @@ use std::{env, path::PathBuf};
 const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
+mcu-dev architecture [--check]\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
@@ -76,6 +78,13 @@ fn run() -> Result<()> {
                 provenance::source(&root)?
             };
             println!("{}", serde_json::to_string(&source)?);
+            Ok(())
+        }
+        "architecture" if rest.is_empty() || rest == ["--check"] => {
+            let graph = architecture::report(&root)?;
+            if rest.is_empty() {
+                println!("{}", serde_json::to_string_pretty(&graph)?);
+            }
             Ok(())
         }
         "check-catalog" if rest == ["--expected"] => {
