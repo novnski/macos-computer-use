@@ -189,6 +189,7 @@ export let other: RunningFixture | undefined;
 export const clients: Client[] = [];
 export const workers: number[] = [];
 export let outcome = "failed";
+let suiteError: string | undefined;
 try {
   stopped = await startFixture(fixtureApp, resolve(dir, "stopped"));
   other = await startFixture(fixtureApp, resolve(dir, "other"));
@@ -456,6 +457,8 @@ try {
       }),
   );
   outcome = checks.every((item) => item.ok) ? "passed" : "failed";
+} catch (error) {
+  suiteError = error instanceof Error ? error.message : String(error);
 } finally {
   try {
     if (stopped) process.kill(stopped.pid, "SIGCONT");
@@ -470,7 +473,7 @@ try {
   for (const pid of workers) if (alive(pid)) process.kill(pid, "SIGTERM");
   await writeFile(
     resolve(dir, "result.json"),
-    JSON.stringify({ outcome, checks }, null, 2),
+    JSON.stringify({ outcome, checks, error: suiteError }, null, 2),
   );
   for (const item of checks.filter((entry) => !entry.ok))
     console.error(`FAIL ${item.name}\n${item.error}`);
@@ -481,6 +484,7 @@ try {
         passed: checks.filter((item) => item.ok).length,
         failed: checks.filter((item) => !item.ok).length,
       },
+      error: suiteError,
       artifact: dir,
     }),
   );
