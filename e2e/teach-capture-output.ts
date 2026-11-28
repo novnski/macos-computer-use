@@ -71,7 +71,7 @@ export async function teachCaptureOutput(context: {
       new StdioClientTransport({
         command: productExecutable(
           resolve(import.meta.dir, ".."),
-          "server",
+          "mcu-server",
           h.env,
         ),
         env: {
