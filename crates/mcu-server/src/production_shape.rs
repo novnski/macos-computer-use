@@ -446,7 +446,6 @@ fn notice_first(data: &mut serde_json::Map<String, serde_json::Value>) {
     data.extend(rest.into_iter().filter(|(key, _)| key != "dataNotice"));
 }
 
-
 include!("production_image_witness.inc.rs");
 
 include!("production_binary_output.inc.rs");
