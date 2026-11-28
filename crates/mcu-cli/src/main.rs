@@ -9,6 +9,7 @@ mod output;
 mod package_inventory;
 mod readiness;
 mod runtime;
+mod selectors;
 mod waits;
 
 use arguments::Arguments;

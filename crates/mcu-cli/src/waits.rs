@@ -1,4 +1,4 @@
-use crate::{Failure, Result, arguments::Arguments, direct, runtime::Worker};
+use crate::{Failure, Result, arguments::Arguments, runtime::Worker, selectors};
 use mcu_engine::{CaptureOptions, EngineRequest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -151,14 +151,16 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
         // poll would retire a concurrent client's fresh action authority for this same app.
         let mut selectors = conditions.clone();
         for condition in &mut selectors {
-            let role = condition["match"]["role"].as_str().map(direct::role_name);
+            let role = condition["match"]["role"]
+                .as_str()
+                .map(selectors::role_name);
             if let Some(role) = role {
                 condition["match"]["role"] = json!(role);
             }
         }
         let request: EngineRequest = serde_json::from_value(json!({
             "method": "compatibility_wait",
-            "target": app.map(direct::target),
+            "target": app.map(selectors::target),
             "conditions": selectors,
             "mode": if args.flag("all") { "all" } else { "any" },
             "timeoutMs": timeout,
@@ -192,7 +194,7 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
                 Some("element" | "window" | "visualSettle")
             )
         }) {
-            Some(direct::observe(worker, app.unwrap_or(""), args)?)
+            Some(selectors::observe(worker, app.unwrap_or(""), args)?)
         } else {
             None
         };
@@ -211,7 +213,7 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
                     .iter()
                     .filter_map(|window| {
                         serde_json::to_value(window).ok().map(|mut value| {
-                            let root = direct::window_root(obs, window).ok();
+                            let root = selectors::window_root(obs, window).ok();
                             value["kind"] = json!(match root {
                                 Some(element) if element.role.as_deref() == Some("AXSheet") =>
                                     "sheet",
@@ -236,7 +238,7 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
             .any(|condition| condition["kind"] == "visualSettle")
         {
             let capture = worker.request_capture(CaptureOptions {
-                target: direct::target(app.unwrap_or("")),
+                target: selectors::target(app.unwrap_or("")),
                 window_id: None,
             })?;
             let pixels = worker.consume_capture(&capture, |bytes| Ok(Sha256::digest(bytes)))?;
@@ -267,7 +269,7 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
                         .as_ref()
                         .into_iter()
                         .flat_map(|obs| &obs.elements)
-                        .filter(|element| direct::matches(element, &selector_args))
+                        .filter(|element| selectors::matches(element, &selector_args))
                         .collect();
                     match condition["state"].as_str() {
                         Some("disappears") => found.is_empty(),
@@ -336,7 +338,7 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
                     let path = condition["path"]
                         .as_str()
                         .ok_or_else(|| Failure::usage("File wait requires path"))?;
-                    let sample = direct::file_state(path);
+                    let sample = file_state(path);
                     if condition["state"] == "stable" {
                         let entry = file_samples
                             .entry(path.to_string())
@@ -371,4 +373,10 @@ pub fn run(worker: &Worker, args: &Arguments, plan: WaitPlan<'_>) -> Result<Valu
         }
         std::thread::sleep(Duration::from_millis(75));
     }
+}
+
+fn file_state(path: &str) -> Option<(u64, std::time::SystemTime)> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)))
 }
