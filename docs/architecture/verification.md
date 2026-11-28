@@ -4,7 +4,7 @@ The [machine-readable index](verification.json) records source commits, fixture 
 
 | Boundary | Verified outcome |
 | --- | --- |
-| Cargo and Rust sources | Twelve workspace packages, zero package cycles. The original 497 source files formed eleven explicit named-module groups with cycles. The current 500 form three. Rustc-accepted source layouts, macro arguments, aliases, recursive includes and negative graph cases were checked. |
+| Cargo and Rust sources | Twelve workspace packages, zero package cycles. The original 497 source files formed eleven explicit named-module groups with cycles. At the signed-distribution checkpoint `c642ea1d`, 500 files formed three. Rustc-accepted source layouts, macro arguments, aliases, recursive includes and negative graph cases were checked. |
 | Preference restoration helper | 121 to 24 resolved packages, 19 to 3 directly linked Mach-O libraries. Its 26-case guest suite passed before and after extraction. |
 | Operator storage | Exact ordered reset of 22 values. Clean, legacy and nested settings were exercised on both implementations against real CFPreferences and filesystem storage. Legacy history aliases, opaque plist data and unknown JSON keys survived. |
 | Published tools and packaging | Default, core and full catalogs remained byte-identical. Independent checks cover all 39 full and 16 core tools. The old and new packagers produced the same six executable paths/roles and the same 14-file inventory. Code signing and native distribution verification passed. |
@@ -14,7 +14,7 @@ The [machine-readable index](verification.json) records source commits, fixture 
 
 ## Limits that matter
 
-- The normal installed-worker regression session stopped in guest grant preparation with an ad-hoc development identity. Its requested suites are not counted as executed. Private app-owned runs supply separate evidence. A valid configured signing identity is needed for the existing installed-worker gate here.
+- At `c642ea1d`, the official native-distribution guest verified the actual installer returned `signature_adhoc` and left its temporary destination absent. The installed-worker preflight checked that same staged bundle even with a certificate-signed host override. The full matrix selected 101 ordinary suites and stopped before guest startup, with zero executed. An earlier regression attempt stopped during guest grant preparation. Certificate-backed installed-worker acceptance remains open.
 - The full UI, healthy doctor and installation/repair suites did not pass in the private ad-hoc environment. Separate checks confirmed actual setting controls and persistence. They do not certify all UI and installation behavior.
 - Menus and workflows both reached the admission confirmation failure on control and candidate. The engine did return a typed busy response. The later fresh connection was refused. Passive listener telemetry did not record a terminal listener error. This is an open verification issue.
 - The three remaining module groups and their proposed redesigns are described in the [cycle map](module-cycles.md). Source graphs cannot prove behavior through every inferred call or mark the remaining designs complete.

@@ -1,6 +1,6 @@
 {
   "baseline": "1441c4bde7561a6a881bd616e067177ec6c23b2e",
-  "officialRuntimeCommit": "c4ca1de9bc32a4016907696f2cc73958bc63f435",
+  "officialRuntimeCommit": "c642ea1d02613ee4185664945eb3652cbc8bec92",
   "branch": "novnski/architecture-governance",
   "environment": "arm64 macOS 27 reusable guest; ad-hoc development bundles",
   "coreEvidence": {
@@ -55,7 +55,7 @@
         "unmapped": [],
         "absentConditionalPaths": []
       },
-      "scope": "Explicit named-module paths, including handwritten paths in macro arguments. Inferred receivers and procedural macro expansion are out of scope. Stringification is data; missing conditional alternatives are reported."
+      "scope": "Explicit named-module paths including macro tokens. Inferred receivers and procedural macro expansion are excluded. Stringification is data; absent conditional alternatives are reported."
     },
     "guardResolvedPackages": {
       "before": 121,
@@ -74,7 +74,7 @@
     "plannerComparisons": 165,
     "packageBytes": {
       "baseline": 35412933,
-      "official": 35511327
+      "official": 35493903
     },
     "packageReplay": {
       "products": 6,
@@ -107,7 +107,7 @@
         "rustcAdmitsPathCases": true,
         "modulePaths": {
           "exit": 1,
-          "diagnostic": "mcu-dev: ambiguous or missing mod from_include in /Volumes/iulianT7/workspace/artifacts/mcu-governance-20261128/module-negative/crates/mcu-image/src/governance_probe/included/mods.rs"
+          "diagnostic": "mcu-dev: ambiguous or missing mod from_include in crates/mcu-image/src/governance_probe/included/mods.rs"
         },
         "explicitMacroCycleDetected": false
       }
@@ -121,14 +121,41 @@
     },
     "developerBinaryBytes": {
       "beforeModuleParser": 6348520,
-      "withModuleParser": 9248904
+      "withModuleParser": 9253432
     },
-    "foreignNoticePolicy": "Ordinary foreign notices return metadata only. Validated non-Apple system lookalikes may carry bounded static warning evidence.",
+    "foreignNoticePolicy": "Ordinary foreign notices are metadata-only. Validated non-Apple system lookalikes may carry bounded static warning evidence.",
     "statusReadback": {
       "gatewayPrivateEngineCases": 43,
+      "captureFollowthroughCases": 13,
       "guardPreferenceScenariosPerBuild": 26,
-      "sourceOfRuntimeImage": "c4ca1de9bc32a4016907696f2cc73958bc63f435",
-      "sourceOfLatestStaticChecks": "f10a50d6d1361c9e517068fb64288fee9db5195a"
+      "sourceOfOfficialRuntimeImage": "c642ea1d02613ee4185664945eb3652cbc8bec92"
+    },
+    "emittedTypeScriptFinal": {
+      "files": 841,
+      "edges": 1820,
+      "knownCycles": [],
+      "outsideMainTsconfig": 13
+    },
+    "installedWorkerPreflight": {
+      "source": "c642ea1d02613ee4185664945eb3652cbc8bec92",
+      "session": "2026-11-28T14-38-58-962Z",
+      "hostOverride": "verified certificate-signed older reference",
+      "artifactChecked": "actual staged native-only ad-hoc candidate",
+      "candidateEligible": false,
+      "guestStarted": false,
+      "validReferenceUsedOnlyForReadback": true
+    },
+    "ordinaryGate": {
+      "source": "c642ea1d02613ee4185664945eb3652cbc8bec92",
+      "requested": 101,
+      "executed": 0,
+      "phase": "installed-worker-identity",
+      "outcome": "failed"
+    },
+    "adHocInstall": {
+      "check": "ad-hoc installation refused",
+      "code": "signature_adhoc",
+      "destinationAbsent": true
     }
   },
   "officialSessions": {
@@ -240,6 +267,112 @@
       "requestedSuites": [
         "native-distribution"
       ]
+    },
+    "official-signer-distribution": {
+      "outcome": "failed",
+      "sourceCommit": "5f1d43ac7f56b5c631365a8ae361f733c23ef3c4",
+      "sourceDigest": "84f9a2b933e8167869965c5c2219fa323e4f4534dd066f97ac6beac02a1c510a",
+      "resultSha256": "e585a9364cd7592df4a7366ab5726750eb6e661596ec2aba9b8787ca9a6af3a8",
+      "steps": [
+        {
+          "name": "check",
+          "exit": 0
+        },
+        {
+          "name": "rust-check",
+          "exit": 0
+        },
+        {
+          "name": "eval-check",
+          "exit": 0
+        },
+        {
+          "name": "build",
+          "exit": 0
+        },
+        {
+          "name": "catalog-check",
+          "exit": 0
+        },
+        {
+          "name": "guest",
+          "exit": 1
+        },
+        {
+          "name": "stop",
+          "exit": 0
+        }
+      ],
+      "requestedSuites": [
+        "native-distribution"
+      ]
+    },
+    "head-release-gate": {
+      "outcome": "passed",
+      "sourceCommit": "c642ea1d02613ee4185664945eb3652cbc8bec92",
+      "sourceDigest": "180e087b235408b698d25aaf67d1eb67b820df8732872425dc0cea873a5dfcbb",
+      "resultSha256": "df3129d841b4df481a7b8229654e25607a1acb72aee3ca966470c5c41a33f0b4",
+      "steps": [
+        {
+          "name": "check",
+          "exit": 0
+        },
+        {
+          "name": "rust-check",
+          "exit": 0
+        },
+        {
+          "name": "eval-check",
+          "exit": 0
+        },
+        {
+          "name": "build",
+          "exit": 0
+        },
+        {
+          "name": "catalog-check",
+          "exit": 0
+        },
+        {
+          "name": "guest",
+          "exit": 0
+        },
+        {
+          "name": "stop",
+          "exit": 0
+        }
+      ],
+      "requestedSuites": [
+        "native-distribution"
+      ]
+    },
+    "head-installed-preflight": {
+      "outcome": "failed",
+      "sourceCommit": "c642ea1d02613ee4185664945eb3652cbc8bec92",
+      "sourceDigest": "180e087b235408b698d25aaf67d1eb67b820df8732872425dc0cea873a5dfcbb",
+      "resultSha256": "5e78117206c6a3604cf4386fbb192814e136ffcfd65c0a431f98d111bb35b631",
+      "steps": [
+        {
+          "name": "installed-worker-identity",
+          "exit": 1
+        }
+      ],
+      "requestedSuites": [
+        "rust-menus"
+      ]
+    },
+    "full-ordinary-preflight": {
+      "outcome": "failed",
+      "sourceCommit": "c642ea1d02613ee4185664945eb3652cbc8bec92",
+      "sourceDigest": "180e087b235408b698d25aaf67d1eb67b820df8732872425dc0cea873a5dfcbb",
+      "resultSha256": "ee7d76f9ab4751cca7c807d97e26f9fd2b84d3f67f2d298ac4987ce2e14968fe",
+      "steps": [
+        {
+          "name": "installed-worker-identity",
+          "exit": 1
+        }
+      ],
+      "requestedSuites": 101
     }
   },
   "focusedSessions": {
@@ -357,7 +490,7 @@
         "verify-plan": 0,
         "workflow-maintenance": 0
       },
-      "verifiedReports": 34
+      "verifiedReports": 38
     },
     "regressions-guest": {
       "manifest": "28a1d3bd5ba0ea4347540bc1bca2723b132021397230fb2ef5570150f9685ecd",
@@ -371,7 +504,7 @@
         "rust-production": 0,
         "rust-workflows": 1
       },
-      "verifiedReports": 6
+      "verifiedReports": 8
     },
     "display-capture-recheck": {
       "manifest": "447f2bdeb42f63ab49e165d848870a50cc47cb2a4aa033d899c2a090bb366fdd",
@@ -379,7 +512,7 @@
       "suiteExits": {
         "display": 0
       },
-      "verifiedReports": 0
+      "verifiedReports": 2
     }
   },
   "review": {
@@ -387,26 +520,26 @@
     "reviewer": "GPT-6.2 Astra",
     "reasoning": "xhigh",
     "examplesOfChangesAfterReview": [
-      "duplicate public-name rejection",
+      "duplicate full name rejection",
       "ordered suite parity",
-      "read-only worker readiness receipt",
+      "read-only readiness receipt",
       "compiler-checked module path overrides",
-      "macro argument dependency witnesses"
+      "macro argument source witnesses",
+      "preflight and staging use the same native bundle path"
     ]
   },
   "open": [
     "Three internal lifecycle groups require larger designs.",
-    "Two ordinary fixture suites fail a connection-admission confirmation on both sides of the input checkpoint refactor. No terminal listener error event was observed on the instrumented run.",
-    "The installed-worker setup rejected the ad-hoc signing requirement before starting the requested suites. Healthy signed installation and the full ordinary matrix are unverified.",
-    "The private operator UI, doctor and CLI diagnostic suites have remaining failures recorded in their receipts.",
-    "Standalone historical entry points and Swift fixture consumers still require an explicit migration or retirement decision."
+    "Two fixture suites fail a connection-admission confirmation on both sides of the checkpoint refactor: rust-menus is ordinary, rust-workflows is parked. No terminal listener error event was observed on the instrumented run.",
+    "The normal installed-worker setup could not use the ad-hoc identity. Healthy certificate-backed installation, full operator UI, doctor/repair and the full ordinary suite matrix are unverified.",
+    "The retained standalone legacy source and setup fixtures require a migration or an explicit retirement decision."
   ],
   "notes": [
-    "The source gate recorded a clean package graph and three open named-module groups. Their presence in the debt inventory is not approval of their design.",
-    "Host preparation verifies the build; only guest sessions with real fixture readback count for runtime behavior.",
-    "First-attempt failures are retained. The corrected settings probes and foreign-window policy have separate passing receipts.",
-    "The capture artifact verifier now preserves step/final order. Its first corrected run stopped at a later display assertion; the subsequent full followthrough run passed.",
-    "The official installed-worker regression session did not execute its requested suites. The private guest observed perception and gateway through an explicitly selected app-owned engine.",
-    "These are development artifacts and measurements, not release notarization or a cross-platform acceptance run."
+    "Host preparation and guest acceptance are distinct. A session records requested suite names even if setup fails before execution.",
+    "First-attempt failures are retained. The private settings probe initially supplied an unsupported notice position; the corrected probes verified all six real storage cases.",
+    "The capture test now requires the original digest count and order. One corrected run reached a later display assertion; the subsequent full followthrough run passed all 13 cases.",
+    "The official installed-worker regression session did not run its requested suites. Separate private app-owned sessions exercised gateway and perception.",
+    "The three remaining module components are known debt and not design approval.",
+    "These private development measurements do not certify notarization or all supported release targets."
   ]
 }
