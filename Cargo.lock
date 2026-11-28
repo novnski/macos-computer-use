@@ -2857,6 +2857,7 @@ dependencies = [
  "futures",
  "libc",
  "mcu-protocol",
+ "mcu-substitution-guard",
  "mcu-telemetry",
  "objc2",
  "objc2-app-kit",
@@ -2943,7 +2944,12 @@ dependencies = [
 name = "mcu-substitution-guard"
 version = "0.1.0"
 dependencies = [
- "mcu-engine",
+ "core-foundation 0.10.0",
+ "core-foundation-sys",
+ "libc",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

@@ -11,3 +11,9 @@
 **Accepted.** A child process that must restore state after its parent dies needs a separate lifetime. Sharing its data contract does not require a dependency on the entire parent. Conversely, a new crate for every source fragment would distribute implicit state and duplicate admission rules.
 
 The previous engine-envelope extraction was reverted after a measured regression (`05fd314b`, `9ef0818c`). A peer-identity check also broke proxied engines (`8158f5f5`). Future changes to those boundaries require the mixed-owner, proxy and performance evidence applicable to the change.
+
+## 3. Put restoration below engine admission
+
+**Accepted.** The existing guard package owns the preference keys, domain validation, request/events, journal and restoration. The engine owns the permission checks, sandboxed-app decision, child supervision and action result. Both the sibling executable and the server fallback use the same guard implementation. Keeping recovery in both existing startup entry points preserves independently started owners.
+
+Moving the complete engine into the child made engine changes invalidate an independent helper. Moving target authorization into the helper would pass engine policy across a durable preference boundary. Using a library target in the existing helper package avoids both dependencies and retains the binary name, serialized journal, and external process contract.

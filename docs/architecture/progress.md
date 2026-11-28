@@ -18,3 +18,5 @@ Baseline `1441c4bd`. Work on an isolated branch. Each implementation entry needs
 ## Rounds
 
 - Inventory. Located all 12 workspace packages, their direct dependencies, the signed product/support split and the main state owners. Recorded previous rejected designs and the existing verification paths. The machine census records tracked paths, static references and duplicate candidates; static matches require caller review.
+
+- Guard dependency. Moved the existing preference journal, recovery and executable pipe protocol into the helper package. The engine retains target/cancellation policy and its public facade. The normal dependency closure on arm64 macOS dropped from 121 to 24 package IDs. Source compiles for both owners. The unchanged D3 VM fixture and reviewer verdict are tracked separately from the compile check.

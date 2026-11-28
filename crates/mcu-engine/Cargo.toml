@@ -6,6 +6,7 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
+mcu-substitution-guard = { path = "../mcu-substitution-guard" }
 url.workspace = true
 futures.workspace = true
 chrono.workspace = true

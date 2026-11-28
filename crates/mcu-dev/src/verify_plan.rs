@@ -145,7 +145,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         "e2e/protocol.ts",
         "scripts/workflow-prepared.ts",
         "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs",
-        "crates/mcu-engine/src/substitutions/preferences.inc.rs",
+        "crates/mcu-substitution-guard/src/preferences.inc.rs",
     ] {
         write(path)?;
     }

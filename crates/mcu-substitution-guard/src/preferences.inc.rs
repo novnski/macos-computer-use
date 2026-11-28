@@ -1,4 +1,4 @@
-fn valid_domain(domain: &str) -> bool {
+pub fn valid_domain(domain: &str) -> bool {
     // CFPreferences treats these CFString values as selectors, not bundle domains. Compare
     // their actual runtime values as well as rejecting aliases through bundle-ID syntax.
     let reserved = unsafe { [kCFPreferencesAnyApplication, kCFPreferencesCurrentApplication] };

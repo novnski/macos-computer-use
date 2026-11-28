@@ -221,6 +221,7 @@
     "mcu-image": ["native-distribution", "rust-display-capture"],
     "mcu-protocol": ["rust-engine-ipc", "gateway"],
     "mcu-telemetry": ["rust-telemetry"],
+    "mcu-substitution-guard": ["native-distribution", "rust-type-text-d3"],
     "mcu-tool-schema": ["native-distribution", "rust-search-projection"]
   },
   "performance": [

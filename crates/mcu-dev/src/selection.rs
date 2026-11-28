@@ -165,7 +165,7 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs" => {
             Some("rust-capture-confirmation")
         }
-        "crates/mcu-engine/src/substitutions/preferences.inc.rs" => Some("rust-type-text-d3"),
+        "crates/mcu-substitution-guard/src/preferences.inc.rs" => Some("rust-type-text-d3"),
         "scripts/workflow-prepared.ts" => Some("workflow-prepared"),
         "scripts/workflow-maintain.ts" => Some("workflow-maintenance"),
         _ => None,

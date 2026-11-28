@@ -6,4 +6,11 @@ rust-version.workspace = true
 repository.workspace = true
 
 [dependencies]
-mcu-engine = { path = "../mcu-engine" }
+serde.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+serde_json.workspace = true
+uuid.workspace = true
+libc.workspace = true
+core-foundation.workspace = true
+core-foundation-sys.workspace = true

@@ -46,21 +46,14 @@ impl SubstitutionReport {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecoveryReport {
-    pub domain: String,
-    pub owner_pid: i32,
-    pub restoration: String,
-    pub keys: BTreeMap<String, String>,
-}
+pub use mcu_substitution_guard::{RecoveryReport, recover_abandoned, run_guard_stdio};
 
 #[cfg(target_os = "macos")]
 #[path = "substitutions/platform.rs"]
 mod platform;
 
 #[cfg(target_os = "macos")]
-pub use platform::{SubstitutionSuspension, recover_abandoned, run_guard_stdio};
+pub use platform::SubstitutionSuspension;
 
 #[cfg(not(target_os = "macos"))]
 pub struct SubstitutionSuspension;
@@ -76,14 +69,4 @@ impl SubstitutionSuspension {
     pub fn finish(self) -> SubstitutionReport {
         SubstitutionReport::skipped("unavailable_platform", None)
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn recover_abandoned() -> Vec<RecoveryReport> {
-    Vec::new()
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn run_guard_stdio() -> i32 {
-    1
 }
