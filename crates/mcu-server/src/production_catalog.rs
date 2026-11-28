@@ -77,9 +77,12 @@ impl Catalog {
         }
         let mut input_schemas = HashMap::with_capacity(tools.len());
         for tool in &tools {
-            input_schemas
-                .entry(tool.name.to_string())
-                .or_insert_with(|| Arc::clone(&tool.input_schema));
+            if input_schemas
+                .insert(tool.name.to_string(), Arc::clone(&tool.input_schema))
+                .is_some()
+            {
+                return Err(format!("duplicate full tool {}", tool.name));
+            }
         }
         if profile == ToolProfile::Core {
             let entries = core_tools()?;

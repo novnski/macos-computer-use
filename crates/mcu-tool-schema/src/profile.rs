@@ -59,6 +59,9 @@ impl std::str::FromStr for ToolProfile {
 }
 
 impl ToolProfile {
+    /// Membership query for callers that only need a yes/no answer. If the embedded core
+    /// catalog is invalid, no core tool is published. Catalog loaders use `core_tools`
+    /// directly to report the diagnostic.
     pub fn publishes(self, name: &str) -> bool {
         match self {
             Self::Core => core_tools().is_ok_and(|tools| tools.contains_key(name)),
