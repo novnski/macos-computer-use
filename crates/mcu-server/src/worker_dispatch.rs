@@ -1,7 +1,8 @@
 //! The legacy worker wire format is a production transport over the Rust adapters.
 use super::{
     MigrationServer,
-    production::{PublicError, PublicResult, success, target, text},
+    production::{success, target, text},
+    production_errors::{PublicError, PublicResult},
 };
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};

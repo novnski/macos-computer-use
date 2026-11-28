@@ -4,37 +4,7 @@ use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-pub type PublicResult<T> = Result<T, PublicError>;
-
-pub struct PublicError {
-    pub code: String,
-    pub message: String,
-    pub details: Value,
-}
-
-impl PublicError {
-    pub fn invalid(message: impl Into<String>) -> Self {
-        let message = message.into();
-        Self {
-            code: "invalid_input".into(),
-            message: super::production_errors::message("invalid_input", &message),
-            details: json!({"delivery":"not_delivered"}),
-        }
-    }
-    pub fn unsupported(feature: &str) -> Self {
-        Self {
-            code: "unsupported_api".into(),
-            message: format!("{feature} is unavailable; no action was sent"),
-            details: json!({"feature":feature,"runtime":"rust","delivery":"not_delivered"}),
-        }
-    }
-    pub fn result(self) -> CallToolResult {
-        let output = json!({"ok":false,"error":{"code":self.code,"message":self.message,"details":self.details}});
-        let mut result = CallToolResult::error(vec![ContentBlock::text(output.to_string())]);
-        result.structured_content = Some(output);
-        result
-    }
-}
+use super::production_errors::{PublicError, PublicResult};
 
 pub fn success(mut data: Value) -> CallToolResult {
     use base64::Engine as _;

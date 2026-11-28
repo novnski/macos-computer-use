@@ -1,6 +1,6 @@
 use super::{
     MigrationServer,
-    production::PublicError,
+    production_errors::PublicError,
     worker_control::{Output, envelope, health, line, reply, shutdown_idle, write},
 };
 use serde_json::{Value, json};
