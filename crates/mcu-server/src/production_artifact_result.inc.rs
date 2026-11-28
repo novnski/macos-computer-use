@@ -39,7 +39,7 @@ impl MigrationServer {
                 50,
                 64 * 1024 * 1024,
                 &mut |artifact, metadata| {
-                    super::production_shape::resolve_descriptor_image(
+                    super::production_images::resolve_descriptor_image(
                         engine.clone(),
                         &session,
                         artifact,

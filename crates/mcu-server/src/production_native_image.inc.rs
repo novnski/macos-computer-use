@@ -13,7 +13,7 @@ impl MigrationServer {
         let abort = control.clone();
         let trace = super::request_trace();
         let task = tokio::task::spawn_blocking(move || {
-            super::production_shape::resolve_perception_image(
+            super::production_images::resolve_perception_image(
                 engine, &session, image, trace, control,
             )
         });

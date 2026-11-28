@@ -1,5 +1,5 @@
 //! Match the direct-client / gateway image contract without sharing session artifacts.
-use super::production_images::{ImageOutputError, NativeImage};
+use super::production_images::{ImageOutputError, NativeArtifactProvenance, NativeImage};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rmcp::model::{CallToolResult, ContentBlock};
 use serde_json::json;
@@ -446,7 +446,6 @@ fn notice_first(data: &mut serde_json::Map<String, serde_json::Value>) {
     data.extend(rest.into_iter().filter(|(key, _)| key != "dataNotice"));
 }
 
-include!("production_binary_image.inc.rs");
 
 include!("production_image_witness.inc.rs");
 

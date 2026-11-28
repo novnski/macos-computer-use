@@ -7,7 +7,7 @@ pub(super) struct NativeImage {
     pub bytes: Arc<[u8]>,
     pub mime_type: &'static str,
     pub metadata: Value,
-    pub provenance: Option<Arc<super::production_shape::NativeArtifactProvenance>>,
+    pub provenance: Option<Arc<NativeArtifactProvenance>>,
 }
 
 impl NativeImage {
@@ -294,3 +294,5 @@ pub fn content_indices(data: &mut Value, positions: &[usize]) {
         }
     }
 }
+
+include!("production_binary_image.inc.rs");
