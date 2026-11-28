@@ -2,7 +2,6 @@
 use std::{path::Path, process::Command};
 
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
 
 pub(super) const MAIN: &str = "Contents/MacOS/macos-computer-use-worker";
 
@@ -53,11 +52,11 @@ pub(super) const PRODUCTS: &[Product] = &[
     },
 ];
 
-#[derive(Serialize)]
-struct Fixture {
+#[derive(serde::Serialize)]
+pub(super) struct Fixture {
     package: &'static str,
-    example: &'static str,
-    destination: &'static str,
+    pub example: &'static str,
+    pub destination: &'static str,
 }
 
 const FIXTURES: &[Fixture] = &[
@@ -107,7 +106,7 @@ pub(super) fn build_products(root: &Path, target: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn build_fixtures(root: &Path, target: Option<&str>) -> Result<()> {
+pub(super) fn build_fixtures(root: &Path, target: Option<&str>) -> Result<&'static [Fixture]> {
     let mut cargo = release_command(root, target);
     for fixture in FIXTURES {
         cargo.args(["-p", fixture.package, "--example", fixture.example]);
@@ -121,6 +120,5 @@ pub(super) fn build_fixtures(root: &Path, target: Option<&str>) -> Result<()> {
                 .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)),
         );
     }
-    println!("{}", serde_json::to_string(FIXTURES)?);
-    Ok(())
+    Ok(FIXTURES)
 }

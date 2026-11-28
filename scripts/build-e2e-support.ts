@@ -75,6 +75,7 @@ const target = manifest.universal
 const command = [
   resolve(import.meta.dir, "mcu-dev"),
   "build-fixtures",
+  "--stage",
   "--source-checkout",
   root,
   ...(target ? ["--target", target] : []),
@@ -103,7 +104,6 @@ if (exit !== 0) {
   );
   process.exit(exit);
 }
-const output = resolve(root, "target", ...(target ? [target] : []), "release");
 const products: {
   path: string;
   sha256: string;
@@ -139,15 +139,8 @@ for (const name of ["mcu-server", "mcu-gateway", "mcu-substitution-guard"])
     `dist/${name}`,
     `signed-bundle:${name}`,
   );
-const examples: { example: string; destination: string }[] = JSON.parse(stdout);
-for (const { example, destination } of examples) {
-  const source = `examples/${example}`;
-  await copy(
-    resolve(output, source),
-    destination,
-    `guarded-rust-build:${source}`,
-  );
-}
+const examples: typeof products = JSON.parse(stdout);
+products.push(...examples);
 await buildClipboardBridge();
 const upgradeInputs = await prepareUpgradeInputs(root);
 assert.equal(

@@ -20,7 +20,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
-mcu-dev build-fixtures [--target TRIPLE]\n\
+mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
 mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
 mcu-dev architecture [--check | --modules]\n\
@@ -71,7 +71,12 @@ fn run() -> Result<()> {
             package::build(&root, out.as_deref(), skip)
         }
         "build-fixtures" => {
-            let target = match rest.as_slice() {
+            let mut args = rest.as_slice();
+            let stage = args.first().is_some_and(|arg| arg == "--stage");
+            if stage {
+                args = &args[1..];
+            }
+            let target = match args {
                 [] => None,
                 [flag, target]
                     if flag == "--target"
@@ -83,10 +88,16 @@ fn run() -> Result<()> {
                     Some(target.as_str())
                 }
                 _ => bail!(
-                    "usage: mcu-dev build-fixtures [--target aarch64-apple-darwin|x86_64-apple-darwin]"
+                    "usage: mcu-dev build-fixtures [--stage] [--target aarch64-apple-darwin|x86_64-apple-darwin]"
                 ),
             };
-            build_targets::build_fixtures(&root, target)
+            let fixtures = build_targets::build_fixtures(&root, target)?;
+            if stage {
+                macho::stage_fixtures(&root, target, fixtures)
+            } else {
+                println!("{}", serde_json::to_string(fixtures)?);
+                Ok(())
+            }
         }
         "plan" => {
             let plan = selection::select(&root, &rest)?;

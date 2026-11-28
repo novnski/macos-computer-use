@@ -109,3 +109,7 @@ The operator’s persisted mode, idle threshold, permission to use the foregroun
 ## Product and E2E fixtures share Cargo dependency features
 
 The Rust developer driver owns the shipping package list and the three development example targets. Both builds select the same product packages so Cargo can reuse the engine library. The app build requests the shipping binaries. The fixture build links the explicitly named examples and returns their staging paths to the support packager. Keep product signing and the support manifest as independent phases so app-only builds stay focused and the measured product phase remains comparable. The support script still verifies signed aliases against the candidate, uses its native slice for a universal package and propagates the build guard’s failure status.
+
+## Guest fixture symbols stay with their Cargo originals
+
+The support build explicitly stages the three Rust examples through the native developer driver. It validates the requested architecture, strips local symbols on private temporary copies and records the hashes of the staged files. All three copies must prepare successfully before a prior destination is replaced. The original binaries under the Cargo release examples directory retain their symbols and matching Mach-O UUIDs for debugging. Signed product aliases remain byte-for-byte copies. Compile-only callers may request a different target without replacing their current guest aliases.

@@ -7,7 +7,8 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-use crate::build_targets::{PRODUCTS, build_products};
+use crate::build_targets::{Fixture, PRODUCTS, build_products};
+use crate::provenance::sha256;
 
 fn output(command: &mut Command) -> Result<String> {
     let result = command
@@ -166,6 +167,56 @@ fn dependencies(path: &Path) -> Result<Vec<String>> {
     Ok(dependencies)
 }
 
+fn strip_local_symbols(path: &Path) -> Result<()> {
+    output(Command::new("/usr/bin/strip").arg("-x").arg(path))?;
+    Ok(())
+}
+
+pub(super) fn stage_fixtures(
+    root: &Path,
+    target: Option<&str>,
+    fixtures: &[Fixture],
+) -> Result<()> {
+    let cpu = target
+        .and_then(|triple| triple.split_once('-'))
+        .map_or(env::consts::ARCH, |(cpu, _)| cpu);
+    let arch = if cpu == "aarch64" { "arm64" } else { cpu };
+    let examples = root
+        .join("target")
+        .join(target.unwrap_or(""))
+        .join("release/examples");
+    let mut products = Vec::with_capacity(fixtures.len());
+    let mut staged = Vec::with_capacity(fixtures.len());
+    for fixture in fixtures {
+        let destination = root.join(fixture.destination);
+        let parent = destination
+            .parent()
+            .context("missing fixture destination directory")?;
+        fs::create_dir_all(parent)?;
+        let binary = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+        fs::copy(examples.join(fixture.example), &binary)
+            .with_context(|| format!("staging fixture {}", fixture.example))?;
+        output(
+            Command::new("/usr/bin/lipo")
+                .arg(&binary)
+                .args(["-verify_arch", arch]),
+        )?;
+        strip_local_symbols(&binary)?;
+        fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
+        let bytes = fs::read(&binary)?;
+        staged.push((binary, destination));
+        products.push(json!({
+            "path": fixture.destination, "sha256": sha256(&bytes), "bytes": bytes.len(),
+            "source": format!("guarded-rust-build:examples/{}", fixture.example)
+        }));
+    }
+    for (binary, destination) in staged {
+        binary.persist(destination)?;
+    }
+    println!("{}", serde_json::to_string(&products)?);
+    Ok(())
+}
+
 pub fn stage_products(
     root: &Path,
     app: &Path,
@@ -213,7 +264,7 @@ pub fn stage_products(
             fs::rename(slices[0].join(binary), &path)?;
         }
         // Keep the release targets unstripped for profiling and symbolication.
-        output(Command::new("/usr/bin/strip").arg("-x").arg(&path))?;
+        strip_local_symbols(&path)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
         if universal {
             output(Command::new("/usr/bin/xcrun").arg("lipo").arg(&path).args([
