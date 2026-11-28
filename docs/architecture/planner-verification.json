@@ -1,0 +1,131 @@
+{
+  "controlCommit": "95f27871",
+  "originalIssue": {
+    "file": "e2e/rust-press.ts",
+    "beforeCommit": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation",
+      "rust-press"
+    ],
+    "afterCommit": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation"
+    ]
+  },
+  "isolatedCase": {
+    "selectedAgainstBase": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation",
+      "rust-press"
+    ],
+    "changedAgainstBase": [
+      "e2e/rust-press.ts"
+    ],
+    "defaultAfterCommit": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation"
+    ]
+  },
+  "literalTree": {
+    "initialType": "tree",
+    "finalExit": 1
+  },
+  "accepted": {
+    "sourceCommit": "9e7256c8b9c0c70cd734cba308b64bbe8c299ef1",
+    "baseCommit": "0ee832643acdc5b0d593a9c89a2c767a317cd5ee",
+    "realCheckout": {
+      "workingTreeOnly": {
+        "changed": [],
+        "suiteCount": 4
+      },
+      "againstParent": {
+        "changed": [
+          "README.md",
+          "crates/mcu-dev/src/provenance.rs",
+          "crates/mcu-dev/src/selection.rs",
+          "crates/mcu-dev/src/verify_plan.rs"
+        ],
+        "suiteCount": 101,
+        "coverage": "full-ordinary"
+      },
+      "nativeAndVmPreviewMatch": true
+    },
+    "distribution": {
+      "outcome": "passed",
+      "withBase": "0ee832643acdc5b0d593a9c89a2c767a317cd5ee",
+      "receiptSha256": "aadfdde6025ef3e01d4315cd04550b42bc907bd02a595e315040b8b318b2f014"
+    },
+    "guest": {
+      "suite": "workflow-maintenance",
+      "exit": 0,
+      "artifactManifestSha256": "62a503738a7455ead7f8898d7a5a26c699719d1e0cf400ecacef35f8497fd577",
+      "reports": {
+        "workflow-maintenance/native-plan.json": {
+          "sha256": "672251d9d00439628f232db6f2362ce4bd82b30c3a9c234488e4e2805dd4a5c1",
+          "outcome": "passed",
+          "checks": 33,
+          "baseScenarios": [
+            "committed and untracked edits against an annotated tag",
+            "unknown comparison base",
+            "comparison base must be a commit",
+            "literal path suffix cannot make a tree a comparison commit",
+            "duplicate base",
+            "missing base value",
+            "base retains both sides of a staged rename",
+            "explicit selection retains base evidence"
+          ]
+        },
+        "workflow-maintenance/result.json": {
+          "sha256": "df359497cce8b67bae9b8832b3d5151a4c56467b0168406e0e95d6c92df9ea6e",
+          "outcome": "passed",
+          "checks": 26
+        }
+      }
+    }
+  },
+  "fullMatrix": {
+    "sourceCommit": "9e7256c8b9c0c70cd734cba308b64bbe8c299ef1",
+    "baseCommit": "0ee832643acdc5b0d593a9c89a2c767a317cd5ee",
+    "requested": 101,
+    "executed": 0,
+    "phase": "installed-worker-identity",
+    "sha256": "89f917f9f6d370c765f2433322206fccbcc8a208d7bf0794ba2307d132b72222"
+  },
+  "unchangedPreviousPlans": {
+    "clean": 165,
+    "dirty": 165
+  },
+  "migrationInventory": {
+    "trackedTypeScript": 840,
+    "trackedJavaScript": 3,
+    "byDirectory": {
+      "design": 1,
+      "e2e": 711,
+      "eval": 26,
+      "scripts": 43,
+      "src": 59
+    },
+    "staticallyResolvedLocalEdges": 1820,
+    "completeDevBuildImportsIncludingBothRoots": [
+      "scripts/build-e2e-support.ts",
+      "scripts/build-upgrade-inputs.ts",
+      "scripts/build.ts",
+      "scripts/product-entrypoints.ts",
+      "scripts/vm-policy.ts",
+      "scripts/workflow-plan.ts"
+    ],
+    "ordinaryCommands": {
+      "usesBun": 99,
+      "pythonBuildAccounting": 1,
+      "nativeDistribution": 1
+    }
+  }
+}

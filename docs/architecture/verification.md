@@ -55,6 +55,10 @@ The full host build step in the distribution gate took 207.2 s, including 177.7 
 
 At `8c0e6db3`, the native driver produced the same signed and unsigned clipboard executables byte for byte as the previous builder. The macOS 27 guest ran both against AppKit. Each passed text, HTML, binary read/write and invalid-write checks, and the native pasteboard was restored. The host checks also covered cold and warm builds, corrupted cache entries, source-only and producer-only changes, compiler and signer failures, and competing writers using different source inputs. [Build and guest receipts](build-verification.json)
 
+## Committed test selection
+
+At `9e7256c8`, a clean checkout can compare with a recorded Git commit using `--base`. For a single edit to `e2e/rust-press.ts`, the commit-baseline plan preserved the same five suites selected before committing. The working-tree-only preview still returned the four default suites. The native planner and VM preview recorded the same full object ID. The guest exercised tracked and untracked changes, renames into documentation, explicit suite overrides, tags, and invalid references, including a literal Git path that looks like a commit dereference. [Planner verification](planner-verification.json)
+
 ## Repeat
 
 Run `./scripts/mcu-dev architecture --modules` for the current graph, `bun run check:source` for the source gate, and `bun run check:rust` for Rust formatting and lint. Use `./scripts/mcu-dev plan --suite <name>` for coverage and `bun run vm verify --suite <name>` for the guest. Repeat `--suite` to group related checks. Read the returned session result, individual suite exit and independent fixture receipt. For a distribution-only run, select `native-distribution` alone.

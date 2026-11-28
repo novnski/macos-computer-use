@@ -26,6 +26,8 @@ Build verification at `0c4e112a` removed a duplicate engine compile from the fix
 
 The active clipboard fixture build moved from TypeScript to the Rust developer driver at `8c0e6db3`. Its historical Swift source remains the independent guest oracle. Both the signed helper and the unsigned debug executable matched the control byte for byte.
 
+Agents can now verify a committed batch with `--base`. The [planner receipt](planner-verification.json) records native and VM entry points, focused and full selection, and exact Git baselines.
+
 ## Rounds
 
 - Inventory. Located all 12 workspace packages, their direct dependencies, the signed product/support split and the main state owners. Recorded previous rejected designs and the existing verification paths. The machine census records tracked paths, static references and duplicate candidates; static matches require caller review.

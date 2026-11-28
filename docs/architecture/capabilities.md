@@ -26,6 +26,12 @@ The release performance baseline is rebuilt from pinned commit `c7bb87d2` in its
 
 The static census at this audit examined all 841 tracked TypeScript files. TypeScript emission and Bun's import scanner initially found 1,818 distinct file-to-file edges (1,820 in the later source snapshot) and no multi-file cycle in **statically resolvable emitted imports**. Thirteen files outside the main tsconfig were separately transpiled for this census. Type-only references, runtime-computed imports, spawned executable paths and Swift compiler file lists require separate analysis. Compiler inclusion and VM synchronization are not evidence that a file is shipped or executed.
 
+## Current developer migration
+
+Of the 840 tracked TypeScript files at `9e7256c8`, 711 are in E2E, 59 in the retained implementation, 43 in scripts, 26 in evaluation and one in design. It also contains three tracked JavaScript files. The emitted TypeScript graph has 1,820 statically resolved local edges. The product-only build runs through the Rust developer driver. For the complete developer build, the two build entry points and their transitive local imports account for six TypeScript modules. The host VM command reaches 14 modules through static imports and the guest suite driver reaches 22, with shared modules counted in each entry point.
+
+The 101 ordinary suite commands comprise 99 launched through Bun, one Python build-accounting check and the native distribution verifier. These counts describe the launch commands. Several suites drive native executables or run additional checks internally. [Entry points and migration inventory](planner-verification.json)
+
 ## Duplicate and alternate implementations
 
 | Pair encountered in the census | Decision |
