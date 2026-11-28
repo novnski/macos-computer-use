@@ -1,27 +1,15 @@
 //! File receipts for the staged, signed, and stapled app bundle.
-use super::provenance::sha256;
+use super::{
+    macho::{MAIN, PRODUCTS},
+    provenance::sha256,
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, os::unix::fs::PermissionsExt, path::Path};
 
-const MAIN: &str = "Contents/MacOS/macos-computer-use-worker";
 const MANIFEST: &str = "Contents/Resources/rust-build-manifest.json";
 const SEAL: &str = "Contents/_CodeSignature/CodeResources";
 const STAPLER_TICKET: &str = "Contents/CodeResources";
-const EXECUTABLES: &[(&str, &str)] = &[
-    (MAIN, "main-executable"),
-    ("Contents/MacOS/mcu", "cli"),
-    ("Contents/MacOS/mcu-server", "server"),
-    ("Contents/MacOS/mcu-gateway", "gateway"),
-    (
-        "Contents/MacOS/mcu-substitution-guard",
-        "substitution-guard",
-    ),
-    (
-        "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
-        "scripts-helper",
-    ),
-];
 const REQUIRED: &[&str] = &[
     "Contents/Info.plist",
     "Contents/Helpers/macOS Computer Use Scripts.app/Contents/Info.plist",
@@ -43,11 +31,8 @@ fn javascript_file(path: &str) -> bool {
 }
 
 fn role(path: &str) -> Option<&'static str> {
-    if let Some((_, role)) = EXECUTABLES
-        .iter()
-        .find(|(executable, _)| *executable == path)
-    {
-        return Some(role);
+    if let Some(product) = PRODUCTS.iter().find(|product| product.path == path) {
+        return Some(product.role);
     }
     match path {
         MANIFEST => Some("build-manifest"),
@@ -68,7 +53,7 @@ fn role(path: &str) -> Option<&'static str> {
 }
 
 fn role_mode(role: Option<&str>) -> u32 {
-    if EXECUTABLES.iter().any(|(_, name)| Some(*name) == role) {
+    if PRODUCTS.iter().any(|product| Some(product.role) == role) {
         0o755
     } else {
         0o644
@@ -213,9 +198,12 @@ pub fn verify(app: &Path, expected: &Value, sealed: bool) -> Result<()> {
             problems.push(format!("undeclared file {path}"));
         }
     }
-    for &(path, role) in EXECUTABLES {
-        if !declared.contains(path) {
-            problems.push(format!("missing required {role} {path}"));
+    for product in PRODUCTS {
+        if !declared.contains(product.path) {
+            problems.push(format!(
+                "missing required {} {}",
+                product.role, product.path
+            ));
         }
     }
     for &path in REQUIRED {

@@ -23,3 +23,9 @@ Moving the complete engine into the child made engine changes invalidate an inde
 **Accepted.** Keep one core definition per name in the tool-schema crate. The server projects the full catalog in its existing order and validates calls using the complete schemas. Unknown names in the core definitions or duplicate core names are errors. The full profile and the existing Rust membership API remain available.
 
 Generating all schemas from the historical oracle would couple the test to the implementation. Keeping parallel name lists requires synchronized edits and allows orphaned rows. The immutable external contract remains the independent release check.
+
+## 5. Keep one production inventory of native executables
+
+**Accepted.** One typed product table supplies Cargo package and binary names, bundle paths and receipt roles. Both staging and the packaging inventory consume it. The workspace-membership precheck also uses the table, including builds that stage existing binaries.
+
+The installer and guest distribution verifier check the result from the perspective of independently built clients. Sharing the producer table with those consumers would allow a missing executable to disappear from both the build and its acceptance criteria. Their lists remain independent.

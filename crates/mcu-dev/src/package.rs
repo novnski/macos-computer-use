@@ -12,13 +12,12 @@ use serde_json::{Value, json};
 
 use super::{
     inventory,
-    macho::{Signer, stage_products},
+    macho::{MAIN, PRODUCTS, Signer, stage_products},
     provenance::{sha256, source},
     resources,
 };
 
 const APP_NAME: &str = "macOS Computer Use Worker.app";
-const MAIN: &str = "Contents/MacOS/macos-computer-use-worker";
 const HELPER: &str = "Contents/Helpers/macOS Computer Use Scripts.app";
 
 fn json_file(path: &Path, value: &Value) -> Result<()> {
@@ -120,17 +119,11 @@ pub fn build(root: &Path, out: Option<&Path>, skip_build: bool) -> Result<()> {
         .as_str()
         .context("missing package version")?;
     let workspace = fs::read_to_string(root.join("Cargo.toml"))?;
-    for package in [
-        "app",
-        "cli",
-        "scripts",
-        "server",
-        "gateway",
-        "substitution-guard",
-    ] {
+    for product in PRODUCTS {
+        let package = product.package;
         ensure!(
-            workspace.contains(&format!("\"crates/mcu-{package}\"")),
-            "missing Rust package mcu-{package}"
+            workspace.contains(&format!("\"crates/{package}\"")),
+            "missing Rust package {package}"
         );
     }
 

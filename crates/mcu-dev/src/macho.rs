@@ -7,26 +7,53 @@ use std::process::Command;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 
-// (Cargo package, binary target, path in the signed app)
-const PRODUCTS: &[(&str, &str, &str)] = &[
-    ("mcu-cli", "mcu", "Contents/MacOS/mcu"),
-    (
-        "mcu-app",
-        "mcu-app",
-        "Contents/MacOS/macos-computer-use-worker",
-    ),
-    ("mcu-server", "mcu-server", "Contents/MacOS/mcu-server"),
-    ("mcu-gateway", "mcu-gateway", "Contents/MacOS/mcu-gateway"),
-    (
-        "mcu-substitution-guard",
-        "mcu-substitution-guard",
-        "Contents/MacOS/mcu-substitution-guard",
-    ),
-    (
-        "mcu-scripts",
-        "mcu-scripts",
-        "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
-    ),
+pub(super) const MAIN: &str = "Contents/MacOS/macos-computer-use-worker";
+
+pub(super) struct Product {
+    pub package: &'static str,
+    binary: &'static str,
+    pub path: &'static str,
+    pub role: &'static str,
+}
+
+// Declaration order is also the order of products in the signed build receipt.
+pub(super) const PRODUCTS: &[Product] = &[
+    Product {
+        package: "mcu-cli",
+        binary: "mcu",
+        path: "Contents/MacOS/mcu",
+        role: "cli",
+    },
+    Product {
+        package: "mcu-app",
+        binary: "mcu-app",
+        path: MAIN,
+        role: "main-executable",
+    },
+    Product {
+        package: "mcu-server",
+        binary: "mcu-server",
+        path: "Contents/MacOS/mcu-server",
+        role: "server",
+    },
+    Product {
+        package: "mcu-gateway",
+        binary: "mcu-gateway",
+        path: "Contents/MacOS/mcu-gateway",
+        role: "gateway",
+    },
+    Product {
+        package: "mcu-substitution-guard",
+        binary: "mcu-substitution-guard",
+        path: "Contents/MacOS/mcu-substitution-guard",
+        role: "substitution-guard",
+    },
+    Product {
+        package: "mcu-scripts",
+        binary: "mcu-scripts",
+        path: "Contents/Helpers/macOS Computer Use Scripts.app/Contents/MacOS/macos-computer-use-scripts",
+        role: "scripts-helper",
+    },
 ];
 
 fn output(command: &mut Command) -> Result<String> {
@@ -121,8 +148,8 @@ fn build_slice(root: &Path, target: Option<&str>) -> Result<()> {
     if let Some(target) = target {
         cargo.args(["--target", target]);
     }
-    for &(package, binary, _) in PRODUCTS {
-        cargo.args(["-p", package, "--bin", binary]);
+    for product in PRODUCTS {
+        cargo.args(["-p", product.package, "--bin", product.binary]);
     }
     // Stream the build log to stderr; stdout belongs to the packager's receipt.
     let status = cargo
@@ -196,14 +223,17 @@ pub fn stage_products(
             .join("release");
         let slice = staging.join(target.unwrap_or("native"));
         fs::create_dir_all(&slice)?;
-        for &(_, binary, _) in PRODUCTS {
+        for product in PRODUCTS {
+            let binary = product.binary;
             fs::copy(release.join(binary), slice.join(binary))
                 .with_context(|| format!("Staging {binary} from {}", release.display()))?;
         }
         slices.push(slice);
     }
     let mut products = Vec::new();
-    for &(_, binary, relative) in PRODUCTS {
+    for product in PRODUCTS {
+        let binary = product.binary;
+        let relative = product.path;
         let path = app.join(relative);
         fs::create_dir_all(path.parent().context("Missing product directory")?)?;
         if universal {
