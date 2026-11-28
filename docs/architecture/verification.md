@@ -45,6 +45,12 @@ The distribution gate passed at `77ef82a7`. The final unpacked bundle measured 3
 
 The session-owner fixture previously requested two mutually exclusive launch modes. After correcting the mode, the server identified a second problem: the fixture requested migration-only tools over a public connected session. The rerun at `81364bd2` used the public tools with the same packaged binary and passed. Detailed outcomes and receipt hashes are in the [ownership verification index](ownership-verification.json).
 
+## Release build and fixture compilation
+
+At `0c4e112a`, the signed app and E2E fixtures select the same product packages in Cargo. With a single change to an engine source file, the old fixture phase took 106.7 s and recompiled the engine library. The new fixture phase took 25.7 s and reused the already-built product engine. It relinked only the transport example. This comparison used the same source bytes, arm64 host, release profile and three example targets. A warm fixture-only invocation took 1.37 s.
+
+The full host build step in the distribution gate took 207.2 s, including 177.7 s building and signing the product. This is a separate measurement. The macOS 27 guest verified the signed distribution and exercised all three generated native fixture executables. The three development-only fixture executables grew by 109,968 bytes combined. The unpacked shipping bundle measured 35,493,903 bytes, the same as the previous accepted package. All eight support aliases kept their ordered paths and source roles. Both manifests matched the files’ SHA-256 hashes, lengths and executable modes. See the [build verification receipt](build-verification.json).
+
 ## Repeat
 
 Run `./scripts/mcu-dev architecture --modules` for the current graph, `bun run check:source` for the source gate, and `bun run check:rust` for Rust formatting and lint. Use `./scripts/mcu-dev plan --suite <name>` for coverage and `bun run vm verify --suite <name>` for the guest. Repeat `--suite` to group related checks. Read the returned session result, individual suite exit and independent fixture receipt. For a distribution-only run, select `native-distribution` alone.

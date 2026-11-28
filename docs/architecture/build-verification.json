@@ -1,0 +1,116 @@
+{
+  "sourceCommit": "0c4e112a8e4f8a6ff8564fb9c7e841e88c83afbf",
+  "benchmark": {
+    "baseline": "2bab79c5",
+    "experiment": "One temporary comment in mcu-engine after a warmed release build. Same host, source bytes, profile and architecture across the three sequential invocations. The aligned example build ran before the old example build.",
+    "runs": {
+      "product": {
+        "seconds": 170.71,
+        "engineFresh": false,
+        "engineLibrary": "libmcu_engine-ceff86808ab83c28.rlib",
+        "compiled": [
+          "mcu_engine",
+          "mcu",
+          "mcu-app",
+          "mcu-server"
+        ],
+        "exampleTargets": []
+      },
+      "aligned-fixtures": {
+        "seconds": 25.704,
+        "engineFresh": true,
+        "engineLibrary": "libmcu_engine-ceff86808ab83c28.rlib",
+        "compiled": [
+          "rm044_transport_fixture"
+        ],
+        "exampleTargets": [
+          "telemetry-probe",
+          "owner_protocol_fixture",
+          "rm044_transport_fixture"
+        ]
+      },
+      "old-fixtures": {
+        "seconds": 106.667,
+        "engineFresh": false,
+        "engineLibrary": "libmcu_engine-66f79bad29e55e49.rlib",
+        "compiled": [
+          "mcu_engine",
+          "rm044_transport_fixture"
+        ],
+        "exampleTargets": [
+          "telemetry-probe",
+          "owner_protocol_fixture",
+          "rm044_transport_fixture"
+        ]
+      }
+    },
+    "secondsSavedInFixturePhase": 80.96,
+    "selectionContract": {
+      "host": true,
+      "explicitTriples": [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin"
+      ],
+      "alternateRootGuardExit": 75
+    }
+  },
+  "officialGate": {
+    "outcome": "passed",
+    "receiptSha256": "2a757ac1af1c42596e000a78df5056b31fb9f5857693080e0bfdf76d5daf0d69",
+    "guestReceiptSha256": "8a56439838623fc247118dbf16a0895ba91f7dcfdeeeafe888f7b1b5eed7cacc",
+    "stageMs": {
+      "check": 5552,
+      "rust-check": 6528,
+      "eval-check": 165,
+      "build": 207204,
+      "catalog-check": 100,
+      "guest": 152292,
+      "stop": 347
+    },
+    "productBuildAndSignMs": 177729,
+    "bundleBytes": 35493903
+  },
+  "supportReceipt": {
+    "sha256": "55095e5f80f23b598dee5aa017683b9f6edcb71f4c1409ca7ee04bdeaf37816f",
+    "sameOrderedAliasesAndSources": true,
+    "verifiedExecutableHashes": 8
+  },
+  "guestFixtures": {
+    "outcome": "passed",
+    "sourceCommit": "0c4e112a8e4f8a6ff8564fb9c7e841e88c83afbf",
+    "manifestSha256": "c2033db7c2bc0afff30ebcd945ea376cbb0375ca5a0a562025889b6c999faf28",
+    "exits": {
+      "rust-telemetry": 0,
+      "rust-type-text-d3": 0,
+      "engine-health": 0
+    },
+    "reportHashes": {
+      "engine-health/result.json": "57161fdcfcfc5e2316cb58c83939d6b783e9143c1631b2af5e5a2e09d1f13568",
+      "rust-telemetry-1795882083739/result.json": "9c2339484df66a006d7401ac9e5521b36064ab5d155a1de5ca72dfbe945c673f",
+      "rust-type-text-d3-1795882100579/result.json": "942bc6b23e77aecbc2ddab982d506a2552626c11e677b33a6427518490106406"
+    }
+  },
+  "fixtureBytes": {
+    "prior": {
+      "build/rust-telemetry-probe": 703296,
+      "dist/rm044-transport-fixture": 3808592,
+      "dist/mcu-owner-protocol-fixture": 428880
+    },
+    "current": {
+      "build/rust-telemetry-probe": 750032,
+      "dist/rm044-transport-fixture": 3871824,
+      "dist/mcu-owner-protocol-fixture": 428880
+    },
+    "difference": 109968
+  },
+  "warmFixtureCompileSeconds": 1.371,
+  "moduleCensus": {
+    "files": 504,
+    "edges": 237,
+    "cycleSizes": [
+      3,
+      2
+    ],
+    "unmapped": []
+  }
+}
