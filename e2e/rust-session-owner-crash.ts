@@ -128,7 +128,7 @@ async function observeFixture(client: Client) {
         app: String(h.fixture.pid),
         format: "json",
         limit: 300,
-        max_depth: 24,
+        depth: 24,
       },
     }),
   );
