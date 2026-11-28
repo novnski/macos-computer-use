@@ -33,6 +33,7 @@ impl NativeUi {
             }
             "settings_state" => match crate::preferences::read() {
                 Ok(value) => {
+                    self.settings_revision = self.settings_revision.wrapping_add(1);
                     self.settings = value;
                     self.publish();
                     self.rebuild();
