@@ -168,7 +168,7 @@ impl LocalEngine {
             // captured while the target was frontmost would describe the wrong user state.
             let report = lease.finish();
             let mut result = result;
-            result.app.active = focus::frontmost_pid() == Some(stored.app.pid);
+            result.app.active = app_activation::frontmost_pid() == Some(stored.app.pid);
             let restoration_ok = report.restored && report.key_window_restored != Some(false);
             result.foreground_lease = Some(report);
             result.requires_observation = true;

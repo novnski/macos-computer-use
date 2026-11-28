@@ -91,7 +91,7 @@ impl DesktopOwner {
             return Err(desktop_error("invalid_menu_path"));
         }
         let started = Instant::now();
-        let before = super::focus::frontmost_pid();
+        let before = super::app_activation::frontmost_pid();
         let hardware = desktop_hardware_generation();
         // Consume before any AX action. A second call must obtain a fresh list, even on error.
         let mut list = self
@@ -110,7 +110,7 @@ impl DesktopOwner {
             if opening {
                 self.foreground.authorize("status_item_menu")?;
             }
-            if super::focus::frontmost_pid() != before {
+            if super::app_activation::frontmost_pid() != before {
                 return Err(EngineError::ForegroundChanged);
             }
             Ok(())
@@ -184,7 +184,7 @@ impl DesktopOwner {
             Err(error) if opening => return Err(desktop_menu_failure(error, &progress)),
             Err(error) => return Err(error),
         };
-        let after = super::focus::frontmost_pid();
+        let after = super::app_activation::frontmost_pid();
         result["closed"] = json!(true);
         result["menuClosed"] = json!(true);
         result["closedBy"] = json!(closed_by);

@@ -12,7 +12,7 @@ pub struct ProcessOwnerIdentity {
     pub start_microseconds: u64,
 }
 fn error(message: &str) -> EngineError {
-    crate::perception::error("session_owner_unavailable", message)
+    crate::refused("session_owner_unavailable", message)
 }
 
 #[cfg(target_os = "macos")]
@@ -67,7 +67,7 @@ pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineEr
     }
     let info = bsd_info(pid).map_err(|errno| {
         if errno == Some(libc::ESRCH) {
-            crate::perception::error(
+            crate::refused(
                 "session_owner_exited",
                 "The exact kernel process has exited",
             )
@@ -80,7 +80,7 @@ pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineEr
         return Err(error("The kernel returned another process identity"));
     }
     if info.pbi_status == 5 {
-        return Err(crate::perception::error(
+        return Err(crate::refused(
             "session_owner_exited",
             "The kernel process is a settled zombie",
         ));

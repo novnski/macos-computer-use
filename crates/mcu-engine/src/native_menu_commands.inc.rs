@@ -104,7 +104,7 @@ pub(super) fn list_app_menu(
         .unwrap_or(deadline);
     let mut budget = NativeAxReadBudget::successor(read_deadline);
     let (_, tops) = command_menu_tops(app, &mut budget)?;
-    let background = super::focus::frontmost_pid() != Some(app.pid);
+    let background = super::app_activation::frontmost_pid() != Some(app.pid);
     let mut walk = MenuListingWalk {
         rows: Vec::new(),
         options,
@@ -221,7 +221,7 @@ pub(super) fn prepare_menu_command(
         app: app.clone(),
         chain,
         path: path.to_vec(),
-        front_before: super::focus::frontmost_pid(),
+        front_before: super::app_activation::frontmost_pid(),
         started,
     })
 }
@@ -277,7 +277,7 @@ pub(super) fn press_prepared_menu_command(
         route: super::KeyRoute::Menu,
         menu_path: Some(prepared.path),
         target_was_background: prepared.front_before != Some(prepared.app.pid),
-        frontmost_changed: prepared.front_before != super::focus::frontmost_pid(),
+        frontmost_changed: prepared.front_before != super::app_activation::frontmost_pid(),
     });
     Ok(result)
 }

@@ -76,7 +76,7 @@ pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> {
         return None;
     }
     let hardware_generation = desktop_hardware_generation();
-    let app = foreground_application(super::focus::frontmost_pid()?)?;
+    let app = foreground_application(super::app_activation::frontmost_pid()?)?;
     let identity = desktop_process_identity(&app).ok()?;
     let mut budget = NativeAxReadBudget::successor(Instant::now() + Duration::from_millis(150));
     let root = AXUIElement::application(app.pid);
@@ -86,7 +86,7 @@ pub(crate) fn desktop_focus_baseline() -> Option<DesktopSpaceBaseline> {
     let window_id = topology_window_id(&window)?;
     let spaces = desktop_current_spaces()?;
     if desktop_hardware_generation() != hardware_generation
-        || super::focus::frontmost_pid() != Some(app.pid)
+        || super::app_activation::frontmost_pid() != Some(app.pid)
         || !budget.structurally_complete()
     {
         return None;
@@ -153,7 +153,7 @@ pub(crate) fn desktop_restore_focus_baseline_diagnostic(
     if desktop_hardware_generation() != baseline.hardware_generation {
         return (false, "hardware_generation_changed");
     }
-    if super::focus::frontmost_pid() != Some(baseline.identity.app.pid) {
+    if super::app_activation::frontmost_pid() != Some(baseline.identity.app.pid) {
         return (false, "previous_app_not_frontmost");
     }
     if desktop_same_process(&baseline.identity).is_err() {
@@ -199,7 +199,7 @@ pub(crate) fn desktop_restore_focus_baseline_diagnostic(
         if desktop_hardware_generation() != baseline.hardware_generation {
             return (false, "hardware_changed_during_restore");
         }
-        if super::focus::frontmost_pid() != Some(baseline.identity.app.pid) {
+        if super::app_activation::frontmost_pid() != Some(baseline.identity.app.pid) {
             return (false, "frontmost_changed_during_restore");
         }
         if desktop_current_spaces().is_some_and(|spaces| spaces == baseline.spaces)

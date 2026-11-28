@@ -13,10 +13,7 @@ use core_foundation::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    EngineError, ForegroundLeaseResult, RunningApplication,
-    focus::{self, FocusGuard},
-};
+use crate::{EngineError, ForegroundLeaseResult, RunningApplication, focus::FocusGuard};
 
 mod hid_trace;
 mod restore_report;
@@ -172,7 +169,7 @@ impl ForegroundLease {
     ) -> Result<Self, EngineError> {
         if let Some((options, control)) = crate::action_contract::current() {
             control.check_before_dispatch()?;
-            if focus::frontmost_pid() != Some(target.pid)
+            if crate::app_activation::frontmost_pid() != Some(target.pid)
                 && input_idle_seconds() < options.lease_idle_ms.unwrap_or(2_000) as f64 / 1_000.0
             {
                 // A busy user has one code in the Rust worker (lease-video.md).
@@ -187,8 +184,8 @@ impl ForegroundLease {
         policy.authorize(operation)?;
         let trace = LeaseCounterTrace::for_verified_vm();
         mark_lease_trace(&trace, "begin");
-        let was_front = focus::frontmost_pid() == Some(target.pid);
-        let previous_pid = focus::frontmost_pid().filter(|pid| *pid != target.pid);
+        let was_front = crate::app_activation::frontmost_pid() == Some(target.pid);
+        let previous_pid = crate::app_activation::frontmost_pid().filter(|pid| *pid != target.pid);
         let previous_space = crate::native::desktop_focus_baseline().filter(|baseline| {
             Some(crate::native::desktop_focus_baseline_pid(baseline)) == previous_pid
         });
@@ -217,14 +214,15 @@ impl ForegroundLease {
         let pointer_input_before = pointer_input_counter();
         policy.authorize(operation)?;
         focus_guard.allow(target.pid, duration.saturating_add(Duration::from_secs(3)));
-        let (activated, activation_method) = if focus::frontmost_pid() == Some(target.pid) {
-            (true, "already_frontmost".to_string())
-        } else {
-            focus::activate_pid(target.pid)
-        };
+        let (activated, activation_method) =
+            if crate::app_activation::frontmost_pid() == Some(target.pid) {
+                (true, "already_frontmost".to_string())
+            } else {
+                crate::app_activation::activate_pid(target.pid)
+            };
         if !activated {
             if let Some(previous) = previous_pid {
-                let _ = focus::activate_pid(previous);
+                let _ = crate::app_activation::activate_pid(previous);
             }
             return Err(EngineError::ForegroundActivationFailed);
         }
@@ -258,7 +256,7 @@ impl ForegroundLease {
                 .checkpoint();
         }
         self.policy.authorize(self.operation)?;
-        if focus::frontmost_pid() != Some(self.target_pid) {
+        if crate::app_activation::frontmost_pid() != Some(self.target_pid) {
             return Err(EngineError::ForegroundChanged);
         }
         Ok(())
@@ -325,7 +323,7 @@ impl ForegroundLease {
 
     fn restore(&self) -> (bool, String, Option<bool>, Option<bool>, &'static str) {
         let frontmost_owned = || {
-            let current = focus::frontmost_pid();
+            let current = crate::app_activation::frontmost_pid();
             current == Some(self.target_pid)
                 || current == self.previous_pid
                 || self.exited_target_released_focus()
@@ -373,10 +371,10 @@ impl ForegroundLease {
         }
         self.focus_guard.disallow(self.target_pid);
         let (restored, method) = match self.previous_pid {
-            Some(previous) if focus::frontmost_pid() == Some(previous) => {
+            Some(previous) if crate::app_activation::frontmost_pid() == Some(previous) => {
                 (true, "already_restored".to_string())
             }
-            Some(previous) => focus::activate_pid(previous),
+            Some(previous) => crate::app_activation::activate_pid(previous),
             None => (true, "no_previous_app".to_string()),
         };
         if let Some(baseline) = previous_space {

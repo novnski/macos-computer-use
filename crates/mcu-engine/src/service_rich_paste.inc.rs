@@ -29,7 +29,7 @@ impl LocalEngine {
                 return Err(EngineError::InvalidInput("paste text exceeds 1 MiB".into()));
             }
             if !matches!(delivery, KeyDelivery::ForegroundLease)
-                && focus::frontmost_pid() != Some(stored.app.pid)
+                && app_activation::frontmost_pid() != Some(stored.app.pid)
             {
                 return Err(EngineError::ActionUnsupported(
                     "rich_paste_requires_foreground".into(),
@@ -62,7 +62,7 @@ impl LocalEngine {
                 self.require_operator(control, &stored.app)?;
                 self.foreground_policy
                     .authorize("formatted paste in front")?;
-                if focus::frontmost_pid() != Some(stored.app.pid) {
+                if app_activation::frontmost_pid() != Some(stored.app.pid) {
                     return Err(EngineError::ForegroundChanged);
                 }
                 if let Some(lease) = lease.as_ref() {

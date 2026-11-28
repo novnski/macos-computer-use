@@ -121,7 +121,7 @@ fn prepare_pointer_target(
     }
     let plan = pointer_plan(&target.app, requested, delivery)?;
     let synthetic_focus = matches!(delivery, KeyDelivery::Background)
-        && super::focus::frontmost_pid() != Some(target.app.pid);
+        && super::app_activation::frontmost_pid() != Some(target.app.pid);
     Ok(PreparedPointerTarget {
         modifiers: pointer_modifier_flags(state, &target.app, delivery),
         app: target.app,

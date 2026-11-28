@@ -80,7 +80,7 @@ impl LocalEngine {
         let _ = select_all;
         if duration_ms == 0
             && matches!(delivery, KeyDelivery::Background)
-            && focus::frontmost_pid() != Some(stored.app.pid)
+            && app_activation::frontmost_pid() != Some(stored.app.pid)
         {
             let command = parts
                 .iter()
@@ -132,7 +132,7 @@ impl LocalEngine {
         }
         let direct = matches!(delivery, KeyDelivery::Background)
             && (foreground_auto_direct()
-                || (duration_ms == 0 && focus::frontmost_pid() == Some(stored.app.pid)));
+                || (duration_ms == 0 && app_activation::frontmost_pid() == Some(stored.app.pid)));
         self.press_key_with_stored(
             stored,
             observation_id,

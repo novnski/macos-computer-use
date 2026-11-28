@@ -40,7 +40,7 @@ impl LocalEngine {
             if matches!(status.mode, ForegroundMode::Never) {
                 self.foreground_policy.authorize("foreground lease")?;
             }
-            if focus::frontmost_pid() == Some(stored.app.pid)
+            if app_activation::frontmost_pid() == Some(stored.app.pid)
                 || (status.input_idle_seconds >= required && status.allowed_now)
             {
                 // Native target preparation happens after this wait. The primitive still

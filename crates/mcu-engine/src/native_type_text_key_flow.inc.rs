@@ -122,7 +122,7 @@
         )?;
         type_dispatched_checkpoint(pid, &mut checkpoint)?;
         let mut progress = TypeKeyProgress::new(plan.total_source_units);
-        let front_before = super::focus::frontmost_pid();
+        let front_before = super::app_activation::frontmost_pid();
         let result_context = TypeKeyResultContext {
             state, options, focused_id: &focused_id, route, previous_units, started, front_before,
         };

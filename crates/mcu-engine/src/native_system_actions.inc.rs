@@ -58,7 +58,7 @@ pub(super) fn system_action(
     launched: impl Fn(&RunningApplication),
 ) -> Result<SystemActionResult, EngineError> {
     let started = Instant::now();
-    let front_before = super::focus::frontmost_pid();
+    let front_before = super::app_activation::frontmost_pid();
     control.check_before_dispatch()?;
     if authority.snapshot.displays != system_displays()? {
         return Err(EngineError::ElementChanged);
@@ -408,7 +408,7 @@ pub(super) fn system_action(
             .map_err(unknown)?,
         );
     }
-    let front_after = super::focus::frontmost_pid();
+    let front_after = super::app_activation::frontmost_pid();
     let target_pid = identity.as_ref().map(|identity| identity.app.pid);
     let matched = before_window.as_ref().map(|_| {
         if matches!(action, SystemAction::Raise { .. }) {

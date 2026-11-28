@@ -18,7 +18,7 @@ pub(super) fn quit_application(
     exit_checkpoint: impl Fn() -> Result<(), EngineError>,
 ) -> Result<serde_json::Value, EngineError> {
     let (current, native) = system_validated_handle(&system_identity(app)?)?;
-    if super::focus::frontmost_pid() == Some(app.pid) {
+    if super::app_activation::frontmost_pid() == Some(app.pid) {
         return Err(EngineError::Remote {
             code: "app_is_frontmost".into(),
             message: "The target app is in front; nothing was sent.".into(),
@@ -42,7 +42,7 @@ pub(super) fn quit_application(
     control.check_before_dispatch()?;
     checkpoint()?;
     system_revalidate_handle(&identity, &native)?;
-    if super::focus::frontmost_pid() == Some(app.pid) {
+    if super::app_activation::frontmost_pid() == Some(app.pid) {
         return Err(EngineError::Remote {
             code: "app_is_frontmost".into(),
             message: "The target app moved to the front; nothing was sent.".into(),

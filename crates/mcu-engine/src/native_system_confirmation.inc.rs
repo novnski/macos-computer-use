@@ -30,7 +30,7 @@ fn system_front_confirmed(pid: i32, control: &RequestControl) -> bool {
 }
 
 fn system_front_confirmed_inner(pid: i32, control: &RequestControl) -> bool {
-    if super::focus::frontmost_pid() != Some(pid) {
+    if super::app_activation::frontmost_pid() != Some(pid) {
         return false;
     }
     let root = AXUIElement::system_wide();

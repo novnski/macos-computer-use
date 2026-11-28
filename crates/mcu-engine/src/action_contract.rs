@@ -148,7 +148,7 @@ pub(crate) fn frontmost_checkpoint(dispatched: bool) -> Result<(), EngineError> 
     }
     let pid = RESTORE_INTERVENTION
         .with(|current| current.borrow().as_ref().map(|(_, status)| status.pid));
-    if pid.is_some() && crate::focus::frontmost_pid() == pid {
+    if pid.is_some() && crate::app_activation::frontmost_pid() == pid {
         return Ok(());
     }
     if dispatched {

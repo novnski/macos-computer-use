@@ -73,7 +73,7 @@
                 if !bool::from(enabled) {
                     return Err(EngineError::MenuItemDisabled(path.join(" > ")));
                 }
-                let front_before = super::focus::frontmost_pid();
+                let front_before = super::app_activation::frontmost_pid();
                 return Ok(PreparedMenuKey {
                     app: app.clone(),
                     item,
@@ -127,7 +127,7 @@
             route: KeyRoute::Menu,
             menu_path: Some(prepared.path),
             target_was_background: prepared.target_was_background,
-            frontmost_changed: prepared.front_before != super::focus::frontmost_pid(),
+            frontmost_changed: prepared.front_before != super::app_activation::frontmost_pid(),
         });
         Ok(result)
     }

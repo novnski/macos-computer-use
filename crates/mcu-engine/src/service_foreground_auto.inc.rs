@@ -80,7 +80,7 @@ impl LocalEngine {
         }
         self.require_operator(control, &stored.app)?;
         self.interventions.validate(&stored.intervention)?;
-        let front = focus::frontmost_pid() == Some(stored.app.pid);
+        let front = app_activation::frontmost_pid() == Some(stored.app.pid);
         if contract.options.require_frontmost && !front {
             return Err(EngineError::Remote {
                 code: "app_not_frontmost".into(),

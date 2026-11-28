@@ -112,7 +112,7 @@ fn prepare_coordinate_pointer(
     }
     let plan = pointer_plan(&app, requested, delivery)?;
     let synthetic_focus = matches!(delivery, KeyDelivery::Background)
-        && super::focus::frontmost_pid() != Some(app.pid);
+        && super::app_activation::frontmost_pid() != Some(app.pid);
     Ok(PreparedPointerTarget {
         modifiers: pointer_modifier_flags(state, &app, delivery),
         app,

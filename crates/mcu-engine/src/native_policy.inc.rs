@@ -75,7 +75,7 @@
         target: &AppTarget,
     ) -> Result<RunningApplication, EngineError> {
         match target {
-            AppTarget::Frontmost => super::focus::frontmost_pid()
+            AppTarget::Frontmost => super::app_activation::frontmost_pid()
                 .and_then(|pid| {
                     system_native_application(pid)
                         .as_deref()

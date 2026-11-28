@@ -32,7 +32,7 @@
         type_focus_matches(&target.element,target.app.pid).map_err(|error| EngineError::PhysicalInputInterrupted(error.code().into()))?;
         let pid = target.app.pid;
         let target_was_background = !state.app.active;
-        let front_before = super::focus::frontmost_pid();
+        let front_before = super::app_activation::frontmost_pid();
         let mut release = KeyRelease::new(pid, delivery, events.up);
         for event in events.down {
             post_key_event(&event, pid, delivery);
@@ -59,7 +59,7 @@
             },
             menu_path: None,
             target_was_background,
-            frontmost_changed: front_before != super::focus::frontmost_pid(),
+            frontmost_changed: front_before != super::app_activation::frontmost_pid(),
         });
         Ok(result)
     }

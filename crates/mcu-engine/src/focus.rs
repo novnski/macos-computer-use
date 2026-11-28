@@ -1,32 +1,19 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{
-    Arc, Mutex, OnceLock, Weak,
+    Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use accessibility::{AXUIElement, AXUIElementAttributes};
-use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication, NSWorkspace};
+use crate::app_activation::{activate_pid, frontmost_pid};
+use objc2_app_kit::NSRunningApplication;
 use serde::{Deserialize, Serialize};
 
 use crate::RunningApplication;
 
 const CAUSAL_WINDOW: Duration = Duration::from_secs(3);
 const USER_INPUT_WINDOW_SECONDS: f64 = 1.0;
-
-#[repr(C)]
-struct ProcessSerialNumber {
-    high: u32,
-    low: u32,
-}
-
-type GetFrontProcess = unsafe extern "C" fn(*mut ProcessSerialNumber) -> i32;
-type GetProcessPid = unsafe extern "C" fn(*const ProcessSerialNumber, *mut i32) -> i32;
-static FRONT_FUNCTIONS: OnceLock<Option<(GetFrontProcess, GetProcessPid)>> = OnceLock::new();
-type GetProcessForPid = unsafe extern "C" fn(i32, *mut ProcessSerialNumber) -> i32;
-type SetFrontProcess = unsafe extern "C" fn(*mut ProcessSerialNumber, u32, u32) -> i32;
-static ACTIVATE_FUNCTIONS: OnceLock<Option<(GetProcessForPid, SetFrontProcess)>> = OnceLock::new();
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {

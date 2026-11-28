@@ -82,7 +82,7 @@ fn pointer_modifier_flags(
     delivery: KeyDelivery,
 ) -> CGEventFlags {
     if matches!(delivery, KeyDelivery::Background)
-        && super::focus::frontmost_pid() != Some(app.pid)
+        && super::app_activation::frontmost_pid() != Some(app.pid)
         && matches!(
             state.background_modifier,
             super::BackgroundModifier::Command

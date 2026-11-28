@@ -190,7 +190,7 @@
             },
             menu_path: None,
             target_was_background: !self.state.app.active,
-            frontmost_changed: self.front_before != super::focus::frontmost_pid(),
+            frontmost_changed: self.front_before != super::app_activation::frontmost_pid(),
         });
         result.typing = Some(TypingResult {
             mode: self.options.mode,

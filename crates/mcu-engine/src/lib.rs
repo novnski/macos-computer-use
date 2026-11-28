@@ -39,6 +39,7 @@ pub use saved_workflow::SavedWorkflowRequest;
 pub use teach::TeachRequest;
 pub use teach_panel::TeachPanelRequest;
 pub use workflow_budget::workflow_request_budget_ms;
+mod app_activation;
 mod app_lifecycle;
 mod contract_expectation;
 mod lifecycle;

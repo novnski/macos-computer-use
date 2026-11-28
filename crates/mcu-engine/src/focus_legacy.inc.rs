@@ -61,7 +61,7 @@ impl FocusGuard {
         let now = Instant::now();
         let mut targets=state.targets.iter().map(|(pid,target)|serde_json::json!({"bundleId":target.bundle_id.clone().unwrap_or_default(),"name":target.name,"pids":[pid],"inFlight":target.in_flight>0,"agentCausal":target.in_flight>0 || now<target.causal_until})).collect::<Vec<_>>();
         targets.sort_by_key(|target| target["pids"][0].as_i64());
-        let mut output = serde_json::json!({"active":!state.targets.is_empty(),"sessions":sessions,"userInputSeconds":USER_INPUT_WINDOW_SECONDS,"agentCausalSeconds":CAUSAL_WINDOW.as_secs_f64(),"frontProcessFallback":activation_functions().is_some(),"listenEventAccess":unsafe{CGPreflightListenEventAccess()},"counts":state.counts,"targets":targets});
+        let mut output = serde_json::json!({"active":!state.targets.is_empty(),"sessions":sessions,"userInputSeconds":USER_INPUT_WINDOW_SECONDS,"agentCausalSeconds":CAUSAL_WINDOW.as_secs_f64(),"frontProcessFallback":crate::app_activation::has_front_process_fallback(),"listenEventAccess":unsafe{CGPreflightListenEventAccess()},"counts":state.counts,"targets":targets});
         if let Some(pid) = state.previous_pid
             && let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         {

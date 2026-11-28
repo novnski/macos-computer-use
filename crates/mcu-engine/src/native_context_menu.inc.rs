@@ -99,7 +99,7 @@ pub(super) fn context_menu(
         .filter(|window| window.pid == state.app.pid)
         .map(|window| window.id)
         .collect::<HashSet<_>>();
-    let front_before = super::focus::frontmost_pid();
+    let front_before = super::app_activation::frontmost_pid();
     let pointer_before = hardware_pointer_location()?;
     let started = Instant::now();
     let mut opener_uncertain = false;
@@ -241,7 +241,7 @@ pub(super) fn context_menu(
     );
     let final_check = checkpoint();
     let pointer_after = hardware_pointer_location().ok();
-    let report = serde_json::json!({"method":if use_show{"show_menu"}else{"right_click"},"items":items,"truncated":truncated,"chosen":chosen,"selectionAttempted":attempted,"closed":closed,"openMs":started.elapsed().as_millis() as u64,"shownAfterMs":shown_after,"menuSeen":menu.is_some(),"foundBy":if menu.is_some(){Some("accessibility")}else{None},"menuWindows":windows,"frontmostChanged":super::focus::frontmost_pid()!=front_before,"pointerMoved":pointer_after.is_some_and(|p|(p.x-pointer_before.x).abs()>0.5||(p.y-pointer_before.y).abs()>0.5),"closeError":close_error,"lateMenuPossible":opener_uncertain&&menu.is_none(),"openerAxError":opener_ax_error});
+    let report = serde_json::json!({"method":if use_show{"show_menu"}else{"right_click"},"items":items,"truncated":truncated,"chosen":chosen,"selectionAttempted":attempted,"closed":closed,"openMs":started.elapsed().as_millis() as u64,"shownAfterMs":shown_after,"menuSeen":menu.is_some(),"foundBy":if menu.is_some(){Some("accessibility")}else{None},"menuWindows":windows,"frontmostChanged":super::app_activation::frontmost_pid()!=front_before,"pointerMoved":pointer_after.is_some_and(|p|(p.x-pointer_before.x).abs()>0.5||(p.y-pointer_before.y).abs()>0.5),"closeError":close_error,"lateMenuPossible":opener_uncertain&&menu.is_none(),"openerAxError":opener_ax_error});
     if let Err(error) = operation.and(final_check) {
         let mut failure = ax_primitive_error(
             error.code(),

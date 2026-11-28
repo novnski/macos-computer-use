@@ -275,7 +275,7 @@
     pub fn applications() -> Result<ApplicationSnapshot, EngineError> {
         let (inventory, foreground) = super::exception_boundary::applications()?;
         // A headless engine does not pump the main run loop that refreshes Workspace's front app.
-        let front_pid = super::focus::window_server_frontmost_pid()
+        let front_pid = super::app_activation::window_server_frontmost_pid()
             .or_else(|| foreground.as_deref().map(NSRunningApplication::processIdentifier));
         let visible = |app: &RunningApplication| protected_kind(app).is_none() && !is_worker(app);
         let mut running = inventory

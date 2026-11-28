@@ -272,7 +272,7 @@ fn inventory_verify_live(control: &RequestControl, entries: &mut [super::Applica
         }
     }
     control.check_before_dispatch()?;
-    let front = match super::focus::window_server_frontmost_pid() {
+    let front = match super::app_activation::window_server_frontmost_pid() {
         Some(pid) => Some(pid),
         None => inventory_appkit_workspace(0, false)?.front,
     };

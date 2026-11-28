@@ -122,7 +122,7 @@ impl LocalEngine {
         let direct = matches!(delivery, KeyDelivery::ForegroundLease) && !acquire_lease;
         if direct {
             self.foreground_policy.authorize("keys in frontmost app")?;
-            if focus::frontmost_pid() != Some(stored.app.pid) {
+            if app_activation::frontmost_pid() != Some(stored.app.pid) {
                 return Err(EngineError::ForegroundChanged);
             }
         }
@@ -154,7 +154,7 @@ impl LocalEngine {
                     self.foreground_policy
                         .authorize("keys in frontmost app")
                         .map_err(|error| EngineError::PhysicalInputInterrupted(error.code().to_string()))?;
-                    if focus::frontmost_pid() != Some(stored.app.pid) {
+                    if app_activation::frontmost_pid() != Some(stored.app.pid) {
                         return Err(EngineError::ForegroundChanged);
                     }
                 }

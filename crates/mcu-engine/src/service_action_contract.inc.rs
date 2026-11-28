@@ -65,7 +65,7 @@ impl LocalEngine {
             let app = stored.as_ref().ok_or_else(|| {
                 EngineError::InvalidInput("requireFrontmost requires an observation".into())
             })?;
-            if focus::frontmost_pid() != Some(app.app.pid) {
+            if app_activation::frontmost_pid() != Some(app.app.pid) {
                 return Err(EngineError::Remote {code:"app_not_frontmost".into(),message:"Foreground batch delivery requires the observed app already in front; nothing was sent.".into(),outcome:Outcome::Refused});
             }
         }
