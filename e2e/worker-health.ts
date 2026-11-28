@@ -39,24 +39,14 @@ import { verifyAppHealth } from "./worker-health-diagnostics.js";
 export const root = resolve(import.meta.dir, "..");
 export const dir = resolve(root, `artifacts/worker-health-${Date.now()}`);
 await mkdir(dir, { recursive: true });
-export const socket = socketPath();
+export let socket: string;
 // The shared action lock every worker of this user takes (native/Worker.swift withActionLock).
 export let lockFile = resolve(
   homedir(),
   "Library/Caches/macos-computer-use/action.lock",
 );
-export const otherSocket = socketPath("v.sock");
-export const env = {
-  ...process.env,
-  MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
-  MACOS_COMPUTER_USE_SOCKET_PATH: socket,
-  MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
-} as Record<string, string>;
-// The gateway's own native client in this process talks to the same private daemon, with a short
-// transport timeout so a stuck request times out in seconds (worker-health.md, item 12).
-Object.assign(process.env, env, {
-  MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS: "4000",
-});
+export let otherSocket: string;
+export let env: Record<string, string>;
 
 // biome-ignore lint/suspicious/noExplicitAny: tool results are dynamic JSON read by assertions.
 export type Json = any;
@@ -183,7 +173,7 @@ export async function clickIncrement(client: Client, app: string) {
   });
 }
 
-export const fixtureApp = await buildFixture(root);
+export let fixtureApp: string;
 export let stopped: RunningFixture | undefined;
 export let other: RunningFixture | undefined;
 export const clients: Client[] = [];
@@ -191,6 +181,19 @@ export const workers: number[] = [];
 export let outcome = "failed";
 let suiteError: string | undefined;
 try {
+  socket = socketPath();
+  otherSocket = socketPath("v.sock");
+  env = {
+    ...process.env,
+    MACOS_COMPUTER_USE_APP_PATH: await stageTestWorker(root),
+    MACOS_COMPUTER_USE_SOCKET_PATH: socket,
+    MACOS_COMPUTER_USE_WORKER_MODE: "daemon",
+  } as Record<string, string>;
+  // The native client must reach the same worker and report stalled requests promptly.
+  Object.assign(process.env, env, {
+    MACOS_COMPUTER_USE_NATIVE_TIMEOUT_MS: "4000",
+  });
+  fixtureApp = await buildFixture(root);
   stopped = await startFixture(fixtureApp, resolve(dir, "stopped"));
   other = await startFixture(fixtureApp, resolve(dir, "other"));
   let one = await connect("worker-health-one");
