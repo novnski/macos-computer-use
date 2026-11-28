@@ -17,3 +17,9 @@ The previous engine-envelope extraction was reverted after a measured regression
 **Accepted.** The existing guard package owns the preference keys, domain validation, request/events, journal and restoration. The engine owns the permission checks, sandboxed-app decision, child supervision and action result. Both the sibling executable and the server fallback use the same guard implementation. Keeping recovery in both existing startup entry points preserves independently started owners.
 
 Moving the complete engine into the child made engine changes invalidate an independent helper. Moving target authorization into the helper would pass engine policy across a durable preference boundary. Using a library target in the existing helper package avoids both dependencies and retains the binary name, serialized journal, and external process contract.
+
+## 4. Declare core tools with their published definitions
+
+**Accepted.** Keep one core definition per name in the tool-schema crate. The server projects the full catalog in its existing order and validates calls using the complete schemas. Unknown names in the core definitions or duplicate core names are errors. The full profile and the existing Rust membership API remain available.
+
+Generating all schemas from the historical oracle would couple the test to the implementation. Keeping parallel name lists requires synchronized edits and allows orphaned rows. The immutable external contract remains the independent release check.

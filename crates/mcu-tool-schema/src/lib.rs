@@ -2,7 +2,7 @@
 //! and object stripping before dispatch; malformed inputs never reach the native engine.
 mod profile;
 
-pub use profile::ToolProfile;
+pub use profile::{CoreTool, ToolProfile, core_tools};
 use serde_json::{Map, Value};
 
 pub fn normalize(value: Value, schema: &Map<String, Value>) -> Result<Value, String> {

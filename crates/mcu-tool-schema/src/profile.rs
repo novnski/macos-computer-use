@@ -1,22 +1,43 @@
-/// The published native toolset for the default profile.
-const CORE: &[&str] = &[
-    "turn_ended",
-    "macos_list_apps",
-    "macos_start_app",
-    "macos_activate_app",
-    "macos_observe",
-    "macos_find",
-    "macos_screenshot",
-    "macos_zoom",
-    "macos_click",
-    "macos_type_text",
-    "macos_press_key",
-    "macos_scroll",
-    "macos_drag",
-    "macos_menu",
-    "macos_wait",
-    "macos_batch",
-];
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::{collections::BTreeMap, sync::OnceLock};
+
+/// Metadata advertised by the core profile. Full schemas still validate every call.
+#[derive(Deserialize)]
+pub struct CoreTool {
+    pub description: String,
+    #[serde(rename = "inputSchema")]
+    pub input_schema: Map<String, Value>,
+}
+
+pub fn core_tools() -> Result<&'static BTreeMap<String, CoreTool>, &'static str> {
+    #[derive(Deserialize)]
+    struct Row {
+        name: String,
+        #[serde(flatten)]
+        tool: CoreTool,
+    }
+    static TOOLS: OnceLock<Result<BTreeMap<String, CoreTool>, String>> = OnceLock::new();
+    TOOLS
+        .get_or_init(|| {
+            let rows: Vec<Row> = serde_json::from_str(include_str!("catalog-core-slim.json"))
+                .map_err(|error| error.to_string())?;
+            let mut tools = BTreeMap::new();
+            for row in rows {
+                match tools.entry(row.name) {
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(row.tool);
+                    }
+                    std::collections::btree_map::Entry::Occupied(entry) => {
+                        return Err(format!("duplicate core tool {}", entry.key()));
+                    }
+                }
+            }
+            Ok(tools)
+        })
+        .as_ref()
+        .map_err(String::as_str)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolProfile {
@@ -40,7 +61,7 @@ impl std::str::FromStr for ToolProfile {
 impl ToolProfile {
     pub fn publishes(self, name: &str) -> bool {
         match self {
-            Self::Core => CORE.contains(&name),
+            Self::Core => core_tools().is_ok_and(|tools| tools.contains_key(name)),
             Self::Full => true,
         }
     }

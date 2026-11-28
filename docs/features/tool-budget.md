@@ -22,7 +22,7 @@ The default (`core`) profile publishes 16 native tools. The table records the No
 | Instructions | 0.4 KB | 0.7 KB |
 | Total | 43.6 KB (~10.9k tokens) | 8.6 KB (~2.2k tokens) |
 
-- **Short definitions.** `crates/mcu-server/src/catalog-core-slim.json` holds one short
+- **Short definitions.** `crates/mcu-tool-schema/src/catalog-core-slim.json` holds one short
   description and the everyday arguments for each `core` tool. `core` publishes those instead of
   the full definitions. No output schema is published.
 - **Validation is unchanged.** Calls are still checked against the complete schema, so every
