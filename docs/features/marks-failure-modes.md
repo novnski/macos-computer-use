@@ -144,7 +144,7 @@
 43. **User's own windows.** A window the user opens while the agent works is also "new and not the
     target's"; the note says possible distraction, not malicious, and asks the agent not to act on
     it unless the task needs it.
-44. **Privacy and cost.** Text of foreign windows comes from AX static text and button titles only
+44. **Privacy and cost.** Ordinary foreign notices omit AX text and button labels. Evidence on a classified foreign system lookalike comes from AX static text and button titles only
     (no field values, secure fields never), bounded to 300 characters and 8 buttons, under a 1 s
     budget; at most 6 foreign windows are read. Window names need Screen Recording and may be
     empty.

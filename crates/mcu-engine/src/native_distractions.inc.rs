@@ -62,18 +62,20 @@ pub(super) fn foreign_window_distractions(
         let overlaps_target = target_windows
             .iter()
             .any(|target| target.bounds.intersects(window.bounds));
-        let summary = foreign_distraction_summary(
-            window, &owner, &windows, &mut budget, &mut remaining_nodes, control,
-        );
-        let text = summary.as_ref().map(|value| value.texts.join("\n")).unwrap_or_default();
-        let buttons = summary.as_ref().map(|value| value.buttons.clone()).unwrap_or_default();
-        let claim = summary.as_ref().and_then(|_| {
-            if owner.bundle_id.as_deref().is_some_and(|bundle| bundle.starts_with("com.apple.")) {
-                None
-            } else {
-                super::distractions::system_claim(&format!("{}\n{text}", window.title))
-            }
-        });
+        // Window metadata is sufficient for ordinary foreign notices. Publish bounded AX
+        // evidence only when the validated, non-Apple owner is classified as a system lookalike.
+        let evidence = if owner.bundle_id.as_deref().is_some_and(|bundle| bundle.starts_with("com.apple.")) {
+            None
+        } else {
+            foreign_distraction_summary(window, &owner, &windows, &mut budget, &mut remaining_nodes, control)
+                .and_then(|summary| {
+                    let text = summary.texts.join("\n");
+                    super::distractions::system_claim(&format!("{}\n{text}", window.title))
+                        .map(|_| (text.chars().take(300).collect::<String>(), summary.buttons))
+                })
+        };
+        let system_lookalike = evidence.is_some();
+        let (text, buttons) = evidence.unwrap_or_default();
         found.push(Distraction {
             kind: "foreign_window".to_string(),
             owner_name: owner.name.clone(),
@@ -82,11 +84,11 @@ pub(super) fn foreign_window_distractions(
             window_id: Some(window.id),
             element_id: None,
             title: window.title.chars().take(200).collect(),
-            text: text.chars().take(300).collect(),
+            text,
             buttons,
             button_element_ids: Vec::new(),
             bounds: window.bounds,
-            system_lookalike: claim.is_some(),
+            system_lookalike,
             appeared_after_last_action: appeared,
             flagged_earlier: flagged_earlier.then_some(true),
             overlaps_target,

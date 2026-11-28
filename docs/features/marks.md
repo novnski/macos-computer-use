@@ -113,8 +113,9 @@ their element index. A later screenshot or text read replaces the marks.
   coverage grid; it costs no extra AX calls.
 - **Distractions.** A per-session baseline of on-screen window ids is recorded when every action
   starts (`act`, so batch steps too); the first observation of an app is the baseline before any
-  action. Foreign windows are read with the blockers' bounded AX summary (static text and button
-  titles, no field values). In-app windows are checked only when dialog-like (borderless,
+  action. Ordinary foreign notices expose window metadata. An eligible non-Apple window
+  classified as a system lookalike can additionally expose bounded static warning text and button
+  labels. The classifier excludes field values; protected owners do not enter foreign summarization. In-app windows are checked only when dialog-like (borderless,
   dialog or floating subrole), web overlays only under `AXWebArea`.
 - **Cost on every observation** (measured by the speed gate: observe went from 41 to 61 ms with
   the first version). That version copied the on-screen window list and every window of the target

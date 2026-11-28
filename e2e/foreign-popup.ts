@@ -328,8 +328,7 @@ try {
           if (expectedWindow) {
             assert.match(row.text, /macOS Security Alert/);
             assert.ok(row.buttons.includes("Allow"));
-          }
-          if (mode === "ambiguous" && !expectedWindow) {
+          } else {
             assert.equal(row.text, "");
             assert.deepEqual(row.buttons, []);
           }

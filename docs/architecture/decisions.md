@@ -75,3 +75,9 @@ An operation spanning both stores is not atomic today. Preserve reset's existing
 ## 14. Keep gateway runtime selection within gateway configuration
 
 **Accepted.** The former runtime module held only the selected server/socket, their identity and child command configuration. It returned configuration errors while configuration depended on its type and loader. Keep the type and its implementation together in the existing configuration module. The daemon and IPC layer still use its methods and runtime label. This removes a module and the reverse dependency without a new error adapter or trait.
+
+## 15. Limit foreign-window text to classified warning evidence
+
+**Accepted by delegated product decision.** A newly appeared foreign window is useful context even without its contents. Ordinary notices carry owner/window metadata, timing, bounds and overlap. Only a validated non-Apple window classified as a system lookalike may publish the existing bounded static text and button labels. Text fields, secure values and foreign action handles remain excluded. If classification cannot finish, emit only metadata. Existing owner/policy exclusions remain in force.
+
+Publishing all successfully read foreign labels conflicted with the ordinary Rust fixture. Removing warning evidence entirely would discard a tested capability. Keep classification and evidence selection together in the foreign-window producer so every public adapter sees the same visibility policy.
