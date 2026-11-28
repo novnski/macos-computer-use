@@ -187,9 +187,9 @@ pub fn app_blockers(observation: &Observation) -> Vec<Blocker> {
                 owner_bundle_id: observation.app.bundle_id.clone().unwrap_or_default(),
                 owner_pid: observation.app.pid,
                 owner_name: observation.app.name.clone(),
-                window_id: app_blocker_window_id(candidate, observation),
+                window_id: observation.matching_window_id(candidate),
                 parent_window_id: parent_window
-                    .and_then(|element| app_blocker_window_id(element, observation)),
+                    .and_then(|element| observation.matching_window_id(element)),
                 title,
                 message,
                 buttons: found
@@ -269,18 +269,4 @@ fn app_blocker_parent_window<'a>(
                 })
         })
     })
-}
-
-fn app_blocker_window_id(element: &ObservedElement, observation: &Observation) -> Option<u32> {
-    let bounds = element.frame?;
-    let title = element.title.as_deref().unwrap_or_default();
-    observation
-        .windows
-        .iter()
-        .find(|window| {
-            (bounds.width - window.bounds.width).abs() < 2.0
-                && (bounds.height - window.bounds.height).abs() < 2.0
-                && (title.is_empty() || window.title.is_empty() || title == window.title)
-        })
-        .map(|window| window.window_id)
 }

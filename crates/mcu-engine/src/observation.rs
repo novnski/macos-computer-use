@@ -96,3 +96,20 @@ pub struct AppUnresponsiveStatus {
     pub timed_out_reads: u8,
     pub stopped: bool,
 }
+
+impl Observation {
+    /// First window whose dimensions match within two points and whose known title agrees.
+    /// AX window origins may differ from the window-server origin.
+    pub(crate) fn matching_window_id(&self, element: &ObservedElement) -> Option<u32> {
+        let bounds = element.frame?;
+        let title = element.title.as_deref().unwrap_or_default();
+        self.windows
+            .iter()
+            .find(|window| {
+                (bounds.width - window.bounds.width).abs() < 2.0
+                    && (bounds.height - window.bounds.height).abs() < 2.0
+                    && (title.is_empty() || window.title.is_empty() || title == window.title)
+            })
+            .map(|window| window.window_id)
+    }
+}

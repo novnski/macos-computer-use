@@ -187,7 +187,7 @@ pub(crate) fn in_app_window_lookalikes(
             }
             let title = window.title.as_deref().unwrap_or_default();
             let claim = system_claim(&format!("{title}\n{}", texts.join("\n")))?;
-            let window_id = observed_window_id(observation, window);
+            let window_id = observation.matching_window_id(window);
             Some(Distraction {
                 kind: "in_app_window".to_string(),
                 owner_name: observation.app.name.clone(),
@@ -403,20 +403,6 @@ fn is_overlay_container(role: &str) -> bool {
             | "AXLayoutItem"
             | "AXUnknown"
     )
-}
-
-fn observed_window_id(observation: &Observation, element: &ObservedElement) -> Option<u32> {
-    let bounds = element.frame?;
-    let title = element.title.as_deref().unwrap_or_default();
-    observation
-        .windows
-        .iter()
-        .find(|window| {
-            (bounds.width - window.bounds.width).abs() < 2.0
-                && (bounds.height - window.bounds.height).abs() < 2.0
-                && (title.is_empty() || window.title.is_empty() || title == window.title)
-        })
-        .map(|window| window.window_id)
 }
 
 fn frames_intersect(left: ElementFrame, right: ElementFrame) -> bool {
