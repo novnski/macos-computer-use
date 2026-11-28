@@ -37,7 +37,6 @@ mod production_recording;
 mod production_resources;
 mod production_shape;
 mod production_windows;
-mod publication_fence;
 mod runtime_session;
 mod stdio_transport;
 mod worker_control;
@@ -58,7 +57,7 @@ struct MigrationServer {
     catalog: Arc<production_catalog::Catalog>,
     result_shape: Arc<production_shape::ResultShape>,
     client_label: Arc<std::sync::Mutex<Option<String>>>,
-    publication_fence: Arc<publication_fence::PublicationFence>,
+    publication_fence: Arc<engine_call::PublicationFence>,
     progress_registry: Arc<mcp_progress_transport::ProgressRegistry>,
     mcp_abort: CancellationToken,
     mcp_progress_supported: Arc<std::sync::atomic::AtomicBool>,
