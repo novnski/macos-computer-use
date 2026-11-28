@@ -1,0 +1,412 @@
+{
+  "baseline": "1441c4bde7561a6a881bd616e067177ec6c23b2e",
+  "officialRuntimeCommit": "c4ca1de9bc32a4016907696f2cc73958bc63f435",
+  "branch": "novnski/architecture-governance",
+  "environment": "arm64 macOS 27 reusable guest; ad-hoc development bundles",
+  "coreEvidence": {
+    "packages": 12,
+    "crateGraph": {
+      "mcu-app": [
+        "mcu-engine",
+        "mcu-protocol",
+        "mcu-telemetry"
+      ],
+      "mcu-cli": [
+        "mcu-engine",
+        "mcu-protocol",
+        "mcu-telemetry"
+      ],
+      "mcu-dev": [],
+      "mcu-engine": [
+        "mcu-protocol",
+        "mcu-substitution-guard",
+        "mcu-telemetry"
+      ],
+      "mcu-gateway": [
+        "mcu-protocol",
+        "mcu-telemetry"
+      ],
+      "mcu-image": [],
+      "mcu-protocol": [],
+      "mcu-scripts": [],
+      "mcu-server": [
+        "mcu-engine",
+        "mcu-image",
+        "mcu-protocol",
+        "mcu-telemetry",
+        "mcu-tool-schema"
+      ],
+      "mcu-substitution-guard": [],
+      "mcu-telemetry": [
+        "mcu-protocol"
+      ],
+      "mcu-tool-schema": []
+    },
+    "moduleGraph": {
+      "base": {
+        "files": 497,
+        "edges": 226,
+        "components": 11
+      },
+      "current": {
+        "files": 500,
+        "edges": 232,
+        "components": 3,
+        "unmapped": [],
+        "absentConditionalPaths": []
+      },
+      "scope": "Explicit named-module paths, including handwritten paths in macro arguments. Inferred receivers and procedural macro expansion are out of scope. Stringification is data; missing conditional alternatives are reported."
+    },
+    "guardResolvedPackages": {
+      "before": 121,
+      "after": 24
+    },
+    "guardDirectMachOLibraries": [
+      19,
+      3
+    ],
+    "catalogBytesSha256": {
+      "default": "c49afc40ce62db1e72bc7904c6fd6c15889ec6f0c2d091e5ea4b1a5d38a7f617",
+      "core": "c49afc40ce62db1e72bc7904c6fd6c15889ec6f0c2d091e5ea4b1a5d38a7f617",
+      "full": "72fa3991ff7e0e3b411af581ef40bf3579a6dfee0f0b0afa39ab940ab45f7c3f"
+    },
+    "orderedOrdinarySuites": 101,
+    "plannerComparisons": 165,
+    "packageBytes": {
+      "baseline": 35412933,
+      "official": 35511327
+    },
+    "packageReplay": {
+      "products": 6,
+      "files": 14,
+      "signaturesVerified": true
+    },
+    "storage": {
+      "cases": 6,
+      "resetKeys": 22,
+      "unknownFieldsAndLegacyAliasesMatched": true
+    },
+    "freshCLIAssertions": {
+      "packageBoundaries": 7,
+      "moduleBoundaries": 9,
+      "compilerConformance": {
+        "rustcAdmitsPathCases": true,
+        "modulePaths": {
+          "exit": 0,
+          "diagnostic": ""
+        },
+        "explicitMacroCycleDetected": true
+      },
+      "modulePathAndMacroConformance": {
+        "stringifyIsData": true,
+        "nestedStringifyIsData": true,
+        "absentConditionalAlternativeReported": true,
+        "validActiveConfigurationAdmitted": true
+      },
+      "rustcConformanceBeforeFix": {
+        "rustcAdmitsPathCases": true,
+        "modulePaths": {
+          "exit": 1,
+          "diagnostic": "mcu-dev: ambiguous or missing mod from_include in /Volumes/iulianT7/workspace/artifacts/mcu-governance-20261128/module-negative/crates/mcu-image/src/governance_probe/included/mods.rs"
+        },
+        "explicitMacroCycleDetected": false
+      }
+    },
+    "priorTypeScriptFiles": 841,
+    "emittedLocalTypeScriptEdges": 1818,
+    "emittedMultiFileComponents": 0,
+    "moduleCheckWarmMs": {
+      "workspaceOnly": 1012.8,
+      "moduleCheck": 1325.2
+    },
+    "developerBinaryBytes": {
+      "beforeModuleParser": 6348520,
+      "withModuleParser": 9248904
+    },
+    "foreignNoticePolicy": "Ordinary foreign notices return metadata only. Validated non-Apple system lookalikes may carry bounded static warning evidence.",
+    "statusReadback": {
+      "gatewayPrivateEngineCases": 43,
+      "guardPreferenceScenariosPerBuild": 26,
+      "sourceOfRuntimeImage": "c4ca1de9bc32a4016907696f2cc73958bc63f435",
+      "sourceOfLatestStaticChecks": "f10a50d6d1361c9e517068fb64288fee9db5195a"
+    }
+  },
+  "officialSessions": {
+    "official-prepare": {
+      "outcome": "passed",
+      "sourceCommit": "6bed1b0ca0ff3d6d77c408ec63111b9d33725b57",
+      "sourceDigest": "b171d742ab11597536dd0dd3be8aba1d4edc5411894e82ab68ff1fb49b23580c",
+      "resultSha256": "1fb061ddc2b62170c08ee00f8d7a8feae46454916b5660f48c63b042e5606b3f",
+      "steps": [
+        {
+          "name": "check",
+          "exit": 0
+        },
+        {
+          "name": "rust-check",
+          "exit": 0
+        },
+        {
+          "name": "eval-check",
+          "exit": 0
+        },
+        {
+          "name": "build",
+          "exit": 0
+        },
+        {
+          "name": "catalog-check",
+          "exit": 0
+        }
+      ],
+      "requestedSuites": []
+    },
+    "official-distribution": {
+      "outcome": "passed",
+      "sourceCommit": "6bed1b0ca0ff3d6d77c408ec63111b9d33725b57",
+      "sourceDigest": "b171d742ab11597536dd0dd3be8aba1d4edc5411894e82ab68ff1fb49b23580c",
+      "resultSha256": "2aef06b1abe9859698afa5f3403fe22362b64a179d97fa76f39c9b87a29b1194",
+      "steps": [
+        {
+          "name": "guest",
+          "exit": 0
+        },
+        {
+          "name": "stop",
+          "exit": 0
+        }
+      ],
+      "requestedSuites": [
+        "native-distribution"
+      ]
+    },
+    "official-regressions": {
+      "outcome": "failed",
+      "sourceCommit": "6bed1b0ca0ff3d6d77c408ec63111b9d33725b57",
+      "sourceDigest": "b171d742ab11597536dd0dd3be8aba1d4edc5411894e82ab68ff1fb49b23580c",
+      "resultSha256": "e1ba1dade548707fd7c24338f45a44c7024217923560be8dfdb9ab489e096566",
+      "steps": [
+        {
+          "name": "guest",
+          "exit": 1
+        },
+        {
+          "name": "stop",
+          "exit": 0
+        }
+      ],
+      "requestedSuites": [
+        "rust-perception",
+        "rust-menus",
+        "rust-workflows",
+        "workflow-maintenance"
+      ]
+    },
+    "final-official": {
+      "outcome": "passed",
+      "sourceCommit": "c4ca1de9bc32a4016907696f2cc73958bc63f435",
+      "sourceDigest": "13d4d18598c5b64a98c8d161f841d25969bf19c8d266da72e5d9d0c00491f0cf",
+      "resultSha256": "efcf5ff1b800a43f71f54dae54e834670daa4c2522946381d3582a90daee3ec6",
+      "steps": [
+        {
+          "name": "check",
+          "exit": 0
+        },
+        {
+          "name": "rust-check",
+          "exit": 0
+        },
+        {
+          "name": "eval-check",
+          "exit": 0
+        },
+        {
+          "name": "build",
+          "exit": 0
+        },
+        {
+          "name": "catalog-check",
+          "exit": 0
+        },
+        {
+          "name": "guest",
+          "exit": 0
+        },
+        {
+          "name": "stop",
+          "exit": 0
+        }
+      ],
+      "requestedSuites": [
+        "native-distribution"
+      ]
+    }
+  },
+  "focusedSessions": {
+    "guard-baseline": {
+      "manifest": "5d7a0bf96453abca8e9ec6d623e73e289e6dce3262ba7374f7035267df4d5f07",
+      "outcome": "passed",
+      "suiteExits": {
+        "guard": 0
+      },
+      "verifiedReports": 1
+    },
+    "guard-candidate": {
+      "manifest": "2569bb059b99fe45b4878c0ac57305ba9c3b2227c40054d3afd75953dc502a1c",
+      "outcome": "passed",
+      "suiteExits": {
+        "guard": 0
+      },
+      "verifiedReports": 1
+    },
+    "windows-baseline": {
+      "manifest": "1e305daff725227338cb1f38e779fb9eb63107247542d12473f19b41bf0f0da7",
+      "outcome": "passed",
+      "suiteExits": {
+        "rust-blockers": 0,
+        "rust-distractions": 0
+      },
+      "verifiedReports": 2
+    },
+    "integrated": {
+      "manifest": "7cd23eb7ee1f01b05c141f92e517bbd50cb980e11ff97c86d1cd2b603b46da79",
+      "outcome": "failed",
+      "suiteExits": {
+        "native-distribution": 0,
+        "rust-blockers": 0,
+        "rust-distractions": 1,
+        "rust-type-text-d3": 0,
+        "verify-plan": 0
+      },
+      "verifiedReports": 4
+    },
+    "input-guest": {
+      "manifest": "d510a6067267cc51579c2d5b1b006f47b996831d5119046faf60d8d7d6c233fd",
+      "outcome": "failed",
+      "suiteExits": {
+        "candidate-rust-drag-routing": 0,
+        "candidate-rust-key": 0,
+        "candidate-rust-menus": 1,
+        "candidate-rust-pointer-cleanup": 0,
+        "candidate-rust-saved-workflows": 0,
+        "candidate-rust-scroll-routing": 0,
+        "candidate-rust-type-text-d3": 0,
+        "candidate-rust-workflows": 1,
+        "control-rust-drag-routing": 0,
+        "control-rust-key": 0,
+        "control-rust-menus": 1,
+        "control-rust-pointer-cleanup": 0,
+        "control-rust-saved-workflows": 0,
+        "control-rust-scroll-routing": 0,
+        "control-rust-type-text-d3": 0,
+        "control-rust-workflows": 1
+      },
+      "verifiedReports": 16
+    },
+    "features-guest": {
+      "manifest": "4dab8e7f8e26f207b6bbdb1f913af072fdc45f62dac06c0d235178a7c76d0152",
+      "outcome": "failed",
+      "suiteExits": {
+        "candidate-rust-blockers": 0,
+        "candidate-rust-display-capture": 0,
+        "candidate-rust-drag-routing": 0,
+        "candidate-rust-lookalikes": 0,
+        "candidate-rust-perception": 1,
+        "candidate-rust-production": 0,
+        "control-rust-blockers": 0,
+        "control-rust-display-capture": 0,
+        "control-rust-drag-routing": 0,
+        "control-rust-lookalikes": 0,
+        "control-rust-perception": 1,
+        "control-rust-production": 0
+      },
+      "verifiedReports": 14
+    },
+    "settings-guest": {
+      "manifest": "611e0666737e272cf6048b3e8ea18f7670e88562729aad7494815d59c68cd4a3",
+      "outcome": "failed",
+      "suiteExits": {
+        "defaults": 1,
+        "rust-operator-ui": 1
+      },
+      "verifiedReports": 3
+    },
+    "settings-corrected": {
+      "manifest": "b6242e8372de1af387be73858b91b8dab8849f342a7b4990a61a18de57d0260d",
+      "outcome": "passed",
+      "suiteExits": {
+        "defaults": 0
+      },
+      "verifiedReports": 24
+    },
+    "accepted-guest": {
+      "manifest": "8336703c82ed8f5357d9cf1f1d21008d870744c33a33877c61c444c6b046fb8a",
+      "outcome": "failed",
+      "suiteExits": {
+        "cli-diagnostics": 1,
+        "defaults": 0,
+        "doctor": 1,
+        "foreign-popup": 0,
+        "gateway": 1,
+        "native-distribution": 0,
+        "rust-capture-artifacts-followthrough": 1,
+        "rust-distractions": 0,
+        "rust-perception": 0,
+        "rust-production": 0,
+        "rust-publication-authority": 0,
+        "verify-plan": 0,
+        "workflow-maintenance": 0
+      },
+      "verifiedReports": 34
+    },
+    "regressions-guest": {
+      "manifest": "28a1d3bd5ba0ea4347540bc1bca2723b132021397230fb2ef5570150f9685ecd",
+      "outcome": "failed",
+      "suiteExits": {
+        "foreign-popup": 0,
+        "gateway": 0,
+        "rust-capture-artifacts-followthrough": 1,
+        "rust-distractions": 0,
+        "rust-menus": 1,
+        "rust-production": 0,
+        "rust-workflows": 1
+      },
+      "verifiedReports": 6
+    },
+    "display-capture-recheck": {
+      "manifest": "447f2bdeb42f63ab49e165d848870a50cc47cb2a4aa033d899c2a090bb366fdd",
+      "outcome": "passed",
+      "suiteExits": {
+        "display": 0
+      },
+      "verifiedReports": 0
+    }
+  },
+  "review": {
+    "mode": "independent read-only",
+    "reviewer": "GPT-6.2 Astra",
+    "reasoning": "xhigh",
+    "examplesOfChangesAfterReview": [
+      "duplicate public-name rejection",
+      "ordered suite parity",
+      "read-only worker readiness receipt",
+      "compiler-checked module path overrides",
+      "macro argument dependency witnesses"
+    ]
+  },
+  "open": [
+    "Three internal lifecycle groups require larger designs.",
+    "Two ordinary fixture suites fail a connection-admission confirmation on both sides of the input checkpoint refactor. No terminal listener error event was observed on the instrumented run.",
+    "The installed-worker setup rejected the ad-hoc signing requirement before starting the requested suites. Healthy signed installation and the full ordinary matrix are unverified.",
+    "The private operator UI, doctor and CLI diagnostic suites have remaining failures recorded in their receipts.",
+    "Standalone historical entry points and Swift fixture consumers still require an explicit migration or retirement decision."
+  ],
+  "notes": [
+    "The source gate recorded a clean package graph and three open named-module groups. Their presence in the debt inventory is not approval of their design.",
+    "Host preparation verifies the build; only guest sessions with real fixture readback count for runtime behavior.",
+    "First-attempt failures are retained. The corrected settings probes and foreign-window policy have separate passing receipts.",
+    "The capture artifact verifier now preserves step/final order. Its first corrected run stopped at a later display assertion; the subsequent full followthrough run passed.",
+    "The official installed-worker regression session did not execute its requested suites. The private guest observed perception and gateway through an explicitly selected app-owned engine.",
+    "These are development artifacts and measurements, not release notarization or a cross-platform acceptance run."
+  ]
+}

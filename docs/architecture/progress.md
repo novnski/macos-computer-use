@@ -18,6 +18,8 @@ Baseline `1441c4bd`. Work on an isolated branch. Each implementation entry needs
 | Test selection | An uncalled TypeScript dependency expander duplicates Rust, and misspelled registry targets can escape detection. | Remove unused paths; validate the suite graph and keep supported explicit aliases. |
 | Legacy implementations | Development suites still select retained and baseline implementations; native-only distribution is an explicit contract. | Establish transitive entrypoint/asset reachability before deletions. Broad retirements or public changes need an explicit product decision. |
 
+See the [verification scorecard](verification.md) for completed guest checks, failed attempts and remaining acceptance gaps.
+
 ## Rounds
 
 - Inventory. Located all 12 workspace packages, their direct dependencies, the signed product/support split and the main state owners. Recorded previous rejected designs and the existing verification paths. The machine census records tracked paths, static references and duplicate candidates; static matches require caller review.
@@ -49,9 +51,9 @@ Baseline `1441c4bd`. Work on an isolated branch. Each implementation entry needs
 
 | Priority | Owner and outstanding requirement | Evidence required |
 | --- | --- | --- |
-| First | Foreign-window disclosure policy is resolved in decision 15. | Verify ordinary, classified lookalike and excluded content against the signed guest candidate. |
+| Verified | Foreign-window disclosure policy, decision 15. | Both the ordinary-window and six-case classification suites passed on the candidate. |
 | High | Engine admission and cancellation under pressure. Two broad suites failed the same confirmation on both sides of the checkpoint extraction. | The original assertions must pass on the normal configured guest, or the underlying contract and failure need a separately justified correction. The other six paired suites passed on both builds. |
-| High | Perception guest acceptance. The standalone perception suite reported the same missing Accessibility grant on both private comparison builds. | Check the normal VM entry point with its designated installed worker. Public production, display capture, drag, blocker and lookalike fixtures passed on both builds of the geometry/dispatch comparison. |
+| Partial | Perception and installed-worker acceptance. | Perception passed on the explicitly selected app-owned engine. The normal gate stopped during installed-worker setup; repeat with its configured signing identity. |
 | Decision required before retirement | Supported standalone legacy entry points and Swift setup fixtures. Current source deletion would invalidate the documented wildcard, preview, clipboard or development callers. | Identify which callers must be ported and which entry points the product owner explicitly retires; keep the frozen baseline independently reproducible. |
 - Activity files. Removed the settings/journal dependency cycle. Moved the existing store and directory selector together; real readers now name that owner directly. Preserved first-read directory behavior and all lock and file checks.
 - Gateway configuration. Removed the two-way config/runtime dependency by bringing the existing session runtime selection into the configuration owner. Environment validation, backend identity hashing, command arguments and the wire identity marker are unchanged.
