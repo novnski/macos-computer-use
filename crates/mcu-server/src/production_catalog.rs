@@ -86,17 +86,18 @@ impl Catalog {
         }
         if profile == ToolProfile::Core {
             let entries = core_tools()?;
-            for name in entries.keys() {
-                if !input_schemas.contains_key(name) {
-                    return Err(format!("core tool {name} has no full schema"));
+            for entry in entries {
+                if !input_schemas.contains_key(&entry.name) {
+                    return Err(format!("core tool {} has no full schema", entry.name));
                 }
             }
-            // Filter the full catalog in its published order, independent of map ordering.
+            // Filter the full catalog in its published order.
             tools = tools
                 .into_iter()
                 .filter_map(|tool| {
                     entries
-                        .get(tool.name.as_ref())
+                        .iter()
+                        .find(|entry| entry.name == tool.name)
                         .map(|entry| slim(tool, entry))
                 })
                 .collect::<Result<_, _>>()?;

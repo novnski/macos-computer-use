@@ -1,41 +1,34 @@
 use serde::Deserialize;
 use serde_json::{Map, Value};
-use std::{collections::BTreeMap, sync::OnceLock};
+use std::sync::OnceLock;
 
 /// Metadata advertised by the core profile. Full schemas still validate every call.
 #[derive(Deserialize)]
 pub struct CoreTool {
+    pub name: String,
     pub description: String,
     #[serde(rename = "inputSchema")]
     pub input_schema: Map<String, Value>,
 }
 
-pub fn core_tools() -> Result<&'static BTreeMap<String, CoreTool>, &'static str> {
-    #[derive(Deserialize)]
-    struct Row {
-        name: String,
-        #[serde(flatten)]
-        tool: CoreTool,
-    }
-    static TOOLS: OnceLock<Result<BTreeMap<String, CoreTool>, String>> = OnceLock::new();
+pub fn core_tools() -> Result<&'static [CoreTool], &'static str> {
+    static TOOLS: OnceLock<Result<Vec<CoreTool>, String>> = OnceLock::new();
     TOOLS
         .get_or_init(|| {
-            let rows: Vec<Row> = serde_json::from_str(include_str!("catalog-core-slim.json"))
-                .map_err(|error| error.to_string())?;
-            let mut tools = BTreeMap::new();
-            for row in rows {
-                match tools.entry(row.name) {
-                    std::collections::btree_map::Entry::Vacant(entry) => {
-                        entry.insert(row.tool);
-                    }
-                    std::collections::btree_map::Entry::Occupied(entry) => {
-                        return Err(format!("duplicate core tool {}", entry.key()));
-                    }
+            let entries: Vec<CoreTool> =
+                serde_json::from_str(include_str!("catalog-core-slim.json"))
+                    .map_err(|error| error.to_string())?;
+            for (index, entry) in entries.iter().enumerate() {
+                if entries[..index]
+                    .iter()
+                    .any(|prior| prior.name == entry.name)
+                {
+                    return Err(format!("duplicate core tool {}", entry.name));
                 }
             }
-            Ok(tools)
+            Ok(entries)
         })
-        .as_ref()
+        .as_deref()
         .map_err(String::as_str)
 }
 
@@ -64,7 +57,9 @@ impl ToolProfile {
     /// directly to report the diagnostic.
     pub fn publishes(self, name: &str) -> bool {
         match self {
-            Self::Core => core_tools().is_ok_and(|tools| tools.contains_key(name)),
+            Self::Core => {
+                core_tools().is_ok_and(|tools| tools.iter().any(|tool| tool.name == name))
+            }
             Self::Full => true,
         }
     }
