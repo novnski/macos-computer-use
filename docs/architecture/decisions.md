@@ -71,3 +71,7 @@ An operation spanning both stores is not atomic today. Preserve reset's existing
 ## 13. Let the activity store own its directory and file primitives
 
 **Accepted.** The journal writer previously obtained its directory from activity settings, while activity settings depended on a nested journal module to read, lock and replace files. Both now call the same activity store. It owns directory selection, private file preparation, lock lifetime and durable file I/O. Journal scheduling and settings validation remain in their respective modules. First read uses the non-creating path, and lock acquisition still checks thumbnail and lock-file safety.
+
+## 14. Keep gateway runtime selection within gateway configuration
+
+**Accepted.** The former runtime module held only the selected server/socket, their identity and child command configuration. It returned configuration errors while configuration depended on its type and loader. Keep the type and its implementation together in the existing configuration module. The daemon and IPC layer still use its methods and runtime label. This removes a module and the reverse dependency without a new error adapter or trait.
