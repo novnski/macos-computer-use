@@ -62,7 +62,7 @@ async fn main() -> ExitCode {
         if worker_stdio{
             let shutdown=CancellationToken::new();let signal_token=shutdown.clone();
             let signal=tokio::spawn(async move{runtime_session::stop_signal().await;signal_token.cancel();});
-            let result=worker_control::serve(factory,tokio::io::stdin(),tokio::io::stdout(),shutdown,None,Some(session_id)).await.map(|_|());signal.abort();result
+            let result=worker_transport::serve(factory,tokio::io::stdin(),tokio::io::stdout(),shutdown,None,Some(session_id)).await.map(|_|());signal.abort();result
         }else{match factory.create(session_id).await{Ok(server)=>if adapter_check{let result=server.capture_artifact_adapter_check().await;let cleanup=runtime_session::cleanup(server).await;result.and(cleanup)}else{run_mcp_session(server).await},Err(error)=>Err(error)}}
     };
     telemetry.event(if outcome.is_ok(){Level::Info}else{Level::Error},"server_stop",None).flag("clean",outcome.is_ok()).emit();

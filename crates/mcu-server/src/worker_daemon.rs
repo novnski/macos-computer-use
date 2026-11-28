@@ -290,7 +290,7 @@ pub(super) async fn run(
                 sessions.spawn(async move{
                     let _reader=reader;
                     let(input,output)=stream.into_split();
-                    if super::worker_control::serve(factory,input,output,connection_shutdown.clone(),Some(slots),None).await?{connection_shutdown.cancel();}
+                    if super::worker_transport::serve(factory,input,output,connection_shutdown.clone(),Some(slots),None).await?{connection_shutdown.cancel();}
                     Ok::<_,String>(())
                 });
             }

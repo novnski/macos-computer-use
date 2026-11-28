@@ -1,7 +1,8 @@
 use super::{
     MigrationServer,
     production_errors::PublicError,
-    worker_control::{Output, envelope, health, line, reply, shutdown_idle, write},
+    runtime_session::SessionFactory,
+    worker_control::{Output, envelope, health, line, line_limit, reply, shutdown_idle, write},
 };
 use serde_json::{Value, json};
 use std::{
@@ -9,10 +10,87 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use tokio::io::{AsyncRead, BufReader};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, BufReader};
 use tokio_util::sync::CancellationToken;
 
-pub(super) async fn serve_registered<R: AsyncRead + Unpin>(
+pub(super) async fn serve<R: AsyncRead + Unpin, W: AsyncWrite + Unpin + Send + 'static>(
+    factory: SessionFactory,
+    input: R,
+    output: W,
+    shutdown: CancellationToken,
+    slots: Option<Arc<tokio::sync::Semaphore>>,
+    session_id: Option<String>,
+) -> Result<bool, String> {
+    let output: Output = Arc::new(tokio::sync::Mutex::new(Box::new(output)));
+    let mut reader = BufReader::new(input);
+    loop {
+        let bytes = tokio::select! {_=shutdown.cancelled()=>return Ok(false),line=line(&mut reader)=>line.map_err(|error|error.to_string())?};
+        let Some(bytes) = bytes else {
+            return Ok(false);
+        };
+        let received_at = Instant::now();
+        let parsed = serde_json::from_slice::<Value>(&bytes)
+            .map_err(|error| PublicError::invalid(error.to_string()))
+            .and_then(envelope);
+        let (id, method, args) = match parsed {
+            Ok(input) => input,
+            Err(error) => {
+                write(&output, reply(Value::Null, Err(error))).await?;
+                continue;
+            }
+        };
+        if let Err(error) = line_limit(&method, &bytes) {
+            write(&output, reply(id, Err(error))).await?;
+            continue;
+        }
+        if ["ping", "health", "worker_health"].contains(&method.as_str()) {
+            write(&output, reply(id, health(factory.engine.clone()).await)).await?;
+            continue;
+        }
+        if method == "wait_cancel" {
+            write(&output, reply(id, super::worker_waits::cancel(&args))).await?;
+            continue;
+        }
+        if method == "shutdown_if_idle" {
+            let result = shutdown_idle(factory.engine.clone(), args).await;
+            let accepted = result.as_ref().is_ok_and(|value| value["stopping"] == true);
+            write(&output, reply(id, result)).await?;
+            return Ok(accepted);
+        }
+        let slot = if let Some(slots) = &slots {
+            match slots.clone().try_acquire_owned() {
+                Ok(slot) => Some(slot),
+                Err(_) => {
+                    write(
+                        &output,
+                        reply(
+                            id,
+                            Err(PublicError {
+                                code: "worker_busy".into(),
+                                message: "worker connection capacity is full; no action was sent"
+                                    .into(),
+                                details: json!({"delivery":"not_delivered"}),
+                            }),
+                        ),
+                    )
+                    .await?;
+                    return Ok(false);
+                }
+            }
+        } else {
+            None
+        };
+        let server = factory
+            .create(session_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()))
+            .await?;
+        let input = std::io::Cursor::new(bytes).chain(reader);
+        let result = serve_registered(server, input, output, shutdown, Some(received_at)).await;
+        drop(slot);
+        return result;
+    }
+}
+
+async fn serve_registered<R: AsyncRead + Unpin>(
     server: MigrationServer,
     input: R,
     output: Output,
@@ -50,7 +128,7 @@ pub(super) async fn serve_registered<R: AsyncRead + Unpin>(
                 continue;
             }
         };
-        if let Err(error) = super::worker_control::line_limit(&method, &bytes) {
+        if let Err(error) = line_limit(&method, &bytes) {
             if let Err(error) = write(&output, reply(id, Err(error))).await {
                 failure = Some(error);
                 break;
