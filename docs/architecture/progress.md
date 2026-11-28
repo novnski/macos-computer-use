@@ -22,7 +22,7 @@ See the [verification scorecard](verification.md) for completed guest checks, fa
 
 At `77ef82a7`, the teaching and operator UI groups are resolved. Stored foreground policy is also independent of temporary leases. Independent GPT-6.2 Astra xhigh review found two stale settings reads. Both fixes are committed. The original twelve-module native group now consists of two groups containing five modules. Their exact remaining calls, verification requirements and evidence are in the [cycle map](module-cycles.md) and [ownership verification](ownership-verification.json). The normal installed-worker matrix selected 101 suites and ran zero. The private distribution passed in the guest. The requester delegated the remaining design decisions.
 
-Build verification at `0c4e112a` removed a duplicate engine compile from the fixture phase. The changed-source comparison measured 106.7 s before and 25.7 s after. [Cargo and guest receipts](build-verification.json)
+Build verification at `0c4e112a` removed a duplicate engine compile from the fixture phase. The changed-source comparison measured 106.7 s before and 25.7 s after. The staged copies at `1459d8a8` save 836,744 bytes against the original fixtures, with the same Mach-O UUIDs as Cargo’s symbol-bearing binaries. [Cargo and guest receipts](build-verification.json)
 
 ## Rounds
 

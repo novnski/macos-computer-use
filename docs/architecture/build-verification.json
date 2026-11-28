@@ -112,5 +112,110 @@
       2
     ],
     "unmapped": []
-  }
+  },
+  "stagedFixtures": {
+    "sourceCommit": "1459d8a8120aa73709a4e60dc19ccdb63f134427",
+    "build": {
+      "outcome": "passed",
+      "receiptSha256": "05eee66429835d611f56d4c8ae2b838e00eee01d9b5cc98e51171d7b8532c548",
+      "guestReceiptSha256": "3f129bf9258fdbc1e7430f98a6888c74c2daf0e50e434008be812d22832cb99d",
+      "stageMs": {
+        "check": 5999,
+        "rust-check": 4161,
+        "eval-check": 163,
+        "build": 15376,
+        "catalog-check": 96,
+        "guest": 153060,
+        "stop": 233
+      },
+      "productBuildAndSignMs": 9652,
+      "bundleBytes": 35493903
+    },
+    "supportReceipt": {
+      "sha256": "90b1a557ee920db0977510b71f69c4172da4b2d8ece592368d5b49eccd38c582",
+      "sameOrderedAliasesAndSources": true,
+      "verifiedExecutableHashes": 8
+    },
+    "guestFixtures": {
+      "outcome": "passed",
+      "sourceCommit": "1459d8a8120aa73709a4e60dc19ccdb63f134427",
+      "manifestSha256": "d686a6a11973bc8e274196a2779269248f2985f20be73045fc9e84ef4d257e0d",
+      "exits": {
+        "rust-telemetry": 0,
+        "rust-type-text-d3": 0,
+        "engine-health": 0
+      },
+      "reportHashes": {
+        "engine-health/result.json": "38cb1a9618b85f084bff6a5c5f7f7643b045bb182525a72854bf7404633b7e69",
+        "rust-telemetry-1795882755891/result.json": "7e2f5a8ca5bf884353761a6b096ae5089373dfe1ea69d9f388069f1bdd307942",
+        "rust-type-text-d3-1795882771667/result.json": "d3e4a23bd46d8ac8b8c1621f72f79c4166c7717c8e2046c52aebc976d541ebe7"
+      }
+    },
+    "machineChecks": {
+      "native": {
+        "outputCount": 3,
+        "unchangedOriginals": true,
+        "matchingUuidsAndVerifiedSignatures": true
+      },
+      "aarch64-apple-darwin": {
+        "outputCount": 3,
+        "unchangedOriginals": true,
+        "matchingUuidsAndVerifiedSignatures": true
+      },
+      "x86_64-apple-darwin": {
+        "compileSelectionVerified": true,
+        "rejectedMismatchingArmFixture": true
+      },
+      "badSecondExamplePreservedEveryDestination": true,
+      "alternateSourceGuardExit": 75
+    },
+    "binaries": {
+      "build/rust-telemetry-probe": {
+        "uuid": "981CD2CB-1FB8-360D-B624-1D51117E6AFB",
+        "originalBytes": 750032,
+        "originalSha256": "accc8518062479be47b9ae043e6fa951967f8e818e7c3fc95636c765f4972541",
+        "stagedBytes": 638504,
+        "stagedSha256": "8b1fb7e6921b046abc1ebc05140d3253d84f3b37ba1e8cc7781e0656ff609f9b"
+      },
+      "dist/rm044-transport-fixture": {
+        "uuid": "3CF9237C-5237-3FE3-A51B-5FF9C8B9D471",
+        "originalBytes": 3871824,
+        "originalSha256": "e2b9047299aa81926baa96ce3acc06e43de7f2f786834a89086d827a0a4b4920",
+        "stagedBytes": 3097736,
+        "stagedSha256": "7b37054800cf74a4ee51ac4e4be2e1b5daa5eddeeaa7a0398794244ff7f9fd58"
+      },
+      "dist/mcu-owner-protocol-fixture": {
+        "uuid": "86620822-C65B-3591-8430-445BE7449D44",
+        "originalBytes": 428880,
+        "originalSha256": "38f14eaacfdf13cc1e15609f71d7b9b4c66bf37b09e2a93d32d2155c313f6c7b",
+        "stagedBytes": 367784,
+        "stagedSha256": "1fabafd1ec463554bb3fd4fd2d40793f2ffea07ea16e7bcc26d4cd282c0ffc2d"
+      }
+    },
+    "beforeFeatureUnificationBytes": 4940768,
+    "withProductFeaturesBytes": 5050736,
+    "finalStagedBytes": 4104024,
+    "savedAgainstOriginal": 836744,
+    "savedAgainstUnstripped": 946712,
+    "moduleCensus": {
+      "files": 504,
+      "edges": 238,
+      "cycleSizes": [
+        3,
+        2
+      ],
+      "unmapped": []
+    },
+    "allSupportProductBytes": {
+      "before": 31706376,
+      "after": 30930240
+    },
+    "ordinaryMatrix": {
+      "requested": 101,
+      "executed": 0,
+      "blockedAt": "installed-worker-identity",
+      "sha256": "e49293ab82e60b9b6d4b79f4496af280b744699cfe8c6a2ab47de45001a79074"
+    }
+  },
+  "latestCheckpoint": "stagedFixtures"
 }
