@@ -1,6 +1,7 @@
 //! Declared Rust module ownership and explicit crate/self/super references. This is a
 //! syntactic, all-cfg graph: type inference and code emitted by procedural macros are excluded.
 use anyhow::{Context, Result, bail, ensure};
+use proc_macro2::{TokenStream, TokenTree};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -16,11 +17,60 @@ use syn::{
 
 type Graph = BTreeMap<String, BTreeSet<String>>;
 
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct ModuleDir {
+    // Normal child search in foo.rs starts under foo/. A path attribute starts beside foo.rs.
+    plain: PathBuf,
+    attributed: PathBuf,
+}
+impl ModuleDir {
+    fn same(dir: &Path) -> Self {
+        Self {
+            plain: dir.into(),
+            attributed: dir.into(),
+        }
+    }
+}
+
+fn path_value(meta: &syn::Meta) -> Option<String> {
+    if !meta.path().is_ident("path") {
+        return None;
+    }
+    let syn::Meta::NameValue(n) = meta else {
+        return None;
+    };
+    let syn::Expr::Lit(lit) = &n.value else {
+        return None;
+    };
+    let syn::Lit::Str(value) = &lit.lit else {
+        return None;
+    };
+    Some(value.value())
+}
+
+fn conditional_paths(meta: &syn::Meta, values: &mut Vec<String>) -> Result<()> {
+    if let Some(path) = path_value(meta) {
+        values.push(path);
+    } else if let syn::Meta::List(list) = meta
+        && list.path.is_ident("cfg_attr")
+    {
+        let attrs = list.parse_args_with(
+            syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+        )?;
+        for attr in attrs.into_iter().skip(1) {
+            conditional_paths(&attr, values)?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 struct References {
     scope: Vec<String>,
     modules: BTreeSet<Vec<String>>,
-    children: Vec<(Vec<String>, String, Option<String>)>,
+    directories: Vec<ModuleDir>,
+    children: Vec<(Vec<String>, PathBuf, ModuleDir)>,
+    error: Option<anyhow::Error>,
     includes: Vec<(Vec<String>, String)>,
     edges: BTreeSet<(String, String)>,
     unknown_includes: bool,
@@ -83,33 +133,121 @@ impl References {
     }
 }
 
-impl<'ast> Visit<'ast> for References {
-    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+impl References {
+    fn module(&mut self, item: &ItemMod) -> Result<()> {
         let name = item.ident.unraw().to_string();
+        let mut conditional = Vec::new();
+        let mut plain = None;
+        for attr in &item.attrs {
+            if attr.path().is_ident("path") {
+                plain = Some(path_value(&attr.meta).context("expected a literal module path")?);
+            } else if attr.path().is_ident("cfg_attr") {
+                conditional_paths(&attr.meta, &mut conditional)?;
+            }
+        }
+        let alternatives: BTreeSet<_> = std::iter::once(plain)
+            .chain(conditional.into_iter().map(Some))
+            .collect();
+        self.scope.push(name.clone());
+        self.modules.insert(self.scope.clone());
         if let Some((_, items)) = &item.content {
-            self.scope.push(name);
-            self.modules.insert(self.scope.clone());
+            let mut dirs = BTreeSet::new();
+            for dir in &self.directories {
+                for override_path in &alternatives {
+                    let nested = match override_path {
+                        Some(path) => dir.attributed.join(path),
+                        None => dir.plain.join(&name),
+                    };
+                    dirs.insert(ModuleDir::same(&nested));
+                }
+            }
+            let previous = std::mem::replace(&mut self.directories, dirs.into_iter().collect());
             for child in items {
                 self.visit_item(child);
             }
-            self.scope.pop();
+            self.directories = previous;
         } else {
-            let explicit = item.attrs.iter().find_map(|attr| {
-                if !attr.path().is_ident("path") {
-                    return None;
+            let start = self.children.len();
+            for dir in &self.directories {
+                for override_path in &alternatives {
+                    let (file, child_dir) = if let Some(path) = override_path {
+                        let file = dir.attributed.join(path);
+                        let owner =
+                            ModuleDir::same(file.parent().context("module file has no parent")?);
+                        (file, owner)
+                    } else {
+                        let flat = dir.plain.join(format!("{name}.rs"));
+                        let nested = dir.plain.join(&name).join("mod.rs");
+                        match (flat.is_file(), nested.is_file()) {
+                            (true, false) => (
+                                flat,
+                                ModuleDir {
+                                    plain: dir.plain.join(&name),
+                                    attributed: dir.plain.clone(),
+                                },
+                            ),
+                            (false, true) => (nested, ModuleDir::same(&dir.plain.join(&name))),
+                            (true, true) => bail!(
+                                "both {} and {} define mod {name}",
+                                flat.display(),
+                                nested.display()
+                            ),
+                            (false, false) => continue,
+                        }
+                    };
+                    if file.is_file() {
+                        self.children.push((self.scope.clone(), file, child_dir));
+                    }
                 }
-                let syn::Meta::NameValue(m) = &attr.meta else {
-                    return None;
-                };
-                let syn::Expr::Lit(lit) = &m.value else {
-                    return None;
-                };
-                let syn::Lit::Str(path) = &lit.lit else {
-                    return None;
-                };
-                Some(path.value())
-            });
-            self.children.push((self.scope.clone(), name, explicit));
+            }
+            ensure!(
+                self.children.len() != start,
+                "no file found for mod {}",
+                self.scope.join("::")
+            );
+        }
+        self.scope.pop();
+        Ok(())
+    }
+
+    fn macro_paths(&mut self, input: TokenStream) {
+        // Macro input is not an Expr AST (e.g. json! and tokio::select!). Visit nested groups
+        // and qualified paths as written. Literals are opaque. No macro code is executed.
+        let tokens: Vec<_> = input.into_iter().collect();
+        for (i, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => self.macro_paths(group.stream()),
+                TokenTree::Ident(first)
+                    if first == "crate" || first == "super" || first == "self" =>
+                {
+                    let mut path = vec![first.to_string()];
+                    let mut tail = &tokens[i + 1..];
+                    while let [
+                        TokenTree::Punct(a),
+                        TokenTree::Punct(b),
+                        TokenTree::Ident(name),
+                        rest @ ..,
+                    ] = tail
+                    {
+                        if a.as_char() != ':' || b.as_char() != ':' {
+                            break;
+                        }
+                        path.push(name.unraw().to_string());
+                        tail = rest;
+                    }
+                    self.record(&path);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+impl<'ast> Visit<'ast> for References {
+    fn visit_item_mod(&mut self, item: &'ast ItemMod) {
+        if self.error.is_none()
+            && let Err(error) = self.module(item)
+        {
+            self.error = Some(error);
         }
     }
     fn visit_item_use(&mut self, item: &'ast ItemUse) {
@@ -126,11 +264,14 @@ impl<'ast> Visit<'ast> for References {
         visit::visit_path(self, path);
     }
     fn visit_macro(&mut self, mac: &'ast Macro) {
+        self.visit_path(&mac.path);
         if mac.path.is_ident("include") {
             match mac.parse_body::<LitStr>() {
                 Ok(path) => self.includes.push((self.scope.clone(), path.value())),
                 Err(_) => self.unknown_includes = true,
             }
+        } else {
+            self.macro_paths(mac.tokens.clone());
         }
     }
 }
@@ -139,7 +280,7 @@ impl<'ast> Visit<'ast> for References {
 struct Target {
     owners: BTreeMap<PathBuf, BTreeSet<Vec<String>>>,
     active: BTreeSet<PathBuf>,
-    seen: BTreeSet<(PathBuf, Vec<String>)>,
+    seen: BTreeSet<(PathBuf, Vec<String>, ModuleDir)>,
     modules: BTreeSet<Vec<String>>,
     edges: BTreeMap<(String, String), PathBuf>,
 }
@@ -149,7 +290,7 @@ impl Target {
         root: &Path,
         file: PathBuf,
         scope: Vec<String>,
-        mod_dir: PathBuf,
+        mod_dir: ModuleDir,
     ) -> Result<()> {
         let file = file
             .canonicalize()
@@ -164,18 +305,32 @@ impl Target {
             "recursive Rust source inclusion: {}",
             file.display()
         );
-        if !self.seen.insert((file.clone(), scope.clone())) {
+        if !self
+            .seen
+            .insert((file.clone(), scope.clone(), mod_dir.clone()))
+        {
             return Ok(());
         }
         self.active.insert(file.clone());
         let parent = file.parent().context("missing Rust source directory")?;
         let src = fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?;
-        let ast = syn::parse_file(&src).with_context(|| format!("parse {}", file.display()))?;
         let mut refs = References {
             scope: scope.clone(),
+            directories: vec![mod_dir],
             ..Default::default()
         };
-        refs.visit_file(&ast);
+        match syn::parse_file(&src) {
+            Ok(ast) => refs.visit_file(&ast),
+            Err(file_error) => match syn::parse_str::<syn::Expr>(&src) {
+                Ok(expression) => refs.visit_expr(&expression),
+                Err(_) => {
+                    return Err(file_error).with_context(|| format!("parse {}", file.display()));
+                }
+            },
+        }
+        if let Some(error) = refs.error {
+            return Err(error).with_context(|| format!("scan {}", file.display()));
+        }
         ensure!(
             !refs.unknown_includes,
             "nonliteral Rust include in {}",
@@ -190,34 +345,12 @@ impl Target {
             self.edges.entry(edge).or_insert_with(|| file.clone());
         }
         for (owner, rel) in refs.includes {
-            let dir = mod_dir.join(owner[scope.len()..].iter().collect::<PathBuf>());
-            self.load(root, parent.join(rel), owner, dir)?;
+            let source = parent.join(rel);
+            let dir = ModuleDir::same(source.parent().context("include has no directory")?);
+            self.load(root, source, owner, dir)?;
         }
-        for (mut owner, name, explicit) in refs.children {
-            let dir = mod_dir.join(owner[scope.len()..].iter().collect::<PathBuf>());
-            let child = if let Some(path) = explicit {
-                if owner == scope {
-                    parent.join(path)
-                } else {
-                    dir.join(path)
-                }
-            } else {
-                let flat = dir.join(format!("{name}.rs"));
-                let nested = dir.join(&name).join("mod.rs");
-                match (flat.is_file(), nested.is_file()) {
-                    (true, false) => flat,
-                    (false, true) => nested,
-                    _ => bail!("ambiguous or missing mod {name} in {}", file.display()),
-                }
-            };
-            let child_parent = child.parent().context("missing child module directory")?;
-            let child_dir = if child.file_name().is_some_and(|n| n == "mod.rs") {
-                child_parent.to_owned()
-            } else {
-                child_parent.join(child.file_stem().context("missing module stem")?)
-            };
-            owner.push(name);
-            self.load(root, child, owner, child_dir)?;
+        for (owner, child, dir) in refs.children {
+            self.load(root, child, owner, dir)?;
         }
         self.active.remove(&file);
         Ok(())
@@ -248,9 +381,7 @@ pub(super) fn report(root: &Path, targets: &[(String, PathBuf)], check: bool) ->
             root,
             file.clone(),
             vec![],
-            file.parent()
-                .context("missing target directory")?
-                .to_owned(),
+            ModuleDir::same(file.parent().context("missing target directory")?),
         )?;
         let qualified = |module: &str| format!("{target}::{module}");
         let top: BTreeSet<_> = scan.modules.iter().filter_map(|m| m.first()).collect();

@@ -2834,6 +2834,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "hex",
+ "proc-macro2",
  "regex",
  "serde",
  "serde_json",
