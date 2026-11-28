@@ -148,7 +148,7 @@ pub fn drag(
         focus_on.post_to_pid(prepared.app.pid);
         let release = SyntheticFocusRelease::new(focus_off, prepared.app.pid);
         std::thread::sleep(Duration::from_millis(40));
-        dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
         Some(release)
     } else {
         None
@@ -156,7 +156,7 @@ pub fn drag(
     if let Some((primer_down, primer_up)) = primer {
         post_pointer_event(&primer_down, prepared.app.pid, prepared.plan.selected);
         post_pointer_event(&primer_up, prepared.app.pid, prepared.plan.selected);
-        dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
     }
     let DragEvents {
         down,
@@ -168,7 +168,7 @@ pub fn drag(
         release.set_release_delay(Duration::from_millis(50));
     }
     post_pointer_event(&down, prepared.app.pid, prepared.plan.selected);
-    dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+    dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
     if foreground {
         hold_pointer(prepared.app.pid, 75, &mut checkpoint)?;
     }
@@ -185,7 +185,7 @@ pub fn drag(
         )?;
     }
     release.release();
-    dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+    dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
     let effect = complete_drag_slider(
         prepared.app.pid,
         path[0],

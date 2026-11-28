@@ -31,9 +31,7 @@ impl LocalEngine {
         if roots.len() != windows.len() || roots.iter().any(|row| row.frame.is_none()) {
             return Err(incomplete("roots"));
         }
-        control.check_before_dispatch()?;
-        self.require_operator(control, app)?;
-        self.interventions.validate(intervention)?;
+        self.target_checkpoint(control, app, intervention)?;
         let (snapshot, identity, _) = native::system_read(
             &SystemReadOptions::App {
                 target: AppTarget::Pid { pid: app.pid },
@@ -84,9 +82,7 @@ impl LocalEngine {
                 return Err(incomplete("bounds"));
             }
         }
-        control.check_before_dispatch()?;
-        self.require_operator(control, app)?;
-        self.interventions.validate(intervention)?;
+        self.target_checkpoint(control, app, intervention)?;
         Ok(identity)
     }
 

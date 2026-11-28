@@ -115,9 +115,7 @@ impl LocalEngine {
             });
             if command {
                 let prepared = native::prepare_menu_key(&stored.app, key, || {
-                    control.check_before_dispatch()?;
-                    self.require_operator(control, &stored.app)?;
-                    self.interventions.validate(&stored.intervention)
+                    self.target_checkpoint(control, &stored.app, &stored.intervention)
                 });
                 match prepared {
                     Ok(prepared)=>{

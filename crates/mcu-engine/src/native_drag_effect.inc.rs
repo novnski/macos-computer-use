@@ -102,7 +102,7 @@
             ((endpoint.x - before.frame.x) / before.frame.width).clamp(0.0, 1.0)
         };
         let target = before.minimum + fraction * (before.maximum - before.minimum);
-        dispatched_pointer_checkpoint(pid, checkpoint)?;
+        dispatched_input_checkpoint(pid, checkpoint)?;
         let set_error = current
             .set_attribute(
                 &AXAttribute::value(),
@@ -110,7 +110,7 @@
             )
             .err()
             .map(|error| error.to_string());
-        dispatched_pointer_checkpoint(pid, checkpoint)?;
+        dispatched_input_checkpoint(pid, checkpoint)?;
         let moved = settle_slider_value(
             &current,
             before.value,
@@ -183,7 +183,7 @@
             {
                 return Ok(last);
             }
-            dispatched_pointer_checkpoint(pid, checkpoint)?;
+            dispatched_input_checkpoint(pid, checkpoint)?;
             std::thread::sleep(Duration::from_millis(30));
             let next = ax_number_value(slider);
             if scroll_value_changed(last, next) {

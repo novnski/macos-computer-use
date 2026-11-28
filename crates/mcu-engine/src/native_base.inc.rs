@@ -452,6 +452,28 @@
             && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
     }
 
+    // Once input has begun, intervention or target exit reports a potentially delivered action.
+    fn dispatched_input_checkpoint(
+        pid: i32,
+        checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
+    ) -> Result<(), EngineError> {
+        if process_terminated(pid) {
+            return Err(EngineError::AppTerminatedDuringInput);
+        }
+        match checkpoint() {
+            Ok(()) => Ok(()),
+            Err(
+                EngineError::InterventionMonitorUnavailable
+                | EngineError::UserInteractionActive(_)
+                | EngineError::UserInterventionRequiresObservation,
+            ) => Err(EngineError::InputInterrupted),
+            Err(EngineError::ForegroundChanged) if process_terminated(pid) => {
+                Err(EngineError::AppTerminatedDuringInput)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub(super) fn process_terminated(pid: i32) -> bool {
         process_missing(pid)
             || NSRunningApplication::runningApplicationWithProcessIdentifier(pid)

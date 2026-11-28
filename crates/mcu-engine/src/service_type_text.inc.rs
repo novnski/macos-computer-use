@@ -31,18 +31,14 @@ impl LocalEngine {
             ));
         }
         loop {
-            control.check_before_dispatch()?;
-            self.require_operator(control, &stored.app)?;
-            self.interventions.validate(&stored.intervention)?;
+            self.target_checkpoint(control, &stored.app, &stored.intervention)?;
             let remaining = control.remaining().unwrap_or(Duration::ZERO);
             if remaining.is_zero() {
                 return Err(EngineError::TimeoutBeforeDispatch);
             }
             match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
                 Ok(result) => {
-                    control.check_before_dispatch()?;
-                    self.require_operator(control, &stored.app)?;
-                    self.interventions.validate(&stored.intervention)?;
+                    self.target_checkpoint(control, &stored.app, &stored.intervention)?;
                     return result;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -114,9 +110,7 @@ impl LocalEngine {
         bounded.check_before_dispatch()?;
         let (suspension, substitution_report) = if options.disable_substitutions {
             let (owner, report) = substitutions::SubstitutionSuspension::begin(&stored.app, || {
-                bounded.check_before_dispatch()?;
-                self.require_operator(&bounded, &stored.app)?;
-                self.interventions.validate(&stored.intervention)?;
+                self.target_checkpoint(&bounded, &stored.app, &stored.intervention)?;
                 if direct_keys {
                     self.foreground_policy.authorize("typed keys in frontmost app")?;
                 }
@@ -134,9 +128,7 @@ impl LocalEngine {
             options,
             prepared,
             || {
-                bounded.check_before_dispatch()?;
-                self.require_operator(&bounded, &stored.app)?;
-                self.interventions.validate(&stored.intervention)?;
+                self.target_checkpoint(&bounded, &stored.app, &stored.intervention)?;
                 if direct_keys {
                     self.foreground_policy.authorize("typed keys in frontmost app")?;
                 }

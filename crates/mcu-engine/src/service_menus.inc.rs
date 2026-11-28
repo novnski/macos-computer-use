@@ -1,15 +1,4 @@
 impl LocalEngine {
-    fn menu_checkpoint(
-        &self,
-        app: &RunningApplication,
-        control: &RequestControl,
-        intervention: &InterventionStatus,
-    ) -> Result<(), EngineError> {
-        control.check_before_dispatch()?;
-        self.require_operator(control, app)?;
-        self.interventions.validate(intervention)
-    }
-
     fn menu_deadline(&self, control: &RequestControl) -> Instant {
         let deadline = Instant::now() + Duration::from_secs(2);
         control
@@ -25,7 +14,7 @@ impl LocalEngine {
         deadline: Instant,
         read: impl FnOnce() -> Result<T, EngineError> + Send + 'static,
     ) -> Result<T, EngineError> {
-        self.menu_checkpoint(app, control, intervention)?;
+        self.target_checkpoint(control, app, intervention)?;
         let Some(permit) = SuccessorReadPermit::acquire() else {
             return Err(EngineError::MenuSearchIncomplete);
         };
@@ -43,14 +32,14 @@ impl LocalEngine {
             return Err(EngineError::MenuSearchIncomplete);
         }
         loop {
-            self.menu_checkpoint(app, control, intervention)?;
+            self.target_checkpoint(control, app, intervention)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return Err(EngineError::MenuSearchIncomplete);
             }
             match receiver.recv_timeout(remaining.min(Duration::from_millis(25))) {
                 Ok(result) => {
-                    self.menu_checkpoint(app, control, intervention)?;
+                    self.target_checkpoint(control, app, intervention)?;
                     if Instant::now() >= deadline {
                         return Err(EngineError::MenuSearchIncomplete);
                     }
@@ -98,7 +87,7 @@ impl LocalEngine {
                     worker_control.check_before_dispatch()
                 })
             })?;
-        self.menu_checkpoint(&app, control, &intervention)?;
+        self.target_checkpoint(control, &app, &intervention)?;
         Ok(listing)
     }
 
@@ -177,7 +166,7 @@ impl LocalEngine {
             })?;
         let _focus = self.focus_guard.begin(control.session_id(), &app);
         let mut result = native::press_prepared_menu_command(prepared, || {
-            self.menu_checkpoint(&app, control, &intervention)?;
+            self.target_checkpoint(control, &app, &intervention)?;
             if let Some((id, stored)) = &observed {
                 self.consume_observation(stored, id, control)?;
             }

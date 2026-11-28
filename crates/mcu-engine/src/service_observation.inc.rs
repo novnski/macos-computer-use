@@ -25,6 +25,17 @@ impl LocalEngine {
         Ok(())
     }
 
+    fn target_checkpoint(
+        &self,
+        control: &RequestControl,
+        app: &RunningApplication,
+        intervention: &InterventionStatus,
+    ) -> Result<(), EngineError> {
+        control.check_before_dispatch()?;
+        self.require_operator(control, app)?;
+        self.interventions.validate(intervention)
+    }
+
     fn action_successor(
         &self,
         stored: &StoredObservation,

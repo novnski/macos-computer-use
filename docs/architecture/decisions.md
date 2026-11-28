@@ -41,3 +41,9 @@ Legacy VM entry points still select ordinary suites and preserve standalone alia
 **Accepted.** The native architecture command reads Cargo metadata through the project build guard. It resolves local dependency paths to workspace members, includes build dependencies and follows transitive workspace edges. Standalone clients and leaf capabilities must continue to compile without the engine. Shipping code must not take a dependency on the developer tool. Crate coverage mappings must name real workspace members.
 
 A checked-in copy of every edge would need to be edited in tandem with each manifest. Cargo already owns those edges. The checker stores only directional restrictions. The source gate calls it on the host, where the pinned toolchain is available. Guest workload selection continues to use the runner's embedded registry.
+
+## 8. Share the check while preserving where it runs
+
+**Accepted.** For a target read, check the request control, the target's operator policy, and then the intervention state. Menus, waits, workflows and input preparation previously repeated this exact sequence. Each caller still owns the point at which it is invoked and any additional foreground, lease or target-specific checks.
+
+After a key or pointer event is delivered, the same interruption has a different meaning. Native keyboard and pointer paths use one post-dispatch mapping that also checks whether the target has terminated. Retaining separate pre-dispatch and post-dispatch operations preserves no-replay behavior. Combining them under a Boolean mode would make the action boundary harder to inspect.

@@ -191,33 +191,12 @@
     ) -> Result<(), EngineError> {
         let deadline = Instant::now() + Duration::from_millis(duration_ms);
         while Instant::now() < deadline {
-            dispatched_pointer_checkpoint(pid, checkpoint)?;
+            dispatched_input_checkpoint(pid, checkpoint)?;
             std::thread::sleep(
                 Duration::from_millis(10).min(deadline.saturating_duration_since(Instant::now())),
             );
         }
         Ok(())
-    }
-
-    fn dispatched_pointer_checkpoint(
-        pid: i32,
-        checkpoint: &mut impl FnMut() -> Result<(), EngineError>,
-    ) -> Result<(), EngineError> {
-        if process_terminated(pid) {
-            return Err(EngineError::AppTerminatedDuringInput);
-        }
-        match checkpoint() {
-            Ok(()) => Ok(()),
-            Err(
-                EngineError::InterventionMonitorUnavailable
-                | EngineError::UserInteractionActive(_)
-                | EngineError::UserInterventionRequiresObservation,
-            ) => Err(EngineError::InputInterrupted),
-            Err(EngineError::ForegroundChanged) if process_terminated(pid) => {
-                Err(EngineError::AppTerminatedDuringInput)
-            }
-            Err(error) => Err(error),
-        }
     }
 
     fn pointer_route_result(

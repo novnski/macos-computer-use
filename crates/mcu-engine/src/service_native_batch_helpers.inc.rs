@@ -259,9 +259,7 @@ impl LocalEngine {
     ) -> Result<serde_json::Value, EngineError> {
         use serde_json::json;
         let checkpoint = || {
-            control.check_before_dispatch()?;
-            self.require_operator(control, app)?;
-            self.interventions.validate(intervention)
+            self.target_checkpoint(control, app, intervention)
         };
         let window_id = args["windowId"]
             .as_u64()

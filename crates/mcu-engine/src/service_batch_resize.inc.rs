@@ -153,7 +153,7 @@ impl LocalEngine {
             lease: None,
         };
         let read = self.bounded_successor_read(&options, ttl, deadline, &prior, &wait)
-            .map_err(|error| self.wait_checkpoint(control, &source.expected.app, &source.expected.intervention).err().unwrap_or(error))?;
+            .map_err(|error| self.target_checkpoint(control, &source.expected.app, &source.expected.intervention).err().unwrap_or(error))?;
         let (mut observation, complete) = match read {
             PassiveSuccessorRead::Completed(value) => (*value)?,
             PassiveSuccessorRead::Deadline | PassiveSuccessorRead::Unavailable => {
@@ -198,7 +198,7 @@ impl LocalEngine {
                 Err(error) => { store.retire(&next_id); return Err(error); }
             }
         };
-        let recheck = self.wait_checkpoint(control, &source.expected.app, &source.expected.intervention)
+        let recheck = self.target_checkpoint(control, &source.expected.app, &source.expected.intervention)
             .and_then(|_| self.interventions.validate(&initial.intervention))
             .and_then(|_| self.structured.require_explicit_observation(control.session_id(), refreshed.app.pid, refreshed.freshness_generation));
         if let Err(error) = recheck {

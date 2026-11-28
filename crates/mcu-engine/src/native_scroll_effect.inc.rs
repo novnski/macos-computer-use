@@ -107,7 +107,7 @@
         {
             return Ok(fallback_target_changed(&before.axis, &rest, wheel_direction));
         }
-        dispatched_pointer_checkpoint(prepared.app.pid, checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid, checkpoint)?;
         let toward_end = matches!(direction, ScrollDirection::Down | ScrollDirection::Right);
         let denominator = before.axis.range.filter(|range| *range > 0.0).unwrap_or(1_000.0);
         let normalized = f64::from(amount) / denominator;
@@ -122,7 +122,7 @@
             )
             .err()
             .map(|error| error.to_string());
-        dispatched_pointer_checkpoint(prepared.app.pid, checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid, checkpoint)?;
         let moved = settle_scroll_axis(
             &before.area,
             direction,
@@ -209,7 +209,7 @@
             {
                 return Ok(last);
             }
-            dispatched_pointer_checkpoint(pid, checkpoint)?;
+            dispatched_input_checkpoint(pid, checkpoint)?;
             std::thread::sleep(Duration::from_millis(30));
             let next = read_scroll_axis(area, direction);
             if scroll_value_changed(last.value, next.value) {

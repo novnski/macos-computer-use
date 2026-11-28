@@ -179,7 +179,7 @@ fn hover_report(
     if let Some(help) = bounded_hover_help(prepared, coordinate) {
         report["help"] = serde_json::json!(help);
     }
-    dispatched_pointer_checkpoint(prepared.app.pid, checkpoint)?;
+    dispatched_input_checkpoint(prepared.app.pid, checkpoint)?;
     if let Some(windows) = appeared {
         let truncated = windows.len() > 16;
         let windows: Vec<_> = windows.into_iter().take(16).collect();
@@ -194,7 +194,7 @@ fn hover_report(
         report["appeared"] = serde_json::json!(rows);
         if truncated { report["appearedTruncated"] = serde_json::json!(true); }
     }
-    dispatched_pointer_checkpoint(prepared.app.pid, checkpoint)?;
+    dispatched_input_checkpoint(prepared.app.pid, checkpoint)?;
     Ok(report)
 }
 
@@ -265,7 +265,7 @@ fn hover_report(
             focus_on.post_to_pid(prepared.app.pid);
             let release = SyntheticFocusRelease::new(focus_off, prepared.app.pid);
             std::thread::sleep(Duration::from_millis(40));
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+            dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
             Some(release)
         } else {
             None
@@ -276,7 +276,7 @@ fn hover_report(
             prepared.app.pid,
             prepared.plan.selected,
         );
-        dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
         if options.duration_ms > 0 {
             hold_pointer(prepared.app.pid, options.duration_ms, &mut checkpoint)?;
         }

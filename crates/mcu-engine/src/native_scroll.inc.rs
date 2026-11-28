@@ -104,7 +104,7 @@
             focus_on.post_to_pid(prepared.app.pid);
             let release = SyntheticFocusRelease::new(focus_off, prepared.app.pid);
             std::thread::sleep(Duration::from_millis(40));
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+            dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
             Some(release)
         } else {
             None
@@ -112,14 +112,14 @@
         if let Some((down, up)) = primer {
             post_pointer_event(&down, prepared.app.pid, prepared.plan.selected);
             post_pointer_event(&up, prepared.app.pid, prepared.plan.selected);
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+            dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
         }
         post_pointer_event(
             &event.expect("scroll event prepared before dispatch"),
             prepared.app.pid,
             prepared.plan.selected,
         );
-        dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
         let effect = complete_scroll_effect(
             &prepared,
             options.direction,

@@ -273,7 +273,7 @@
             focus_on.post_to_pid(prepared.app.pid);
             let release = SyntheticFocusRelease::new(focus_off, prepared.app.pid);
             std::thread::sleep(Duration::from_millis(40));
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+            dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
             Some(release)
         } else {
             None
@@ -289,7 +289,7 @@
                 prepared.plan.selected,
             );
             post_pointer_event(&up, prepared.app.pid, prepared.plan.selected);
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+            dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
         }
         let hold_ms = if options.duration_ms == 0 {
             if matches!(options.delivery, KeyDelivery::ForegroundLease) {
@@ -302,7 +302,7 @@
         };
         let mut held_release=KeyRelease::new(prepared.app.pid,options.delivery,held_up);
         for event in held_down {post_key_event(&event,prepared.app.pid,options.delivery);}
-        dispatched_pointer_checkpoint(prepared.app.pid,&mut checkpoint)?;
+        dispatched_input_checkpoint(prepared.app.pid,&mut checkpoint)?;
         for (down, up) in pairs.expect("pointer events prepared before dispatch") {
             let mut release = PointerRelease::new(
                 up,
@@ -312,7 +312,7 @@
             post_pointer_event(&down, prepared.app.pid, prepared.plan.selected);
             hold_pointer(prepared.app.pid, hold_ms, &mut checkpoint)?;
             release.release();
-            dispatched_pointer_checkpoint(prepared.app.pid, &mut checkpoint)?;
+            dispatched_input_checkpoint(prepared.app.pid, &mut checkpoint)?;
         }
         held_release.release();
         if foreground {

@@ -173,9 +173,7 @@ impl LocalEngine {
                     let until = Instant::now()
                         + Duration::from_millis(saved_workflow::number(&step, "ms", 0));
                     while Instant::now() < until {
-                        bounded.check_before_dispatch()?;
-                        self.require_operator(&bounded, &stored.app)?;
-                        self.interventions.validate(&stored.intervention)?;
+                        self.target_checkpoint(&bounded, &stored.app, &stored.intervention)?;
                         std::thread::sleep(
                             until
                                 .saturating_duration_since(Instant::now())

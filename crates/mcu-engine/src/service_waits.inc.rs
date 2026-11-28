@@ -55,17 +55,6 @@ fn wait_matches(condition: &WaitCondition, elements: &[ObservedElement]) -> bool
 }
 
 impl LocalEngine {
-    fn wait_checkpoint(
-        &self,
-        control: &RequestControl,
-        app: &RunningApplication,
-        intervention: &InterventionStatus,
-    ) -> Result<(), EngineError> {
-        control.check_before_dispatch()?;
-        self.require_operator(control, app)?;
-        self.interventions.validate(intervention)
-    }
-
     fn wait_for_condition(
         &self,
         options: WaitOptions,
@@ -126,7 +115,7 @@ impl LocalEngine {
         let mut checks = 0;
         let mut reason = "timeout";
         loop {
-            match self.wait_checkpoint(control, app, intervention) {
+            match self.target_checkpoint(control, app, intervention) {
                 Ok(()) => {}
                 Err(EngineError::TimeoutBeforeDispatch) => break,
                 Err(error) => return Err(error),
@@ -140,7 +129,7 @@ impl LocalEngine {
             let read = self
                 .bounded_successor_read(&options, ttl, read_deadline, &prior, &wait)
                 .map_err(|error| {
-                    self.wait_checkpoint(control, app, intervention).err().unwrap_or(error)
+                    self.target_checkpoint(control, app, intervention).err().unwrap_or(error)
                 });
             match read {
                 Err(EngineError::TimeoutBeforeDispatch) => break,
@@ -154,7 +143,7 @@ impl LocalEngine {
                         && observation.app_unresponsive.is_none()
                         && wait_matches(condition, &observation.elements)
                     {
-                        match self.wait_checkpoint(control, app, intervention) {
+                        match self.target_checkpoint(control, app, intervention) {
                             Ok(()) => {}
                             Err(EngineError::TimeoutBeforeDispatch) => break,
                             Err(error) => return Err(error),
@@ -168,7 +157,7 @@ impl LocalEngine {
                             freshness_generation,
                         );
                         if let Err(error) =
-                            self.wait_checkpoint(control, app, intervention)
+                            self.target_checkpoint(control, app, intervention)
                         {
                             self.observation_store().retire(&observation.observation_id);
                             if matches!(error, EngineError::TimeoutBeforeDispatch) {
@@ -196,7 +185,7 @@ impl LocalEngine {
                 .saturating_duration_since(Instant::now())
                 .min(Duration::from_millis(50));
             if let Err(error) = self.successor_quiet_wait(quiet, control, app, intervention, None) {
-                let error = self.wait_checkpoint(control, app, intervention).err().unwrap_or(error);
+                let error = self.target_checkpoint(control, app, intervention).err().unwrap_or(error);
                 if matches!(error, EngineError::TimeoutBeforeDispatch) {
                     break;
                 }
