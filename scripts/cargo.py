@@ -197,6 +197,8 @@ def main():
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "r+") as lock:
         started = time.monotonic()
+        # Cargo metadata is a JSON interface. Preserve historical build progress streams.
+        progress_stream = sys.stderr if command == "metadata" else sys.stdout
         notice = started
         while True:
             try:
@@ -209,7 +211,7 @@ def main():
                     return 75
                 if now >= notice:
                     lock.seek(0)
-                    print(f"Build queued behind {lock.read().strip()}; waiting up to {wait:g}s", file=sys.stderr, flush=True)
+                    print(f"Build queued behind {lock.read().strip()}; waiting up to {wait:g}s", file=progress_stream, flush=True)
                     notice = now + 15
                 time.sleep(min(0.2, max(0.001, wait - (now - started))))
         lock.seek(0)
@@ -251,7 +253,7 @@ def main():
             return 75
         use_cache = not use_fork and available and mode != "0" and command in ("build", "check", "clippy")
         if use_fork:
-            print(f"Using huacnlee/cargo; shared store: {shared}", file=sys.stderr, flush=True)
+            print(f"Using huacnlee/cargo; shared store: {shared}", file=progress_stream, flush=True)
         elif not use_cache and command in ("build", "check", "clippy"):
             print("Using plain Cargo; shared compiler cache disabled or unavailable", flush=True)
         executable = binary if use_cache else cargo
