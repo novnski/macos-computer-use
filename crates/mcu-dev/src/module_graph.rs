@@ -74,6 +74,7 @@ struct References {
     includes: Vec<(Vec<String>, String)>,
     edges: BTreeSet<(String, String)>,
     unknown_includes: bool,
+    absent_overrides: BTreeSet<PathBuf>,
 }
 
 impl References {
@@ -197,6 +198,8 @@ impl References {
                     };
                     if file.is_file() {
                         self.children.push((self.scope.clone(), file, child_dir));
+                    } else {
+                        self.absent_overrides.insert(file);
                     }
                 }
             }
@@ -216,7 +219,15 @@ impl References {
         let tokens: Vec<_> = input.into_iter().collect();
         for (i, token) in tokens.iter().enumerate() {
             match token {
-                TokenTree::Group(group) => self.macro_paths(group.stream()),
+                TokenTree::Group(group) => {
+                    if let [.., TokenTree::Ident(name), TokenTree::Punct(bang)] = &tokens[..i]
+                        && name == "stringify"
+                        && bang.as_char() == '!'
+                    {
+                        continue;
+                    }
+                    self.macro_paths(group.stream());
+                }
                 TokenTree::Ident(first)
                     if first == "crate" || first == "super" || first == "self" =>
                 {
@@ -270,7 +281,12 @@ impl<'ast> Visit<'ast> for References {
                 Ok(path) => self.includes.push((self.scope.clone(), path.value())),
                 Err(_) => self.unknown_includes = true,
             }
-        } else {
+        } else if !mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|name| name.ident == "stringify")
+        {
             self.macro_paths(mac.tokens.clone());
         }
     }
@@ -279,6 +295,7 @@ impl<'ast> Visit<'ast> for References {
 #[derive(Default)]
 struct Target {
     owners: BTreeMap<PathBuf, BTreeSet<Vec<String>>>,
+    absent_overrides: BTreeSet<PathBuf>,
     active: BTreeSet<PathBuf>,
     seen: BTreeSet<(PathBuf, Vec<String>, ModuleDir)>,
     modules: BTreeSet<Vec<String>>,
@@ -336,6 +353,7 @@ impl Target {
             "nonliteral Rust include in {}",
             file.display()
         );
+        self.absent_overrides.extend(refs.absent_overrides);
         let owners = self.owners.entry(file.clone()).or_default();
         owners.insert(scope.clone());
         owners.extend(refs.modules.iter().cloned());
@@ -375,6 +393,7 @@ pub(super) fn report(root: &Path, targets: &[(String, PathBuf)], check: bool) ->
     let mut graph = Graph::new();
     let mut reverse = Graph::new();
     let mut witnesses = BTreeMap::new();
+    let mut absent_overrides = BTreeSet::new();
     for (target, file) in targets {
         let mut scan = Target::default();
         scan.load(
@@ -387,6 +406,9 @@ pub(super) fn report(root: &Path, targets: &[(String, PathBuf)], check: bool) ->
         let top: BTreeSet<_> = scan.modules.iter().filter_map(|m| m.first()).collect();
         for name in &top {
             graph.entry(qualified(name)).or_default();
+        }
+        for file in scan.absent_overrides {
+            absent_overrides.insert(file.strip_prefix(root)?.to_owned());
         }
         for (file, scopes) in scan.owners {
             let owners = files
@@ -438,6 +460,12 @@ pub(super) fn report(root: &Path, targets: &[(String, PathBuf)], check: bool) ->
             known.difference(&cycles).collect::<Vec<_>>()
         );
     }
+    if check && !absent_overrides.is_empty() {
+        eprintln!(
+            "{} conditional module paths are absent; inspect architecture --modules for the source coverage limit",
+            absent_overrides.len()
+        );
+    }
     let listing = Command::new("git")
         .current_dir(root)
         .args([
@@ -464,6 +492,6 @@ pub(super) fn report(root: &Path, targets: &[(String, PathBuf)], check: bool) ->
         }
     }
     Ok(
-        json!({"files":files,"dependencies":graph,"edgeWitnesses":witnesses,"cycles":cycles,"unmappedRustFiles":unmapped}),
+        json!({"files":files,"dependencies":graph,"edgeWitnesses":witnesses,"cycles":cycles,"unmappedRustFiles":unmapped,"absentConditionalPaths":absent_overrides}),
     )
 }
