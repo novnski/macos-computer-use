@@ -10,6 +10,7 @@ use std::{
 };
 mod abort_hotkey;
 mod activity_settings;
+mod activity_store;
 mod cursor_color;
 mod cursors;
 mod dialogs;

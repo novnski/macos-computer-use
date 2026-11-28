@@ -165,7 +165,7 @@ impl NativeUi {
         if self.test_mode {
             match self.engine.operator_modal_guard() {
                 Ok(permit) => self.export_to(
-                    crate::activity_settings::directory().join("export.json"),
+                    crate::activity_store::directory().join("export.json"),
                     Arc::new(permit),
                     cx,
                 ),

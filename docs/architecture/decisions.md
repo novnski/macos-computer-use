@@ -67,3 +67,7 @@ An operation spanning both stores is not atomic today. Preserve reset's existing
 ## 12. Keep pre-build suite discovery available
 
 **Accepted.** Both the pre-build VM scripts and the compiled Rust planner project the same registry into an ordinary suite list. Direct VM and guest commands need the list before a host tool may be built. Requiring another compiler or subprocess at module load would change their startup requirements. Keep the short bootstrap projection and compare its ordered output against the real Rust planner in the maintenance gate. A standalone compatibility alias retains its name, and the canonical name takes precedence when both are selected.
+
+## 13. Let the activity store own its directory and file primitives
+
+**Accepted.** The journal writer previously obtained its directory from activity settings, while activity settings depended on a nested journal module to read, lock and replace files. Both now call the same activity store. It owns directory selection, private file preparation, lock lifetime and durable file I/O. Journal scheduling and settings validation remain in their respective modules. First read uses the non-creating path, and lock acquisition still checks thumbnail and lock-file safety.

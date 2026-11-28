@@ -1,4 +1,5 @@
 //! One bounded, coalescing writer. No filesystem work on the input path.
+use crate::activity_store;
 use mcu_engine::{ActivityEntry, now_ms};
 use std::{
     collections::BTreeMap,
@@ -9,7 +10,6 @@ use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex, mpsc},
 };
-pub(crate) mod storage;
 struct State {
     rows: Vec<ActivityEntry>,
     error: Option<String>,
@@ -36,12 +36,12 @@ pub struct Journal {
 }
 impl Journal {
     pub fn new(engine: mcu_engine::LocalEngine) -> Arc<Self> {
-        let root = crate::activity_settings::directory();
+        let root = crate::activity_store::directory();
         let loaded = (|| {
-            let _lock = storage::Lock::acquire(&root)?;
-            let rows = storage::load(&root)?;
-            let cleared = storage::epoch(&root)?;
-            storage::prune(&root, &rows);
+            let _lock = activity_store::Lock::acquire(&root)?;
+            let rows = activity_store::load(&root)?;
+            let cleared = activity_store::epoch(&root)?;
+            activity_store::prune(&root, &rows);
             Ok::<_, String>((rows, cleared))
         })();
         let (rows, cleared, error) = match loaded {
@@ -141,7 +141,7 @@ impl Journal {
             .filter(|r| r.started_ms >= state.record_since)
             .cloned()
             .collect();
-        state.rows = storage::merge(std::mem::take(&mut state.rows), incoming, cutoff, max);
+        state.rows = activity_store::merge(std::mem::take(&mut state.rows), incoming, cutoff, max);
         drop(state);
         let _ = self.wake.try_send(());
     }
@@ -194,9 +194,9 @@ impl Journal {
             .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _lock = storage::Lock::acquire(&self.root)?;
-        let disk = storage::load(&self.root)?;
-        let cleared = storage::epoch(&self.root)?;
+        let _lock = activity_store::Lock::acquire(&self.root)?;
+        let disk = activity_store::load(&self.root)?;
+        let cleared = activity_store::epoch(&self.root)?;
         let mut state = self
             .state
             .lock()
@@ -205,7 +205,7 @@ impl Journal {
             .saturating_sub(state.days * 86_400_000)
             .max(cleared);
         let current = std::mem::take(&mut state.rows);
-        state.rows = storage::merge(disk, current, cutoff, state.max);
+        state.rows = activity_store::merge(disk, current, cutoff, state.max);
         if state.thumbnail_purge || !state.thumbnails {
             strip_thumbnails(&mut state.rows);
         }
@@ -239,11 +239,11 @@ impl Journal {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let result = (|| {
-            let _lock = storage::Lock::acquire(&self.root)?;
+            let _lock = activity_store::Lock::acquire(&self.root)?;
             let now = now_ms();
-            storage::atomic(&self.root.join("clear-before"), now.to_string().as_bytes())?;
-            storage::save(&self.root, &[])?;
-            storage::atomic(&self.root.join("timeline.jsonl"), b"")?;
+            activity_store::atomic(&self.root.join("clear-before"), now.to_string().as_bytes())?;
+            activity_store::save(&self.root, &[])?;
+            activity_store::atomic(&self.root.join("timeline.jsonl"), b"")?;
             let legacy = self.root.join("thumbnails");
             if let Ok(metadata) = legacy.symlink_metadata() {
                 if metadata.file_type().is_symlink() {
@@ -288,7 +288,7 @@ impl Journal {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let document = serde_json::json!({"format":"macos-computer-use.activity/1","exportedAt":mcu_engine::activity_timestamp(now_ms()),"retention":{"maxEntries":state.max,"maxAgeDays":state.days},"entries":rows.iter().map(mcu_engine::activity_entry_json).collect::<Vec<_>>()});
         drop(state);
-        storage::atomic(
+        activity_store::atomic(
             path,
             &serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?,
         )
@@ -304,14 +304,14 @@ impl Journal {
             return Err("Thumbnail is not a bounded JPEG".into());
         }
         let name = format!("thumbnails/{id}.jpg");
-        if !storage::safe_thumbnail(&name) {
+        if !activity_store::safe_thumbnail(&name) {
             return Err("Invalid thumbnail identity".into());
         }
         let _gate = self
             .gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let _lock = storage::Lock::acquire(&self.root)?;
+        let _lock = activity_store::Lock::acquire(&self.root)?;
         let mut state = self
             .state
             .lock()
@@ -329,17 +329,17 @@ impl Journal {
         // An off→on transition may race the queued writer. Remove the prior references and
         // files before adding a new image, so re-enabling cannot revive opted-out thumbnails.
         if state.thumbnail_purge {
-            let disk = storage::load(&self.root)?;
+            let disk = activity_store::load(&self.root)?;
             let cutoff = now_ms()
                 .saturating_sub(state.days * 86_400_000)
-                .max(storage::epoch(&self.root)?);
-            let mut rows = storage::merge(disk, state.rows.clone(), cutoff, state.max);
+                .max(activity_store::epoch(&self.root)?);
+            let mut rows = activity_store::merge(disk, state.rows.clone(), cutoff, state.max);
             strip_thumbnails(&mut rows);
-            storage::save(&self.root, &rows)?;
+            activity_store::save(&self.root, &rows)?;
             state.rows = rows;
             state.thumbnail_purge = false;
         }
-        storage::thumbnail_directory(&self.root)?;
+        activity_store::thumbnail_directory(&self.root)?;
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -370,12 +370,12 @@ impl Journal {
         if let Some(row) = state.rows.iter_mut().find(|r| r.id == id) {
             row.thumbnail = Some(name);
         }
-        let disk = storage::load(&self.root)?;
+        let disk = activity_store::load(&self.root)?;
         let cutoff = now_ms()
             .saturating_sub(state.days * 86_400_000)
-            .max(storage::epoch(&self.root)?);
-        let rows = storage::merge(disk, state.rows.clone(), cutoff, state.max);
-        storage::save(&self.root, &rows)?;
+            .max(activity_store::epoch(&self.root)?);
+        let rows = activity_store::merge(disk, state.rows.clone(), cutoff, state.max);
+        activity_store::save(&self.root, &rows)?;
         state.rows = rows;
         Ok(())
     }
@@ -422,18 +422,18 @@ fn persist(root: &Path, state: &Mutex<State>) -> Result<(), String> {
             .clone()
             .unwrap_or_else(|| "Activity storage is read-only".into()));
     }
-    let _lock = storage::Lock::acquire(root)?;
-    let disk = storage::load(root)?;
-    let cleared = storage::epoch(root)?;
+    let _lock = activity_store::Lock::acquire(root)?;
+    let disk = activity_store::load(root)?;
+    let cleared = activity_store::epoch(root)?;
     let cutoff = now_ms()
         .saturating_sub(state.days * 86_400_000)
         .max(cleared);
     let incoming = state.rows.clone();
-    let mut rows = storage::merge(disk, incoming, cutoff, state.max);
+    let mut rows = activity_store::merge(disk, incoming, cutoff, state.max);
     if state.thumbnail_purge || !state.thumbnails {
         strip_thumbnails(&mut rows);
     }
-    storage::save(root, &rows)?;
+    activity_store::save(root, &rows)?;
     state.rows = rows;
     state.thumbnail_purge = false;
     state.cleared = cleared;

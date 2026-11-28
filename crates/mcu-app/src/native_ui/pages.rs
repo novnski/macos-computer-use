@@ -344,7 +344,7 @@ impl NativeUi {
         f.note("Doctor: mcu doctor");
         f.note(&format!(
             "Activity folder: {}",
-            crate::activity_settings::directory().display()
+            crate::activity_store::directory().display()
         ));
         f.note("Your MCP host owns tool approval. Only you can change these settings.");
         f.page(Page::CapturePrivacy, "Capture Privacy…");

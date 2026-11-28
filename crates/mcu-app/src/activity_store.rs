@@ -9,22 +9,50 @@ use std::{
         fd::AsRawFd,
         unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     },
-    path::Path,
+    path::{Path, PathBuf},
 };
 const LIMIT: u64 = 8 * 1024 * 1024;
+
+pub fn directory() -> PathBuf {
+    let test = std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1");
+    let private = std::env::var_os("MACOS_COMPUTER_USE_ENGINE_SOCKET")
+        .map(PathBuf::from)
+        .is_some_and(|p| p != mcu_engine::default_engine_socket());
+    if (test || private)
+        && let Some(path) = std::env::var_os("MACOS_COMPUTER_USE_ACTIVITY_DIR")
+    {
+        return path.into();
+    }
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(if test {
+        "Library/Caches/macos-computer-use/rust-activity-e2e"
+    } else {
+        "Library/Application Support/macos-computer-use/activity"
+    })
+}
+pub fn secure_directory() -> Result<PathBuf, String> {
+    let root = directory();
+    prepare_directory(&root)?;
+    Ok(root)
+}
+
+fn prepare_directory(root: &Path) -> Result<(), String> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(root)
+        .map_err(|e| e.to_string())?;
+    let metadata = root.symlink_metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err("Activity directory cannot be a symlink".into());
+    }
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 pub struct Lock(File);
 impl Lock {
     pub fn acquire(root: &Path) -> Result<Self, String> {
-        fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(root)
-            .map_err(|e| e.to_string())?;
-        let metadata = root.symlink_metadata().map_err(|e| e.to_string())?;
-        if !metadata.is_dir() || metadata.file_type().is_symlink() {
-            return Err("Activity directory cannot be a symlink".into());
-        }
-        fs::set_permissions(root, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        prepare_directory(root)?;
         if let Ok(metadata) = root.join("thumbnails").symlink_metadata()
             && (!metadata.is_dir() || metadata.file_type().is_symlink())
         {
