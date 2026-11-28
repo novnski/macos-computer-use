@@ -59,4 +59,4 @@ Use `git ls-files -z` for the tracked-file census. `./scripts/mcu-dev snapshot` 
 
 [Public capabilities, alternate implementations and retained source callers](capabilities.md)
 
-For within-crate ownership use `./scripts/mcu-dev architecture --modules`. The [module-cycle map](module-cycles.md) explains what the scanner measures and the three unresolved lifecycle designs.
+For within-crate ownership use `./scripts/mcu-dev architecture --modules`. The [module-cycle map](module-cycles.md) explains what the scanner measures and the two remaining lifecycle groups and their verification requirements.

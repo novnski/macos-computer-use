@@ -1,10 +1,10 @@
 # Verification of the governance branch
 
-The [machine-readable index](verification.json) records source commits, fixture receipts, suite exit codes and SHA-256 digests. Each comparison used a private development build or the official host/VM gate on macOS 27 arm64. Paid model benchmarks were outside this run.
+The [first checkpoint](verification.json) and [ownership verification](ownership-verification.json) record source commits, fixture receipts, suite exit codes and SHA-256 digests. Each comparison used a private development build or the official host/VM gate on macOS 27 arm64. Paid model benchmarks were outside this run.
 
 | Boundary | Verified outcome |
 | --- | --- |
-| Cargo and Rust sources | Twelve workspace packages, zero package cycles. The original 497 source files formed eleven explicit named-module groups with cycles. At the signed-distribution checkpoint `c642ea1d`, 500 files formed three. Rustc-accepted source layouts, macro arguments, aliases, recursive includes and negative graph cases were checked. |
+| Cargo and Rust sources | Twelve workspace packages, zero package cycles. The original 497 source files formed eleven explicit named-module groups with cycles. At `c642ea1d`, 500 files formed three. At `dc1e3aea`, 502 files formed two groups of three modules each. Rustc-accepted source layouts, macro arguments, aliases, recursive includes and negative graph cases were checked. |
 | Preference restoration helper | 121 to 24 resolved packages, 19 to 3 directly linked Mach-O libraries. Its 26-case guest suite passed before and after extraction. |
 | Operator storage | Exact ordered reset of 22 values. Clean, legacy and nested settings were exercised on both implementations against real CFPreferences and filesystem storage. Legacy history aliases, opaque plist data and unknown JSON keys survived. |
 | Published tools and packaging | Default, core and full catalogs remained byte-identical. Independent checks cover all 39 full and 16 core tools. The old and new packagers produced the same six executable paths/roles and the same 14-file inventory. Code signing and native distribution verification passed. |
@@ -17,7 +17,27 @@ The [machine-readable index](verification.json) records source commits, fixture 
 - At `c642ea1d`, the official native-distribution guest verified the actual installer returned `signature_adhoc` and left its temporary destination absent. The installed-worker preflight checked that same staged bundle even with a certificate-signed host override. The full matrix selected 101 ordinary suites and stopped before guest startup, with zero executed. An earlier regression attempt stopped during guest grant preparation. Certificate-backed installed-worker acceptance remains open.
 - The full UI, healthy doctor and installation/repair suites did not pass in the private ad-hoc environment. Separate checks confirmed actual setting controls and persistence. They do not certify all UI and installation behavior.
 - Menus and workflows both reached the admission confirmation failure on control and candidate. The engine did return a typed busy response. The later fresh connection was refused. Passive listener telemetry did not record a terminal listener error. This is an open verification issue.
-- The three remaining module groups and their proposed redesigns are described in the [cycle map](module-cycles.md). Source graphs cannot prove behavior through every inferred call or mark the remaining designs complete.
+- The two remaining groups and their required behavioral evidence are in the [cycle map](module-cycles.md).
+
+## Ownership verification at `dc1e3aea`
+
+The native distribution passed with the exact staged bundle in the macOS 27 guest. The same-head installed-worker preflight selected 101 ordinary suites and executed zero. Its ad-hoc signature cannot use the existing certificate-bound permissions. A superseded run at `c2b620e3` passed the individual guest phase but its overall receipt was invalidated when the worktree changed. It is retained as a failed attempt.
+
+The [paired fixture index](ownership-verification.json) identifies each tested binary and its verified reports. The teaching capture fixture originally requested `server` from a bundle containing `mcu-server`; the corrected lookup verified the packaged executable against its manifest.
+
+| Private guest suite | Control | Candidate |
+| --- | --- | --- |
+| `rust-focus-guard` | passed | passed |
+| `rust-operator-ui` | failed | failed |
+| `rust-production` | passed | passed |
+| `rust-saved-workflows` | passed | passed |
+| `teach` | failed | failed |
+| `rust-foreground-lease` | passed | passed |
+| `rust-desktop-space-guard` | passed | passed |
+| `rust-session-owner-crash` | failed | failed |
+| `worker-health` | failed | failed |
+
+The unpacked candidate contains 35,493,887 bytes. The same-day baseline contained 35,412,933 bytes.
 
 ## Repeat
 
