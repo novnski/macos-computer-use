@@ -91,7 +91,7 @@ async function connect(label: string, sessionId: string) {
     env: Object.fromEntries(
       Object.entries({
         ...process.env,
-        MACOS_COMPUTER_USE_MIGRATION_PROBE: "1",
+        MACOS_COMPUTER_USE_MIGRATION_PROBE: "0",
         MACOS_COMPUTER_USE_RUST_CONNECTED_SERVER: "1",
         MACOS_COMPUTER_USE_ENGINE_SOCKET: socket,
         MACOS_COMPUTER_USE_ENGINE_SESSION_ID: sessionId,
