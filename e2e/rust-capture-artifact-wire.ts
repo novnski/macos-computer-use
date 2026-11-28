@@ -23,12 +23,16 @@ function artifacts(value: unknown): Artifact[] {
   const found: Artifact[] = [];
   if (row.artifact && typeof row.artifact === "object")
     found.push(row.artifact as Artifact);
-  for (const key of ["data", "screenshot", "capture", "finalCapture"]) {
-    if (row[key] && !Array.isArray(row[key]))
-      found.push(...artifacts(row[key]));
+  // Step captures precede the batch's final capture in public MCP content.
+  for (const child of [
+    row.data,
+    row.screenshot,
+    ...(Array.isArray(row.steps) ? row.steps : []),
+    row.capture,
+    row.finalCapture,
+  ]) {
+    if (child && !Array.isArray(child)) found.push(...artifacts(child));
   }
-  if (Array.isArray(row.steps))
-    for (const step of row.steps) found.push(...artifacts(step));
   return found;
 }
 
