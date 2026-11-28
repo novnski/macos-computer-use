@@ -1,0 +1,13 @@
+# Architecture decisions
+
+## 1. Separate production ownership from independent verification
+
+**Accepted.** Use Cargo manifests for dependencies, the shipping implementation for behavior, and independent client/fixture contracts for verification. Never eliminate an oracle solely because its expected values match the product. Examples include the pinned public-tool baseline and native fixture state after an action.
+
+**Alternatives considered.** Generating both sides of a contract test from the implementation would hide drift. Keeping separate production lists forces feature additions to update unrelated files. Prefer one production owner and a deliberately separate oracle.
+
+## 2. Preserve proven process and runtime boundaries
+
+**Accepted.** A child process that must restore state after its parent dies needs a separate lifetime. Sharing its data contract does not require a dependency on the entire parent. Conversely, a new crate for every source fragment would distribute implicit state and duplicate admission rules.
+
+The previous engine-envelope extraction was reverted after a measured regression (`05fd314b`, `9ef0818c`). A peer-identity check also broke proxied engines (`8158f5f5`). Future changes to those boundaries require the mixed-owner, proxy and performance evidence applicable to the change.

@@ -1,0 +1,20 @@
+# Architecture governance progress and task pool
+
+Baseline `1441c4bd`. Work on an isolated branch. Each implementation entry needs a real caller, a behavior or build baseline, migrated callers, independent review and verification.
+
+| Area | Finding | Disposition or next evidence |
+| --- | --- | --- |
+| UI, design system | Shipping native menu/settings coexist with design prototypes and historical UI. | Keep product policy in the engine. Audit build/fixture inputs before retiring any design or Swift source. |
+| Business logic, permissions, persistence | Substitution helper imports the whole engine for a single stdio operation. | Invert dependency. Preserve journal version, exact preference types, refusal/cancellation, child lifetime, server fallback and non-macOS behavior. |
+| Public contracts and configuration | Core membership is listed in Rust and in the slim presentation catalog. | Canonicalize membership, preserve published order and byte-level output, keep the test oracle independent. |
+| State and data flow | Engine stores and OS authority have intentionally different ownership. Several same-shaped helpers manipulate observations and frames. | Inspect callers and coordinate conventions before merging. |
+| Error handling and retry | Process transport and domain action refusal use different outcomes. | Keep uncertain delivery and no-replay paths. Do not reopen the reverted envelope extraction from source resemblance alone. |
+| Logging and observability | Separate wire, engine and independent fixture timestamps measure different work. | Preserve the linked interaction receipt and redaction contracts. |
+| Directories, names and shared utilities | `include!` leaves many names in a shared engine namespace. Geometry/window helpers have repeated bodies. | Check complete signatures, boundary behavior and consumers. Prefer existing types when semantics match. |
+| Build and packaging | Native packaging enumerates executables in the stage and inventory paths. Installer and independent release verifiers also have lists. | Unify the producer's layout. Preserve the independently pinned verifier contract. |
+| Test selection | An uncalled TypeScript dependency expander duplicates Rust, and misspelled registry targets can escape detection. | Remove unused paths; validate the suite graph and keep supported explicit aliases. |
+| Legacy implementations | Development suites still select retained and baseline implementations; native-only distribution is an explicit contract. | Establish transitive entrypoint/asset reachability before deletions. Broad retirements or public changes need an explicit product decision. |
+
+## Rounds
+
+- Inventory. Located all 12 workspace packages, their direct dependencies, the signed product/support split and the main state owners. Recorded previous rejected designs and the existing verification paths. The machine census records tracked paths, static references and duplicate candidates; static matches require caller review.
