@@ -217,5 +217,87 @@
       "sha256": "e49293ab82e60b9b6d4b79f4496af280b744699cfe8c6a2ab47de45001a79074"
     }
   },
-  "latestCheckpoint": "stagedFixtures"
+  "latestCheckpoint": "clipboardFixture",
+  "clipboardFixture": {
+    "sourceCommit": "8c0e6db3e3cdc5d43c1cbb54622de39a647291b9",
+    "build": {
+      "outcome": "passed",
+      "resultSha256": "3f85c9e2336a7433db1c0fc63719dd9f6a1f88899d0ff0f1788553e8906d32b1",
+      "guestSha256": "a5d2ff288ab35f26494b975e47cc7541ff753bae886d333f465055d9900d80a0",
+      "phaseMs": {
+        "check": 5280,
+        "rust-check": 4530,
+        "eval-check": 165,
+        "build": 15245,
+        "catalog-check": 99,
+        "guest": 157057,
+        "stop": 240
+      }
+    },
+    "sameEightAliases": true,
+    "clipboard": {
+      "bytes": 118480,
+      "path": "dist/clipboard-bridge",
+      "sha256": "240dec42e7317503b18b0f4429a20f8f4a47f90c6f8dadb251bacc4d84904a7f",
+      "source": "swift:native/Clipboard.swift"
+    },
+    "unsignedSha256": "522e0199c82933429fb0e5e01a0b1412625741cc882134117f822eed455d568a",
+    "oldSignedAndUnsignedMatched": true,
+    "cache": {
+      "coldMs": 1473.0,
+      "warmMs": 146.0,
+      "initialSignedMatchesControl": true,
+      "initialUnsignedMatchesControl": true,
+      "malformedMetadataRebuilt": true,
+      "corruptBinaryRebuilt": true,
+      "sourceChangeInvalidated": true,
+      "compileFailureKeptPreviousReceipt": true,
+      "signingFailureKeptPublishedPair": true,
+      "simultaneousBuilds": 2,
+      "validAfterConcurrentBuild": true,
+      "signing": {
+        "identifier": "dev.novnski.macos-computer-use.clipboard",
+        "flags": "0x2(adhoc)",
+        "team": "not set",
+        "architectures": "arm64"
+      }
+    },
+    "producerChange": {
+      "producerOnlyEditMissedCache": true,
+      "sameSwiftCodeAndSignedBytes": true,
+      "originalKeyRestored": true,
+      "key": "4e400529113553e0c01c48b8b6da9ee373379434996d3f487ddbeb68d01486df",
+      "editedKey": "aea886ea67ce186282d6f889eedf1f3b8f6fbce9939ee012d36541c8797d4a2a"
+    },
+    "concurrentInputs": {
+      "distinctSourceCompilations": 2,
+      "secondWriterWaited": true,
+      "differentSignedDigests": true,
+      "lastSignedMatchesLastUnsigned": true,
+      "lastCacheMatchesLastUnsigned": true
+    },
+    "guest": {
+      "fixtureCommit": "8c0e6db3e3cdc5d43c1cbb54622de39a647291b9",
+      "reportSha256": "933e246665fa8a48f801ac5c15aff20dc2398127f2b97b0630c8e152a1096bfd",
+      "artifactManifestSha256": "c05ed26634a828501ffeb4e03267524481cdeeab864803d4e94f83341d9b1f19",
+      "cases": [
+        {
+          "binary": true,
+          "html": true,
+          "implementation": 0,
+          "invalidWriteRefused": true,
+          "text": true
+        },
+        {
+          "binary": true,
+          "html": true,
+          "implementation": 1,
+          "invalidWriteRefused": true,
+          "text": true
+        }
+      ],
+      "nativePasteboardRestored": true,
+      "passed": true
+    }
+  }
 }

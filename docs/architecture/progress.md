@@ -24,6 +24,8 @@ At `77ef82a7`, the teaching and operator UI groups are resolved. Stored foregrou
 
 Build verification at `0c4e112a` removed a duplicate engine compile from the fixture phase. The changed-source comparison measured 106.7 s before and 25.7 s after. The staged copies at `1459d8a8` save 836,744 bytes against the original fixtures, with the same Mach-O UUIDs as Cargo’s symbol-bearing binaries. [Cargo and guest receipts](build-verification.json)
 
+The active clipboard fixture build moved from TypeScript to the Rust developer driver at `8c0e6db3`. Its historical Swift source remains the independent guest oracle. Both the signed helper and the unsigned debug executable matched the control byte for byte.
+
 ## Rounds
 
 - Inventory. Located all 12 workspace packages, their direct dependencies, the signed product/support split and the main state owners. Recorded previous rejected designs and the existing verification paths. The machine census records tracked paths, static references and duplicate candidates; static matches require caller review.

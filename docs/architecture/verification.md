@@ -51,6 +51,10 @@ At `0c4e112a`, the signed app and E2E fixtures select the same product packages 
 
 The full host build step in the distribution gate took 207.2 s, including 177.7 s building and signing the product. This is a separate measurement. The macOS 27 guest verified the signed distribution and exercised all three generated native fixture executables. After sharing dependencies, the three unstripped examples grew by 109,968 bytes in total. The follow-up at `1459d8a8` strips their staged copies, reducing the original 4,940,768 guest bytes to 4,104,024. With the product code already compiled, the full host build step in the later gate took 15.4 s. The signed product remained 35,493,903 bytes. The guest reverified telemetry, preference restoration and a real engine health response from the smaller executables. All eight aliases kept their ordered paths, source roles and executable modes. Together they fell from 31,706,376 to 30,930,240 bytes. The final ordinary matrix selected 101 suites and stopped before guest startup at the signing identity check. See the [build verification receipt](build-verification.json).
 
+## Clipboard fixture build
+
+At `8c0e6db3`, the native driver produced the same signed and unsigned clipboard executables byte for byte as the previous builder. The macOS 27 guest ran both against AppKit. Each passed text, HTML, binary read/write and invalid-write checks, and the native pasteboard was restored. The host checks also covered cold and warm builds, corrupted cache entries, source-only and producer-only changes, compiler and signer failures, and competing writers using different source inputs. [Build and guest receipts](build-verification.json)
+
 ## Repeat
 
 Run `./scripts/mcu-dev architecture --modules` for the current graph, `bun run check:source` for the source gate, and `bun run check:rust` for Rust formatting and lint. Use `./scripts/mcu-dev plan --suite <name>` for coverage and `bun run vm verify --suite <name>` for the guest. Repeat `--suite` to group related checks. Read the returned session result, individual suite exit and independent fixture receipt. For a distribution-only run, select `native-distribution` alone.
