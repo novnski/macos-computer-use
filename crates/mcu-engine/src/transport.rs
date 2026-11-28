@@ -186,7 +186,10 @@ impl EngineSocketHost {
         let thread = std::thread::Builder::new()
             .name("mcu-engine-host".to_string())
             .spawn(move || {
-                while !thread_stop.load(Ordering::Acquire) {
+                let failure = loop {
+                    if thread_stop.load(Ordering::Acquire) {
+                        break None;
+                    }
                     match listener.accept() {
                         Ok((stream, _)) => {
                             if stream.set_nonblocking(false).is_err() {
@@ -235,15 +238,31 @@ impl EngineSocketHost {
                                     }
                                 });
                             let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, -1) };
-                            if ready < 0
-                                && std::io::Error::last_os_error().kind()
-                                    != std::io::ErrorKind::Interrupted
-                            {
-                                break;
+                            if ready < 0 {
+                                let error = std::io::Error::last_os_error();
+                                if error.kind() != std::io::ErrorKind::Interrupted {
+                                    break Some(("poll", error));
+                                }
                             }
                         }
-                        Err(_) => break,
+                        Err(error) => break Some(("accept", error)),
                     }
+                };
+                if let Some((operation, error)) = failure
+                    && !thread_stop.load(Ordering::Acquire)
+                {
+                    engine
+                        .telemetry
+                        .event(mcu_telemetry::Level::Error, "engine_listener_stopped", None)
+                        .label(
+                            "operation",
+                            mcu_telemetry::SafeLabel::from_static(operation),
+                        )
+                        .count(
+                            "errno",
+                            u64::from(error.raw_os_error().unwrap_or(0).unsigned_abs()),
+                        )
+                        .emit();
                 }
             })
             .map_err(|error| EngineError::Transport(error.to_string()))?;
