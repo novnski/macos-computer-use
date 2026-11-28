@@ -259,31 +259,6 @@ impl MigrationServer {
         self.prepare_artifact_result(name, result, cancellation)
             .await
     }
-
-    pub(super) async fn production_native(
-        &self,
-        name: &str,
-        args: Value,
-        cancellation: CancellationToken,
-    ) -> PublicResult<CallToolResult> {
-        if matches!(
-            name,
-            "macos_click"
-                | "macos_type_text"
-                | "macos_press_key"
-                | "macos_scroll"
-                | "macos_drag"
-                | "macos_move"
-                | "macos_set_value"
-                | "macos_select_text"
-                | "macos_secondary_action"
-                | "macos_context_menu"
-                | "macos_scroll_to"
-        ) {
-            return self.production_action(name, args, cancellation).await;
-        }
-        self.production_read(name, args, cancellation).await
-    }
 }
 
 fn public_response_data(response: EngineResponse) -> PublicResult<Value> {

@@ -1,3 +1,4 @@
+//! Route normalized public tool calls. The action adapter owns native input operation names.
 use super::{
     MigrationServer,
     production::{PublicError, PublicResult, refuse_options, success, target, text},
@@ -8,7 +9,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 impl MigrationServer {
-    pub(super) async fn production_read(
+    pub(super) async fn production_native(
         &self,
         name: &str,
         args: Value,
@@ -283,7 +284,7 @@ impl MigrationServer {
                 result.content.extend(links);
                 Ok(result)
             }
-            _ => Err(PublicError::unsupported(name)),
+            _ => self.production_action(name, args, cancellation).await,
         }
     }
 

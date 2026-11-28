@@ -47,3 +47,9 @@ A checked-in copy of every edge would need to be edited in tandem with each mani
 **Accepted.** For a target read, check the request control, the target's operator policy, and then the intervention state. Menus, waits, workflows and input preparation previously repeated this exact sequence. Each caller still owns the point at which it is invoked and any additional foreground, lease or target-specific checks.
 
 After a key or pointer event is delivered, the same interruption has a different meaning. Native keyboard and pointer paths use one post-dispatch mapping that also checks whether the target has terminated. Retaining separate pre-dispatch and post-dispatch operations preserves no-replay behavior. Combining them under a Boolean mode would make the action boundary harder to inspect.
+
+## 9. Dispatch each public tool name in one adapter
+
+**Accepted.** Route non-input methods directly and delegate the remainder to the input adapter. The adapter selects its concrete operation and rejects an unknown name. Schema validation, action authority, cancellation, error shaping and publication remain on their existing boundaries. Both MCP and the worker compatibility route enter the same dispatcher.
+
+A separate list of input names in front of a second match forced each new action to change two files. Generating another routing table would move that coordination into the generator.
