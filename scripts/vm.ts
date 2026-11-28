@@ -1,3 +1,4 @@
+import { productAppPath } from "./product-entrypoints.js";
 import { benchmarkPlan, runBenchmarkBatch } from "./workflow-benchmark.js";
 import { maintain } from "./workflow-maintain.js";
 import {
@@ -276,6 +277,13 @@ if (action === "help" || action === "--help") {
     }
     if (action === "refresh")
       provenance = await captureBuildProvenance(root, directory, source);
+    if (action === "run" && !focusedDistribution)
+      await step("installed-worker-identity", [
+        resolve(import.meta.dir, "mcu-dev"),
+        "check-installed-worker",
+        "--app",
+        productAppPath(root),
+      ]);
     if (action === "run" || action === "refresh")
       await step("guest", [
         "bun",

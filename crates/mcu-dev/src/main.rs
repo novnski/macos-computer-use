@@ -22,6 +22,7 @@ const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev plan [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
 mcu-dev architecture [--check | --modules]\n\
+mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
@@ -87,6 +88,9 @@ fn run() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&graph)?);
             }
             Ok(())
+        }
+        "check-installed-worker" if rest.len() == 2 && rest[0] == "--app" => {
+            macho::check_installed_worker(&PathBuf::from(&rest[1]))
         }
         "check-catalog" if rest == ["--expected"] => {
             println!(

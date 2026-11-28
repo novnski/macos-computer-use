@@ -1,5 +1,7 @@
 # One reusable macOS 27 VM
 
+Installed-worker verification checks the built app's designated signing requirement before booting the guest. An ad-hoc bundle can use the private `native-distribution` gate. The normal installed-worker suites require their configured certificate-backed identity.
+
 ## Failure contracts (written before implementation)
 
 1. Routine build, test, refresh and benchmark commands must never clone, pull, create or delete a VM.

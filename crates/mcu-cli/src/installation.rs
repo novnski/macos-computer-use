@@ -29,7 +29,11 @@ fn requirement(app: &Path) -> Result<String> {
     let output = runtime::command("/usr/bin/codesign", &["-d", "-r-", str_path(app)?])?;
     let requirement = output
         .lines()
-        .find(|line| line.starts_with("designated =>"))
+        // codesign prefixes the implicit cdhash requirement of an ad-hoc bundle with "# ".
+        // Recognize that specific spelling only to return the existing ad-hoc refusal below.
+        .find(|line| {
+            line.starts_with("designated =>") || line.starts_with("# designated => cdhash ")
+        })
         .ok_or_else(|| {
             Failure::new(
                 "signature_invalid",

@@ -69,6 +69,41 @@ fn output(command: &mut Command) -> Result<String> {
     String::from_utf8(result.stdout).context("Reading tool output")
 }
 
+/// Installed-worker suites require the certificate identity already used by the guest gate.
+pub fn check_installed_worker(app: &Path) -> Result<()> {
+    output(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(app),
+    )?;
+    let info = Command::new("/usr/bin/codesign")
+        .args(["-d", "--verbose=2", "-r-"])
+        .arg(app)
+        .output()?;
+    ensure!(
+        info.status.success(),
+        "cannot inspect installed-worker signing identity"
+    );
+    let lines = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&info.stdout),
+        String::from_utf8_lossy(&info.stderr)
+    );
+    let requirement = lines.lines().find(|line| {
+        line.starts_with("designated => ") || line.starts_with("# designated => cdhash ")
+    });
+    ensure!(
+        !lines.lines().any(|line| line.trim() == "Signature=adhoc")
+            && !requirement.is_some_and(|line| line.contains("cdhash")),
+        "This worker is ad-hoc signed. Installed-worker verification requires a certificate-signed build for its existing guest permissions. Use the focused native-distribution suite to verify this private bundle."
+    );
+    ensure!(
+        requirement.is_some(),
+        "No certificate-backed designated requirement found for installed-worker verification"
+    );
+    Ok(())
+}
+
 pub struct Signer {
     identity: String,
     timestamp: bool,

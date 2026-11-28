@@ -335,6 +335,45 @@ fn protocol(server: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     peer.close()
 }
 
+fn verify_private_installer_refusal(
+    app: &Path,
+    cli: &Path,
+    evidence: &mut Vec<Value>,
+) -> Result<()> {
+    let info = checked(
+        Command::new("/usr/bin/codesign")
+            .args(["-d", "--verbose=3"])
+            .arg(app),
+    )?;
+    if !String::from_utf8_lossy(&info.stderr)
+        .lines()
+        .any(|line| line.trim() == "Signature=adhoc")
+    {
+        return Ok(());
+    }
+    let home = tempfile::tempdir()?;
+    let destination = home.path().join("Applications/Fixture.app");
+    let result = Command::new(cli)
+        .env_clear()
+        .env("HOME", home.path())
+        .arg("install")
+        .arg(app)
+        .arg("--destination")
+        .arg(&destination)
+        .args(["--no-launch", "--json"])
+        .output()?;
+    let reply: Value =
+        serde_json::from_slice(&result.stdout).context("reading installer refusal")?;
+    ensure!(
+        result.status.code() == Some(1)
+            && reply["error"]["code"] == "signature_adhoc"
+            && !destination.exists(),
+        "unexpected ad-hoc installation result: {reply}"
+    );
+    evidence.push(json!({"check":"ad-hoc installation refused","code":reply["error"]["code"],"destinationAbsent":true}));
+    Ok(())
+}
+
 fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     let app = env::var_os("MACOS_COMPUTER_USE_APP_PATH")
         .map(PathBuf::from)
@@ -342,6 +381,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         .canonicalize()?;
     let manifest = package(&app, evidence)?;
     let cli = app.join("Contents/MacOS/mcu");
+    verify_private_installer_refusal(&app, &cli, evidence)?;
     let out = checked(
         Command::new(&cli)
             .args(["version", "--json"])
