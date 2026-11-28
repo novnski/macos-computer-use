@@ -90,7 +90,7 @@ pub(crate) fn marks(
                 || capture
                     .redacted_regions
                     .iter()
-                    .any(|mask| crate::perception_state::intersects(frame, *mask))
+                    .any(|mask| frame.intersects(*mask))
             {
                 continue;
             }
@@ -247,7 +247,7 @@ pub(crate) fn marks(
         !capture
             .redacted_regions
             .iter()
-            .any(|mask| crate::perception_state::intersects(mark.bounds, *mask))
+            .any(|mask| mark.bounds.intersects(*mask))
     });
     if let Some(diagnostics) = &diagnostics {
         diagnostics.marks("fusion-input", &found);

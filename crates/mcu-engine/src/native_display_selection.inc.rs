@@ -67,8 +67,7 @@
 
     fn display_frames_intersect(left: ElementFrame, right: ElementFrame) -> bool {
         right.width > 0.0 && right.height > 0.0
-            && left.x < right.x + right.width && right.x < left.x + left.width
-            && left.y < right.y + right.height && right.y < left.y + left.height
+            && left.intersects(right)
     }
 
     fn display_requested_pids(options: &super::DisplayCaptureOptions, control: &RequestControl) -> Result<Option<HashSet<i32>>, EngineError> {

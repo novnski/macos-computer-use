@@ -44,15 +44,15 @@ pub fn drag(
                 options
                     .points
                     .iter()
-                    .all(|point| frame_contains(frame, point))
+                    .all(|point| frame.contains_point([point.x, point.y]))
             })
             .map(|(id, _)| id.to_string())
             .ok_or_else(|| {
                 // Overlapping windows may both contain the start. Report the earliest point
                 // outside the candidate that contains the longest valid prefix.
                 let index = windows.iter()
-                    .filter(|(_, frame)| frame_contains(frame, &options.points[0]))
-                    .filter_map(|(_, frame)| options.points.iter().position(|point| !frame_contains(frame, point)))
+                    .filter(|(_, frame)| frame.contains_point([options.points[0].x, options.points[0].y]))
+                    .filter_map(|(_, frame)| options.points.iter().position(|point| !frame.contains_point([point.x, point.y])))
                     .max()
                     .unwrap_or(0);
                 drag_outside(index)
@@ -305,11 +305,4 @@ fn drag_steps(path: &[CGPoint], points_per_segment: usize) -> Vec<CGPoint> {
         }
     }
     steps
-}
-
-fn frame_contains(frame: &ElementFrame, point: &PointerPoint) -> bool {
-    point.x >= frame.x
-        && point.y >= frame.y
-        && point.x <= frame.x + frame.width
-        && point.y <= frame.y + frame.height
 }

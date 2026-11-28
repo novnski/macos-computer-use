@@ -185,7 +185,7 @@ fn external_blockers(
             if target.is_some_and(|app| app.pid == window.pid)
                 || !target_windows.iter().any(|candidate| {
                     candidate.order > window.order
-                        && intersects(candidate.bounds, window.bounds)
+                        && candidate.bounds.intersects(window.bounds)
                 })
             {
                 continue;
@@ -418,18 +418,11 @@ fn blocker_relation(
         return (true, "target_is_system_ui".to_string());
     }
     if target_windows.iter().any(|candidate| {
-        candidate.order > window.order && intersects(candidate.bounds, window.bounds)
+        candidate.order > window.order && candidate.bounds.intersects(window.bounds)
     }) {
         return (true, "covers_target_window".to_string());
     }
     (false, "on_screen".to_string())
-}
-
-fn intersects(left: ElementFrame, right: ElementFrame) -> bool {
-    left.x < right.x + right.width
-        && right.x < left.x + left.width
-        && left.y < right.y + right.height
-        && right.y < left.y + left.height
 }
 
 fn blocker_screen_windows() -> Vec<ScreenWindow> {

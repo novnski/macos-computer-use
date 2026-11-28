@@ -131,9 +131,6 @@ impl PerceptionState {
         self.visual.retain(|_, value| value.owner != session);
     }
 }
-pub(crate) fn intersects(a: ElementFrame, b: ElementFrame) -> bool {
-    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-}
 pub(crate) fn clip(a: ElementFrame, b: ElementFrame) -> Option<ElementFrame> {
     let x = a.x.max(b.x);
     let y = a.y.max(b.y);

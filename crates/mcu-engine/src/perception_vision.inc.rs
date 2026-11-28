@@ -199,7 +199,7 @@ fn recognize_image(
         if capture
             .redacted_regions
             .iter()
-            .any(|mask| crate::perception_state::intersects(bounds, *mask))
+            .any(|mask| bounds.intersects(*mask))
         {
             continue;
         }
@@ -234,7 +234,7 @@ fn recognize_image(
                             if !capture
                                 .redacted_regions
                                 .iter()
-                                .any(|mask| crate::perception_state::intersects(bounds, *mask))
+                                .any(|mask| bounds.intersects(*mask))
                             {
                                 words.push(OcrWord {
                                     id: format!("{id}.{}", words.len()),

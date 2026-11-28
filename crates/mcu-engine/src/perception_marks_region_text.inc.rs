@@ -137,7 +137,7 @@ fn recover_contour_words(
             || capture
                 .redacted_regions
                 .iter()
-                .any(|mask| crate::perception_state::intersects(region.bounds, *mask))
+                .any(|mask| region.bounds.intersects(*mask))
             || found
                 .iter()
                 .any(|mark| mark.source == "text" && mark_contains(region.bounds, mark.bounds, 2.0))
@@ -189,7 +189,7 @@ fn recover_contour_words(
             || word.text.chars().filter(|ch| ch.is_alphanumeric()).count() < 2
             || !mark_contains(region.bounds, line.bounds, 2.0)
             || !region.holes.iter().all(|hole| {
-                mark_contains_point(word.bounds, mark_center(*hole))
+                word.bounds.contains_point(hole.center())
                     && mark_contains(word.bounds, *hole, 3.0)
             })
         {

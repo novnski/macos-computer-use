@@ -24,20 +24,11 @@ fn mark_kind(role: &str) -> &'static str {
 fn mark_area(rect: ElementFrame) -> f64 {
     rect.width * rect.height
 }
-fn mark_center(rect: ElementFrame) -> [f64; 2] {
-    [rect.x + rect.width / 2.0, rect.y + rect.height / 2.0]
-}
 fn mark_contains(outer: ElementFrame, inner: ElementFrame, slack: f64) -> bool {
     outer.x - slack <= inner.x
         && outer.y - slack <= inner.y
         && outer.x + outer.width + slack >= inner.x + inner.width
         && outer.y + outer.height + slack >= inner.y + inner.height
-}
-fn mark_contains_point(rect: ElementFrame, point: [f64; 2]) -> bool {
-    point[0] >= rect.x
-        && point[0] <= rect.x + rect.width
-        && point[1] >= rect.y
-        && point[1] <= rect.y + rect.height
 }
 fn mark_iou(a: ElementFrame, b: ElementFrame) -> f64 {
     let intersection = crate::perception_state::clip(a, b).map_or(0.0, mark_area);
@@ -66,8 +57,8 @@ fn mark_text_candidate(line: OcrLine, symbols: &mut Vec<ElementFrame>) -> Visual
         let last = line.words.last().filter(|word| mark_symbol(&word.text));
         for word in [first, last].into_iter().flatten() {
             symbols.push(word.bounds);
-            let center = mark_center(word.bounds);
-            if center[0] < mark_center(bounds)[0] {
+            let center = word.bounds.center();
+            if center[0] < bounds.center()[0] {
                 let right = bounds.x + bounds.width;
                 bounds.x = word.bounds.x + word.bounds.width;
                 bounds.width = (right - bounds.x).max(1.0);
@@ -174,7 +165,7 @@ fn fuse_marks(
         }
         let symbol = symbols.iter().any(|symbol| {
             mark_iou(*symbol, rect) >= 0.25
-                || (mark_contains_point(rect, mark_center(*symbol))
+                || (rect.contains_point(symbol.center())
                     && mark_area(rect) < mark_area(*symbol) * 4.0)
         });
         if !symbol
@@ -213,15 +204,15 @@ fn fuse_marks(
     for shape in candidates {
         mark_checkpoint(control, deadline)?;
         let rect = shape.bounds;
-        let center = mark_center(rect);
+        let center = rect.center();
         if let Some(previous) = merged.iter_mut().find(|other| {
             mark_iou(other.bounds, rect) >= 0.6
                 || (shape.source == "rect"
                     && mark_contains(rect, other.bounds, 2.0)
                     && mark_area(other.bounds) >= mark_area(rect) * 0.2
-                    && (mark_center(other.bounds)[0] - center[0]).abs()
+                    && (other.bounds.center()[0] - center[0]).abs()
                         <= rect.width.max(rect.height) * 0.25
-                    && (mark_center(other.bounds)[1] - center[1]).abs()
+                    && (other.bounds.center()[1] - center[1]).abs()
                         <= rect.width.max(rect.height) * 0.25)
         }) {
             mark_sources(previous, &shape.sources);
@@ -271,7 +262,7 @@ fn fuse_marks(
             .filter(|line| mark_contains(outer.bounds, line.bounds, 2.0))
         {
             if !text_rows.iter().any(|row| {
-                (mark_center(*row)[1] - mark_center(line.bounds)[1]).abs()
+                (row.center()[1] - line.bounds.center()[1]).abs()
                     < (row.height.min(line.bounds.height) / 2.0).max(6.0)
             }) {
                 text_rows.push(line.bounds);
@@ -352,7 +343,7 @@ fn fuse_marks(
     text.retain(|line| {
         controls
             .iter()
-            .filter(|shape| mark_contains_point(line.bounds, mark_center(shape.mark.bounds)))
+            .filter(|shape| line.bounds.contains_point(shape.mark.bounds.center()))
             .take(2)
             .count()
             < 2
@@ -360,12 +351,12 @@ fn fuse_marks(
     let mut text_marks = Vec::new();
     for line in &text {
         mark_checkpoint(control, deadline)?;
-        let center = mark_center(line.bounds);
+        let center = line.bounds.center();
         let inside_shape = controls
             .iter()
             .any(|shape| mark_contains(shape.mark.bounds, line.bounds, 4.0));
         if let Some(existing) = ax.iter_mut().find(|item| {
-            mark_contains_point(item.mark.bounds, center) && (item.absorbs || !inside_shape)
+            item.mark.bounds.contains_point(center) && (item.absorbs || !inside_shape)
         }) {
             if existing.mark.label.is_empty() {
                 existing.mark.label = line.label.clone();
@@ -392,7 +383,7 @@ fn fuse_marks(
         }
         if !ax_text
             .iter()
-            .any(|rect| mark_contains_point(*rect, center))
+            .any(|rect| rect.contains_point(center))
         {
             text_marks.push(FusedMark {
                 mark: line.clone(),
@@ -417,7 +408,7 @@ fn fuse_marks(
             shape.mark.near = text
                 .iter()
                 .filter(|line| {
-                    (mark_center(line.bounds)[1] - mark_center(rect)[1]).abs()
+                    (line.bounds.center()[1] - rect.center()[1]).abs()
                         <= (rect.height / 2.0).max(6.0)
                         && line.bounds.x >= rect.x + rect.width - 2.0
                         && line.bounds.x <= rect.x + rect.width + rect.height + 12.0
@@ -443,7 +434,7 @@ fn fuse_marks(
         });
         ax.truncate(options.max_marks);
     }
-    ax.sort_by(|a, b| mark_center(a.mark.bounds)[1].total_cmp(&mark_center(b.mark.bounds)[1]));
+    ax.sort_by(|a, b| a.mark.bounds.center()[1].total_cmp(&b.mark.bounds.center()[1]));
     let mut rows: Vec<Vec<VisualMark>> = Vec::new();
     for item in ax {
         let mut mark = item.mark;
@@ -452,7 +443,7 @@ fn fuse_marks(
             .last()
             .and_then(|row| row.first())
             .is_some_and(|anchor| {
-                (mark_center(anchor.bounds)[1] - mark_center(mark.bounds)[1]).abs()
+                (anchor.bounds.center()[1] - mark.bounds.center()[1]).abs()
                     < (anchor.bounds.height.min(mark.bounds.height) / 2.0).max(6.0)
             })
         {

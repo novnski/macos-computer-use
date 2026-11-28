@@ -332,6 +332,24 @@ pub struct ElementFrame {
     pub height: f64,
 }
 
+impl ElementFrame {
+    pub(crate) fn center(self) -> [f64; 2] {
+        [self.x + self.width / 2.0, self.y + self.height / 2.0]
+    }
+
+    /// AX hit testing includes points on either edge. Pixel-buffer bounds are separate.
+    pub(crate) fn contains_point(self, point: [f64; 2]) -> bool {
+        point[0] >= self.x && point[0] <= self.x + self.width
+            && point[1] >= self.y && point[1] <= self.y + self.height
+    }
+
+    /// Screen-space overlap uses strict comparisons. Callers validate extents as required.
+    pub(crate) fn intersects(self, other: Self) -> bool {
+        self.x < other.x + other.width && other.x < self.x + self.width
+            && self.y < other.y + other.height && other.y < self.y + self.height
+    }
+}
+
 /// AXPress timed out after its request was attempted. This reports no verified effect.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

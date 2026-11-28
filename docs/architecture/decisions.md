@@ -53,3 +53,7 @@ After a key or pointer event is delivered, the same interruption has a different
 **Accepted.** Route non-input methods directly and delegate the remainder to the input adapter. The adapter selects its concrete operation and rejects an unknown name. Schema validation, action authority, cancellation, error shaping and publication remain on their existing boundaries. Both MCP and the worker compatibility route enter the same dispatcher.
 
 A separate list of input names in front of a second match forced each new action to change two files. Generating another routing table would move that coordination into the generator.
+
+## 10. Keep geometric predicates on their coordinate type
+
+**Accepted.** ElementFrame owns screen-space center, inclusive point membership and strict rectangle overlap. They are distinct operations. Display selection additionally rejects invalid candidate extents. Preserve the existing half-open pixel-buffer bounds, frame clipping, segment intersection and tolerance-based matching in their respective APIs. No new geometry crate is needed for one existing shared type.

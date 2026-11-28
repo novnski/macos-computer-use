@@ -368,7 +368,7 @@ impl LocalEngine {
             .capture
             .redacted_regions
             .iter()
-            .any(|mask| perception_state::intersects(frame, *mask))
+            .any(|mask| frame.intersects(*mask))
         {
             return Err(EngineError::SecureField);
         }

@@ -52,15 +52,6 @@ fn text(row: &ObservedElement) -> &str {
 fn text_row(row: &ObservedElement) -> bool {
     matches!(row.role.as_deref(), Some("AXStaticText" | "AXHeading")) && !text(row).is_empty()
 }
-fn contains(rect: ElementFrame, point: [f64; 2]) -> bool {
-    point[0] >= rect.x
-        && point[0] <= rect.x + rect.width
-        && point[1] >= rect.y
-        && point[1] <= rect.y + rect.height
-}
-fn center(rect: ElementFrame) -> [f64; 2] {
-    [rect.x + rect.width / 2.0, rect.y + rect.height / 2.0]
-}
 pub(crate) fn report(observation: &Observation, marks: Option<&MarksResult>) -> serde_json::Value {
     let Some(window) = observation
         .elements
@@ -134,7 +125,7 @@ pub(crate) fn report(observation: &Observation, marks: Option<&MarksResult>) -> 
     let centers = content
         .iter()
         .filter(|row| interactive(row) || text_row(row))
-        .filter_map(|row| row.frame.map(center))
+        .filter_map(|row| row.frame.map(ElementFrame::center))
         .collect::<Vec<_>>();
     let area = ElementFrame {
         x: window.x,
@@ -201,7 +192,7 @@ pub(crate) fn report(observation: &Observation, marks: Option<&MarksResult>) -> 
         );
         if container {
             if readable.get(row.id.as_str()) != Some(&true)
-                && !centers.iter().any(|point| contains(frame, *point))
+                && !centers.iter().any(|point| frame.contains_point(*point))
             {
                 let share = frame.width * frame.height / (window.width * window.height).max(1.0);
                 if share > opaque {
@@ -220,7 +211,7 @@ pub(crate) fn report(observation: &Observation, marks: Option<&MarksResult>) -> 
                     area.x + (x as f64 + 0.5) * area.width / 24.0,
                     area.y + (y as f64 + 0.5) * area.height / 24.0,
                 ];
-                if contains(frame, point) {
+                if frame.contains_point(point) {
                     coverage[y * 24 + x] = true;
                 }
             }
@@ -268,7 +259,7 @@ pub(crate) fn report(observation: &Observation, marks: Option<&MarksResult>) -> 
         let found = marks
             .marks
             .iter()
-            .filter(|mark| mark.element_id.is_none() && contains(blind, center(mark.bounds)))
+            .filter(|mark| mark.element_id.is_none() && blind.contains_point(mark.bounds.center()))
             .count();
         result["route"] = serde_json::json!(if level == "rich" {
             "ax"

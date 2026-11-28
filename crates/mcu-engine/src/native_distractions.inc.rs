@@ -61,7 +61,7 @@ pub(super) fn foreign_window_distractions(
         let flagged_earlier = flagged.contains(&window.id);
         let overlaps_target = target_windows
             .iter()
-            .any(|target| intersects(target.bounds, window.bounds));
+            .any(|target| target.bounds.intersects(window.bounds));
         let summary = foreign_distraction_summary(
             window, &owner, &windows, &mut budget, &mut remaining_nodes, control,
         );
