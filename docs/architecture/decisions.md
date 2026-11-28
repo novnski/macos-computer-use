@@ -57,3 +57,9 @@ A separate list of input names in front of a second match forced each new action
 ## 10. Keep geometric predicates on their coordinate type
 
 **Accepted.** ElementFrame owns screen-space center, inclusive point membership and strict rectangle overlap. They are distinct operations. Display selection additionally rejects invalid candidate extents. Preserve the existing half-open pixel-buffer bounds, frame clipping, segment intersection and tolerance-based matching in their respective APIs. No new geometry crate is needed for one existing shared type.
+
+## 11. Keep defaults with the store that owns the setting
+
+**Accepted.** CFPreferences owns interface keys. The activity JSON store owns its own defaults, including notice position and retention. Settings read and reset consume those ordered entries. Legacy history keys in the public snapshot and updates remain aliases over activity retention and recording.
+
+An operation spanning both stores is not atomic today. Preserve reset's existing order and per-key readback, so a failed write has the same observable boundary. Rewriting a preferences dictionary or JSON file entirely from defaults would erase opaque keys from older and newer clients.

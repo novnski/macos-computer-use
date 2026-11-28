@@ -53,9 +53,30 @@ fn raw() -> Result<Value, String> {
     }
     Ok(value)
 }
+/// Public activity settings, in the established reset order. Unknown stored keys are retained.
+pub(super) fn defaults() -> &'static [(&'static str, Value)] {
+    static DEFAULTS: std::sync::LazyLock<Vec<(&str, Value)>> = std::sync::LazyLock::new(|| {
+        vec![
+            ("enabled", json!(true)),
+            ("maxAgeDays", json!(30)),
+            ("maxEntries", json!(5000)),
+            ("thumbnails", json!(false)),
+            ("displayAwakeAllowed", json!(false)),
+            ("notices", json!(false)),
+            ("noticePosition", json!("top-center")),
+        ]
+    });
+    &DEFAULTS
+}
+
 pub fn read() -> Result<Value, String> {
     let raw = raw()?;
-    let mut value = json!({"thumbnails":false,"displayAwakeAllowed":false,"notices":false,"noticePosition":"top-center","maxEntries":5000,"maxAgeDays":30,"enabled":true});
+    let mut value = Value::Object(
+        defaults()
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect(),
+    );
     for (key, item) in raw.as_object().expect("validated object") {
         if key == "notices" {
             continue;

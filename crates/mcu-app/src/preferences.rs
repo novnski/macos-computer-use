@@ -96,28 +96,59 @@ fn cf_value(value: &Value) -> Result<CFType, String> {
         _ => return Err("Invalid settings value".into()),
     })
 }
+fn interface_defaults() -> &'static [(&'static str, Value)] {
+    static DEFAULTS: std::sync::LazyLock<Vec<(&str, Value)>> = std::sync::LazyLock::new(|| {
+        vec![
+            ("cursorScale", json!(1.0)),
+            ("cursorColor", json!("wallpaper")),
+            ("cursorLabel", json!("client")),
+            ("cursorThinking", json!(true)),
+            ("clickRipples", json!(true)),
+            ("windowShadow", json!(true)),
+            ("menuBarAlways", json!(false)),
+            ("soundsEnabled", json!(false)),
+            ("soundName", json!("Tink")),
+            ("soundEvents", json!(["finished", "blocked", "stopped"])),
+            ("blockedApps", json!([])),
+            ("blockPasswordManagers", json!(false)),
+            ("blockFinance", json!(false)),
+            ("blockDeveloperTools", json!(false)),
+            ("rustCursorEnabled", json!(true)),
+        ]
+    });
+    &DEFAULTS
+}
+
+const CURSOR_COLORS: &[&str] = &["wallpaper", "accent", "palette"];
+const CURSOR_LABELS: &[&str] = &["client", "client_app", "none"];
+const SOUND_NAMES: &[&str] = &["Tink", "Pop", "Glass", "Purr", "Submarine", "Funk"];
+
+fn validate_choice(key: &str, value: &Value) -> Result<(), String> {
+    let (allowed, error) = match key {
+        "cursorColor" => (CURSOR_COLORS, "Invalid cursor colour"),
+        "cursorLabel" => (CURSOR_LABELS, "Invalid cursor label"),
+        "soundName" => (SOUND_NAMES, "Invalid sound"),
+        _ => return Ok(()),
+    };
+    if allowed.contains(&value.as_str().unwrap_or("")) {
+        Ok(())
+    } else {
+        Err(error.into())
+    }
+}
+
 pub fn read() -> Result<Value, String> {
     let dict = dictionary()?;
-    let mut result = json!({"cursorScale":1.0,"cursorColor":"wallpaper","cursorLabel":"client","cursorThinking":true,"clickRipples":true,"windowShadow":true,"menuBarAlways":false,"soundsEnabled":false,"soundName":"Tink","soundEvents":["finished","blocked","stopped"],"blockedApps":[],"blockPasswordManagers":false,"blockFinance":false,"blockDeveloperTools":false,"rustHistoryDays":30,"rustHistoryEnabled":true,"rustCursorEnabled":true});
-    let keys = result
-        .as_object()
-        .expect("settings defaults")
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
-    for key in keys {
-        if let Some(raw) = dict.find(CFString::new(&key)) {
-            let value = json_value(&raw, 0);
-            if let Some(default) = result.get(&key)
-                && (default.is_boolean() && !value.is_boolean()
-                    || default.is_number() && !value.is_number()
-                    || default.is_array() && !value.is_array()
-                    || default.is_string() && !value.is_string())
-            {
-                continue;
-            }
-            result[&key] = value;
-        }
+    let mut result = json!({});
+    for &(key, ref default) in interface_defaults() {
+        let value = dict
+            .find(CFString::new(key))
+            .map(|raw| json_value(&raw, 0))
+            .filter(|value| {
+                std::mem::discriminant(value) == std::mem::discriminant(default)
+                    && validate_choice(key, value).is_ok()
+            });
+        result[key] = value.unwrap_or_else(|| default.clone());
     }
     let scale = result["cursorScale"]
         .as_f64()
@@ -125,47 +156,12 @@ pub fn read() -> Result<Value, String> {
         .unwrap_or(1.)
         .clamp(0.75, 1.75);
     result["cursorScale"] = json!(scale);
-    for (key, valid, fallback) in [
-        (
-            "cursorColor",
-            &["wallpaper", "accent", "palette"][..],
-            "wallpaper",
-        ),
-        (
-            "cursorLabel",
-            &["client", "client_app", "none"][..],
-            "client",
-        ),
-        (
-            "soundName",
-            &["Tink", "Pop", "Glass", "Purr", "Submarine", "Funk"][..],
-            "Tink",
-        ),
-    ] {
-        if !valid.contains(&result[key].as_str().unwrap_or("")) {
-            result[key] = json!(fallback);
-        }
-    }
     if let Some(rows) = result["blockedApps"].as_array_mut() {
         rows.truncate(500);
     }
     let activity = crate::activity_settings::read()?;
-    if let Some(values) = activity.as_object() {
-        for (key, value) in values {
-            if [
-                "enabled",
-                "maxAgeDays",
-                "maxEntries",
-                "notices",
-                "noticePosition",
-                "thumbnails",
-                "displayAwakeAllowed",
-            ]
-            .contains(&key.as_str())
-            {
-                result[key] = value.clone();
-            }
-        }
+    for &(key, _) in crate::activity_settings::defaults() {
+        result[key] = activity[key].clone();
     }
     result["rustHistoryDays"] = result["maxAgeDays"].clone();
     result["rustHistoryEnabled"] = result["enabled"].clone();
@@ -178,16 +174,9 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
         "rustHistoryEnabled" => "enabled",
         other => other,
     };
-    if [
-        "maxAgeDays",
-        "enabled",
-        "maxEntries",
-        "thumbnails",
-        "displayAwakeAllowed",
-        "notices",
-        "noticePosition",
-    ]
-    .contains(&activity_key)
+    if crate::activity_settings::defaults()
+        .iter()
+        .any(|(name, _)| *name == activity_key)
     {
         crate::activity_settings::update(activity_key, value)?;
         return read();
@@ -200,16 +189,7 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
                 .ok_or("Invalid cursor scale")?;
             value = json!(n.clamp(0.75, 1.75));
         }
-        "cursorColor" => {
-            if !["wallpaper", "accent", "palette"].contains(&value.as_str().unwrap_or("")) {
-                return Err("Invalid cursor colour".into());
-            }
-        }
-        "cursorLabel" => {
-            if !["client", "client_app", "none"].contains(&value.as_str().unwrap_or("")) {
-                return Err("Invalid cursor label".into());
-            }
-        }
+        "cursorColor" | "cursorLabel" | "soundName" => validate_choice(key, &value)?,
         "soundEvents" => {
             let values = value
                 .as_array()
@@ -221,20 +201,6 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
             }) {
                 return Err("Invalid sound event".into());
             }
-        }
-        "soundName" => {
-            if !["Tink", "Pop", "Glass", "Purr", "Submarine", "Funk"]
-                .contains(&value.as_str().unwrap_or(""))
-            {
-                return Err("Invalid sound".into());
-            }
-        }
-        "rustHistoryDays" => {
-            let n = value
-                .as_u64()
-                .filter(|n| *n >= 1 && *n <= 365)
-                .ok_or("Retention must be 1 to 365 days")?;
-            value = json!(n);
         }
         "blockedApps" => {
             let rows = value
@@ -259,7 +225,6 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
         | "blockPasswordManagers"
         | "blockFinance"
         | "blockDeveloperTools"
-        | "rustHistoryEnabled"
         | "rustCursorEnabled" => {
             if !value.is_boolean() {
                 return Err("Expected a switch value".into());
@@ -304,31 +269,11 @@ pub fn update(key: &str, mut value: Value) -> Result<Value, String> {
 }
 /// Reset only keys owned by this app. Unknown/foreign keys and retained history survive.
 pub fn reset() -> Result<(), String> {
-    for (key, value) in [
-        ("cursorScale", json!(1.0)),
-        ("cursorColor", json!("wallpaper")),
-        ("cursorLabel", json!("client")),
-        ("cursorThinking", json!(true)),
-        ("clickRipples", json!(true)),
-        ("windowShadow", json!(true)),
-        ("menuBarAlways", json!(false)),
-        ("soundsEnabled", json!(false)),
-        ("soundName", json!("Tink")),
-        ("soundEvents", json!(["finished", "blocked", "stopped"])),
-        ("blockedApps", json!([])),
-        ("blockPasswordManagers", json!(false)),
-        ("blockFinance", json!(false)),
-        ("blockDeveloperTools", json!(false)),
-        ("rustCursorEnabled", json!(true)),
-        ("enabled", json!(true)),
-        ("maxAgeDays", json!(30)),
-        ("maxEntries", json!(5000)),
-        ("thumbnails", json!(false)),
-        ("displayAwakeAllowed", json!(false)),
-        ("notices", json!(false)),
-        ("noticePosition", json!("top-center")),
-    ] {
-        update(key, value)?;
+    for (key, value) in interface_defaults()
+        .iter()
+        .chain(crate::activity_settings::defaults())
+    {
+        update(key, value.clone())?;
     }
     Ok(())
 }
