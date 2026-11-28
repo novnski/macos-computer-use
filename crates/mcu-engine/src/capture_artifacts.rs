@@ -12,6 +12,9 @@ use std::{
 };
 use uuid::Uuid;
 
+// Production remains disabled until the integrated VM acceptance is recorded.
+pub(crate) const PRODUCTION_ENABLED: bool = false;
+
 #[path = "capture_artifact_files.rs"]
 mod files;
 #[path = "capture_artifact_gate.rs"]

@@ -16,10 +16,7 @@ fn error(message: &str) -> EngineError {
 }
 
 #[cfg(target_os = "macos")]
-pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineError> {
-    if pid <= 0 {
-        return Err(error("A positive kernel process identity is required"));
-    }
+pub(crate) fn bsd_info(pid: i32) -> Result<libc::proc_bsdinfo, Option<i32>> {
     let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     // SAFETY: errno is thread-local. Clear stale errno so only this kernel query can
     // prove ESRCH; other failures must remain unavailable rather than claimed exits.
@@ -38,16 +35,46 @@ pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineEr
         )
     };
     if count != size_of::<libc::proc_bsdinfo>() as i32 {
-        if count <= 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
-            return Err(crate::perception::error(
+        return Err((count <= 0)
+            .then(|| std::io::Error::last_os_error().raw_os_error())
+            .flatten());
+    }
+    // SAFETY: the kernel returned the complete initialized structure.
+    Ok(unsafe { info.assume_init() })
+}
+/// Legacy lock and health receipts encode a saturating microsecond timestamp.
+pub(crate) fn receipt_start(pid: i32) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        let info = bsd_info(pid).ok()?;
+        Some(
+            info.pbi_start_tvsec
+                .saturating_mul(1_000_000)
+                .saturating_add(info.pbi_start_tvusec),
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn process_owner_identity(pid: i32) -> Result<ProcessOwnerIdentity, EngineError> {
+    if pid <= 0 {
+        return Err(error("A positive kernel process identity is required"));
+    }
+    let info = bsd_info(pid).map_err(|errno| {
+        if errno == Some(libc::ESRCH) {
+            crate::perception::error(
                 "session_owner_exited",
                 "The exact kernel process has exited",
-            ));
+            )
+        } else {
+            error("Cannot establish the kernel process start identity")
         }
-        return Err(error("Cannot establish the kernel process start identity"));
-    }
-    // SAFETY: the kernel returned the exact initialized public structure above.
-    let info = unsafe { info.assume_init() };
+    })?;
     // SZOMB from public <sys/proc.h>. A zombie no longer owns executable work.
     if info.pbi_pid != pid as u32 {
         return Err(error("The kernel returned another process identity"));

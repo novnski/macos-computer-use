@@ -9,9 +9,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-// Production remains disabled until the integrated VM acceptance is recorded.
-pub(crate) const PRODUCTION_ENABLED: bool = false;
-
 #[derive(Default)]
 struct RuntimeState {
     store: Option<Arc<CaptureArtifactStore>>,
@@ -207,7 +204,8 @@ impl CaptureArtifactRuntime {
 
 impl LocalEngine {
     pub(crate) fn capture_artifact_enabled(&self) -> bool {
-        PRODUCTION_ENABLED || self.health.capture_artifact_diagnostics_allowed()
+        crate::capture_artifacts::PRODUCTION_ENABLED
+            || self.health.capture_artifact_diagnostics_allowed()
     }
     pub(crate) fn artifact_owner(
         &self,

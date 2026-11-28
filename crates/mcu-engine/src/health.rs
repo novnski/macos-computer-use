@@ -159,7 +159,8 @@ impl HealthState {
                 .map(|configuration| configuration.socket),
             engine_host_capture_ready: AtomicBool::new(false),
             instance: Uuid::new_v4(),
-            process_start: process_start(std::process::id() as i32).unwrap_or(0),
+            process_start: crate::process_owner::receipt_start(std::process::id() as i32)
+                .unwrap_or(0),
             endpoint: Mutex::new(None),
             build_id: build_id(),
         })
@@ -211,7 +212,7 @@ impl HealthState {
                 main_queue_stall_running: record.main_queue_running.load(Ordering::Acquire),
             })
             .collect();
-        let capture_artifacts = crate::capture_artifact_runtime::PRODUCTION_ENABLED
+        let capture_artifacts = crate::capture_artifacts::PRODUCTION_ENABLED
             || self.capture_artifact_diagnostic_ready(inner.ready);
         WorkerHealth {
             pid: std::process::id(),
@@ -309,33 +310,6 @@ impl HealthState {
 }
 fn millis(value: Duration) -> u64 {
     value.as_millis().min(u128::from(u64::MAX)) as u64
-}
-#[cfg(target_os = "macos")]
-pub(crate) fn process_start(pid: i32) -> Option<u64> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let size = std::mem::size_of::<libc::proc_bsdinfo>();
-    let read = unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            info.as_mut_ptr().cast(),
-            size as i32,
-        )
-    };
-    if read as usize != size {
-        return None;
-    }
-    let info = unsafe { info.assume_init() };
-    Some(
-        info.pbi_start_tvsec
-            .saturating_mul(1_000_000)
-            .saturating_add(info.pbi_start_tvusec),
-    )
-}
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn process_start(_pid: i32) -> Option<u64> {
-    None
 }
 fn on_main() -> bool {
     #[cfg(target_os = "macos")]

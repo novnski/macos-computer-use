@@ -60,7 +60,7 @@ pub(super) fn report(args: &Value, control: &RequestControl) -> Result<Value, En
         return app(&path, args);
     }
     let mut apps = Vec::new();
-    for path in installed_apps() {
+    for path in crate::app_inventory::installed_apps() {
         control.check_before_dispatch()?;
         let Ok(Some(data)) = load(&path) else {
             continue;

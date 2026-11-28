@@ -1,5 +1,5 @@
 //! Recovery receipts bind the actual loaded executable and the actual listening endpoint.
-use crate::{EngineError, health};
+use crate::{EngineError, process_owner};
 use serde::{Deserialize, Serialize};
 use std::{
     os::unix::fs::{FileTypeExt, MetadataExt},
@@ -124,7 +124,7 @@ impl OwnerReceipt {
         let pid = std::process::id() as i32;
         Some(Self {
             pid,
-            start: health::process_start(pid)?,
+            start: process_owner::receipt_start(pid)?,
             uid: unsafe { libc::getuid() },
             executable: LoadedExecutable::current()?,
             endpoint,
@@ -135,7 +135,7 @@ impl OwnerReceipt {
         if self.pid <= 0
             || self.pid == std::process::id() as i32
             || self.uid != unsafe { libc::getuid() }
-            || health::process_start(self.pid) != Some(self.start)
+            || process_owner::receipt_start(self.pid) != Some(self.start)
             || !self.endpoint.unchanged()
         {
             return false;
@@ -163,21 +163,7 @@ impl OwnerReceipt {
 }
 #[cfg(target_os = "macos")]
 fn process_uid(pid: i32) -> Option<u32> {
-    let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
-    let size = std::mem::size_of::<libc::proc_bsdinfo>();
-    if unsafe {
-        libc::proc_pidinfo(
-            pid,
-            libc::PROC_PIDTBSDINFO,
-            0,
-            info.as_mut_ptr().cast(),
-            size as i32,
-        )
-    } != size as i32
-    {
-        return None;
-    }
-    Some(unsafe { info.assume_init() }.pbi_uid)
+    Some(process_owner::bsd_info(pid).ok()?.pbi_uid)
 }
 #[cfg(not(target_os = "macos"))]
 fn process_uid(_pid: i32) -> Option<u32> {

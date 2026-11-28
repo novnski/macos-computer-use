@@ -42,7 +42,7 @@ impl LockHealth {
             .request
             .as_ref()
             .and_then(|request| request.owner_receipt());
-        let row = serde_json::json!({"pid":std::process::id(),"start":health::process_start(std::process::id() as i32).unwrap_or(0),"since":now,"lockId":uuid::Uuid::new_v4().to_string(),"owner":owner,"deadline":now.saturating_add(control.remaining().unwrap_or(Duration::from_secs(60)).as_millis().min(u128::from(u64::MAX)) as u64),"method":method,"client":client});
+        let row = serde_json::json!({"pid":std::process::id(),"start":crate::process_owner::receipt_start(std::process::id() as i32).unwrap_or(0),"since":now,"lockId":uuid::Uuid::new_v4().to_string(),"owner":owner,"deadline":now.saturating_add(control.remaining().unwrap_or(Duration::from_secs(60)).as_millis().min(u128::from(u64::MAX)) as u64),"method":method,"client":client});
         let unavailable =
             |error: std::io::Error| EngineError::ActionLockUnavailable(error.to_string());
         let bytes = serde_json::to_vec(&row)
@@ -119,7 +119,7 @@ fn holder(file: &File) -> Option<serde_json::Value> {
     }
     let row: serde_json::Value = serde_json::from_slice(&buffer[..count as usize]).ok()?;
     let pid = i32::try_from(row["pid"].as_u64()?).ok()?;
-    if pid <= 0 || health::process_start(pid)? != row["start"].as_u64()? {
+    if pid <= 0 || crate::process_owner::receipt_start(pid)? != row["start"].as_u64()? {
         return None;
     }
     Some(row)

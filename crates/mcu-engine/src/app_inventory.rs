@@ -1,6 +1,7 @@
 //! Typed, read-only application inventory and shared public projections.
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::{fs, path::PathBuf};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -219,4 +220,29 @@ impl ApplicationInventory {
             })
             .collect()
     }
+}
+
+/// Ordered, bounded bundle directories used by installed-app lookup and App Intents inspection.
+pub(crate) fn installed_apps() -> Vec<PathBuf> {
+    let mut bases = vec![
+        PathBuf::from("/Applications"),
+        PathBuf::from("/Applications/Utilities"),
+        PathBuf::from("/System/Applications"),
+        PathBuf::from("/System/Applications/Utilities"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        bases.push(PathBuf::from(home).join("Applications"));
+    }
+    let mut paths = bases
+        .into_iter()
+        .filter_map(|base| fs::read_dir(base).ok())
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "app"))
+        .take(4096)
+        .collect::<Vec<_>>();
+    paths.sort();
+    paths.dedup();
+    paths
 }

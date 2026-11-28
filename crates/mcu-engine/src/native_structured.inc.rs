@@ -25,7 +25,7 @@ pub(super) fn structured_bundle_path(identity: &str) -> Result<std::path::PathBu
         && let Some(path) = url.path() {
             return Ok(std::path::PathBuf::from(path.to_string()));
         }
-    let mut paths = super::structured::installed_apps()
+    let mut paths = super::app_inventory::installed_apps()
         .into_iter()
         .filter(|path| {
             structured_bundle_info(path).is_ok_and(|info| {
