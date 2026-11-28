@@ -1,16 +1,6 @@
 //! HID idle counters and the verified-VM lease counter trace for foreground leases.
 use super::*;
 
-/// True only in the verified private VM. Diagnostics behind this gate report IDs, counts, codes
-/// and geometry deltas, never titles, values or text.
-pub(crate) fn private_vm_diagnostics() -> bool {
-    std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
-        && crate::private_engine_configuration()
-            .ok()
-            .flatten()
-            .is_some()
-}
-
 pub(super) const LEASE_TRACE_ROWS: usize = 16;
 pub(super) const LEASE_TRACE_INPUT_TYPES: [u32; 16] =
     [1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 22, 23, 24, 25, 26, 27];
@@ -133,18 +123,4 @@ pub(super) fn hid_counter(event_type: u32) -> u32 {
     }
     // SAFETY: read-only query of the HID-system event counter; it takes no pointers.
     unsafe { CGEventSourceCounterForEventType(1, event_type) }
-}
-
-pub(super) fn input_idle_seconds() -> f64 {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventSourceSecondsSinceLastEventType(state_id: i32, event_type: u32) -> f64;
-    }
-    // SAFETY: read-only query for the age of any HID-system input event.
-    let value = unsafe { CGEventSourceSecondsSinceLastEventType(1, u32::MAX) };
-    if value.is_finite() && value >= 0.0 {
-        value
-    } else {
-        0.0
-    }
 }

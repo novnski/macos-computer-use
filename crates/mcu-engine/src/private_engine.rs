@@ -17,6 +17,16 @@ pub struct PrivateEngineConfiguration {
     pub socket: PathBuf,
 }
 
+/// True only in the verified private VM. Diagnostics behind this gate report IDs, counts, codes
+/// and geometry deltas, never titles, values or text.
+pub(crate) fn private_vm_diagnostics() -> bool {
+    std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1")
+        && crate::private_engine_configuration()
+            .ok()
+            .flatten()
+            .is_some()
+}
+
 pub fn private_engine_configuration() -> Result<Option<PrivateEngineConfiguration>, EngineError> {
     let enabled = env::var("MACOS_COMPUTER_USE_PRIVATE_ENGINE").as_deref() == Ok("1");
     if !enabled {

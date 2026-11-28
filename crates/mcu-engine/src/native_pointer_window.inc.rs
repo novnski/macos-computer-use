@@ -127,7 +127,7 @@ pub(super) fn pointer_refusal_diagnostic(
     element_id: &str,
 ) -> EngineError {
     let gate = POINTER_REFUSAL_GATE.with(std::cell::Cell::take);
-    if !matches!(error, EngineError::ElementChanged) || !crate::foreground::private_vm_diagnostics()
+    if !matches!(error, EngineError::ElementChanged) || !crate::private_engine::private_vm_diagnostics()
     {
         return error;
     }

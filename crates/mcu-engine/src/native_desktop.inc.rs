@@ -9,7 +9,7 @@ pub(super) fn desktop_spawn(
     operator: std::sync::Arc<super::operator::OperatorState>,
     interventions: std::sync::Arc<super::intervention::InterventionMonitor>,
     focus: std::sync::Arc<super::focus::FocusGuard>,
-    foreground: std::sync::Arc<super::foreground::ForegroundPolicy>,
+    foreground: std::sync::Arc<super::foreground_policy::ForegroundPolicy>,
     active: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) {
     let _ = std::thread::Builder::new()
@@ -123,7 +123,7 @@ struct DesktopOwner {
     operator: std::sync::Arc<super::operator::OperatorState>,
     interventions: std::sync::Arc<super::intervention::InterventionMonitor>,
     focus: std::sync::Arc<super::focus::FocusGuard>,
-    foreground: std::sync::Arc<super::foreground::ForegroundPolicy>,
+    foreground: std::sync::Arc<super::foreground_policy::ForegroundPolicy>,
     menu_lists: HashMap<String, DesktopMenuList>,
     pending_menus: Vec<(String, DesktopMenuRef)>,
     desk: NativeAgentDesk,
@@ -133,7 +133,7 @@ impl DesktopOwner {
         operator: std::sync::Arc<super::operator::OperatorState>,
         interventions: std::sync::Arc<super::intervention::InterventionMonitor>,
         focus: std::sync::Arc<super::focus::FocusGuard>,
-        foreground: std::sync::Arc<super::foreground::ForegroundPolicy>,
+        foreground: std::sync::Arc<super::foreground_policy::ForegroundPolicy>,
     ) -> Self {
         Self {
             operator,

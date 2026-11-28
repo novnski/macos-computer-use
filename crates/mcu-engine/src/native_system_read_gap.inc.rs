@@ -4,7 +4,7 @@
 static WINDOW_READ_GAP: Mutex<Option<(i32, serde_json::Value)>> = Mutex::new(None);
 
 fn note_window_read_gap(pid: i32, reason: &str, budget: &NativeAxReadBudget, windows: usize) {
-    if !crate::foreground::private_vm_diagnostics() {
+    if !crate::private_engine::private_vm_diagnostics() {
         return;
     }
     let (read, code) = budget.first_structural_failure.unwrap_or((0, 0));

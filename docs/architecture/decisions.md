@@ -101,3 +101,7 @@ AppKit controls, menus, teach panels and sheets send the same typed commands to 
 Process birth and UID reads share the exact-size kernel query. Session enrollment still rejects a mismatched PID and settled zombies. Existing lock and health receipts keep their saturating microsecond encoding. Installed-bundle discovery owns its ordered directory list, cap, sorting and deduplication. Capture capability advertisement and operation both read the production flag on the capture artifact contract.
 
 Native frontmost-process readback and activation now have a single platform owner. The focus guard and foreground lease decide when restoration is allowed. The engine starts the serial desktop owner with its real operator, intervention, focus and background policies. Its registry retains the sender, activity flag and shutdown behavior. This removes the registry’s construction dependency on four unrelated state owners.
+
+## Foreground policy is independent of a foreground lease
+
+The operator’s persisted mode, idle threshold, permission to use the foreground and current idle readback belong to one owner. Desktop menu dispatch and foreground leases both consult it. A lease continues to own temporary focus, action delivery and restoration. The private-VM diagnostic predicate belongs to the existing private-engine configuration owner. The same verified predicate is used at every diagnostic caller.

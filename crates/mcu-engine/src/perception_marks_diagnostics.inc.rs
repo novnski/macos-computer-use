@@ -13,7 +13,7 @@ impl MarkDiagnostics {
         use std::os::unix::fs::{DirBuilderExt, MetadataExt};
         if !annotate
             || std::env::var("MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS").as_deref() != Ok("1")
-            || !crate::foreground::private_vm_diagnostics()
+            || !crate::private_engine::private_vm_diagnostics()
         {
             return None;
         }

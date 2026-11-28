@@ -13,7 +13,7 @@ pub struct LocalEngine {
     interventions: Arc<intervention::InterventionMonitor>,
     operator: Arc<operator::OperatorState>,
     focus_guard: Arc<focus::FocusGuard>,
-    foreground_policy: Arc<foreground::ForegroundPolicy>,
+    foreground_policy: Arc<foreground_policy::ForegroundPolicy>,
     distractions: Arc<distractions::DistractionTracker>,
     recordings: Arc<recording::RecordingRegistry>,
     perception: Arc<Mutex<perception_state::PerceptionState>>,
@@ -39,7 +39,7 @@ impl LocalEngine {
         let operator = Arc::new(operator::OperatorState::default());
         let interventions = Arc::new(intervention::InterventionMonitor::new());
         let focus_guard = focus::FocusGuard::new();
-        let foreground_policy = Arc::new(foreground::ForegroundPolicy::new());
+        let foreground_policy = Arc::new(foreground_policy::ForegroundPolicy::new());
         let desktop = Arc::new(desktop::DesktopRegistry::start(|commands, active| {
             #[cfg(target_os = "macos")]
             native::desktop_spawn(commands, operator.clone(), interventions.clone(), focus_guard.clone(), foreground_policy.clone(), active);

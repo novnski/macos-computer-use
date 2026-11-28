@@ -213,7 +213,7 @@ fn perception_validate_pair(
         );
         // A fixed code naming which title-bar rule refused. VM only; a real client never sees it.
         let titlebar_difference = titlebar_refusal
-            .filter(|_| crate::foreground::private_vm_diagnostics())
+            .filter(|_| crate::private_engine::private_vm_diagnostics())
             .map(|code| format!(", titlebar_publication={code}"))
             .unwrap_or_default();
         let fixture_difference = perception_fixture_unshared_metadata(before, after)

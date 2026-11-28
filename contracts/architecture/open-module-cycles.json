@@ -6,7 +6,6 @@
   ],
   [
     "mcu-engine:lib:mcu_engine::focus",
-    "mcu-engine:lib:mcu_engine::foreground",
     "mcu-engine:lib:mcu_engine::native"
   ]
 ]
