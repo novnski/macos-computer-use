@@ -1,6 +1,7 @@
 // VM-only native engine E2E: retained action options and lifecycle requests, independent fixture
 // state, one-use authority and captured PNG evidence. The harness refuses host execution.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
@@ -72,6 +73,9 @@ try {
   // (docs/features/tool-loop-failure-modes-2.md, tool-loop-verification.md 11f).
   refused(invalid, "file_not_found");
   pass("all documents validate before launch");
+  assert.equal(existsSync(lab.fixturePath), false, "fixture has not launched");
+  const previousPid = frontmostApp().pid;
+  assert(previousPid > 0, "previous frontmost PID is available");
   const started = data<Result>(
     await lab.call({
       method: "start_app",
@@ -86,6 +90,13 @@ try {
     (state) => state.pid === pid,
     "fixture launch",
   );
+  assert.notEqual(pid, previousPid);
+  const afterPid = await eventually(
+    async () => frontmostApp().pid,
+    (current) => current === previousPid,
+    "cold start_app preserves the prior frontmost application",
+  );
+  results.coldLaunchFocus = { previousPid, afterPid, fixturePid: pid };
   pass("absolute app bundle path launches in background");
   const beforeProtectedQuit = (await lab.readFixture()).quitRequests;
   for (const force of [false, true]) {
