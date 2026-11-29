@@ -233,7 +233,7 @@ if (command === "keygen") {
   const { selected, skipped } = selectTasks(
     await loadMacArena(resolve(root, "eval/vendor/MacArena")),
     {
-      family: offlineNative<string>("eval-family", {
+      family: offlineNative<Task["family"]>("eval-family", {
         operation: "family",
         suite,
       }),
