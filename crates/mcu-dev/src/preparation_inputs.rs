@@ -137,36 +137,34 @@ pub(super) fn version(root: &Path, command: &str, args: &[&str]) -> Result<Strin
     read(stdout)
 }
 
-fn lexical(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
+// Follow existing symlink ancestors before interpreting "..", even if the
+// final component is absent. Preserve the separately hashed original link text.
+fn missing_target(path: &Path, depth: usize) -> Result<PathBuf> {
+    ensure!(depth < 64, "dependency link chain is too deep");
+    let mut physical = PathBuf::new();
     for part in path.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
-                result.pop();
+                physical.pop();
             }
-            other => result.push(other.as_os_str()),
+            Component::Normal(name) => {
+                physical.push(name);
+                match fs::symlink_metadata(&physical) {
+                    Ok(meta) if meta.is_symlink() => {
+                        let target = fs::read_link(&physical)?;
+                        physical.pop();
+                        physical = missing_target(&physical.join(target), depth + 1)?;
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            }
+            other => physical.push(other.as_os_str()),
         }
     }
-    result
-}
-
-// Resolve an absent leaf relative to the physical containing directory. A dangling link through
-// an already-redirected ancestor must not make an external tree look local.
-fn missing_target(p: &Path, depth: usize) -> Result<PathBuf> {
-    ensure!(depth < 64, "dependency link chain is too deep");
-    match p.canonicalize() {
-        Ok(path) => Ok(path),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            let parent = p.parent().context("missing dependency parent")?;
-            if fs::symlink_metadata(p).is_ok_and(|m| m.is_symlink()) {
-                return missing_target(&lexical(&parent.join(fs::read_link(p)?)), depth + 1);
-            }
-            Ok(missing_target(parent, depth + 1)?
-                .join(p.file_name().context("missing dependency leaf")?))
-        }
-        Err(e) => Err(e.into()),
-    }
+    Ok(physical)
 }
 
 fn walk_dependencies(base: &Path, path: &Path, hash: &mut Sha256) -> Result<()> {
@@ -184,7 +182,7 @@ fn walk_dependencies(base: &Path, path: &Path, hash: &mut Sha256) -> Result<()> 
         let (target, missing) = match path.canonicalize() {
             Ok(p) => (p, false),
             Err(e) if e.kind() == io::ErrorKind::NotFound => (
-                missing_target(&lexical(&path.parent().unwrap().join(&link)), 0)?,
+                missing_target(&path.parent().unwrap().join(&link), 0)?,
                 true,
             ),
             Err(e) => return Err(e.into()),

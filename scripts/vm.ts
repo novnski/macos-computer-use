@@ -191,6 +191,7 @@ if (action === "help" || action === "--help") {
       ],
       {
         cwd: root,
+        env: { ...process.env },
         stdin: new Blob([
           JSON.stringify({
             directory,
