@@ -221,16 +221,24 @@ impl App {
     pub fn read(&self) -> Result<Value> {
         Ok(serde_json::from_slice(&fs::read(&self.state)?)?)
     }
+    pub fn read_if_present(&self) -> Result<Option<Value>> {
+        match self.read() {
+            Err(e)
+                if e.downcast_ref::<io::Error>()
+                    .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) =>
+            {
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
+    }
     pub fn wait(&self, ms: u64, pred: impl Fn(&Value) -> bool, label: &str) -> Result<Value> {
         let end = Instant::now() + Duration::from_millis(ms);
         loop {
-            match self.read() {
-                Ok(v) if pred(&v) => return Ok(v),
-                Ok(_) => (),
-                Err(e)
-                    if e.downcast_ref::<io::Error>()
-                        .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) => {}
-                Err(e) => return Err(e),
+            if let Some(v) = self.read_if_present()?
+                && pred(&v)
+            {
+                return Ok(v);
             }
             ensure!(Instant::now() < end, "timed out waiting for {label}");
             thread::sleep(Duration::from_millis(25));

@@ -250,8 +250,14 @@ pub(super) fn run(root: &Path, suite: &str) -> Result<()> {
             Fixture::DistractionTarget,
             distractions,
             |lab, report| {
-                report["targetState"] = lab.app.read()?;
-                report["foreignState"] = lab.companion()?.read()?;
+                for (key, app) in [
+                    ("targetState", &lab.app),
+                    ("foreignState", lab.companion()?),
+                ] {
+                    if let Some(value) = app.read_if_present()? {
+                        report[key] = value;
+                    }
+                }
                 Ok(())
             },
         ),
