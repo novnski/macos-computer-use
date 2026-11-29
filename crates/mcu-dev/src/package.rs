@@ -55,7 +55,7 @@ fn recover(destination: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn lock_parent(destination: &Path) -> Result<File> {
+fn lock_parent(destination: &Path) -> Result<File> {
     let directory = File::open(destination.parent().context("missing app directory")?)?;
     // Serialize the two promotion renames even when different checkouts share --out.
     directory
@@ -224,9 +224,11 @@ pub fn build(root: &Path, out: Option<&Path>, skip_build: bool) -> Result<()> {
     )?;
     promote(&app, &destination)?;
     fs::rename(receipt, dir.join(format!("rust-build-{timestamp}.json")))?;
-    println!(
-        "{}",
-        json!({"candidate": destination, "buildId": build_id, "universal": universal, "runtime": "rust"})
-    );
+    let mut result =
+        json!({"candidate":destination,"buildId":build_id,"universal":universal,"runtime":"rust"});
+    if env::var_os("MCU_RECORD_PRODUCT_OUTPUT").as_deref() == Some("1".as_ref()) {
+        result["phaseInventorySha256"] = json!(sha256(&serde_json::to_vec(&files)?));
+    }
+    println!("{result}");
     Ok(())
 }

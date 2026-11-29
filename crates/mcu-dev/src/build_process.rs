@@ -26,11 +26,23 @@ extern "C" fn interrupt(signal: i32) {
         INTERRUPTED.store(signal, SeqCst);
         if group != 0 {
             unsafe {
-                libc::kill(-group, signal);
+                // The Cargo guard forwards TERM/INT into its separate compiler session.
+                // Preserve a caller's HUP exit status while using the guard's shutdown path.
+                let forward = if signal == libc::SIGHUP {
+                    libc::SIGTERM
+                } else {
+                    signal
+                };
+                libc::kill(-group, forward);
                 libc::alarm(10);
             }
         }
     }
+}
+
+pub fn cancellation() -> Option<i32> {
+    let signal = INTERRUPTED.load(SeqCst);
+    (signal != 0).then_some(128 + signal)
 }
 
 pub fn install_signals() -> Result<()> {

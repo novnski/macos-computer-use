@@ -1,18 +1,13 @@
 //! Full build entry point. Only the product command belongs in the release timing receipt.
-use crate::{
-    build_process,
-    build_targets::PRODUCTS,
-    inventory,
-    package::{APP_NAME, lock_parent},
-    provenance,
-};
+use crate::{build_process, build_targets::PRODUCTS, inventory, package::APP_NAME, provenance};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeSet,
     env, fs,
     fs::File,
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::Command,
@@ -24,6 +19,10 @@ const RECEIPT: &str = "build-rust-app-phase.json";
 const MANIFEST: &str = "Contents/Resources/rust-build-manifest.json";
 
 fn slices(file: &Path) -> Result<Vec<String>> {
+    ensure!(
+        build_process::cancellation().is_none(),
+        "product verification cancelled"
+    );
     let output = Command::new("/usr/bin/timeout")
         .args(["-k", "2", "10", "/usr/bin/xcrun", "lipo", "-archs"])
         .arg(file)
@@ -47,12 +46,96 @@ fn slices(file: &Path) -> Result<Vec<String>> {
     Ok(arches)
 }
 
-fn signed_outputs(root: &Path, before: &Value) -> Result<Value> {
+// Older selected checkouts print no inventory hash. Their packager publishes one
+// immutable receipt per build. A concurrent or missing generation is ambiguous.
+fn generations(root: &Path) -> Result<BTreeSet<PathBuf>> {
+    let dir = root.join("build");
+    let mut paths = BTreeSet::new();
+    if dir.try_exists()? {
+        for item in fs::read_dir(dir)? {
+            let path = item?.path();
+            if path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.starts_with("rust-build-") && s.ends_with(".json"))
+            {
+                paths.insert(path);
+            }
+        }
+    }
+    Ok(paths)
+}
+
+fn verify_generation(
+    root: &Path,
+    log: &Path,
+    old: &BTreeSet<PathBuf>,
+    files: &Value,
+) -> Result<()> {
+    let mut log = File::open(log)?;
+    let end = log.metadata()?.len();
+    log.seek(SeekFrom::Start(end.saturating_sub(65536)))?;
+    let mut tail = Vec::new();
+    log.read_to_end(&mut tail)?;
+    let line = tail
+        .split(|&b| b == b'\n')
+        .rfind(|s| !s.is_empty())
+        .context("no product builder result")?;
+    let result: Value =
+        serde_json::from_slice(line).context("invalid final product builder result")?;
+    if let Some(hash) = result.get("phaseInventorySha256") {
+        ensure!(
+            hash.as_str() == Some(&provenance::sha256(&serde_json::to_vec(files)?)),
+            "published bundle differs from the timed child"
+        );
+    } else {
+        let current = generations(root)?;
+        let mut new = current.difference(old);
+        let path = new
+            .next()
+            .context("selected builder did not publish a generation receipt")?;
+        ensure!(
+            new.next().is_none(),
+            "ambiguous concurrent product build receipts"
+        );
+        let generation: Value = serde_json::from_slice(&fs::read(path)?)?;
+        ensure!(
+            generation["ok"] == true
+                && generation["candidate"] == result["candidate"]
+                && generation["buildId"] == result["buildId"]
+                && generation["universal"] == result["universal"]
+                && generation.get("files") == Some(files),
+            "published bundle differs from the timed child receipt"
+        );
+    }
+    Ok(())
+}
+
+fn signed_outputs(
+    root: &Path,
+    before: &Value,
+    log: &Path,
+    old: &BTreeSet<PathBuf>,
+) -> Result<Value> {
     let app = root.join("build").join(APP_NAME);
-    // The packager takes the same lock when promoting a complete bundle.
-    let _bundle = lock_parent(&app)?;
-    let signature = Command::new("/usr/bin/codesign")
-        .args(["--verify", "--deep", "--strict"])
+    let directory = File::open(app.parent().context("missing bundle parent")?)?;
+    directory
+        .try_lock_shared()
+        .context("product bundle is being promoted")?;
+    ensure!(
+        build_process::cancellation().is_none(),
+        "product verification cancelled"
+    );
+    let signature = Command::new("/usr/bin/timeout")
+        .args([
+            "-k",
+            "2",
+            "15",
+            "/usr/bin/codesign",
+            "--verify",
+            "--deep",
+            "--strict",
+        ])
         .arg(&app)
         .output()?;
     ensure!(
@@ -88,6 +171,7 @@ fn signed_outputs(root: &Path, before: &Value) -> Result<Value> {
         "unexpected number of native products"
     );
     let mut files = inventory::files(&app)?;
+    verify_generation(root, log, old, &files)?;
     let rows = files.as_array_mut().context("invalid bundle file list")?;
     // The historical inventory walks sorted directory entries depth first.
     rows.sort_by_cached_key(|row| {
@@ -136,6 +220,19 @@ fn signed_outputs(root: &Path, before: &Value) -> Result<Value> {
     ensure!(
         macho.len() == PRODUCTS.len(),
         "Missing shipped Mach-O evidence"
+    );
+    let universal = env::var_os("MACOS_COMPUTER_USE_UNIVERSAL").as_deref() == Some("1".as_ref());
+    let expected: &[&str] = if universal {
+        &["arm64", "x86_64"]
+    } else if cfg!(target_arch = "aarch64") {
+        &["arm64"]
+    } else {
+        &["x86_64"]
+    };
+    ensure!(
+        manifest["universal"] == universal
+            && common.as_ref().is_some_and(|arches| arches == expected),
+        "Shipped architectures differ from the requested build"
     );
     let hash = |role| {
         rows.iter()
@@ -195,6 +292,7 @@ fn publish(dir: &Path, mut receipt: Value) -> Result<()> {
 
 fn product_phase(root: &Path, command: &mut Command, dir: &Path) -> Result<i32> {
     let dir = phase_directory(dir)?;
+    let old = generations(root)?;
     let before = provenance::summary(root)?;
     let log = dir.join(LOG);
     let output = File::options()
@@ -202,7 +300,10 @@ fn product_phase(root: &Path, command: &mut Command, dir: &Path) -> Result<i32> 
         .create_new(true)
         .mode(0o600)
         .open(&log)?;
-    command.stdout(output.try_clone()?).stderr(output);
+    command
+        .env("MCU_RECORD_PRODUCT_OUTPUT", "1")
+        .stdout(output.try_clone()?)
+        .stderr(output);
     println!(
         "{}",
         json!({"productBuildLog":log,"productBuildReceipt":dir.join(RECEIPT)})
@@ -222,7 +323,7 @@ fn product_phase(root: &Path, command: &mut Command, dir: &Path) -> Result<i32> 
         receipt["sourceAfter"] = after.clone();
         if code == Some(0) {
             ensure!(after == before, "Source changed during product build phase");
-            for (key, value) in signed_outputs(root, &before)?
+            for (key, value) in signed_outputs(root, &before, &log, &old)?
                 .as_object()
                 .context("invalid signed evidence")?
             {
@@ -241,6 +342,9 @@ fn product_phase(root: &Path, command: &mut Command, dir: &Path) -> Result<i32> 
         }
     }
     let code = status?;
+    if let Some(cancelled) = build_process::cancellation() {
+        return Ok(cancelled);
+    }
     if code == 0 {
         evidence?;
     }
