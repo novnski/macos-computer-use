@@ -1,7 +1,9 @@
+mod action_report;
 mod architecture;
 mod artifact_capacity;
 mod build_process;
 mod build_targets;
+mod capture_report;
 mod check_catalog;
 mod check_sources;
 mod clipboard_fixture;
@@ -57,7 +59,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
-mcu-dev eval-catalog | eval-selection | eval-spend | eval-task-list (JSON request on stdin)\n\
+mcu-dev action-report | capture-report | eval-catalog | eval-selection | eval-spend | eval-task-list (JSON request on stdin)\n\
 mcu-dev eval-iteration plan | analyze | events | status | commands [options]\n\
 mcu-dev eval-report --round NAME --out DIR [--previous REPORT] RUN_DIR...\n\
 mcu-dev build-support [--prepare-previous REF]\n\

@@ -13,6 +13,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { offlineNative } from "../eval/lib/offline-native.js";
 import {
   assertUserFocusKept,
   type BackgroundApp,
@@ -24,7 +25,6 @@ import {
   returnedGeneration,
   setFixtureMode,
 } from "./rust-action-bench-readiness.js";
-import { actionPerfReport } from "./rust-action-bench-report.js";
 import { preparePerfRun } from "./rust-action-bench-setup.js";
 import type {
   Action,
@@ -109,7 +109,10 @@ async function persist() {
     resolve(artifact, "result.json"),
     `${JSON.stringify(result, null, 2)}\n`,
   );
-  await writeFile(resolve(artifact, "report.md"), actionPerfReport(result));
+  await writeFile(
+    resolve(artifact, "report.md"),
+    offlineNative<string>("action-report", result),
+  );
 }
 await persist();
 

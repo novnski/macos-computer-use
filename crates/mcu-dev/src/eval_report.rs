@@ -6,7 +6,7 @@
 //!
 //! Writes <out>/report.md (for people) and <out>/report.json (for the next round's comparison).
 //! The output matches `eval/report.ts` at c65e63ee byte for byte, apart from `generatedAt`.
-mod js;
+pub(super) mod js;
 mod json;
 mod markdown;
 mod tasks;
