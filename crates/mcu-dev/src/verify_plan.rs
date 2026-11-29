@@ -178,6 +178,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             "rust-operator-state",
             "rust-observe",
             "rust-drag-slider",
+            "rust-scroll-routing",
             "rust-protected-target",
             "rust-blocklist",
             "rust-distractions",

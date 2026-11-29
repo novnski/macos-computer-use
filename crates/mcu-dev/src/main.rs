@@ -67,7 +67,7 @@ mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-operator-state | rust-foreground-policy | workflow-maintenance | vm-workflow [--artifacts-only] | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | workflow-prepared | rust-foundation | retained-contracts [--only SUITE]\n\
+mcu-dev e2e rust-scroll-routing | rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-operator-state | rust-foreground-policy | workflow-maintenance | vm-workflow [--artifacts-only] | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | workflow-prepared | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
 mcu-dev vm maintain [--plan | --worktree PATH | --retire PATH --approved-sha256 DIGEST]\n\
@@ -397,6 +397,9 @@ fn run() -> Result<()> {
             mcu_e2e::drag_slider::run_with_worker(&root, inventory::suite_worker)
         }
         "e2e" if rest == ["rust-observe"] => mcu_e2e::observe::run(&root),
+        "e2e" if rest == ["rust-scroll-routing"] => {
+            mcu_e2e::scroll_routing::run(&root, inventory::suite_worker)
+        }
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),
         "e2e" if rest == ["workflow-prepared"] => mcu_e2e::workflow_prepared::run(&root),
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),

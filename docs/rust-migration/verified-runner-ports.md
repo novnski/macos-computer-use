@@ -4,6 +4,7 @@ Run `./dist/mcu-dev e2e <obligation>` in the prepared guest. The distribution ve
 
 | Obligation | Acceptance |
 | --- | --- |
+| rust-scroll-routing | [Scroll-routing evidence](compact-1.0-scroll-runner.json). The paired guest verified visible motion, repairs, refusals, cancellation and focus. |
 | rust-engine-lifecycle | [Lifecycle evidence](compact-1.0-gui-runner-evidence.json). The guest verified the 14-request lifecycle sequence, seven cleanup phases, process exit and socket removal. |
 | rust-drag-slider | [Slider evidence](compact-1.0-gui-runner-evidence.json). The independent slider state, cancellation, retained focus and trace checks passed against both implementations. |
 | rust-observe | [Observation evidence](compact-1.0-gui-runner-evidence.json). Both runners read the fixture tree, captured and OCR-checked its window pixels, and preserved focus. |

@@ -1,0 +1,43 @@
+{
+  "scope": "Ordinary rust-scroll-routing suite only",
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preRetirement": {
+    "commit": "f0e13f52c1297f0d32f8dde53c7d5476b76c08ef",
+    "driverSha256": "485392aeffa2db281de3aba7ffb284e3ab3da9da1062f5615c49800c0533ee9d",
+    "suite": "rust-scroll-routing",
+    "outcome": "passed",
+    "checks": [
+      "ok frozen pass exits 0",
+      "ok frozen readbacks equal the expected readbacks",
+      "ok frozen pass leaves no fixture",
+      "ok frozen override refuses",
+      "ok frozen override leaves no fixture",
+      "ok frozen outside-VM refuses",
+      "ok frozen outside-VM leaves no fixture",
+      "ok native pass exits 0",
+      "ok native readbacks equal the expected readbacks",
+      "ok native pass leaves no fixture",
+      "ok native override refuses",
+      "ok native override leaves no fixture",
+      "ok native outside-VM refuses",
+      "ok native outside-VM leaves no fixture",
+      "ok native trace, visible direction and settled readbacks accepted",
+      "ok native host stderr is empty",
+      "ok native server stderr is empty",
+      "ok native foreground policy stayed in the run directory",
+      "ok frozen override names the worker rule",
+      "ok native override names the worker rule and records nothing",
+      "ok native override launched no fixture or host",
+      "ok native outside-VM names the VM rule"
+    ],
+    "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-gui-followup-pre-TMkQPxgg",
+    "manifestSha256": "79d0b6222122c05401e42f9ce79c582ea7c04ecaa79cbf3d6663c222aff50ab7",
+    "entry": "scroll/rust-scroll-routing-verified.json",
+    "checkSha256": "810e3b48785cd426139879a40e28ec48440af0a3be00bcc65ea424c8bb43d79f"
+  },
+  "postRetirement": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/scroll-final/attestation.json",
+    "reproduction": "Pack the scroll-only case with integration/gui-followup-proof/pack.py from the exact clean candidate, stage its verified private package and support driver and run the registered command and frozen comparison in mcu-macos-27."
+  },
+  "remaining": "Window-wait and its explicit expiry entry retain their existing registration and source."
+}

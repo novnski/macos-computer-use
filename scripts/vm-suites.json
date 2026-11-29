@@ -209,7 +209,7 @@
     ["rust-drag-foreground", "bun e2e/rust-drag-foreground.ts"],
     ["rust-drag-slider", "./dist/mcu-dev e2e rust-drag-slider"],
     ["rust-chromium-pointer", "bun e2e/rust-chromium-pointer.ts"],
-    ["rust-scroll-routing", "bun e2e/rust-scroll-routing.ts"],
+    ["rust-scroll-routing", "./dist/mcu-dev e2e rust-scroll-routing"],
     ["rust-pointer-cleanup", "bun e2e/rust-pointer-cleanup.ts"],
     ["rust-pointer-foreground", "bun e2e/rust-pointer-foreground.ts"],
     ["batch", "bun run e2e:batch"],
@@ -250,6 +250,7 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "rust-scroll-routing",
       "workflow-maintenance",
       "rust-engine-lifecycle",
       "rust-drag-slider",

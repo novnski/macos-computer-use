@@ -274,6 +274,12 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         path if path.starts_with("crates/mcu-e2e/src/workflow_maintenance/") => {
             Some("workflow-maintenance")
         }
+        "crates/mcu-e2e/src/scroll_routing.rs" | "e2e/rust-scroll-routing.ts" => {
+            Some("rust-scroll-routing")
+        }
+        path if path.starts_with("crates/mcu-e2e/src/scroll_routing/") => {
+            Some("rust-scroll-routing")
+        }
         "crates/mcu-e2e/src/vm_workflow_artifacts.rs" => Some("vm-workflow"),
         "crates/mcu-e2e/src/build_accounting.rs" => Some("build-accounting"),
         "crates/mcu-e2e/src/ax_preferences.rs" => Some("rust-blocklist"),
@@ -416,6 +422,7 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                     "rust-operator-state",
                     "rust-foreground-policy",
                     "rust-drag-slider",
+                    "rust-scroll-routing",
                 ] {
                     add_suite(&mut suites, name);
                 }
@@ -429,6 +436,7 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 add_suite(&mut suites, "rust-operator-state");
                 add_suite(&mut suites, "rust-observe");
                 add_suite(&mut suites, "rust-drag-slider");
+                add_suite(&mut suites, "rust-scroll-routing");
             }
             if let Some(affected) = ax {
                 for suite in affected
