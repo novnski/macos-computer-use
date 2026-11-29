@@ -1,0 +1,76 @@
+{
+  "scope": "Retirement of the explicitly removed browser scripting surface and its exclusive legacy TypeScript dependencies. No ordinary, explicit, parked, retained or baseline suite registration is removed.",
+  "frozen": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "before": "12c4235db3d8bfa86fd92fdc458bf6ad66917c82",
+  "removedGitBlobs": {
+    "e2e/browser-features.ts": "ec3fb3a5133a4e63da46358d7612be8d56203f72",
+    "e2e/browser-harness.ts": "f44899814d25ad477f023518e7a89fc643c104be",
+    "e2e/rust-browser-api-parity.ts": "015b127e904f404f7d53a86f5c435ab4d1a7d181",
+    "e2e/rust-browser-api-surface.ts": "f93eda259d4768693f570424c6271e999b32f24b",
+    "e2e/rust-browser-api.ts": "68bcbe090caffd2698fb4ad6ad8ed3ce437f3fe8",
+    "e2e/rust-browser-compat-scenarios.ts": "d1069bdffbc51f4239383c2e5e9a566b47a8c26c",
+    "e2e/rust-browser-file-scenarios.ts": "0b25a7b97bc57e3f8998bceb3cdb63134b258ee5",
+    "e2e/rust-browser-handle-scenarios.ts": "a89cae058e3f43bff62bb8b9416741837b886185",
+    "e2e/rust-browser-image-output.ts": "9545023e58e6429d108564a040d6469398a09620",
+    "e2e/rust-browser-snapshot-scenarios.ts": "5619ee285d3f0df19ecaf6c7db801cf3b4e9005d",
+    "src/action-image.ts": "6b0b006624f96eb9b642ec40a3bcbbdb3af9a573",
+    "src/ax-actions.ts": "55db2c74a3d0eb7580b1a5c14771331bd968f031",
+    "src/batch.ts": "8d36735cce6c20dedd64cd5c93e76ddbc49a47fa",
+    "src/blockers.ts": "f97967399ec48904e83bccdaa219bf9b685c11c9",
+    "src/browser-cdp.ts": "95f10d03b27488e702040873a315862defd1946f",
+    "src/browser-dev.ts": "5520139c7a1ed88c1542ad3a5c483462f43325e4",
+    "src/browser-guard.ts": "cb6afb76aab105fe87bd62c4510972e083a694a7",
+    "src/browser-isolated.ts": "cfaad880f1b5efb0b0d903999fdac541f2ebb0d9",
+    "src/browser-privacy.ts": "ba72ce78ae4f3755082b169cd65655188bdb33c3",
+    "src/browser-recording.ts": "104936519e9a5324d6d8811cbb50d2455a9b790d",
+    "src/browser-snapshot.ts": "46fdcae978e76ef4f30f90b27e55d9a2a7b73562",
+    "src/browser-surfaces.ts": "50f9b5eec2958d5b85aac14005cfe2278a786cc6",
+    "src/browser-transfers.ts": "3674e9b058ed8c0162ed6418b7000233e0558420",
+    "src/browser.ts": "b20ab67d30bf3235d59a47333b5d1a23e8e8d70d",
+    "src/consent.ts": "ff3fa8e032ecc5f0a604ce355ba04228fd4be576",
+    "src/cua.ts": "4b5e49e7d3a8c69a02f8ec92ff8040eba3389660",
+    "src/gif.ts": "40f6a241e85d3579025c715d9c986b28ab549095",
+    "src/lease-video.ts": "d5e6f8cefe05b06a8a3302bfd3a8a291cb3e681c",
+    "src/marks.ts": "523c2f83be21cdfd9adc83ab85ffeb5da84b0340",
+    "src/native-actions.ts": "84df2b1defc8230f566e96c4b7f45374a7ac065d",
+    "src/perception.ts": "949b9ae9c391f678b310dadf39d480f965d5c8c2",
+    "src/png-pixel.ts": "a648fe0158c808d92f02b1c325543247381ff261",
+    "src/structured-actions.ts": "55e87dcaeb6ce6cb998924f0dfba83e73b08b3f9",
+    "src/system-ui.ts": "ed6e92288531c688997887e4f7b8c8b4f389a100",
+    "src/teach.ts": "83309de407cf3d3fd117887a5485029200443b61",
+    "src/topology.ts": "f30d240664795ac2766710a919ac3ddd4f3d8d72",
+    "src/waits.ts": "43b89e2dfb17e1afb85747490b0091cccc430cd0",
+    "src/workflow-replay.ts": "ff61be0ecba371a96208402788614f0fe1a3e12a",
+    "src/workflows.ts": "9b7d9e34f0fa0b8797a7ad67f8331e5680d02fd6"
+  },
+  "pre": [
+    {
+      "name": "orphan-e2e-retire-39-pre",
+      "sha256": "61c7417bc7a2e4173bbd633d388874aa9afd5e37c2e3eef9543ced37ecbc896a",
+      "driver": "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+      "checks": 11
+    },
+    {
+      "name": "src-route1-39-graph-pre",
+      "sha256": "8994d0f8455dc6a3d8ba6350a80aff46cf2a3201807406ef8e891638d1de27f9",
+      "driver": "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+      "checks": 201
+    }
+  ],
+  "postReceipts": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts",
+  "postTickets": [
+    "orphan-e2e-retire-39-post",
+    "src-route1-39-graph-post",
+    "package-surface-retirement-39"
+  ],
+  "oracle": "Resolve all retained entry points with the real bundler, compare the module list and bundle digest per entry, confirm registry order/classification and retained fixture bytes, then verify package inventory and frozen whole public catalog bytes.",
+  "retained": "Independent native slider, operator Stop, Chromium-resize and standalone tests with unresolved ownership are retained. The documents keep the historical record and an immutable source reference.",
+  "counts": {
+    "trackedTypeScript": 714,
+    "trackedJavaScript": 3,
+    "srcModules": 7,
+    "ordinary": 101,
+    "nativeRegistered": 23,
+    "knownBunDependent": 81
+  }
+}

@@ -228,8 +228,11 @@ no grant is needed), the Sounds and menu-bar checkboxes, the Timeline, Capture P
 It retains its screenshots. Cursor panels have sharing state none, so they never appear in a capture;
 their readback is `feedback.cursors`. A covered target keeps its shadow and only the cursor hides.
 
-`bun e2e/browser-features.ts` checks that a blocked site is refused at once with `site_blocked_by_user`
-while another tab works. `bun e2e/setup-ui.ts preview` compiles the 2C setup window and the 6C menu
+`bun e2e/browser-features.ts` checked that a blocked site is refused at once with `site_blocked_by_user`
+while another tab works. That check is historical: it drove the browser scripting routes, which were
+retired on 2026-11-25 in `4dede4a5` ([scope decision](../rust-migration/compact-1.0-scope.json)), and
+its source is in Git at `12c4235db3d8bfa86fd92fdc458bf6ad66917c82:e2e/browser-features.ts`.
+`bun e2e/setup-ui.ts preview` compiles the 2C setup window and the 6C menu
 again (its harness was repaired: it no longer compiled on trunk). `bun e2e/activity.ts` and
 `bun e2e/setup-ui.ts live` cover the cursor and menu contracts that did not change. The `live` mode
 is historical: it built the Swift worker, whose sources are in Git at
