@@ -1,0 +1,273 @@
+{
+  "gate": 3,
+  "commands": [
+    "./scripts/mcu-dev vm status",
+    "./scripts/mcu-dev vm check-storage",
+    "./scripts/mcu-dev vm check-target mcu-macos-27"
+  ],
+  "verifiedCommit": "3faa4f3e70d4ff90c660c3e5c8d907d531f34962",
+  "sourceDigest": "b6ab19cd97fd572bd6ed7970e4d02c6591eb6e723973d587fbdf02394f1e31c6",
+  "inputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "predecessor": "29705237f57182d6345f8c1f4e14425cf84db4be",
+    "candidate": "3faa4f3e70d4ff90c660c3e5c8d907d531f34962",
+    "frozenSources": {
+      "scripts/vm.ts": "a3b43651bc7ac96a82a0c4e5af598445fbdef7073f794d0d4e4e03c03bc85ff4",
+      "scripts/workflow-storage.ts": "475ab333419cc3400eaea99a378e64e8a72384c29883afd63d15bbb1d411f764",
+      "scripts/vm-policy.ts": "4d519d7e0ed62411ba216e2671e564f104105aea252cce5e8586a6507c5b9423",
+      "scripts/vm-artifacts.ts": "78efb3ef45429a8e0e5e8d58c885a942965ecb9a1694bb10cc17e6115c5dcef7",
+      "scripts/cargo.py": "3eaea3f2960a65816846966c0ddfae80ebaa5f90afd12fb4ae2ef30772b0a10c"
+    },
+    "archiveSha256": "523e11e02e9778386fb0ab963f85bd19f4fe8a0ac8aebc2e3280826dcd4e1605"
+  },
+  "host": {
+    "commit": "3faa4f3e70d4ff90c660c3e5c8d907d531f34962",
+    "pairs": 5,
+    "timedPairs": 4,
+    "wallMs": {
+      "previous": [
+        6440.2,
+        6481.103,
+        6490.266,
+        6394.985
+      ],
+      "native": [
+        3569.272,
+        3388.925,
+        3608.97,
+        3397.048
+      ]
+    },
+    "medianMs": {
+      "previous": 6460.6515,
+      "native": 3483.16
+    },
+    "worktrees": 6,
+    "ownershipRows": 48,
+    "positiveRows": 25,
+    "machineAllocatedBytes": 86421774336,
+    "independentFreeByteSamples": [
+      {
+        "previous": 831577919488,
+        "native": 831577919488
+      },
+      {
+        "native": 831578451968,
+        "previous": 831578427392
+      },
+      {
+        "previous": 831578427392,
+        "native": 831578427392
+      },
+      {
+        "native": 831578427392,
+        "previous": 831578427392
+      },
+      {
+        "previous": 831578439680,
+        "native": 831578439680
+      }
+    ],
+    "equalExceptVolumeFreeBytes": true,
+    "reportSha256": "dabb75998b8de2d5179bc126a8f59ab8ec8eb51eafc823e2a3f974e42b961090"
+  },
+  "hostPreparationSha256": "36b85acda302e533bcbd6dc467ef555b1252c259727c9140e31e0fb7d8bd0d5f",
+  "guest": {
+    "vm": "mcu-macos-27",
+    "exchange": "compact-vm-storage-status-kNnrcJUz",
+    "driverSha256": "15ae32f4c8c17e9a8f108aac00748bd4f2d0063814c1906a9e4501b534f816c6",
+    "packageServerSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "bundleManifestSha256": "efced54f8c010a577c89fa414c69e89c477377d70028123606368401348a7d63",
+    "caseScriptSha256": "56b3c9ee04ce2424631916ed73c5a0f125215f635013a27362b62c46f6aec392",
+    "verifiedSnapshotSha256": "e47aab4f6ba245c48cb8b177a85fdc25239a8577a22e4d7dd47113bd8320046a",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "controlSha256": "97637194a65842e417695d920f9c35325145bda01b5c944b9a7d5f9fe8eef798"
+  },
+  "controls": {
+    "complete-status": {
+      "rows": 16,
+      "worktrees": 2,
+      "sparseBytes": 8388608,
+      "logicalDiskBytes": 8388608,
+      "liveLinkBytes": 64,
+      "danglingBytes": 0,
+      "retiredBytes": 16384,
+      "rootHardLinks": 2,
+      "compilerMode": {
+        "frozen": [
+          "paths",
+          "totalBytes",
+          "projectBytes",
+          "projectSharedPath",
+          "backend",
+          "freeBytes",
+          "limitBytes",
+          "reservationBytes",
+          "freeFloorBytes",
+          "cacheLimitBytes"
+        ],
+        "previous": [
+          "paths",
+          "totalBytes",
+          "projectBytes",
+          "projectSharedPath",
+          "backend",
+          "freeBytes",
+          "limitBytes",
+          "reservationBytes",
+          "freeFloorBytes",
+          "cacheLimitBytes"
+        ],
+        "compat": [
+          "backend",
+          "cacheLimitBytes",
+          "freeBytes",
+          "freeFloorBytes",
+          "limitBytes",
+          "paths",
+          "projectBytes",
+          "projectSharedPath",
+          "reservationBytes",
+          "totalBytes"
+        ],
+        "native": [
+          "backend",
+          "cacheLimitBytes",
+          "freeBytes",
+          "freeFloorBytes",
+          "limitBytes",
+          "paths",
+          "projectBytes",
+          "projectSharedPath",
+          "reservationBytes",
+          "totalBytes"
+        ]
+      }
+    },
+    "retained-readback": {
+      "legacyScopes": 3,
+      "latest": {
+        "action": "verify",
+        "source": {
+          "commit": "historical"
+        },
+        "extra": [
+          true,
+          null,
+          7
+        ]
+      },
+      "sessions": {
+        "sessionBytes": 8288
+      }
+    },
+    "partial-quota-failures": {
+      "allReportedBothFailures": true,
+      "nativeProblems": [
+        "Error: artifact budget exceeded: store",
+        "Error: session metadata budget exceeded: archive evidence before another run"
+      ]
+    },
+    "exact-ownership-limit": {
+      "limitKiB": 33554432
+    },
+    "ownership-over-limit": {
+      "reason": "evidence exceeds aggregate 32 GiB",
+      "implementations": 4
+    },
+    "aggregate-worktrees": {
+      "oneOverBudgetOwnerAcrossTwoWorktrees": true
+    },
+    "unsupported-target-before-tart": {
+      "reason": "Unmanaged VM",
+      "implementations": 4
+    },
+    "no-inventory-on-unmanaged": {
+      "tartCalls": 0
+    },
+    "healthy-start-preflight": {
+      "canonicalAndShort": true
+    },
+    "another-vm-running": {
+      "reason": "Stop the existing VM first: other-vm",
+      "implementations": 4
+    },
+    "unmanaged-project-disk": {
+      "reason": "Redundant project VM(s): mcu-stale",
+      "implementations": 4
+    },
+    "unavailable-inventory": {
+      "reason": "inventory offline",
+      "implementations": 4
+    },
+    "compiler-unavailable": {
+      "reportsRemainReadable": true
+    },
+    "malformed-latest": {
+      "rejected": true
+    },
+    "real-low-volume-and-aggregate-machine-quota": {
+      "diskBlocksBytes": 33554432,
+      "inventoryRowsAboveThreshold": 8001,
+      "actualVmCreations": 0,
+      "freeBytes": 64708608,
+      "previousTotal": 268435456000,
+      "overBudgetTotal": 268469010432
+    },
+    "sparse-local-disk": {
+      "logicalBytes": 300647710720,
+      "physicalBytes": 16384,
+      "platform": "guest local filesystem"
+    },
+    "inventory-deadline": {
+      "childReaped": true,
+      "seconds": 10.01
+    },
+    "cancel-concurrent-readers": {
+      "exit": 143,
+      "readerPidsReaped": 3,
+      "successOutput": false
+    },
+    "only-tart-list": {
+      "operations": [
+        "list --format json"
+      ]
+    }
+  },
+  "workflows": {
+    "workflow-maintenance": {
+      "checksPerImplementation": 26,
+      "resultHashes": {
+        "previous": "2c3391df31e88e285810ce7fec08ac07d01004aeb3698df062362f88bc341f38",
+        "native": "bd445af0489b5e6480cf50853b948a6b5f13e6904b07bc89066d4b335098a053"
+      }
+    },
+    "workflow-prepared": {
+      "checksPerImplementation": 16,
+      "resultHashes": {
+        "previous": "ab4862862301daf88289e402c1b9b8751b273e5b1ce6479619eeb7571802cc46",
+        "native": "745aacadebdceff5490dff33e15b557e271d240bb398569cbaead3e0d2421aba"
+      }
+    }
+  },
+  "scope": "Read-only status, checkout ownership and start preflight. Ordinary workflow E2Es still use Bun; the legacy compiler status producer was replaced before this batch. Live free bytes change between reads.",
+  "reproduce": {
+    "nativeStatus": "./scripts/mcu-dev vm status",
+    "normalSuites": "bun run vm verify --suite workflow-maintenance --suite workflow-prepared",
+    "paired": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-storage-status/fixed/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\"",
+    "harnessDirectory": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-storage-status/fixed",
+    "harnessHashes": {
+      "host.py": "0ffcdff1a749ab70ba925dd53618b47dab103a256f84bc0659af3c0551b5bb3d",
+      "pack.py": "4c259152dc531a700e2d33538513fa7cd241f036423f884ab46aa71177b32118",
+      "cases.sh": "56b3c9ee04ce2424631916ed73c5a0f125215f635013a27362b62c46f6aec392",
+      "probe.py": "327d7a43822fbca55f3c1bacc5c883f407c3c638a833eed6dc3370665a37e093",
+      "runner/run.sh": "0e3ce56adf50a2e560082299186a3f6984c972c886fb5d5858bd6b06eb1a20bc",
+      "runner/terminal.sh": "4390f3fa10dd459066276edd0f5d7f1999170be976c7af4c3e7d999572cd0604"
+    }
+  },
+  "platformRegression": {
+    "previousCandidate": "f6bff51fd09cbb4d6b8a52d819899a6022d0ab11",
+    "failedExchange": "compact-vm-storage-status-U8fAnjYx",
+    "observed": "The guest could run du but failed to launch the host-only timeout binary. Direct Rust supervision now bounds and reaps each status subprocess. A shared-volume sparse file and a local APFS sparse file can report different block counts; the independent quota oracle uses the actual filesystem allocation."
+  }
+}

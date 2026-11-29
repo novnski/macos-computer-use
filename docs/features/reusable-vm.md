@@ -47,7 +47,7 @@ bun run vm verify --prepared /absolute/session/prepared.json --suite native-acti
 bun run vm run 27 vm-workflow native native-actions  # core + the feature's suites
 bun run vm run 27                                   # full ordinary matrix, sequential
 bun run vm refresh 27                               # existing build; no rebuild
-bun run vm status
+./scripts/mcu-dev vm status
 ```
 
 `run` performs `bun run check`, `bun run check:rust`, `bunx tsc -p eval --noEmit` and
@@ -220,7 +220,7 @@ lab seeds `/Users/admin/mcu/foreground-policy.json` set to `always`.
 Before every boot, the shared policy rejects extra `mcu-*` VM names, aggregate project disk
 allocation above **250 GiB**, or less than **50 GiB** available on the VM volume. It fails
 before launching another guest and never resolves capacity pressure by making a new image.
-`bun run vm status` reports the inventory, measured allocation, free bytes and policy problems.
+`./scripts/mcu-dev vm status` reports the inventory, measured allocation, free bytes and policy problems.
 
 For an explicit audit/retirement of the old layout (no evidence/log deletion):
 
@@ -241,7 +241,7 @@ After an actual owner crash, inspect its logged PID and the guest, stop it, then
 ```sh
 tart stop mcu-macos-27 --timeout 30
 bun run vm recover
-bun run vm status
+./scripts/mcu-dev vm status
 ```
 
 Never replay an uncertain UI action. Observe after recovery. Never delete a VM to fix a stale

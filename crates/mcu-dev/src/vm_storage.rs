@@ -107,12 +107,11 @@ fn allocation(path: &Path) -> Result<u64> {
     }
     // One du per scope preserves hard-link deduplication within, but never across, budgets.
     let bytes = output(Command::new("du").arg("-sk").arg(path), 60, "du")?;
-    let kib = std::str::from_utf8(&bytes)?
-        .split_whitespace()
-        .next()
-        .context("missing du allocation")?
-        .parse::<u64>()?;
-    kib.checked_mul(1024)
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| s.split_whitespace().next())
+        .and_then(|s| s.parse::<u64>().ok())
+        .and_then(|kib| kib.checked_mul(1024))
         .filter(|n| *n < 1 << 53)
         .with_context(|| format!("Cannot account for storage: {}", path.display()))
 }
@@ -283,14 +282,19 @@ pub(super) fn check_target(version: &str, vm: &str) -> Result<()> {
     Ok(())
 }
 fn compiler(root: &Path) -> Result<Value> {
-    let result = read(
+    let measured = read(
         Command::new(env::current_exe()?)
             .current_dir(root)
             .args(["cargo", "--source-checkout"])
             .arg(root)
             .args(["--", "--status"]),
         60,
-    )?;
+    );
+    let result = match measured {
+        Ok(result) => result,
+        Err(error) if super::build_process::cancellation().is_some() => return Err(error),
+        Err(error) => return Ok(json!({"unavailable":format!("{error:#}")})),
+    };
     if result.code == 0 {
         return Ok(serde_json::from_slice(&result.stdout)?);
     }

@@ -29,6 +29,7 @@ Add `--base <commit>` to compare that revision with staged, unstaged and untrack
 To execute the preview, use `bun run vm verify` with the same selectors, checkout contents
 and resolved `baseCommit`. `--all` selects the full ordinary matrix. List the ordered
 guest commands with `./scripts/mcu-dev vm suite-map` or include excluded suites with `--all`.
+Use `./scripts/mcu-dev vm status` to inspect VM readiness, checkout storage budgets and the latest session receipt.
 The [native interaction loop](docs/features/interaction-loop.md) measures one public observe, click and independent readback against the app-owned engine.
 Performance lanes require explicit approval and a cost cap. Each session retains
 source and build receipts and timings. All worktrees use the same macOS 27 VM.

@@ -3,10 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
-  statfsSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -60,45 +57,6 @@ export function vmInventory(): VmRow[] {
   if (result.exitCode !== 0)
     throw new Error(`tart inventory failed: ${result.stderr.toString()}`);
   return JSON.parse(result.stdout.toString());
-}
-
-export function vmStorage() {
-  const inventory = vmInventory();
-  const directory = realpathSync(
-    process.env.TART_HOME ?? resolve(homedir(), ".tart"),
-  );
-  const allowed = new Set(vmVersions.map((version) => managedVm(version)));
-  const project = inventory.filter((row) => row.Name.startsWith("mcu-"));
-  const unexpected = project.filter((row) => !allowed.has(row.Name));
-  const allocatedBytes = project.reduce(
-    (sum, row) =>
-      sum +
-      statSync(resolve(directory, "vms", row.Name, "disk.img")).blocks * 512,
-    0,
-  );
-  const fs = statfsSync(directory);
-  const freeBytes = fs.bavail * fs.bsize;
-  const problems: string[] = [];
-  if (unexpected.length)
-    problems.push(
-      `Redundant project VM(s): ${unexpected.map((row) => row.Name).join(", ")}`,
-    );
-  if (allocatedBytes > 250 * 2 ** 30)
-    problems.push(
-      "Project VM disks exceed the 250 GiB storage budget; prune guest-generated data in place",
-    );
-  if (freeBytes < 50 * 2 ** 30)
-    problems.push(
-      "Less than 50 GiB free on the VM volume; reclaim storage before testing",
-    );
-  return {
-    inventory,
-    allocatedBytes,
-    freeBytes,
-    budgetGiB: 250,
-    reserveGiB: 50,
-    problems,
-  };
 }
 
 export function assertOnlyTargetRunning(vm: string) {

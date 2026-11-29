@@ -1,6 +1,6 @@
 # Workflow maintenance
 
-Use `bun run vm status`, `bun run vm verify`, and `bun run vm maintain --plan`.
+Use `./scripts/mcu-dev vm status`, `bun run vm verify`, and `bun run vm maintain --plan`.
 The existing `run`, `refresh`, `stop`, recovery and capped benchmark commands remain available.
 Read [VM recovery and invariants](reusable-vm.md) before VM operations.
 
