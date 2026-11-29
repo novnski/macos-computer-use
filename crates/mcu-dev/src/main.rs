@@ -41,7 +41,7 @@ mcu-dev check-staged-size\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
+mcu-dev e2e rust-actions | rust-press | rust-read-budget | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -233,6 +233,15 @@ fn run() -> Result<()> {
             Ok(())
         }
         "__build-accounting-writer" if rest.is_empty() => mcu_e2e::build_accounting::writer(),
+        "e2e"
+            if rest.len() == 1
+                && matches!(
+                    rest[0].as_str(),
+                    "rust-actions" | "rust-press" | "rust-read-budget"
+                ) =>
+        {
+            mcu_e2e::ax_suites::run(&root, &rest[0])
+        }
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {

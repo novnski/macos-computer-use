@@ -225,6 +225,9 @@ pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
 fn implementation_suite(path: &str) -> Option<&'static str> {
     match path {
         "crates/mcu-e2e/src/build_accounting.rs" => Some("build-accounting"),
+        "crates/mcu-e2e/src/ax_actions.rs" => Some("rust-actions"),
+        "crates/mcu-e2e/src/ax_press.rs" => Some("rust-press"),
+        "crates/mcu-e2e/src/ax_read_budget.rs" => Some("rust-read-budget"),
         "crates/mcu-e2e/src/retained.rs" => Some("retained-contracts"),
         "crates/mcu-e2e/src/foundation.rs" => Some("rust-foundation"),
         "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs" => {
@@ -329,6 +332,15 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
         let entrypoints = registry.entrypoints(&ordinary, &package_scripts(root)?);
         for path in &changed {
             if path == "README.md" || path.starts_with("docs/") {
+                continue;
+            }
+            if matches!(
+                path.as_str(),
+                "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_suites.rs"
+            ) {
+                for suite in ["rust-actions", "rust-press", "rust-read-budget"] {
+                    add_suite(&mut suites, suite);
+                }
                 continue;
             }
             if let Some(name) = implementation_suite(path)

@@ -95,35 +95,88 @@ impl Mcp {
         }
     }
 
-    pub fn request(&mut self, method: &str, params: Value) -> Result<Value> {
-        let start = Instant::now();
-        let deadline = start + self.timeout;
-        self.id += 1;
+    fn begin(&mut self, method: &str, params: Value, deadline: Instant) -> Result<u32> {
+        self.id = self.id.checked_add(1).context("MCP request ID overflow")?;
         self.send_until(
             json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}),
-            deadline.min(start + self.write_timeout),
+            deadline.min(Instant::now() + self.write_timeout),
         )?;
+        Ok(self.id)
+    }
+    fn response(&mut self, method: &str, deadline: Instant) -> Result<(u64, Value)> {
         loop {
-            let line = self.frame(method, deadline)?;
-            let row: Value = serde_json::from_slice(&line)?;
+            let row: Value = serde_json::from_slice(&self.frame(method, deadline)?)?;
             ensure!(
                 row["jsonrpc"] == "2.0",
                 "invalid JSON-RPC version for {method}"
             );
-            if row["id"] == self.id {
-                let success =
-                    row.get("result").is_some_and(Value::is_object) && row.get("error").is_none();
-                let failure = row.get("result").is_none()
-                    && row["error"]["code"].is_i64()
-                    && row["error"]["message"].is_string();
-                ensure!(success || failure, "invalid JSON-RPC response for {method}");
-                return Ok(row);
+            if row.get("id").is_none() && row["method"].is_string() {
+                continue;
             }
-            ensure!(
-                row.get("id").is_none() && row["method"].is_string(),
-                "unexpected MCP frame while waiting for {method}"
+            let id = row["id"]
+                .as_u64()
+                .context("unexpected MCP frame without request ID")?;
+            let success =
+                row.get("result").is_some_and(Value::is_object) && row.get("error").is_none();
+            let failure = row.get("result").is_none()
+                && row["error"]["code"].is_i64()
+                && row["error"]["message"].is_string();
+            ensure!(success || failure, "invalid JSON-RPC response for {method}");
+            return Ok((id, row));
+        }
+    }
+    pub(super) fn initialize(&mut self, client: &str) -> Result<()> {
+        let hello = self.request("initialize",json!({"protocolVersion":"2025-11-25","clientInfo":{"name":client,"version":"1"},"capabilities":{}}))?;
+        let init = hello.get("result").context("MCP initialization failed")?;
+        ensure!(
+            matches!(
+                init["protocolVersion"].as_str(),
+                Some("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05" | "2024-10-07")
+            ) && init["serverInfo"]["name"].is_string()
+                && init["serverInfo"]["version"].is_string()
+                && init["capabilities"]["tools"].is_object(),
+            "invalid MCP initialization"
+        );
+        self.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        Ok(())
+    }
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        let deadline = Instant::now() + self.timeout;
+        let expected = self.begin(method, params, deadline)?;
+        let (id, row) = self.response(method, deadline)?;
+        ensure!(
+            id == u64::from(expected),
+            "unexpected MCP frame while waiting for {method}"
+        );
+        Ok(row)
+    }
+    /// Submit both calls on the same session before reading either reply.
+    pub(super) fn concurrent_tools(&mut self, name: &str, args: Value) -> Result<[Value; 2]> {
+        let deadline = Instant::now() + self.timeout;
+        let params = json!({"name":name,"arguments":args});
+        let ids = [
+            self.begin("tools/call", params.clone(), deadline)?,
+            self.begin("tools/call", params, deadline)?,
+        ];
+        let mut replies = [None, None];
+        for _ in 0..2 {
+            let (id, row) = self.response("tools/call", deadline)?;
+            let slot = ids
+                .iter()
+                .position(|x| u64::from(*x) == id)
+                .context("unknown concurrent reply ID")?;
+            ensure!(replies[slot].is_none(), "duplicate concurrent reply ID");
+            replies[slot] = Some(
+                row.get("result")
+                    .context("concurrent tool protocol error")?
+                    .clone(),
             );
         }
+        let [a, b] = replies;
+        Ok([
+            a.context("first reply missing")?,
+            b.context("second reply missing")?,
+        ])
     }
 
     /// Collect the whole negotiated catalog in wire order, including subsequent pages.
