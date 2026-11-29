@@ -264,6 +264,9 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
             Some("rust-capture-confirmation")
         }
         "crates/mcu-substitution-guard/src/preferences.inc.rs" => Some("rust-type-text-d3"),
+        "crates/mcu-dev/src/vm_lease.rs" | "crates/mcu-dev/src/vm_maintain.rs" => {
+            Some("workflow-maintenance")
+        }
         "crates/mcu-dev/src/vm_storage.rs" => Some("workflow-prepared"),
         "crates/mcu-dev/src/preparation_inputs.rs" | "crates/mcu-dev/src/vm_plan.rs" => {
             Some("workflow-prepared")
@@ -275,7 +278,7 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
     }
 }
 
-fn receipt_path(path: &str) -> Result<PathBuf> {
+pub(super) fn absolute_path(path: &str) -> Result<PathBuf> {
     // Resolve relative to the invoking operator, before the receipt exists on disk.
     let mut resolved = PathBuf::new();
     for part in std::env::current_dir()?.join(path).components() {
@@ -322,7 +325,7 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                     .filter(|s| !s.is_empty() && !s.starts_with("--"));
                 let error = "--prepared requires one preparation receipt path";
                 ensure!(prepared.is_none(), "{error}");
-                prepared = Some(receipt_path(path.context(error)?)?);
+                prepared = Some(absolute_path(path.context(error)?)?);
             }
             "--suite" => {
                 let name = args.next().unwrap_or("undefined");

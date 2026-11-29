@@ -1,4 +1,4 @@
-//! Read-only projections used by the VM coordinator and by agents before starting a session.
+//! Native VM coordinator commands.
 use super::{provenance, selection, vm_storage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,9 @@ fn preview(root: &Path, args: &[String]) -> Result<Preview> {
 
 pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     match args.split_first() {
+        Some((action, flags)) if action == "maintain" => {
+            super::vm_maintain::run(&workflow_root(root)?, &inputs()?.vm_version, flags)
+        }
         Some((action, [])) if action == "status" => {
             vm_storage::status(&workflow_root(root)?, &inputs()?.vm_version)
         }
@@ -108,7 +111,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             selection::print_suite_map(!flags.is_empty())
         }
         _ => bail!(
-            "usage: mcu-dev vm status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]"
+            "usage: mcu-dev vm maintain [options] | status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]"
         ),
     }
 }

@@ -1,7 +1,7 @@
 import { nativeWorkerBundle } from "./product-entrypoints.js";
 import { benchmarkPlan, runBenchmarkBatch } from "./workflow-benchmark.js";
-import { maintain } from "./workflow-maintain.js";
 import {
+  nativeResult,
   sourceIdentity,
   verificationPlan,
   workflowRoot,
@@ -103,7 +103,13 @@ if (action === "help" || action === "--help") {
 } else if (action === "status") {
   console.log(JSON.stringify(await storageOverview(root), null, 2));
 } else if (action === "maintain") {
-  await maintain(root, process.argv.slice(3));
+  console.log(
+    JSON.stringify(
+      nativeResult("vm", root, ["maintain", ...process.argv.slice(3)]),
+      null,
+      2,
+    ),
+  );
 } else if (action === "recover") {
   recoverVmLease();
   console.log("No live owner/VM; stale workflow lease removed.");

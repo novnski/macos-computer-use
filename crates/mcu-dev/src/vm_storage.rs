@@ -81,16 +81,15 @@ fn output(command: &mut Command, seconds: u64, label: &str) -> Result<Vec<u8>> {
     );
     Ok(result.stdout)
 }
-fn worktrees(root: &Path) -> Result<Vec<PathBuf>> {
-    let data = output(
-        Command::new("git")
-            .env_remove("ANTHROPIC_API_KEY")
-            .arg("-C")
-            .arg(root)
-            .args(["worktree", "list", "--porcelain", "-z"]),
+pub(super) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    output(
+        Command::new("git").arg("-C").arg(root).args(args),
         30,
-        "listing Git worktrees",
-    )?;
+        "Git worktree query",
+    )
+}
+pub(super) fn worktrees(root: &Path) -> Result<Vec<PathBuf>> {
+    let data = git(root, &["worktree", "list", "--porcelain", "-z"])?;
     Ok(data
         .split(|b| *b == 0)
         .filter_map(|line| line.strip_prefix(b"worktree "))
@@ -191,13 +190,16 @@ struct Machines {
     reserve_gi_b: u64,
     problems: Vec<String>,
 }
-fn machines(version: &str) -> Result<Machines> {
+pub(super) fn inventory() -> Result<Vec<Value>> {
     let data = output(
         Command::new("tart").args(["list", "--format", "json"]),
         10,
         "tart inventory failed",
     )?;
-    let inventory: Vec<Value> = serde_json::from_slice(&data)?;
+    Ok(serde_json::from_slice(&data)?)
+}
+fn machines(version: &str) -> Result<Machines> {
+    let inventory = inventory()?;
     let home = env::var_os("TART_HOME")
         .map(PathBuf::from)
         .or_else(|| env::home_dir().map(|p| p.join(".tart")))
@@ -312,15 +314,14 @@ fn measured(result: Result<Value>, problems: &mut Vec<String>) -> Value {
         }
     }
 }
-pub(super) fn status(root: &Path, version: &str) -> Result<()> {
+pub(super) fn overview(root: &Path, version: &str, roots: &[PathBuf]) -> Result<Value> {
     let state = env::home_dir()
         .context("missing home directory")?
         .join("Library/Caches/mcu-vm");
-    let roots = worktrees(root)?;
     let (mut owned, compiler, machines) = thread::scope(|scope| -> Result<_> {
         let vm_task = scope.spawn(|| machines(version));
         let compiler_task = scope.spawn(|| compiler(root));
-        let owned = ownership(&roots)?;
+        let owned = ownership(roots)?;
         let compiler = compiler_task
             .join()
             .map_err(|_| anyhow::anyhow!("compiler status interrupted"))??;
@@ -396,6 +397,12 @@ pub(super) fn status(root: &Path, version: &str) -> Result<()> {
         "latest": latest,
         "nextActions": next,
     });
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(report)
+}
+pub(super) fn status(root: &Path, version: &str) -> Result<()> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&overview(root, version, &worktrees(root)?)?)?
+    );
     Ok(())
 }

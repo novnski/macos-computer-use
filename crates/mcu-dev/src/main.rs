@@ -29,6 +29,8 @@ mod support_build;
 mod upgrade_inputs;
 mod verify_native;
 mod verify_plan;
+mod vm_lease;
+mod vm_maintain;
 mod vm_plan;
 mod vm_report;
 mod vm_result_log;
@@ -60,6 +62,7 @@ mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev e2e rust-operator-state | rust-foreground-policy | vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
+mcu-dev vm maintain [--plan | --worktree PATH | --retire PATH --approved-sha256 DIGEST]\n\
 mcu-dev vm status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\
 mcu-dev vm-report DIRECTORY\n\
 mcu-dev snapshot\n\
@@ -111,10 +114,12 @@ fn run() -> Result<()> {
     match command.as_str() {
         "artifacts" => artifact_capacity::run(&rest),
         "vm" => {
-            if rest
-                .first()
-                .is_some_and(|s| matches!(s.as_str(), "status" | "check-storage" | "check-target"))
-            {
+            if rest.first().is_some_and(|s| {
+                matches!(
+                    s.as_str(),
+                    "status" | "check-storage" | "check-target" | "maintain"
+                )
+            }) {
                 build_process::install_signals()?;
             }
             let result = vm_plan::run(&root, &rest);
