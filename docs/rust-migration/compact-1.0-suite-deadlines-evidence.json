@@ -1,0 +1,187 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "predecessorCommit": "89df7fb299ca2de80adc58a23dd61af81f0f1fed",
+  "candidateCommit": "00e76e26934968e5c34c79f9b6f12e1bd7db17e5",
+  "owner": "mcu-dev",
+  "obligation": "Normal guest suite deadline enforcement, shell exit and output preservation, timeout policies and descendant enumeration used by the marks supervisor.",
+  "retiredControl": {
+    "path": "scripts/vm-suite-timeout.ts",
+    "sha256": "ecf3d3b6832c68c6f8ae9fe60d2ac563c042ee76a12afbabf11bc7a7bb335aa7",
+    "unchangedThroughPredecessor": true
+  },
+  "nativeEntryPoints": [
+    "mcu-dev suite-timeout SECONDS SUITE COMMAND",
+    "mcu-dev suite-limits",
+    "mcu-dev suite-descendants PID"
+  ],
+  "interop": {
+    "file": "crates/mcu-dev/src/process_snapshot.c",
+    "caller": "crates/mcu-dev/src/suite_timeout.rs::descendants",
+    "purpose": "Read PID, parent PID and microsecond start identity together in the Darwin SDK kinfo_proc layout. Rust walks the captured graph and rechecks the live identity before signalling. The entry is compiled into the developer executable.",
+    "sourceSha256": "a09cb11c83bf853ffe519c0ef836ecd8bfe492b8a9af1be9a2cd9f6939e055c5"
+  },
+  "cleanCheckout": {
+    "commit": "00e76e26934968e5c34c79f9b6f12e1bd7db17e5",
+    "excludedExecutables": [
+      "bun",
+      "node",
+      "npm",
+      "npx",
+      "tsc",
+      "python3"
+    ],
+    "limits-None": {
+      "ordinary": 1200,
+      "explicit": 10800
+    },
+    "limits-0x10": {
+      "ordinary": 16,
+      "explicit": 16
+    },
+    "hostRefusal": 64,
+    "driverSha256": "166f8e675b4c263c8b91886dd488a31dd6a96535bc61c400df274a5f8ec76bb9",
+    "architecture": "arm64",
+    "toolchainWarning": "The pinned toolchain reported an optional rust-objcopy debug-stripping warning while linking the development build script. Build and driver entry-point checks passed."
+  },
+  "hostPreparation": {
+    "sourceCommit": "00e76e26934968e5c34c79f9b6f12e1bd7db17e5",
+    "sourceDigest": "94f1d263ee5be1118f32006c59fa9b024451f0dcff9e92c43d9416d492b9843b",
+    "actions": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "resultSha256": "433c1df5cefabe1caca1fffdcc86ea82b69790b5ad76f5d9ff3ad6d5313dc74f",
+    "preparedSha256": "027900a50c4275a5669da76f952e5c7d320d80a37d99f6197858623d029ad2a4"
+  },
+  "guest": {
+    "target": "mcu-macos-27",
+    "commit": "00e76e26934968e5c34c79f9b6f12e1bd7db17e5",
+    "sourceDigest": "94f1d263ee5be1118f32006c59fa9b024451f0dcff9e92c43d9416d492b9843b",
+    "driverSha256": "eb9f83178f3ff76f2663c2c7e2c7804d8ff6fea0432ee906a7a32561cbfbb726",
+    "packageServerSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "testInputsSha256": "f0bf2b75b19c6b27af8f1cfe512b278fc50d24fee7156efa9c2de2abb3873482",
+    "receiptDirectory": "compact-suite-deadlines-AFsuyvmz",
+    "artifactsJsonSha256": "629dc07c45c5a4c1cf5ed168b2ce077f407de198943ec9f345b6f0ff5c1c76ba",
+    "guestArchiveVerified": true,
+    "registeredNamesCompared": 149,
+    "pairedCommandCases": 36,
+    "caseExits": {
+      "nonzero": 37,
+      "own-signal": 143,
+      "literal-driver-flag": 0,
+      "stdio": 0,
+      "invalid-0": 64,
+      "invalid-1": 64,
+      "invalid-2": 64,
+      "invalid-3": 64,
+      "invalid-4": 64,
+      "invalid-5": 64,
+      "invalid-6": 64,
+      "invalid-7": 64,
+      "valid-0": 0,
+      "valid-1": 0,
+      "valid-2": 0,
+      "valid-3": 0,
+      "valid-4": 0,
+      "valid-5": 0,
+      "valid-6": 0,
+      "valid-7": 0,
+      "valid-8": 0,
+      "missing": 64,
+      "extra": 64,
+      "empty-name": 64,
+      "empty-command": 64,
+      "outside-guest": 64,
+      "forward-SIGHUP": 43,
+      "forward-SIGINT": 43,
+      "forward-SIGTERM": 43,
+      "timeout-ordinary": 124,
+      "timeout-stubborn": 124,
+      "reparented-grandchild": 124,
+      "following-suite": 0,
+      "policy-0": 1,
+      "policy-1.5": 1,
+      "policy-14401": 1
+    },
+    "implementations": {
+      "frozen": {
+        "workflowChecks": 26,
+        "workflowSha256": "9d5066ffedcb0c5236e42e06596029173838bad0bc1d41330d979b7d9aeb7d3d",
+        "assertionsSha256": "2963a70bb1f6dcca2e584a49cd5d7b7688fa9cb5a2686b54f37638dfba7756ce",
+        "policyCasesSha256": {
+          "policy-0x10.json": "d8d738dd4985a60cdc02b9cd54695e7054ab5ee70f1f4443d8215ac1f539c275",
+          "policy-14400.json": "53aeb644b3662c361b8f51e8f2eb40262def81f8c634c27dbacef3c1a29a7861",
+          "policy-1e2.json": "280df235cd73787d224f68231a6b1f5870c476cf6371ffdd60825284bde1bc7b",
+          "policy-None.json": "9f5729c5440b9b9231bf7df50fe51b9c3b8a0c3635d7ad288ebe8b09bdcf4d7f"
+        },
+        "hungSeconds": {
+          "ordinary": 2.066,
+          "stubborn": 7.028
+        },
+        "survivingOwnedProcesses": 0,
+        "observedGrandchildReparented": true,
+        "renderedOrdinaryExit": 7,
+        "marksChild": {
+          "timeout": {
+            "exit": 124,
+            "timedOut": true,
+            "survivingOwnedProcesses": 0
+          },
+          "cancel": {
+            "exit": 143,
+            "timedOut": false,
+            "survivingOwnedProcesses": 0
+          }
+        }
+      },
+      "native": {
+        "workflowChecks": 26,
+        "workflowSha256": "0921734e54e5b363f4219d2d17643812a9f4083453e86c99004379f99e3d82eb",
+        "assertionsSha256": "2963a70bb1f6dcca2e584a49cd5d7b7688fa9cb5a2686b54f37638dfba7756ce",
+        "policyCasesSha256": {
+          "policy-0x10.json": "625b2cf1a8bf02b14b5867a174835315209a8d23d17fac9b59b8c238964e89b0",
+          "policy-14400.json": "3c9409d0956a4d1fc9235b2d30f6000156ff9cef3862af64213e53599f412453",
+          "policy-1e2.json": "b34f8da6e0be223dc33711479a7356700d6d57f92e6741fbf226efd186a96f42",
+          "policy-None.json": "530e6e60151d6aa76f1caa7cca2f4e8b70f05c44450a87b973e6a82f13753d11"
+        },
+        "hungSeconds": {
+          "ordinary": 2.015,
+          "stubborn": 7.017
+        },
+        "survivingOwnedProcesses": 0,
+        "observedGrandchildReparented": true,
+        "renderedOrdinaryExit": 7,
+        "marksChild": {
+          "timeout": {
+            "exit": 124,
+            "timedOut": true,
+            "survivingOwnedProcesses": 0
+          },
+          "cancel": {
+            "exit": 143,
+            "timedOut": false,
+            "survivingOwnedProcesses": 0
+          }
+        }
+      }
+    }
+  },
+  "method": [
+    "The frozen and candidate checkouts ran under the same guest Terminal. The frozen entry is byte-identical to the fixed baseline. Each full workflow-maintenance runner exercised its sandboxed VM and artifact transport with the same staged developer executable.",
+    "The raw Rust watchdog cases ran with an executable search path containing only echo, true and printf. Apple shell utilities were addressed by absolute path. The frozen implementation and the separately measured host-side suite rendering and maintenance runner still used Bun.",
+    "The registry comparison included all ordinary and nonordinary names under four valid configurations, three invalid overrides, quoting and the existing marks supervisor. A generated ordinary line ran and recorded the child exit in exits.txt.",
+    "The process fixture observed a grandchild moving to a new parent after TERM and verified its disappearance after escalation. Normal timeout, TERM-resistant helpers, HUP/INT/TERM, ordinary exit, invalid input, and execution of a following suite were checked independently."
+  ],
+  "reproduce": [
+    "./scripts/mcu-cargo fmt --all -- --check",
+    "./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "./scripts/mcu-dev check",
+    "bun run vm prepare",
+    "bun run vm verify --prepared RECEIPT --suite workflow-maintenance",
+    "The private paired reproducer and inputs.py/compare.py are in workspace/artifacts/mcu-compact-rust-migration/suite-deadlines. From the candidate checkout run inputs.py, then runner/run.sh with the locally built app. The guest exchange contains input hashes, cases.sh, source.json, and the verifiable export."
+  ],
+  "remaining": "The outer VM coordinator, maintenance E2E and specialized foreground marks supervisor still use Bun. Suite-port accounting is unchanged."
+}

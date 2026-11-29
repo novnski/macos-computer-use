@@ -125,8 +125,7 @@ above remains the fallback.
 
 ### Per-suite timeout
 
-Each suite runs under `scripts/vm-suite-timeout.ts` in its own process group: 20 minutes for an
-ordinary suite (the longest takes about 260 s) and 3 hours for an explicit performance lane.
+The guest runs ordinary commands under `./dist/mcu-dev suite-timeout` in a separate process group. The two marks suites have a foreground supervisor that restores their window state. Both use the native deadline policy of 20 minutes for ordinary suites and 3 hours for explicit lanes.
 `MCU_VM_SUITE_TIMEOUT_SECONDS` overrides both, up to 4 hours. A timeout ends the group, appends a
 failed summary line to the suite's log, records exit 124 in `exits.txt`, and the run continues to
 the next suite and the export.
