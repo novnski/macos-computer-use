@@ -1,9 +1,17 @@
 //! The JavaScript values the frozen loaders saw: `JSON.parse` keeps duplicate keys in their first
 //! place with the last value, numbers are doubles, and objects list array-index keys first.
 //! `String()`, `JSON.stringify` and `Object.keys` follow the same rules.
+//!
+//! A JavaScript string is UTF-16 and may hold half of a surrogate pair. A Rust string cannot, so
+//! each string here is in one canonical form: a lone half is the private-use scalar `UNIT + half`
+//! (the convention of `eval_report::js`), and a real character in that private-use range is kept
+//! as its two halves, so the form is never ambiguous. A high half followed by a low half is a
+//! pair, as in JavaScript. `wire` writes the halves back as JSON escapes and the pairs as
+//! characters, so the caller's `JSON.parse` sees the same UTF-16 as the frozen loader did.
 use anyhow::{Result, bail};
 use serde_json::{Map, Number, Value};
 
+#[derive(Clone)]
 pub(super) enum Js {
     Null,
     Bool(bool),
@@ -13,8 +21,74 @@ pub(super) enum Js {
     Obj(Vec<(String, Js)>),
 }
 
-/// `JSON.parse`: strict JSON, any top-level value. Too large a number is infinite. An escaped
-/// lone surrogate, which a Rust string cannot hold, becomes U+FFFD.
+/// The private-use scalar `UNIT + half` stands for one surrogate half.
+const UNIT: u32 = 0x10_0000;
+
+/// The surrogate half a scalar stands for, if it stands for one.
+fn half(ch: char) -> Option<u32> {
+    let unit = (ch as u32).wrapping_sub(UNIT);
+    (0xd800..0xe000).contains(&unit).then_some(unit)
+}
+fn high(unit: u32) -> bool {
+    (0xd800..0xdc00).contains(&unit)
+}
+
+/// Appends one UTF-16 code unit sequence's character in canonical form.
+fn push(out: &mut String, code: u32) {
+    if (0xd800..0xe000).contains(&code) {
+        out.push(char::from_u32(UNIT + code).unwrap_or('\u{fffd}'));
+    } else if half(char::from_u32(code).unwrap_or('\0')).is_some() {
+        let code = code - 0x10000;
+        push(out, 0xd800 + (code >> 10));
+        push(out, 0xdc00 + (code & 0x3ff));
+    } else {
+        out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+    }
+}
+
+/// A Rust string, such as a path, in canonical form.
+pub(super) fn canonical(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        push(&mut out, ch as u32);
+    }
+    out
+}
+
+/// `text.length`.
+pub(super) fn units(text: &str) -> usize {
+    text.chars()
+        .map(|ch| {
+            if half(ch).is_some() {
+                1
+            } else {
+                ch.len_utf16()
+            }
+        })
+        .sum()
+}
+
+/// The canonical text as a Rust string: pairs joined, a lone half replaced by U+FFFD.
+pub(super) fn lossy(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        match half(ch) {
+            None => out.push(ch),
+            Some(first) => match chars.peek().copied().and_then(half) {
+                Some(second) if high(first) && !high(second) => {
+                    chars.next();
+                    let code = 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00);
+                    out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                }
+                _ => out.push('\u{fffd}'),
+            },
+        }
+    }
+    out
+}
+
+/// `JSON.parse`: strict JSON, any top-level value. Too large a number is infinite.
 pub(super) fn parse(text: &str) -> Result<Js> {
     let mut parser = Parser {
         bytes: text.as_bytes(),
@@ -162,14 +236,14 @@ impl Parser<'_> {
         if !self.eat(b'"') {
             bail!("expected a string at byte {}", self.at);
         }
-        let mut out = Vec::new();
+        let mut out = String::new();
         loop {
             let Some(&byte) = self.bytes.get(self.at) else {
                 bail!("unterminated string");
             };
             self.at += 1;
             match byte {
-                b'"' => return Ok(String::from_utf8(out)?),
+                b'"' => return Ok(out),
                 0..=0x1f => bail!("control character in string at byte {}", self.at - 1),
                 b'\\' => {
                     let Some(&escape) = self.bytes.get(self.at) else {
@@ -198,10 +272,24 @@ impl Parser<'_> {
                             self.at = back;
                         }
                     }
-                    let ch = char::from_u32(code).unwrap_or('\u{fffd}');
-                    out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes());
+                    push(&mut out, code);
                 }
-                _ => out.push(byte),
+                _ => {
+                    // The text is valid UTF-8, so the character starts here and is whole.
+                    let start = self.at - 1;
+                    let width = match byte {
+                        0xf0.. => 4,
+                        0xe0.. => 3,
+                        0xc0.. => 2,
+                        _ => 1,
+                    };
+                    let ch = std::str::from_utf8(&self.bytes[start..start + width])?
+                        .chars()
+                        .next()
+                        .unwrap_or('\u{fffd}');
+                    self.at = start + width;
+                    push(&mut out, ch as u32);
+                }
             }
         }
     }
@@ -311,9 +399,35 @@ pub(super) fn string(value: Option<&Js>) -> String {
     }
 }
 
-fn quote(text: &str, out: &mut String) {
+/// How `quote` writes a pair of halves: kept as halves inside canonical text, or as the
+/// character it is when the text leaves for the caller.
+#[derive(Clone, Copy, PartialEq)]
+enum Form {
+    Canonical,
+    Wire,
+}
+
+fn quote(text: &str, out: &mut String, form: Form) {
     out.push('"');
-    for ch in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(first) = half(ch) {
+            match chars.peek().copied().and_then(half) {
+                Some(second) if high(first) && !high(second) => {
+                    chars.next();
+                    if form == Form::Wire {
+                        let code = 0x10000 + ((first - 0xd800) << 10) + (second - 0xdc00);
+                        out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+                    } else {
+                        out.push(ch);
+                        out.push(char::from_u32(UNIT + second).unwrap_or('\u{fffd}'));
+                    }
+                }
+                // JSON.stringify escapes a lone half; the escape is plain text.
+                _ => out.push_str(&format!("\\u{first:04x}")),
+            }
+            continue;
+        }
         match ch {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
@@ -329,21 +443,33 @@ fn quote(text: &str, out: &mut String) {
     out.push('"');
 }
 
-/// `JSON.stringify(value)`.
+/// `JSON.stringify(value)`, as canonical text.
 pub(super) fn stringify(value: &Js, out: &mut String) {
+    write(value, out, Form::Canonical);
+}
+
+/// `JSON.stringify(value)` for the caller's `JSON.parse`: the same text with every pair of halves
+/// written as its character.
+pub(super) fn wire(value: &Js) -> String {
+    let mut out = String::new();
+    write(value, &mut out, Form::Wire);
+    out
+}
+
+fn write(value: &Js, out: &mut String, form: Form) {
     match value {
         Js::Null => out.push_str("null"),
         Js::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
         Js::Num(n) if n.is_finite() => out.push_str(&number(*n)),
         Js::Num(_) => out.push_str("null"),
-        Js::Str(text) => quote(text, out),
+        Js::Str(text) => quote(text, out, form),
         Js::Arr(items) => {
             out.push('[');
             for (index, item) in items.iter().enumerate() {
                 if index > 0 {
                     out.push(',');
                 }
-                stringify(item, out);
+                write(item, out, form);
             }
             out.push(']');
         }
@@ -353,16 +479,16 @@ pub(super) fn stringify(value: &Js, out: &mut String) {
                 if index > 0 {
                     out.push(',');
                 }
-                quote(key, out);
+                quote(key, out, form);
                 out.push(':');
-                stringify(item, out);
+                write(item, out, form);
             }
             out.push('}');
         }
     }
 }
 
-/// The value as the caller receives it through JSON.
+/// The value as an in-process caller receives it: keys sorted, a lone half as U+FFFD.
 pub(super) fn json(value: &Js) -> Value {
     match value {
         Js::Null => Value::Null,
@@ -371,26 +497,36 @@ pub(super) fn json(value: &Js) -> Value {
             Value::from(*n as i64)
         }
         Js::Num(n) => Number::from_f64(*n).map_or(Value::Null, Value::Number),
-        Js::Str(text) => Value::String(text.clone()),
+        Js::Str(text) => Value::String(lossy(text)),
         Js::Arr(items) => Value::Array(items.iter().map(json).collect()),
         Js::Obj(_) => Value::Object(
             value
                 .entries()
                 .into_iter()
-                .map(|(k, v)| (k.to_owned(), json(v)))
+                .map(|(k, v)| (lossy(k), json(v)))
                 .collect::<Map<_, _>>(),
         ),
     }
 }
 
-/// `text.slice(0, limit)` in UTF-16 code units. A pair cut in half loses its first half, which
-/// a Rust string cannot hold alone.
+/// `text.slice(0, limit)` in UTF-16 code units. A pair cut in half keeps its first half.
 pub(super) fn slice(text: &str, limit: usize) -> String {
-    let mut units = 0;
-    text.chars()
-        .take_while(|ch| {
-            units += ch.len_utf16();
-            units <= limit
-        })
-        .collect()
+    let mut out = String::new();
+    let mut count = 0;
+    for ch in text.chars() {
+        let width = if half(ch).is_some() {
+            1
+        } else {
+            ch.len_utf16()
+        };
+        if count + width > limit {
+            if count < limit {
+                push(&mut out, 0xd800 + ((ch as u32 - 0x10000) >> 10));
+            }
+            break;
+        }
+        count += width;
+        out.push(ch);
+    }
+    out
 }

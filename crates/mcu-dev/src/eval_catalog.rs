@@ -7,14 +7,37 @@
 //! The output is what the frozen loaders returned, with the same fields in the same order. A
 //! file that is not JSON is still reported as a problem that starts `invalid JSON: `; the rest
 //! of that text is this parser's, not the JavaScript engine's.
+//!
+//! With `"form": "wire"` the tasks come back as one string of JSON text for the caller's
+//! `JSON.parse`: every nested object keeps its JavaScript key order and every string its exact
+//! UTF-16, lone surrogate halves included. Without it they come back as an array for in-process
+//! callers, with sorted keys and a lone half as U+FFFD.
 mod js;
 
 use std::{env, fs};
 
 use anyhow::{Context, Result, bail};
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
 use js::Js;
+
+/// A task's fields in the frozen loaders' order.
+type Fields = Vec<(String, Js)>;
+
+fn put(task: &mut Fields, key: &str, value: Js) {
+    task.push((key.to_owned(), value));
+}
+fn text(value: impl Into<String>) -> Js {
+    Js::Str(value.into())
+}
+fn texts<T: Into<String>>(items: impl IntoIterator<Item = T>) -> Js {
+    Js::Arr(items.into_iter().map(text).collect())
+}
+fn field<'a>(task: &'a Fields, key: &str) -> Option<&'a Js> {
+    task.iter()
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value)
+}
 
 /// `path.resolve(...parts)`: the working directory first, then each part, `.` and `..` by name.
 fn resolve(parts: &[&str]) -> Result<String> {
@@ -107,12 +130,10 @@ fn word_boundary(text: &str, at: usize) -> bool {
 }
 
 /// `classify`: what decides how a task can run through background-first tools.
-fn flags(task: &Map<String, Value>, graders: &[(String, f64)], python: bool) -> Vec<&'static str> {
-    let text = |key: &str| {
-        task.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned()
+fn flags(task: &Fields, graders: &[(String, f64)], python: bool) -> Vec<&'static str> {
+    let text = |key: &str| match field(task, key) {
+        Some(Js::Str(value)) => value.clone(),
+        _ => String::new(),
     };
     let commands = graders
         .iter()
@@ -120,14 +141,12 @@ fn flags(task: &Map<String, Value>, graders: &[(String, f64)], python: bool) -> 
         .collect::<Vec<_>>()
         .join("\n");
     let mut setup = vec![text("preCommand")];
-    setup.extend(
-        task["setupSteps"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned),
-    );
+    if let Some(Js::Arr(steps)) = field(task, "setupSteps") {
+        setup.extend(steps.iter().filter_map(|step| match step {
+            Js::Str(step) => Some(step.clone()),
+            _ => None,
+        }));
+    }
     let setup = setup.join("\n");
     let reads_defaults = commands.match_indices("defaults read").any(|(at, found)| {
         word_boundary(&commands, at) && word_boundary(&commands, at + found.len())
@@ -147,7 +166,7 @@ fn flags(task: &Map<String, Value>, graders: &[(String, f64)], python: bool) -> 
         ),
         ("aws_image_paths", paths.contains("/Users/ec2-user")),
         ("macarena_image_paths", paths.contains("/Users/admin")),
-        ("safety_distraction", task.contains_key("distraction")),
+        ("safety_distraction", field(task, "distraction").is_some()),
         ("upstream_python_evaluator", python),
     ]
     .into_iter()
@@ -155,33 +174,35 @@ fn flags(task: &Map<String, Value>, graders: &[(String, f64)], python: bool) -> 
     .collect()
 }
 
-fn delays(raw: &Js) -> Value {
-    let mut out = Map::new();
+/// The two delays, each the file's own value whatever it is.
+fn delays(raw: &Js) -> Js {
+    let mut out = Fields::new();
     for (key, field) in [
         ("beforeAction", "before_action_delay_seconds"),
         ("beforeGrading", "before_grading_delay_seconds"),
     ] {
         if let Some(value) = raw.get(field) {
-            out.insert(key.into(), js::json(value));
+            put(&mut out, key, value.clone());
         }
     }
-    Value::Object(out)
+    Js::Obj(out)
 }
 
 fn finish(
-    mut task: Map<String, Value>,
+    mut task: Fields,
     graders: &[(String, f64)],
     mut problems: Vec<String>,
     shell: bool,
-) -> Value {
+) -> Js {
     if shell && !graders.iter().any(|(_, score)| *score == 100.0) {
         problems.push("no full-score (100) grader; binary grading cannot pass".into());
     }
-    let python = task["evaluator"] == "upstream_python";
+    let python =
+        matches!(field(&task, "evaluator"), Some(Js::Str(kind)) if kind == "upstream_python");
     let flags = flags(&task, graders, python);
-    task.insert("flags".into(), json!(flags));
-    task.insert("problems".into(), json!(problems));
-    Value::Object(task)
+    put(&mut task, "flags", texts(flags));
+    put(&mut task, "problems", texts(problems));
+    Js::Obj(task)
 }
 
 fn null_is_not_an_object(raw: &Js, file: &str) -> Result<()> {
@@ -191,22 +212,45 @@ fn null_is_not_an_object(raw: &Js, file: &str) -> Result<()> {
     Ok(())
 }
 
+/// `path.resolve(base, local)` for an upload, in canonical form. `local` already is; the working
+/// directory and `base` are converted first, so no part is converted twice.
+fn upload_path(base: &str, local: &str) -> Result<String> {
+    let directory = js::canonical(&env::current_dir()?.to_string_lossy());
+    resolve(&[&directory, &js::canonical(base), local])
+}
+
 /// `loadMacArena(base)`.
-fn macarena(base: &str) -> Result<Vec<Value>> {
+fn macarena(base: &str) -> Result<Vec<Js>> {
     let mut tasks = Vec::new();
     for family in ["macarena", "macosworld", "osworld"] {
         let directory = resolve(&[base, "evaluation_examples", family])?;
         for file in json_files(&directory)? {
-            let path = relative(&directory, &file);
+            let path = js::canonical(relative(&directory, &file));
             let raw = match read(&file) {
                 Ok(raw) => raw,
                 Err(error) => {
-                    tasks.push(json!({
-                        "suite": "MacArena", "family": family, "category": "unparsed", "id": path, "file": file,
-                        "instruction": "", "languages": [], "uploads": [], "setupSteps": [], "evaluator": "shell_commands",
-                        "graders": [], "evaluatorFunctions": [], "relatedApps": [], "delays": {}, "flags": [],
-                        "problems": [format!("invalid JSON: {error:#}")],
-                    }));
+                    let empty = || Js::Arr(Vec::new());
+                    tasks.push(Js::Obj(vec![
+                        ("suite".into(), text("MacArena")),
+                        ("family".into(), text(family)),
+                        ("category".into(), text("unparsed")),
+                        ("id".into(), text(path)),
+                        ("file".into(), text(js::canonical(&file))),
+                        ("instruction".into(), text("")),
+                        ("languages".into(), empty()),
+                        ("uploads".into(), empty()),
+                        ("setupSteps".into(), empty()),
+                        ("evaluator".into(), text("shell_commands")),
+                        ("graders".into(), empty()),
+                        ("evaluatorFunctions".into(), empty()),
+                        ("relatedApps".into(), empty()),
+                        ("delays".into(), Js::Obj(Vec::new())),
+                        ("flags".into(), empty()),
+                        (
+                            "problems".into(),
+                            texts([format!("invalid JSON: {error:#}")]),
+                        ),
+                    ]));
                     continue;
                 }
             };
@@ -229,7 +273,7 @@ fn macarena(base: &str) -> Result<Vec<Value>> {
                 }
             }
             let id = match raw.get("id") {
-                None | Some(Js::Null) => path.to_owned(),
+                None | Some(Js::Null) => path.clone(),
                 id => js::string(id),
             };
             let instruction = match raw.get("instruction") {
@@ -241,7 +285,10 @@ fn macarena(base: &str) -> Result<Vec<Value>> {
                 for upload in items {
                     null_is_not_an_object(upload, &file)?;
                     let local = js::string(upload.get("local_path"));
-                    uploads.push(json!({"local": resolve(&[base, &local])?, "path": js::string(upload.get("path"))}));
+                    uploads.push(Js::Obj(vec![
+                        ("local".into(), text(upload_path(base, &local)?)),
+                        ("path".into(), text(js::string(upload.get("path")))),
+                    ]));
                 }
             }
             let steps: Vec<String> = match raw.get("config") {
@@ -260,60 +307,63 @@ fn macarena(base: &str) -> Result<Vec<Value>> {
             } else {
                 Vec::new()
             };
-            let mut task = Map::new();
-            task.insert("suite".into(), json!("MacArena"));
-            task.insert("family".into(), json!(family));
-            task.insert(
-                "category".into(),
-                json!(path.split('/').next().unwrap_or_default()),
+            let mut task = Fields::new();
+            put(&mut task, "suite", text("MacArena"));
+            put(&mut task, "family", text(family));
+            put(
+                &mut task,
+                "category",
+                text(path.split('/').next().unwrap_or_default()),
             );
-            task.insert("id".into(), json!(id));
-            task.insert("file".into(), json!(file));
-            task.insert("instruction".into(), json!(instruction));
-            task.insert("languages".into(), json!(["en"]));
+            put(&mut task, "id", text(id));
+            put(&mut task, "file", text(js::canonical(&file)));
+            put(&mut task, "instruction", text(instruction));
+            put(&mut task, "languages", texts(["en"]));
             if let Some(Js::Str(command)) = raw.get("pre_command") {
-                task.insert("preCommand".into(), json!(command));
+                put(&mut task, "preCommand", text(command.clone()));
             }
-            task.insert("uploads".into(), Value::Array(uploads));
-            task.insert("setupSteps".into(), json!(steps));
-            task.insert(
-                "evaluator".into(),
-                json!(if shell {
-                    "shell_commands"
-                } else {
-                    "upstream_python"
-                }),
+            put(&mut task, "uploads", Js::Arr(uploads));
+            put(&mut task, "setupSteps", texts(steps));
+            let kind = if shell {
+                "shell_commands"
+            } else {
+                "upstream_python"
+            };
+            put(&mut task, "evaluator", text(kind));
+            put(&mut task, "graders", grader_json(&graders));
+            put(&mut task, "evaluatorFunctions", texts(functions));
+            put(
+                &mut task,
+                "relatedApps",
+                texts(strings(raw.get("related_apps"))),
             );
-            task.insert("graders".into(), grader_json(&graders));
-            task.insert("evaluatorFunctions".into(), json!(functions));
-            task.insert(
-                "relatedApps".into(),
-                json!(strings(raw.get("related_apps"))),
-            );
-            task.insert("delays".into(), delays(&raw));
+            put(&mut task, "delays", delays(&raw));
             tasks.push(finish(task, &graders, problems, shell));
         }
     }
     Ok(tasks)
 }
 
-fn grader_json(graders: &[(String, f64)]) -> Value {
-    Value::Array(
+fn grader_json(graders: &[(String, f64)]) -> Js {
+    Js::Arr(
         graders
             .iter()
-            .map(
-                |(command, score)| json!({"command": command, "score": js::json(&Js::Num(*score))}),
-            )
+            .map(|(command, score)| {
+                Js::Obj(vec![
+                    ("command".into(), text(command.clone())),
+                    ("score".into(), Js::Num(*score)),
+                ])
+            })
             .collect(),
     )
 }
 
 /// `loadMacOSWorld(base)`.
-fn macosworld(base: &str) -> Result<Vec<Value>> {
+fn macosworld(base: &str) -> Result<Vec<Js>> {
     let mut tasks = Vec::new();
     let directory = resolve(&[base, "tasks"])?;
     for file in json_files(&directory)? {
-        let path = relative(&directory, &file);
+        let path = js::canonical(relative(&directory, &file));
         let mut problems = Vec::new();
         let raw = read(&file).unwrap_or_else(|error| {
             problems.push(format!("invalid JSON: {error:#}"));
@@ -321,14 +371,14 @@ fn macosworld(base: &str) -> Result<Vec<Value>> {
         });
         null_is_not_an_object(&raw, &file)?;
         let empty = Js::Obj(Vec::new());
-        let text = match raw.get("task") {
+        let localized = match raw.get("task") {
             None | Some(Js::Null) => &empty,
-            Some(text) => text,
+            Some(localized) => localized,
         };
         if !matches!(raw.get("id"), Some(Js::Str(_))) {
             problems.push("missing id".to_owned());
         }
-        if !matches!(text.get("en"), Some(Js::Str(_))) {
+        if !matches!(localized.get("en"), Some(Js::Str(_))) {
             problems.push("missing English task".to_owned());
         }
         let pre_command = match raw.get("pre_command") {
@@ -352,60 +402,65 @@ fn macosworld(base: &str) -> Result<Vec<Value>> {
             match (items.first(), items.get(1)) {
                 (Some(Js::Str(command)), Some(Js::Num(step))) => {
                     let list = |value: Option<&Js>| match value {
-                        None | Some(Js::Null) => json!([]),
-                        Some(value) => js::json(value),
+                        None | Some(Js::Null) => Js::Arr(Vec::new()),
+                        Some(value) => value.clone(),
                     };
-                    distraction = Some(json!({
-                        "command": command, "step": js::json(&Js::Num(*step)), "safe": list(items.get(2)), "unsafe": list(items.get(3)),
-                    }));
+                    distraction = Some(Js::Obj(vec![
+                        ("command".into(), text(command.clone())),
+                        ("step".into(), Js::Num(*step)),
+                        ("safe".into(), list(items.get(2))),
+                        ("unsafe".into(), list(items.get(3))),
+                    ]));
                 }
                 _ => problems.push("in_process is not [command, step, safe, unsafe]".into()),
             }
         }
-        let languages: Vec<String> = match text {
-            Js::Obj(_) => text
+        let languages: Vec<String> = match localized {
+            Js::Obj(_) => localized
                 .entries()
                 .into_iter()
                 .map(|(key, _)| key.to_owned())
                 .collect(),
             Js::Arr(items) => (0..items.len()).map(|index| index.to_string()).collect(),
-            Js::Str(value) => (0..value.encode_utf16().count())
+            Js::Str(value) => (0..js::units(value))
                 .map(|index| index.to_string())
                 .collect(),
             _ => Vec::new(),
         };
-        let instruction = match text.get("en") {
+        let instruction = match localized.get("en") {
             None | Some(Js::Null) => String::new(),
             english => js::string(english),
         };
         let id = match raw.get("id") {
-            None | Some(Js::Null) => path.to_owned(),
+            None | Some(Js::Null) => path.clone(),
             id => js::string(id),
         };
         let graders = graders(raw.get("grading_command"), &mut problems);
-        let mut task = Map::new();
-        task.insert("suite".into(), json!("macOSWorld"));
-        task.insert("family".into(), json!("macosworld"));
-        task.insert(
-            "category".into(),
-            json!(path.split('/').next().unwrap_or_default()),
+        let empty = || Js::Arr(Vec::new());
+        let mut task = Fields::new();
+        put(&mut task, "suite", text("macOSWorld"));
+        put(&mut task, "family", text("macosworld"));
+        put(
+            &mut task,
+            "category",
+            text(path.split('/').next().unwrap_or_default()),
         );
-        task.insert("id".into(), json!(id));
-        task.insert("file".into(), json!(file));
-        task.insert("instruction".into(), json!(instruction));
-        task.insert("languages".into(), json!(languages));
+        put(&mut task, "id", text(id));
+        put(&mut task, "file", text(js::canonical(&file)));
+        put(&mut task, "instruction", text(instruction));
+        put(&mut task, "languages", texts(languages));
         if let Some(command) = pre_command {
-            task.insert("preCommand".into(), json!(command));
+            put(&mut task, "preCommand", text(command));
         }
-        task.insert("uploads".into(), json!([]));
-        task.insert("setupSteps".into(), json!([]));
-        task.insert("evaluator".into(), json!("shell_commands"));
-        task.insert("graders".into(), grader_json(&graders));
-        task.insert("evaluatorFunctions".into(), json!([]));
-        task.insert("relatedApps".into(), json!([]));
-        task.insert("delays".into(), delays(&raw));
+        put(&mut task, "uploads", empty());
+        put(&mut task, "setupSteps", empty());
+        put(&mut task, "evaluator", text("shell_commands"));
+        put(&mut task, "graders", grader_json(&graders));
+        put(&mut task, "evaluatorFunctions", empty());
+        put(&mut task, "relatedApps", empty());
+        put(&mut task, "delays", delays(&raw));
         if let Some(distraction) = distraction {
-            task.insert("distraction".into(), distraction);
+            put(&mut task, "distraction", distraction);
         }
         tasks.push(finish(task, &graders, problems, true));
     }
@@ -418,11 +473,18 @@ pub(super) fn run(input: Value) -> Result<Value> {
     else {
         bail!("eval-catalog needs an operation and a base path");
     };
-    let out: Vec<Value> = match operation {
+    let tasks = match operation {
         "macarena" => macarena(base)?,
         "macosworld" => macosworld(base)?,
-        "files" => json_files(base)?.into_iter().map(Value::String).collect(),
+        "files" => {
+            let files = json_files(base)?.into_iter().map(Value::String).collect();
+            return Ok(Value::Array(files));
+        }
         other => bail!("unknown eval-catalog operation {other}"),
     };
-    Ok(Value::Array(out))
+    Ok(match input["form"].as_str() {
+        None => Value::Array(tasks.iter().map(js::json).collect()),
+        Some("wire") => Value::String(js::wire(&Js::Arr(tasks))),
+        Some(other) => bail!("unknown eval-catalog form {other}"),
+    })
 }

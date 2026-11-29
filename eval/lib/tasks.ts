@@ -129,7 +129,7 @@ export async function jsonFiles(directory: string): Promise<string[]> {
   });
 }
 
-/** The loaders' field order; a native JSON object may come back with its keys sorted. */
+/** The loaders' object shape: every field the frozen loaders set, in their order. */
 function inOrder(task: Task): Task {
   const { delays, distraction } = task;
   return {
@@ -165,17 +165,21 @@ function inOrder(task: Task): Task {
 }
 
 export async function loadMacArena(base: string): Promise<Task[]> {
-  const tasks = offlineNative<Task[]>("eval-catalog", {
+  // JSON text, so nested key order and lone UTF-16 halves arrive as the file had them.
+  const text = offlineNative<string>("eval-catalog", {
     operation: "macarena",
     base,
+    form: "wire",
   });
-  return tasks.map(inOrder);
+  return (JSON.parse(text) as Task[]).map(inOrder);
 }
 
 export async function loadMacOSWorld(base: string): Promise<Task[]> {
-  const tasks = offlineNative<Task[]>("eval-catalog", {
+  // JSON text, so nested key order and lone UTF-16 halves arrive as the file had them.
+  const text = offlineNative<string>("eval-catalog", {
     operation: "macosworld",
     base,
+    form: "wire",
   });
-  return tasks.map(inOrder);
+  return (JSON.parse(text) as Task[]).map(inOrder);
 }
