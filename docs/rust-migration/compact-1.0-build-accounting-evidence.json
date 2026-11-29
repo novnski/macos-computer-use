@@ -1,0 +1,57 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "candidateCommit": "5f0ade58c7767ee7fb8d14475ca863d2a8590a1b",
+  "obligation": "build-accounting",
+  "nativeCommand": "./dist/mcu-dev e2e build-accounting",
+  "owner": "mcu-e2e",
+  "guest": "mcu-macos-27",
+  "runtimePath": "/usr/bin:/bin:/usr/sbin:/sbin",
+  "frozenInputs": {
+    "e2e/build-accounting.py": "2f2b8a0bfa7ffd758feb31bbffdba308dd4866b21b8de3927a63430ec1ee7dfa",
+    "scripts/cargo.py": "3eaea3f2960a65816846966c0ddfae80ebaa5f90afd12fb4ae2ef30772b0a10c"
+  },
+  "cases": {
+    "control/normal": {
+      "exit": 0,
+      "outcome": "passed",
+      "samples": 20,
+      "resultSha256": "8376b31abd75b241cfd3994276bce9d9749184b061594b06ad7b19ec60583d8f"
+    },
+    "control/unavailable": {
+      "exit": 1,
+      "outcome": "failed",
+      "samples": 1,
+      "resultSha256": "fccaaab23b9e3199c4c56a2ce779acbf5eb6e5f528f2d55dd950abf038c3fb84"
+    },
+    "control/timeout": {
+      "exit": 1,
+      "outcome": "failed",
+      "samples": 0,
+      "resultSha256": "9f2c3fd4875d0aa8e298dd81f45cd95a3122523fc5233acf6065f2ec952ca1bb"
+    },
+    "candidate/normal": {
+      "exit": 0,
+      "outcome": "passed",
+      "samples": 20,
+      "resultSha256": "d2e1d8af9d6281d8e1bbb82a1bec4231d182df270fbe0545f0a07583390e5a57",
+      "confirmedChurnWrites": 5376
+    },
+    "candidate/unavailable": {
+      "exit": 1,
+      "outcome": "failed",
+      "samples": 1,
+      "resultSha256": "213d6f25c7f5e5381f098d378a5598794644157c2686a7740aae116ebddcd672"
+    },
+    "candidate/timeout": {
+      "exit": 1,
+      "outcome": "failed",
+      "samples": 0,
+      "resultSha256": "d0e7bd3fb03c3ddc3fbd15a50d0174d0f7695423e433b73e46fb27d41fe0cd7a"
+    }
+  },
+  "comparison": "Both runners sampled the real storage accountant during concurrent file creation and deletion. Matched status fields and configuration for every successful sample and the first failed sample on unavailable storage. Suspending only the real status process at interpreter startup produced zero completed samples for both timeout cases. Verified temporary workspace cleanup after each case.",
+  "acceptanceBoundary": "The runner and writer are native. The first-party build guard under test is still Python. Host and guest transport still use the existing development workflow.",
+  "receiptManifestSha256": "ad8aaffc3a35c166efd3b49bf80d79f7d0ab26c81830d3b2b87228ead7329725",
+  "guestInputsSha256": "1df8c6997d3594f66b49567e661c4ba247a2d2435bef0f6fcfe0ee4e8194517c",
+  "repeatOrdinaryOnGuest": "bun run vm verify --suite build-accounting"
+}
