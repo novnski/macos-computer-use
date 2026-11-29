@@ -1,0 +1,288 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "acc24fd27ef601553eaa7e03e5a6f4b647c879cc",
+  "ordinarySuites": [
+    "rust-protected-target",
+    "rust-blocklist"
+  ],
+  "owner": "mcu-e2e::ax_policy via mcu-dev e2e SUITE",
+  "baselineInputs": {
+    "e2e/BatchFixture.swift": "27b3763178b69f044986580fe8a1311c43f1ddaff19cb934100dc14cae046e9f",
+    "e2e/NativeActionsFixture.swift": "f698c990d0ad6b051ec70018b48e1c21e79e8461c3e5b9b707a610d6f20b06c6",
+    "e2e/RustReadBudgetFixture.swift": "2b858f2924c590aa699a6379bde43570180a81575d5dc68695adad014c974dd7",
+    "e2e/focus-guard.ts": "34ffdaa38b85b9bcbb422123c2b2345509a1b4640a18fbf7f9aec90f6ce15348",
+    "e2e/rust-blocklist.ts": "0dcc2bad3ed35e25094a767e3b350082bf3a745cf51c21ad96313d030034460b",
+    "e2e/rust-environment.ts": "202052ec5360038c402dd878fc7b2b379877c4f8c661452479ecbb9b588303d4",
+    "e2e/rust-observation-result.ts": "b87a69d48dc81278b5b2516345286f547241109582c2862cac1c8ca54161f655",
+    "e2e/rust-protected-target.ts": "c30d136e9168590211930a440b20a29f1632c848dd9864d9d5317e1921cb8f43",
+    "e2e/sign.ts": "fd891c787e579803f7d5a07d968be3b5b040314a8d45890405ddaf8f9f6da45b",
+    "scripts/product-entrypoints.ts": "f2ca6a57f4fc943930f6a1de286dc8213d244de74cccd9648681d64d149bf81f"
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "sourceDigest": "c5edd1926a0c1a184eee7e28333fd0689013c84a13efd992d78d9dbf27653e97",
+    "receipt": "compact-ax-policy-zfYJVGdj",
+    "fixtureInputsSha256": "aa580365896404ac2dd42c70e932595656268ba9d785dc1f0f67a13c0bd8071e",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "developerBinarySha256": "53f74c28a5e357ae88ba5b24861144dd1d4ec9cfd0dc017b22a5bcd05172f615",
+    "caseScriptSha256": "2794e9e07d2c5f9f16a6800eb43038c6d5710540bc5146c00321c496e9a4c514",
+    "verifiedExportManifestSha256": "7dc533a701dec7258ef34cdd53315ce0ffc267f52bf34b1c4c29a18d4c5612a3"
+  },
+  "hostPreparation": {
+    "steps": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "resultSha256": "85869aaa316395e29c217978834443ad7839b776e9ea18ed144c2f3a1ab5e49a",
+    "preparedSha256": "4b526083b941186e2d84b722c1ab619ad25de227357156daaaaddaf186111857"
+  },
+  "pairedReadbacks": {
+    "rust-protected-target": {
+      "receiptFields": [
+        "captureRefusal",
+        "fixture",
+        "fixturePid",
+        "observeRefusal",
+        "outcome",
+        "traceEvents"
+      ],
+      "fixtureBundle": "dev.novnski.macos-computer-use.fixture.protected-fallback",
+      "fixtureExecutable": "SecurityAgent",
+      "fixtureActive": false,
+      "refusals": [
+        "security_dialog_protected",
+        "system_security"
+      ],
+      "refusedOperations": [
+        "engine.observe",
+        "engine.capture"
+      ],
+      "refusedTraceContainsSizeOrCount": false,
+      "negativeFixtureReportedActive": true
+    },
+    "rust-blocklist": {
+      "receiptFields": [
+        "allowedObservation",
+        "blockedRefusal",
+        "categoryRefusal",
+        "finalObservation",
+        "fixture",
+        "fixturePid",
+        "observeSpans",
+        "outcome",
+        "settingsDomain",
+        "traceEvents"
+      ],
+      "fixtureBundle": "dev.novnski.macos-computer-use.category-finance",
+      "fixtureExecutable": "batch-fixture",
+      "fixtureActive": false,
+      "fixtureCategory": "public.app-category.finance",
+      "transitions": [
+        "app refused",
+        "same PID allowed",
+        "category refused",
+        "same PID allowed"
+      ],
+      "refusalErrorCode": "user_blocked_refused",
+      "positiveAndEarlyFailureDomainRemoved": true,
+      "negativeActiveSettingsVerified": true
+    }
+  },
+  "caseReceipts": {
+    "rust-protected-target": {
+      "control": {
+        "resultSha256": "f6e652702518878368838fe2f146b3c62580f0141c978a24c701f89c5bee0c84",
+        "traceSha256": "a70976b7df006ad1af79d80646cb3c57b4a47ebfd1aded2e5eb1bfc071ad56ff",
+        "independentStateSha256": "e1c55bf55560d73f78d32e721c74daa97b7beba53970549e66c4310178640e6b",
+        "negativeStateSha256": "7a8996eeaa998bbca0be3124d470b4596e52e7962dafbb9031fd9f70f24582c5",
+        "negativeExit": 1,
+        "traceEvents": 15,
+        "implementationOrFrozenHostCommit": "e3f72deadb115824524b23a5fd5c260479759970"
+      },
+      "native": {
+        "resultSha256": "5bed5d64fe670a46ccd137c622a6e389d2f1b1db747673b3e12ed8de3e91d0c7",
+        "traceSha256": "5511f766a4740c0de4b106248efb07d5729cdcba44f7b1a95696cf5917f22330",
+        "independentStateSha256": "014a10cd239fa009e50e92085c6e85a58137169acbe5d9ae61b727e19ae18051",
+        "negativeStateSha256": "21f5027d3bf04911ac88dd2197548aaa2b1e6cd4279082134f4011c0face8f37",
+        "negativeExit": 1,
+        "traceEvents": 15,
+        "implementationOrFrozenHostCommit": "e3f72deadb115824524b23a5fd5c260479759970"
+      }
+    },
+    "rust-blocklist": {
+      "control": {
+        "resultSha256": "961c0b095783f64bb4b3ccc6b18f9584fafdcae1bda66ff629f4b46006db519f",
+        "traceSha256": "5106cdb98452b98cef679ba7488f3e09bda0c9aeade507c3913fd23fddbf000c",
+        "independentStateSha256": "35b8468aa45912f49b59162a98717a7d2c4d46374c66ef2c6b3cc70ad99c4172",
+        "negativeStateSha256": "b266543c2d06566f6c941f8e025c96e188422c6b4c7cc4c49240bc6ed3182fde",
+        "negativeExit": 1,
+        "traceEvents": 53,
+        "observeSpans": 10,
+        "implementationOrFrozenHostCommit": "acc24fd27ef601553eaa7e03e5a6f4b647c879cc",
+        "cleanPreferenceStore": {
+          "listed": true,
+          "settingsReadExit": 1,
+          "missingSettingsKey": true,
+          "exportExit": 0,
+          "storedPreferenceKeys": []
+        }
+      },
+      "native": {
+        "resultSha256": "480c49763aabe45bcbb02536162b27dc063bc162d4b2619b53e5e7784b7d5b0c",
+        "traceSha256": "7558ed449c84ff25db8d433314ad85ff1a75fdf444da15868f6c2b455bd86f60",
+        "independentStateSha256": "36add260b1d36b008f76805cf7f8b735c77cfc048243efd26859cf934984d380",
+        "negativeStateSha256": "625b0d5fb2ccefdb7f639ccff66db277aa96d8ac181a15dc5d0fb0da9ec29879",
+        "negativeExit": 1,
+        "traceEvents": 53,
+        "observeSpans": 10,
+        "implementationOrFrozenHostCommit": "acc24fd27ef601553eaa7e03e5a6f4b647c879cc",
+        "cleanPreferenceStore": {
+          "listed": true,
+          "settingsReadExit": 1,
+          "missingSettingsKey": true,
+          "exportExit": 0,
+          "storedPreferenceKeys": []
+        }
+      }
+    }
+  },
+  "sharedConsumers": {
+    "rust-values": "0bb4e8939df7d6ec9d67b40cfa7294d134b5787f0fe41fed34e495e506ce6869",
+    "rust-insert-text": "4846e9aa4ac01569037a8bb37add81c5f7a395e04bc5d0565041d277d93a9c3c",
+    "rust-select-text": "d3f66b8669039eb3eab1aba8cbcce9a2ae78214eef3c0008baa8e48558987518",
+    "rust-actions": "b6e311709d8b5151d8c8569562c03f9c0d8fc0d1c4be9d4bcf36e2a4674a2456",
+    "rust-read-budget": "513bf0d65ceaaa798b968ea99558a1f4b17da36c2fe94a45d2ce1c54eaeda3a2",
+    "rust-press": "02f4de5fc83b6f5ab18bea8d8dbec5ad667ccbc5fcb22152a182bee9cfca59a0",
+    "verify-plan": "3919d680736fa73697e90d43d8fe01b8b459cc93dced161ce997b6b9e69f407b"
+  },
+  "selections": {
+    "base": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation"
+    ],
+    "ax_policy.rs": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation",
+      "rust-protected-target",
+      "rust-blocklist"
+    ],
+    "ax_preferences.rs": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation",
+      "rust-blocklist"
+    ],
+    "rust-protected-target": [
+      "rust-protected-target"
+    ],
+    "rust-blocklist": [
+      "rust-blocklist"
+    ],
+    "crate": [
+      "rust-actions",
+      "rust-press",
+      "rust-read-budget",
+      "rust-values",
+      "rust-insert-text",
+      "rust-protected-target",
+      "rust-blocklist",
+      "rust-foundation",
+      "retained-contracts",
+      "build-accounting",
+      "native-distribution"
+    ]
+  },
+  "fixtureOwners": {
+    "e2e/RustReadBudgetFixture.swift": "mcu-e2e::ax_fixture launches this signed AppKit fixture as the protected executable, then checks independent background state.",
+    "e2e/BatchFixture.swift": "mcu-e2e::ax_fixture launches this AppKit fixture with the isolated category-finance bundle and the SDK finance category. The same MCP server and fixture PID span all four policy transitions."
+  },
+  "controls": [
+    "The frozen and native positive runs used the same packaged server. No Node, Bun, npm or tsc executable was on the suite search path. Before the native phase the frozen E2E sources and node_modules were moved out of the fixture search paths. The frozen control used an absolute Bun executable.",
+    "For the protected-target negative, only the independent fixture background-state readback was forced active. Both implementations refused to pass.",
+    "For blocklist startup failure a private substitute server exported its already-imported test domain and exited before MCP initialization. Both implementations failed. A parsed preference export and an independent key read checked that settings were cleared after failure and success. The harness restored and rehashed the packaged server.",
+    "The exact number of cache polls can vary. The comparison checks the same transition order, PID, trace conditions and independently counts every observe span against each runner report.",
+    "On this macOS guest, deleting the last setting may retain a listed domain with an empty plist. The guest exported and parsed the whole domain, checked that InterfaceSettings was absent, and separately recorded inventory membership. This retains the frozen settings behavior.",
+    "Both runners continued after the synthetic fixture server removed its already-acknowledged settings domain. A test-only relay also replaced an already-refused fixture reply with a synthetic non-error canary. Both runners failed. The native diagnostics and failure receipt contained no canary."
+  ],
+  "reproduce": [
+    "./scripts/mcu-cargo fmt --all -- --check",
+    "./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "./scripts/mcu-dev check",
+    "bun run vm prepare",
+    "bun run vm verify --prepared RECEIPT --suite rust-protected-target --suite rust-blocklist",
+    "Use the preserved case scripts and commits in the three guest exchanges with workspace/artifacts/mcu-compact-rust-migration/ax-policy/inputs.py and runner/run.sh. Each exchange binds the case script, packaged server and input hashes."
+  ],
+  "reviewControls": {
+    "control": {
+      "rust-protected-target": {
+        "exit": 1,
+        "injectionSha256": "28b9b6d1a54c32848422e19cd147e352780821e67a90becc1a184a8c20c9b6c2",
+        "frozenReceiptWritten": false
+      },
+      "rust-blocklist": {
+        "exit": 1,
+        "injectionSha256": "054e3742221e169454e4de12a8e45a86daebae0939664cf35720c9aa9a58b5dd",
+        "frozenReceiptWritten": false
+      },
+      "alreadyAbsent": {
+        "exit": 0,
+        "fourTransitionsCompleted": true,
+        "resultSha256": "b18b00843a76f70f72ee9ef04ca4e5ffabf42cbcc1117bc463d5fb679d68f573",
+        "controlledRemovalSha256": "475c03fc07d3e6c390db603f17da55d45a27a0023f6dada0eeb37d111452a563"
+      }
+    },
+    "native": {
+      "rust-protected-target": {
+        "exit": 1,
+        "injectionSha256": "28b9b6d1a54c32848422e19cd147e352780821e67a90becc1a184a8c20c9b6c2",
+        "persistedAppText": false
+      },
+      "rust-blocklist": {
+        "exit": 1,
+        "injectionSha256": "88054d689157fb21a9100cf212b9d182d19a6cea154e117c7b6ce9c005908f5c",
+        "persistedAppText": false
+      },
+      "alreadyAbsent": {
+        "exit": 0,
+        "fourTransitionsCompleted": true,
+        "resultSha256": "e76e3897156dd499aa7697e6146f9134977e7fee6d06f3497a26eba33a8a6cd4",
+        "controlledRemovalSha256": "df9971b5c03696791e3ded82cf147470d362223416332816ddabd4b980542987"
+      }
+    }
+  },
+  "startupFailure": {
+    "millisecondsAfterFinalStubWrite": {
+      "control": 153,
+      "old-driver": 30009,
+      "native": 39
+    },
+    "priorCommit": "0c7620f430fb83dfc998bd6dc03e5a0b3a852b45",
+    "priorDriverSha256": "270d693f091edc12e4087cd2562d3f750396a8cfbd0ec0ce8d6fac0abbe77f30",
+    "measurement": "Guest archive filesystem timestamps for the last write by the deliberately terminating private stub and the exit-code file written immediately after the runner returned. Measurements include fixture shutdown. One observation each."
+  },
+  "reviewedCapture": {
+    "commit": "e3f72deadb115824524b23a5fd5c260479759970",
+    "receipt": "compact-ax-policy-CZG8BE2x",
+    "verifiedExportManifestSha256": "ff5c1f5671985a1fa802ee804e8cf67adbe5cfe294ec194700dbfbadb9524da9",
+    "harnessSha256": "db441b5ed28960e3d2e377f69c7e3eb660733c99e67b9336fe3786c0f13bbe52",
+    "developerBinarySha256": "631e4f0fc1da30ef261653d6f29ad06116742297cfe6ffa24bd206c0a20d7cb3",
+    "summary": "failed",
+    "readback": "Protected-target cases and all six existing AX suites passed. The earlier blocklist checker incorrectly assumed a cleared domain would disappear from the name inventory, and its runner rejected a registered empty domain. The corrected blocklist cases ran in the final capture."
+  },
+  "originalCapture": {
+    "commit": "0c7620f430fb83dfc998bd6dc03e5a0b3a852b45",
+    "receipt": "compact-ax-policy-4gsiaUYa",
+    "verifiedExportManifestSha256": "148b312f1f42a56a8c76162b5ea53600b050aa574b0293f17944fa72089ca3cb",
+    "caseScriptSha256": "d2575f4383c0db6ceca3647666d52fd67ec85f1ca50c4e0f94bacb3ea12fe233",
+    "summary": "failed",
+    "samePackagedServer": true
+  }
+}
