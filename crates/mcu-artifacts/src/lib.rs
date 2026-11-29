@@ -11,7 +11,8 @@ use std::{
     fs::File,
     io::Write,
     os::unix::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 const DIRECTORY: OFlags = OFlags::RDONLY
@@ -49,7 +50,22 @@ fn exists_at(dir: &OwnedFd, name: &Path) -> Result<bool> {
         Err(e) => Err(e.into()),
     }
 }
+fn absolute(path: &Path) -> Result<PathBuf> {
+    let mut output = PathBuf::new();
+    for part in std::env::current_dir()?.join(path).components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                output.pop();
+            }
+            part => output.push(part.as_os_str()),
+        }
+    }
+    Ok(output)
+}
 fn root(path: &Path, what: &str, optional: bool) -> Result<Option<(OwnedFd, PathBuf)>> {
+    let normalized = absolute(path)?;
+    let path = normalized.as_path();
     let meta = match std::fs::symlink_metadata(path) {
         Ok(m) => m,
         Err(e)
@@ -69,69 +85,107 @@ fn root(path: &Path, what: &str, optional: bool) -> Result<Option<(OwnedFd, Path
     Ok(Some((fd, path.canonicalize()?)))
 }
 pub fn mark_run(path: &Path) -> Result<()> {
-    std::fs::create_dir_all(path)?;
-    let (dir, _) = root(path, "run", false)?.context("missing artifact run")?;
-    let fd = match fs::openat(
-        &dir,
-        MARKER,
-        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        Mode::from_raw_mode(0o666),
-    ) {
-        Ok(fd) => fd,
-        Err(Errno::EXIST) => return Ok(()),
-        Err(e) => return Err(e.into()),
-    };
-    if let Err(e) = File::from(fd).write_all(MARKER_BYTES) {
-        let _ = fs::unlinkat(&dir, MARKER, AtFlags::empty());
-        return Err(e.into());
+    let path = absolute(path)?;
+    std::fs::create_dir_all(&path)?;
+    let (dir, _) = root(&path, "run", false)?.context("missing artifact run")?;
+    if exists_at(&dir, Path::new(MARKER))? {
+        return Ok(());
     }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (name, fd) = loop {
+        let name = format!(
+            ".artifact-format-{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        match fs::openat(
+            &dir,
+            name.as_str(),
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::from_raw_mode(0o666),
+        ) {
+            Ok(fd) => break (name, fd),
+            Err(Errno::EXIST) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let publish = (|| -> Result<()> {
+        File::from(fd).write_all(MARKER_BYTES)?;
+        match fs::linkat(&dir, name.as_str(), &dir, MARKER, AtFlags::empty()) {
+            Ok(()) | Err(Errno::EXIST) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    })();
+    let cleanup = fs::unlinkat(&dir, name.as_str(), AtFlags::empty());
+    publish?;
+    cleanup?;
     Ok(())
 }
-fn sum_run(dir: &OwnedFd, path: &Path, max: u64, top: &Path, total: &mut u64) -> Result<()> {
-    ensure!(
-        !path
-            .file_name()
-            .is_some_and(|n| n.as_bytes().ends_with(b".app")),
-        "loose app bundle in artifact output: {}",
-        path.display()
-    );
-    names(dir, |n| {
-        let stat = fs::statat(dir, n, AtFlags::SYMLINK_NOFOLLOW)?;
-        match kind(&stat) {
-            FileType::Directory => {
-                let child = fs::openat(dir, n, DIRECTORY, Mode::empty())?;
-                sum_run(&child, &child_path(path, n), max, top, total)?;
-            }
-            FileType::RegularFile => *total = total.saturating_add(charge(&stat)),
-            FileType::Symlink => bail!(
-                "redirected artifact metadata: {}",
-                child_path(path, n).display()
-            ),
-            _ => bail!(
-                "unsupported artifact metadata: {}",
-                child_path(path, n).display()
-            ),
-        }
-        ensure!(
-            *total <= max,
-            "run metadata budget exceeded: {}",
-            top.display()
-        );
-        Ok(())
-    })?;
-    *total = total.saturating_add(charge(&fs::fstat(dir)?));
-    ensure!(
-        *total <= max,
-        "run metadata budget exceeded: {}",
-        top.display()
-    );
-    Ok(())
+
+// Reopen each pending branch beneath the original descriptor. Traversal costs
+// a bounded number of descriptors even when the tree is deeper than RLIMIT_NOFILE.
+fn open_branch(base: &OwnedFd, relative: &Path) -> Result<OwnedFd> {
+    let mut fd = rustix::io::dup(base)?;
+    for component in relative.components() {
+        fd = fs::openat(&fd, component.as_os_str(), DIRECTORY, Mode::empty())?;
+    }
+    Ok(fd)
 }
 fn run(dir: &OwnedFd, path: &Path) -> Result<u64> {
     let max = policy::limit(policy::RUN_METADATA)?;
-    let mut bytes = 0;
-    sum_run(dir, path, max, path, &mut bytes)?;
-    Ok(bytes)
+    let initial = fs::fstat(dir)?;
+    let mut pending = vec![(PathBuf::new(), initial.st_dev, initial.st_ino)];
+    let mut total = 0u64;
+    while let Some((relative, device, inode)) = pending.pop() {
+        let fd = open_branch(dir, &relative)?;
+        let meta = fs::fstat(&fd)?;
+        ensure!(
+            (meta.st_dev, meta.st_ino) == (device, inode),
+            "artifact metadata changed during scan"
+        );
+        let current = if relative.as_os_str().is_empty() {
+            path.to_owned()
+        } else {
+            path.join(&relative)
+        };
+        ensure!(
+            !current
+                .file_name()
+                .is_some_and(|n| n.as_bytes().ends_with(b".app")),
+            "loose app bundle in artifact output: {}",
+            current.display()
+        );
+        names(&fd, |n| {
+            let stat = fs::statat(&fd, n, AtFlags::SYMLINK_NOFOLLOW)?;
+            match kind(&stat) {
+                FileType::Directory => {
+                    pending.push((child_path(&relative, n), stat.st_dev, stat.st_ino))
+                }
+                FileType::RegularFile => total = total.saturating_add(charge(&stat)),
+                FileType::Symlink => bail!(
+                    "redirected artifact metadata: {}",
+                    child_path(&current, n).display()
+                ),
+                _ => bail!(
+                    "unsupported artifact metadata: {}",
+                    child_path(&current, n).display()
+                ),
+            }
+            ensure!(
+                total <= max,
+                "run metadata budget exceeded: {}",
+                path.display()
+            );
+            Ok(())
+        })?;
+        total = total.saturating_add(charge(&meta));
+        ensure!(
+            total <= max,
+            "run metadata budget exceeded: {}",
+            path.display()
+        );
+    }
+    Ok(total)
 }
 pub fn run_metadata(path: &Path) -> Result<u64> {
     let (dir, path) = root(path, "run", false)?.context("missing artifact run")?;
