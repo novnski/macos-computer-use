@@ -1,0 +1,179 @@
+{
+  "suite": "rust-operator-state",
+  "gate": 3,
+  "nativeOwner": "mcu-e2e via mcu-dev e2e rust-operator-state",
+  "fixture": {
+    "source": "e2e/BatchFixture.swift",
+    "caller": "mcu-e2e operator_state via App::stage(Fixture::OperatorState)",
+    "acceptance": "Independently compiled AppKit executable launches in the background, records native button actions and activation in private/fixture.json. Frozen and native runners use identical fixture source and target bundle ID."
+  },
+  "inputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "candidate": "c4bff1d5a08fa272c06dca1ac5601ff4a3931406",
+    "frozenSourceSha256": {
+      "e2e/BatchFixture.swift": "27b3763178b69f044986580fe8a1311c43f1ddaff19cb934100dc14cae046e9f",
+      "e2e/focus-guard.ts": "34ffdaa38b85b9bcbb422123c2b2345509a1b4640a18fbf7f9aec90f6ce15348",
+      "e2e/rust-environment.ts": "202052ec5360038c402dd878fc7b2b379877c4f8c661452479ecbb9b588303d4",
+      "e2e/rust-observation-result.ts": "b87a69d48dc81278b5b2516345286f547241109582c2862cac1c8ca54161f655",
+      "e2e/rust-operator-state.ts": "5a03601d8caa81bcb5995d8033a0c6294020922eb9e674c6bee058a094448886",
+      "e2e/sign.ts": "fd891c787e579803f7d5a07d968be3b5b040314a8d45890405ddaf8f9f6da45b",
+      "scripts/product-entrypoints.ts": "f2ca6a57f4fc943930f6a1de286dc8213d244de74cccd9648681d64d149bf81f"
+    },
+    "dependenciesReceipt": "6607fedf8b224b65ee43fefcf6afcf35457659bef0793c43a15df111d309b67c",
+    "archiveSha256": "e86245ab8ab56eef826c338ec3d1847773d4c30263d542815a32c2b8fba9919c"
+  },
+  "verifiedCommit": "c4bff1d5a08fa272c06dca1ac5601ff4a3931406",
+  "sourceDigest": "2af631253df21ac0b2cafa57bba0116eea53e279b42b795db67e5b8f033c75ed",
+  "hostPreparationSha256": "2b6ca46eb71bfbe169212a1bbea803d948fa2bd65e1644be13cf91ace51e6134",
+  "preparedSha256": "34ff321cb269cfd952918b93317106631d187a20797b1f22a87c7eafb397334f",
+  "guest": {
+    "name": "mcu-macos-27",
+    "exchange": "compact-operator-state-1IQgQpJ9",
+    "packageSigning": "Ad hoc; bundle signature verified in guest",
+    "packageArchiveSha256": "f4d0fc7fc5368fb26a8b404f7cc5234f90df679cde8ade66f2facd5b3a588322",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "driverSha256": "48247b5c9d578f8778a8a8940287ed33ad3c9300c0bfb9bf740dd542e2f737b8",
+    "bundleManifestSha256": "85c735bf27dff5bb1bec4fbf240e2698e9d2a6e54205b0888570b7d6051f5324",
+    "caseScriptSha256": "5357c95627540875b5bedbf9ee4fe0fd70b16ce4789f0bf37d765ab919f59bf5",
+    "verifiedSnapshotSha256": "c803cedc8761d47e6d2f8c188a45424f7c8b15d9a9e822b53dadcb9027aa4cec",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "nativeEnvironment": "No Node, Bun, npm or tsc in PATH"
+  },
+  "observations": {
+    "outcome": "passed",
+    "readback": {
+      "steps": [
+        "two sessions",
+        "pause shared",
+        "target stopped for current sessions",
+        "later session allowed",
+        "turn end is session-scoped",
+        "stop all and cleanup"
+      ],
+      "statuses": [
+        {
+          "paused": false,
+          "stoppedAll": false,
+          "sessionId": "session-b",
+          "activeSessions": 2,
+          "targetStopped": false,
+          "stoppedTargets": [],
+          "changeableBy": "the user in the app; MCP callers can only read status and end their session"
+        },
+        {
+          "paused": true,
+          "stoppedAll": false,
+          "sessionId": "session-b",
+          "activeSessions": 2,
+          "targetStopped": false,
+          "stoppedTargets": [],
+          "changeableBy": "the user in the app; MCP callers can only read status and end their session"
+        },
+        {
+          "paused": false,
+          "stoppedAll": false,
+          "sessionId": "session-b",
+          "activeSessions": 2,
+          "targetStopped": true,
+          "stoppedTargets": [
+            {
+              "key": "dev.novnski.macos-computer-use.fixture.operator-state",
+              "name": "Operator Target",
+              "sessions": [
+                "session-a",
+                "session-b"
+              ]
+            }
+          ],
+          "changeableBy": "the user in the app; MCP callers can only read status and end their session"
+        },
+        {
+          "paused": false,
+          "stoppedAll": false,
+          "sessionId": "session-c",
+          "activeSessions": 3,
+          "targetStopped": false,
+          "stoppedTargets": [
+            {
+              "key": "dev.novnski.macos-computer-use.fixture.operator-state",
+              "name": "Operator Target",
+              "sessions": [
+                "session-a",
+                "session-b"
+              ]
+            }
+          ],
+          "changeableBy": "the user in the app; MCP callers can only read status and end their session"
+        },
+        {
+          "paused": false,
+          "stoppedAll": false,
+          "sessionId": "session-b",
+          "activeSessions": 1,
+          "targetStopped": false,
+          "stoppedTargets": [],
+          "changeableBy": "the user in the app; MCP callers can only read status and end their session"
+        },
+        {
+          "paused": false,
+          "stoppedAll": false,
+          "sessionId": "session-c",
+          "activeSessions": 0,
+          "targetStopped": false,
+          "stoppedTargets": [],
+          "changeableBy": "the user in the app; MCP callers can only read status and end their session"
+        }
+      ],
+      "increments": [
+        1,
+        2,
+        3
+      ],
+      "fixtureActive": false,
+      "refusedNative": [
+        "engine.observe",
+        "engine.capture",
+        "engine.press",
+        "engine.press",
+        "engine.observe",
+        "engine.observe",
+        "engine.press"
+      ],
+      "socketRemoved": true
+    },
+    "foregroundPolicyResultSha256": "b77adeaba4b68baa0c63d20ca4dd5ff1cfaf14a76fb2746fc91774d496a79d95",
+    "plannerResultSha256": "ff7470e61bd2733d62689ee1733fbbd30ac24dc235966f4968e71d9be5a01f00",
+    "plannerChecks": 37,
+    "frozenResultSha256": "78a2d219c4227d245aba73d772398ee554aa3f19d834666071aad4a495a4b6f4",
+    "nativeResultSha256": "d05a2e59312419170129b3ea44dd7993e7448b7ae851c7c8138b6c73add94290"
+  },
+  "independentFiles": {
+    "frozen": {
+      "fixture.json": "9fea8adc45add7b1d9fc46b0fd33d175d20710edee2b95ac66426b6ddadfab1e",
+      "app-trace.jsonl": "fe6f8d7f4b052878eb0ed6b1dcb4e7245266060e53daeb65f24f929a1c75071c",
+      "session-a-trace.jsonl": "82e578a631c002dfe76e9af4f23ac5abca6a9d6bd13600700ee66cb72f02c3d5",
+      "session-b-trace.jsonl": "70e517d97b96921a6bd30c69f3d4d88bf43c5c42101a167fbe71f73add7c37c1",
+      "session-c-trace.jsonl": "3893fd8a941a0c6d5ed2fba258afe5d7ba61774b9977f2faecd1c228aeed137f"
+    },
+    "native": {
+      "fixture.json": "270e3bff5b57324056471f70b0f7cea19191c3850384ad5be656631e9d44bd7d",
+      "app-trace.jsonl": "67fa12a66ba80e927cbd830d75d77f999016d7d5904e4072108c55e8e8d3439a",
+      "session-a-trace.jsonl": "a4843ef71da6dee19f3eb4df1749c4519b96057b00d45ae30bed07ca376836de",
+      "session-b-trace.jsonl": "a9fecdad6724e013f6afe315715dbbb0a87298786cffe999dfe70e3449b248ba",
+      "session-c-trace.jsonl": "aef526ffffd10bb998c08c4d85feb66e487c52baa8794032af0cbcb40c3fa9d3"
+    }
+  },
+  "reproduction": {
+    "preparedGuest": "MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev e2e rust-operator-state",
+    "normal": "bun run vm verify --suite rust-operator-state",
+    "paired": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/operator-state/aligned/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\"",
+    "harnessDirectory": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/operator-state/aligned",
+    "harnessSha256": {
+      "runner/run.sh": "d49026c9409e87231d39cf30e30abc51a5dc62efa89f617ac535697e3870dbc2",
+      "runner/terminal.sh": "3521aaa0bee018656de26a0e91756d3f065adddc0c313fba2520f81444d904f6",
+      "cases.sh": "5357c95627540875b5bedbf9ee4fe0fd70b16ce4789f0bf37d765ab919f59bf5",
+      "compare.py": "0c775acaea3187f081076167b9ce385d1635a1c1cb3fd7153b6b9b61dcc0a396",
+      "pack.py": "1b4c14542e548121b7238f8dd86c299091e654e1695bd090c7f4ee1b6edb1fc2"
+    }
+  }
+}
