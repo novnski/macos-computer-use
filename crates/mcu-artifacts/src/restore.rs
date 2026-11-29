@@ -244,7 +244,15 @@ impl<'a> Stage<'a> {
         }
         Ok(())
     }
-    fn publish(mut self, destination: &OsStr) -> Result<()> {
+    fn publish(mut self, parent_path: &Path, destination: &OsStr) -> Result<()> {
+        ensure!(
+            super::snapshot::same_dir(self.parent, &physical(parent_path, false)?)?
+                && super::snapshot::same_dir(
+                    &self.dir,
+                    &fs::openat(self.parent, self.name.as_str(), DIRECTORY, Mode::empty())?
+                )?,
+            "restore staging changed"
+        );
         fs::fchmod(&self.dir, self.root_mode)?;
         fs::renameat_with(
             self.parent,
@@ -254,6 +262,13 @@ impl<'a> Stage<'a> {
             RenameFlags::NOREPLACE,
         )?;
         self.published = true;
+        let actual = fs::statat(self.parent, destination, AtFlags::SYMLINK_NOFOLLOW)?;
+        let staged = fs::fstat(&self.dir)?;
+        ensure!(
+            (actual.st_dev, actual.st_ino) == (staged.st_dev, staged.st_ino)
+                && super::snapshot::same_dir(self.parent, &physical(parent_path, false)?)?,
+            "published restore directory changed"
+        );
         Ok(())
     }
 }
@@ -315,5 +330,8 @@ pub fn restore(manifest: &Path, destination: &Path) -> Result<()> {
     let stage = Stage::new(&parent, &snapshot.entries)?;
     stage.populate(&snapshot)?;
     snapshot.check_identity()?;
-    stage.publish(leaf)
+    stage.publish(
+        destination.parent().context("missing restore parent")?,
+        leaf,
+    )
 }

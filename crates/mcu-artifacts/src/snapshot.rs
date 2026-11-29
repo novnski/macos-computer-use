@@ -12,7 +12,7 @@ use serde::{
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     fmt,
     fs::File,
     io::{self, Read, Write},
@@ -52,6 +52,11 @@ pub(super) fn physical(path: &Path, create: bool) -> Result<OwnedFd> {
     }
     Ok(dir)
 }
+pub(super) fn same_dir(a: &OwnedFd, b: &OwnedFd) -> Result<bool> {
+    let a = fs::fstat(a)?;
+    let b = fs::fstat(b)?;
+    Ok((a.st_dev, a.st_ino) == (b.st_dev, b.st_ino))
+}
 fn regular(dir: &OwnedFd, name: &str) -> Result<File> {
     let fd = fs::openat(
         dir,
@@ -66,7 +71,7 @@ fn regular(dir: &OwnedFd, name: &str) -> Result<File> {
     );
     Ok(f)
 }
-type Identity = (u64, u64, u64, i64, i64, i64, i64);
+pub(super) type Identity = (u64, u64, u64, i64, i64, i64, i64);
 fn identity(m: &std::fs::Metadata) -> Identity {
     (
         m.dev(),
@@ -136,6 +141,8 @@ pub(super) struct Entry {
 }
 pub(super) struct Snapshot {
     directory: OwnedFd,
+    directory_path: PathBuf,
+    objects: HashMap<String, (u64, Identity)>,
     name: String,
     identity: Identity,
     pub entries: Vec<Entry>,
@@ -173,13 +180,15 @@ impl Snapshot {
         let mut seen = HashMap::new();
         let mut result = Self {
             directory,
+            directory_path: parent.to_owned(),
+            objects: HashMap::new(),
             name,
             identity: id,
             entries: Vec::with_capacity(envelope.entries.len()),
             sha256: hex::encode(Sha256::digest(&raw)),
             store: None,
         };
-        let mut verified = HashSet::new();
+
         for row in envelope.entries {
             let v: Value = serde_json::from_str(row.get()).context("invalid artifact metadata")?;
             let rel = v["path"]
@@ -228,8 +237,11 @@ impl Snapshot {
                             .join("_artifact-objects");
                         result.store = Some(physical(&p, false)?);
                     }
-                    if verified.insert((digest.to_owned(), size)) {
-                        result.copy_object(digest, size, &mut io::sink())?;
+                    if let Some((length, _)) = result.objects.get(digest) {
+                        ensure!(*length == size, "corrupt artifact object: {digest}");
+                    } else {
+                        let id = result.copy_object(digest, size, &mut io::sink())?;
+                        result.objects.insert(digest.into(), (size, id));
                     }
                     Node::File {
                         digest: digest.into(),
@@ -249,8 +261,8 @@ impl Snapshot {
         result.check_identity()?;
         Ok(result)
     }
-    pub fn copy_object(&self, digest: &str, size: u64, to: &mut impl Write) -> Result<()> {
-        let mut work = || -> Result<()> {
+    pub fn copy_object(&self, digest: &str, size: u64, to: &mut impl Write) -> Result<Identity> {
+        let mut work = || -> Result<Identity> {
             let shard = open_branch(
                 self.store.as_ref().context("missing artifact store")?,
                 Path::new(&digest[..2]),
@@ -277,11 +289,36 @@ impl Snapshot {
                     && identity(&f.metadata()?) == id,
                 "content changed or hash mismatch"
             );
-            Ok(())
+            Ok(id)
         };
         work().with_context(|| format!("corrupt artifact object: {digest}"))
     }
     pub fn check_identity(&self) -> Result<()> {
+        ensure!(
+            same_dir(&self.directory, &physical(&self.directory_path, false)?)?,
+            "artifact run changed during verification"
+        );
+        if let Some(store) = &self.store {
+            let current = physical(
+                &self
+                    .directory_path
+                    .parent()
+                    .context("missing object store parent")?
+                    .join("_artifact-objects"),
+                false,
+            )?;
+            ensure!(
+                same_dir(store, &current)?,
+                "artifact store changed during verification"
+            );
+            for (digest, (_, id)) in &self.objects {
+                let shard = open_branch(&current, Path::new(&digest[..2]))?;
+                ensure!(
+                    identity(&regular(&shard, &format!("{digest}.blob"))?.metadata()?) == *id,
+                    "corrupt artifact object: {digest}"
+                );
+            }
+        }
         ensure!(
             identity(&regular(&self.directory, &self.name)?.metadata()?) == self.identity,
             "artifact manifest changed during verification"
@@ -317,6 +354,11 @@ fn verified(run: &Path) -> Result<(Snapshot, Verified)> {
         payload_bytes: usage.payload_bytes,
         metadata_bytes: usage.metadata_bytes,
     };
+    let (live, _) = root(run, "run", false)?.context("missing artifact run")?;
+    ensure!(
+        same_dir(&live, &snapshot.directory)?,
+        "artifact run changed during verification"
+    );
     Ok((snapshot, receipt))
 }
 pub fn verify(run: &Path, write: bool) -> Result<Verified> {
@@ -394,7 +436,8 @@ pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
         "artifact verification receipt mismatch"
     );
     drop(bytes);
-    let source = physical(&absolute(source)?, false).context("redirected artifact source")?;
+    let source_path = absolute(source)?;
+    let source = physical(&source_path, false).context("redirected artifact source")?;
     let marker = || match fs::statat(&source, PENDING, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(s) => Ok(Some((s.st_dev, s.st_ino, s.st_ctime, s.st_ctime_nsec))),
         Err(rustix::io::Errno::NOENT) => Ok(None),
@@ -416,22 +459,33 @@ pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
         marker()? == before,
         "artifact acknowledgement was recreated"
     );
+    ensure!(
+        same_dir(&source, &physical(&source_path, false)?)?,
+        "redirected artifact source"
+    );
     if before.is_some() {
         match fs::unlinkat(&source, PENDING, AtFlags::empty()) {
             Ok(()) | Err(rustix::io::Errno::NOENT) => {}
             Err(e) => return Err(e.into()),
         }
     }
-    if let Err(e) = flush_guest() {
+    let persisted = flush_guest().and_then(|()| {
+        ensure!(
+            same_dir(&source, &physical(&source_path, false)?)?,
+            "redirected artifact source"
+        );
+        ensure!(
+            marker()?.is_none(),
+            "artifact acknowledgement was recreated"
+        );
+        Ok(())
+    });
+    if let Err(e) = persisted {
         if let Some(bytes) = prior {
             crate::atomic_file(&source, PENDING, &bytes, false)
                 .context("could not rearm artifact marker after sync failed")?;
         }
         return Err(e);
     }
-    ensure!(
-        marker()?.is_none(),
-        "artifact acknowledgement was recreated"
-    );
     Ok(())
 }
