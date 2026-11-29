@@ -93,6 +93,8 @@ await mkdir(output, { recursive: true });
 await writeFile(resolve(app, "fixture"), "repeatable fixture bytes", {
   mode: 0o755,
 });
+// Creation honors the caller's umask. Test transport of the specified executable mode.
+await chmod(resolve(app, "fixture"), 0o755);
 await writeFile(resolve(source, "result.json"), '{"outcome":"passed"}\n');
 await writeFile(resolve(source, "screen.png"), Buffer.from([137, 80, 78, 71]));
 await symlink("result.json", resolve(source, "latest"));
