@@ -40,7 +40,7 @@ import {
   setupOsworld,
   unsupportedTasks,
 } from "./lib/osworld.js";
-import { offlineNative } from "./lib/offline-native.js";
+import { offlineEnvironment, offlineNative } from "./lib/offline-native.js";
 import { benchmarkBuild } from "./lib/product.js";
 import { benchmarkLedgerPath, readLedger } from "./lib/spend.js";
 import {
@@ -348,12 +348,13 @@ if (command === "keygen") {
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
 } else if (command === "tasks" || command === "spend") {
-  // Read-only: the developer driver reads the arguments and prints the result itself.
+  // The driver prints the result; it gets the bridge's environment.
   process.exitCode =
     spawnSync(
       resolve(root, "scripts/mcu-dev"),
       ["eval-runner", root, ...argv],
       {
+        env: offlineEnvironment(command === "spend"),
         stdio: "inherit",
       },
     ).status ?? 1;
