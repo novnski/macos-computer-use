@@ -5,33 +5,37 @@ project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 if [ "${MACOS_COMPUTER_USE_E2E_VM:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" = 1 ]; then
     exec "$project/dist/mcu-dev" "$@"
 fi
-package=mcu-dev
 if [ "$#" = 1 ] && [ "$1" = check-staged-size ]; then
-    package=mcu-staged-size
-    shift
+    hook="$project/target/debug/mcu-staged-size-hook"
+    hook_inputs() (
+        cd "$project"
+        /usr/bin/shasum -a 256 rust-toolchain.toml scripts/cargo.py crates/mcu-staged-size/src/lib.rs crates/mcu-staged-size/src/main.rs
+    )
+    expected=$(hook_inputs)
+    if [ -x "$hook" ]; then
+        if "$hook" --for-inputs "$expected"; then exit 0; else code=$?; fi
+        [ "$code" = 78 ] || exit "$code"
+    fi
+    if log=$(cd "$project" && python3 scripts/cargo.py build-staged-size 2>&1); then :; else
+        code=$?
+        printf '%s\n' "$log" >&2
+        exit "$code"
+    fi
+    if "$hook" --for-inputs "$(hook_inputs)"; then exit 0; else code=$?; fi
+    [ "$code" != 78 ] || echo 'Commit checker inputs changed during compilation' >&2
+    exit "$code"
 fi
-tool="$project/target/debug/$package"
-stamp="$project/target/debug/.$package-inputs"
+tool="$project/target/debug/mcu-dev"
+stamp="$project/target/debug/.mcu-dev-inputs"
 inputs() (
     cd "$project"
-    set -- rust-toolchain.toml scripts/cargo.py crates/mcu-staged-size/src/*.rs
-    if [ "$package" = mcu-dev ]; then
-        set -- "$@" Cargo.toml Cargo.lock crates/mcu-staged-size/Cargo.toml package.json scripts/vm-suites.json crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs
-    fi
-    /usr/bin/shasum -a 256 "$@"
+    /usr/bin/shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml package.json scripts/vm-suites.json \
+        crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs \
+        crates/mcu-staged-size/Cargo.toml crates/mcu-staged-size/src/*.rs
 )
 current=$(inputs)
 if [ ! -x "$tool" ] || [ ! -f "$stamp" ] || [ "$current" != "$(cat "$stamp")" ]; then
-    if [ "$package" = mcu-staged-size ]; then
-        # A successful pre-commit hook is silent, including the first compilation.
-        if log=$(cd "$project" && python3 scripts/cargo.py build-staged-size 2>&1); then :; else
-            code=$?
-            printf '%s\n' "$log" >&2
-            exit "$code"
-        fi
-    else
-        (cd "$project" && python3 scripts/cargo.py build --locked -p "$package") >&2
-    fi
+    (cd "$project" && python3 scripts/cargo.py build --locked -p mcu-dev) >&2
     [ "$current" = "$(inputs)" ] || { echo 'Developer tool sources changed during compilation' >&2; exit 1; }
     printf '%s\n' "$current" > "$stamp.$$"
     mv -f "$stamp.$$" "$stamp"

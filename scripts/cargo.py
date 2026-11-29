@@ -269,10 +269,18 @@ def main():
                 raise ValueError(f"Refusing symlink hook output: {target}")
             target.mkdir(parents=True, exist_ok=True)
             stage = Path(temporary.enter_context(tempfile.TemporaryDirectory(dir=target)))
-            built = stage / "mcu-staged-size"
+            hashes = []
+            for name in ("rust-toolchain.toml", "scripts/cargo.py",
+                         "crates/mcu-staged-size/src/lib.rs", "crates/mcu-staged-size/src/main.rs"):
+                data = (ROOT / name).read_bytes()
+                hashes.append(f"{hashlib.sha256(data).hexdigest()}  {name}")
+                if name.endswith(".rs"):
+                    (stage / Path(name).name).write_bytes(data)
+            env["MCU_STAGED_SIZE_INPUTS"] = "\n".join(hashes)
+            built = stage / "mcu-staged-size-hook"
             rustc = shutil.which("rustc") or str(Path.home() / ".cargo/bin/rustc")
             invocation = [rustc, "--edition=2024", "--crate-name=mcu_staged_size",
-                          str(ROOT / "crates/mcu-staged-size/src/main.rs"), "-o", str(built)]
+                          str(stage / "main.rs"), "-o", str(built)]
         # Hold the repository lock through every compiler descendant even if this parent dies.
         child = subprocess.Popen(invocation, cwd=ROOT, env=env,
                                  start_new_session=True, pass_fds=(lock.fileno(),))
@@ -337,7 +345,7 @@ def main():
             print(violation, file=sys.stderr)
             return 75
         if hook and exit_code == 0 and not interrupted:
-            built.replace(target / "mcu-staged-size")
+            built.replace(target / built.name)
         return 128 + interrupted[0] if interrupted else (exit_code if exit_code >= 0 else 128 - exit_code)
 
 
