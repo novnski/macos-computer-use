@@ -3,7 +3,7 @@
     ["universal", "bun run e2e:universal", "explicit"],
     ["retained-contracts", "./dist/mcu-dev e2e retained-contracts"],
     ["eval-spend", "bun e2e/eval-spend.ts", "parked"],
-    ["build-accounting", "python3 e2e/build-accounting.py"],
+    ["build-accounting", "./dist/mcu-dev e2e build-accounting"],
     ["marks-electron", "bun e2e/marks-electron.ts", "parked"],
     ["workflow-maintenance", "bun e2e/workflow-maintenance.ts"],
     ["workflow-prepared", "bun e2e/workflow-prepared.ts"],
@@ -217,7 +217,12 @@
     ]
   ],
   "crateSuites": {
-    "mcu-e2e": ["rust-foundation", "retained-contracts", "native-distribution"],
+    "mcu-e2e": [
+      "rust-foundation",
+      "retained-contracts",
+      "build-accounting",
+      "native-distribution"
+    ],
     "mcu-gateway": ["gateway"],
     "mcu-image": ["native-distribution", "rust-display-capture"],
     "mcu-protocol": ["rust-engine-ipc", "gateway"],
