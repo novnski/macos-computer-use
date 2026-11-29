@@ -12,6 +12,8 @@ This is the status tracker for the migration starting at `c65e63eed0bfa68a1fee27
 
 The [19:16 EET run handoff](rust-migration/handoff-2026-11-29-191620.md) records verified source `f727dc0b7214`, 699 remaining first-party JS/TS files, the [partial evidence index](rust-migration/partial-acceptance-2026-11-29-191620.json) and the remaining release gates.
 
+The [offline throughput pilot](rust-migration/throughput-2026-11-30.md) reached `91953f9a`. Two public subcommands and three imported implementations moved to Rust in 25m 54s. The first-party JS/TS count remains 699 and 79 ordinary obligations still depend on Bun.
+
 ## Work queue
 
 | Item | Native owner | State and next proof |
