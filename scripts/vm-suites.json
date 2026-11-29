@@ -80,7 +80,10 @@
     ["rust-distribution", "bun e2e/rust-distribution.ts"],
     ["rust-distribution-upgrade", "bun e2e/rust-distribution.ts --no-capture"],
     ["rust-operator-ui", "bun e2e/rust-operator-ui.ts"],
-    ["rust-distribution-installers", "bun e2e/rust-distribution-installers.ts"],
+    [
+      "rust-distribution-installers",
+      "./dist/mcu-dev e2e rust-distribution-installers"
+    ],
     ["rust-distribution-package", "bun e2e/rust-distribution-package.ts"],
     ["rust-foundation", "./dist/mcu-dev e2e rust-foundation"],
     [
@@ -227,7 +230,11 @@
     ["structured-actions", "bun run e2e:structured-actions", "parked"],
     ["marks", "bun run e2e:marks", "parked"],
     ["cli", "bun run e2e:cli"],
-    ["installers", "bun e2e/rust-distribution-installers.ts", "retained"],
+    [
+      "installers",
+      "./dist/mcu-dev e2e rust-distribution-installers",
+      "retained"
+    ],
     ["doctor", "bun run e2e:doctor"],
     ["cli-diagnostics", "bun e2e/cli-diagnostics.ts"],
     ["lifecycle", "./scripts/mcu-dev install-local && bun run e2e:lifecycle"],
@@ -250,6 +257,7 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "rust-distribution-installers",
       "rust-scroll-routing",
       "workflow-maintenance",
       "rust-engine-lifecycle",

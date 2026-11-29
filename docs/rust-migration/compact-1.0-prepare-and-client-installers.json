@@ -1,0 +1,27 @@
+{
+  "scope": "Native VM host preparation/check and the complete ordinary client/skill installer runner",
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "pre": [
+    {
+      "name": "vm-prepare-pre",
+      "commit": "5948893a8e04d3f1788e0c03551b0c8f68dd26b9",
+      "checks": 70,
+      "sha256": "614c8d89809d534f7d9a1e1b41523795728bbc3ac0c06e404176ed9e4be39ef8",
+      "exchange": "compact-vm-prepare-pre-jWvKojPI"
+    },
+    {
+      "name": "w09-installers-pre",
+      "commit": "5948893a8e04d3f1788e0c03551b0c8f68dd26b9",
+      "checks": 18,
+      "sha256": "1be3f85d323137d7468f2666da215ee9704b82cfa750893e6794208b32f96c3c",
+      "exchange": "compact-w09-installers-pre-T84qhjyL"
+    }
+  ],
+  "post": [
+    "vm-prepare-post",
+    "w09-installers-post"
+  ],
+  "receiptsRoot": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts",
+  "reproduction": "Use the W03 preparation kit and W09 installers kit from this run. Execute the public prepare/check and both classified installer rows from the exact cutover in the isolated macOS 27 guest. Verify independently the receipts, persisted session files, cancellation, installer paths, backup behavior and client config contents.",
+  "retained": "The pre comparison used a packed delegation patch for the native prepare variant. Post uses the committed coordinator. Version 2 preparation still records Bun and Node identities. The installer suite\u2019s frozen and retained selections, aliases and independent fixtures remain accounted for."
+}

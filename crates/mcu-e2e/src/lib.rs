@@ -15,6 +15,7 @@ pub mod engine_lifecycle;
 pub mod foreground_policy;
 pub mod foundation;
 mod guest;
+pub mod interface;
 pub mod mcp;
 pub mod observe;
 mod operator_host;

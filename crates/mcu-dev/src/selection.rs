@@ -274,6 +274,12 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         path if path.starts_with("crates/mcu-e2e/src/workflow_maintenance/") => {
             Some("workflow-maintenance")
         }
+        "crates/mcu-e2e/src/interface.rs" | "e2e/rust-distribution-installers.ts" => {
+            Some("rust-distribution-installers")
+        }
+        path if path.starts_with("crates/mcu-e2e/src/interface/") => {
+            Some("rust-distribution-installers")
+        }
         "crates/mcu-e2e/src/scroll_routing.rs" | "e2e/rust-scroll-routing.ts" => {
             Some("rust-scroll-routing")
         }

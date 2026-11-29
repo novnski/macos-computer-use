@@ -38,7 +38,7 @@
     "e2e:lease-video": "bun e2e/lease-video.ts",
     "e2e:universal": "bun e2e/universal.ts",
     "e2e:cli": "bun e2e/cli.ts",
-    "e2e:installers": "bun e2e/rust-distribution-installers.ts",
+    "e2e:installers": "./scripts/mcu-dev e2e rust-distribution-installers",
     "e2e:doctor": "bun e2e/doctor.ts",
     "release": "bun scripts/release.ts",
     "e2e:perception": "bun e2e/perception.ts",

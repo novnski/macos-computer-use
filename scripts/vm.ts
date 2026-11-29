@@ -42,6 +42,23 @@ const benchmarkApiKey =
     : undefined;
 process.env.ANTHROPIC_API_KEY = "";
 const root = workflowRoot();
+if (action === "prepare" || action === "check") {
+  // The native driver owns the host preparation session: its arguments, lease, steps,
+  // receipts and result. A signal sent to this process is passed on so the session ends there.
+  const session = Bun.spawn(
+    [
+      resolve(import.meta.dir, "mcu-dev"),
+      "vm",
+      "--source-checkout",
+      root,
+      ...process.argv.slice(2),
+    ],
+    { stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+  );
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => session.kill(signal));
+  process.exit(await session.exited);
+}
 let plan: ReturnType<typeof verificationPlan> | undefined;
 if (action === "verify") {
   const args = process.argv.slice(3);

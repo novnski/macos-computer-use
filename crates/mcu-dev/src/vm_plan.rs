@@ -101,6 +101,13 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         }
         Some((action, [])) if action == "check-storage" => vm_storage::check(&workflow_root(root)?),
         Some((action, [])) if action == "recover" => super::vm_recover::run(),
+        Some((action, flags)) if matches!(action.as_str(), "prepare" | "check") => {
+            if !super::vm_prepare::run(&workflow_root(root)?, &inputs()?.vm_version, action, flags)?
+            {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Some((action, [vm])) if action == "check-target" => {
             vm_storage::check_target(&inputs()?.vm_version, vm)
         }

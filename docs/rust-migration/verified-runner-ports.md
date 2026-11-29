@@ -4,6 +4,7 @@ Run `./dist/mcu-dev e2e <obligation>` in the prepared guest. The distribution ve
 
 | Obligation | Acceptance |
 | --- | --- |
+| rust-distribution-installers | [Client and skill installer evidence](compact-1.0-prepare-and-client-installers.json). Real CLI commands operated on a disposable HOME. The ordinary and retained aliases use the same native runner, and the historical baseline suite remains separate. |
 | rust-scroll-routing | [Scroll-routing evidence](compact-1.0-scroll-runner.json). The paired guest verified visible motion, repairs, refusals, cancellation and focus. |
 | rust-engine-lifecycle | [Lifecycle evidence](compact-1.0-gui-runner-evidence.json). The guest verified the 14-request lifecycle sequence, seven cleanup phases, process exit and socket removal. |
 | rust-drag-slider | [Slider evidence](compact-1.0-gui-runner-evidence.json). The independent slider state, cancellation, retained focus and trace checks passed against both implementations. |
