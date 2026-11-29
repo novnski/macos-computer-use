@@ -29,7 +29,7 @@ mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e rust-foundation\n\
+mcu-dev e2e rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -149,6 +149,17 @@ fn run() -> Result<()> {
                 std::path::Path::new(&rest[1]),
                 std::path::Path::new(&rest[3]),
             )
+        }
+        "e2e"
+            if rest
+                .first()
+                .is_some_and(|name| name == "retained-contracts") =>
+        {
+            let code = mcu_e2e::retained::run(&root, &rest[1..])?;
+            if code != 0 {
+                std::process::exit(i32::from(code));
+            }
+            Ok(())
         }
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {

@@ -1,16 +1,14 @@
 //! Native equivalent of the frozen rust-foundation MCP, schema and trace assertions.
-use crate::mcp::Mcp;
+use crate::{guest, mcp::Mcp};
 use anyhow::{Context, Result, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     env, fs,
-    io::Write,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 const CLIENT: &str = "rust-foundation-e2e";
@@ -246,24 +244,8 @@ fn exercise(binary: &Path, trace_file: &Path) -> Result<Value> {
 }
 
 pub fn run(root: &Path) -> Result<()> {
-    ensure!(
-        env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1"),
-        "rust-foundation requires the test VM"
-    );
-    let hv = Command::new("/usr/sbin/sysctl")
-        .args(["-n", "kern.hv_vmm_present"])
-        .output()?;
-    ensure!(
-        hv.status.success() && hv.stdout.trim_ascii() == b"1",
-        "rust-foundation requires the test VM"
-    );
-    let artifacts = root.join("artifacts");
-    fs::create_dir_all(&artifacts)?;
-    let ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
-    let dir = tempfile::Builder::new()
-        .prefix(&format!("rust-foundation-{ms}-"))
-        .tempdir_in(&artifacts)?
-        .keep();
+    guest::require_vm("rust-foundation")?;
+    let dir = guest::artifact_dir(root, "rust-foundation")?;
     let private = dir.join("private");
     fs::DirBuilder::new().mode(0o700).create(&private)?;
     let trace = private.join("trace.jsonl");
@@ -277,10 +259,7 @@ pub fn run(root: &Path) -> Result<()> {
             json!({"outcome":"failed","error":format!("{e:#}"),"binary":binary,"traceFile":trace})
         }
     };
-    let mut file = tempfile::NamedTempFile::new_in(&dir)?;
-    serde_json::to_writer_pretty(file.as_file_mut(), &receipt)?;
-    file.write_all(b"\n")?;
-    file.persist(dir.join("result.json"))?;
+    guest::publish(&dir, &receipt)?;
     outcome?;
     println!("rust foundation passed: {}", dir.display());
     Ok(())

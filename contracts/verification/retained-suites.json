@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "coverage": [
+    {
+      "legacy": "setup-ui-preview",
+      "production": [
+        "rust-app",
+        "rust-operator-ui"
+      ],
+      "contracts": [
+        "native setup and settings",
+        "passive grant refresh",
+        "no startup activation"
+      ],
+      "pending": []
+    },
+    {
+      "legacy": "installers",
+      "production": [
+        "rust-distribution-installers"
+      ],
+      "contracts": [
+        "seven clients",
+        "exact backups",
+        "idempotence and dry-run",
+        "skills"
+      ],
+      "pending": []
+    }
+  ],
+  "scope": {
+    "signing": "Local development-signed Rust bundle; public notarization is excluded",
+    "displays": "VM coverage; physical rotation and mixed-density hardware matrix are excluded",
+    "agentDesk": "Excluded from this release. Ordinary coverage retains the unsupported/no-side-effects contract.",
+    "automation": "Native macOS tools and AppleScript",
+    "universal": "macOS 27 Apple Silicon only; universal/Intel compatibility is excluded and available only by explicit suite selection"
+  }
+}
