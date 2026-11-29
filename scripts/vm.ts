@@ -11,7 +11,6 @@ import { execFileSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { rescueArtifacts } from "./vm-artifact-rescue.js";
 import { checkRunMetadata, checkSessionCapacity } from "./vm-artifacts.js";
 import {
   allSuites,
@@ -142,11 +141,26 @@ if (action === "help" || action === "--help") {
     process.on(signal, () => child.kill(signal));
   process.exitCode = await child.exited;
 } else if (action === "rescue-artifacts") {
-  const report = await rescueArtifacts(version);
-  console.log(
-    JSON.stringify({ outcome: report.outcome, failure: report.failure }),
+  // The driver owns the rescue: lease, boot, export, verification, acknowledgement, stop and report.
+  const child = Bun.spawn(
+    [
+      resolve(import.meta.dir, "mcu-dev"),
+      "vm",
+      "rescue-artifacts",
+      ...process.argv.slice(3),
+    ],
+    {
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+      // Without this the child starts with the environment this process was started with, key included.
+      env: { ...process.env, ANTHROPIC_API_KEY: "" },
+    },
   );
-  process.exitCode = report.outcome === "failed" ? 1 : 0;
+  // The driver remembers an interrupt: the VM it booted is still stopped and reported.
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => child.kill(signal));
+  process.exitCode = await child.exited;
 } else {
   if (
     !["run", "refresh", "check", "prepare", "bench", "baseline"].includes(

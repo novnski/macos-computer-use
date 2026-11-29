@@ -96,6 +96,13 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        Some((action, flags)) if action == "rescue-artifacts" => {
+            let code = super::vm_artifact_rescue::run(&inputs()?.vm_version, flags)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
         Some((action, [])) if action == "status" => {
             vm_storage::status(&workflow_root(root)?, &inputs()?.vm_version)
         }
