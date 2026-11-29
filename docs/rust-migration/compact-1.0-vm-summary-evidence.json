@@ -1,0 +1,411 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "candidateCommit": "573f8cbef87cc06145fb992a05e3d0fcb5a78973",
+  "owner": "mcu-dev vm-report DIRECTORY via the normal VM suite completion path",
+  "obligation": "Freeze ordered exit rows and per-suite log verdicts before verification. Publish complete/failed/blocked classifications, compatibility surfaces and ordinary-matrix flags only after the verification handshake.",
+  "oldAndNewCoordinatorFunctionHashes": {
+    "frozen": "cc2326512e195dc2d8407250939e2f598686899ea2bc2b1f9c1cd8aa0fcd97f9",
+    "native": "dcd660733a59d6492d49e2b67952613ba72c4772943931b485b0edcd3444c1ea"
+  },
+  "historicalControlInputs": {
+    "e2e/rust-foundation.ts": {
+      "fixed": "7d1693ba822b9ff344aa820d0a1fdcfff50c61ca656cdb74217a4238656105f3",
+      "retiring": "7d1693ba822b9ff344aa820d0a1fdcfff50c61ca656cdb74217a4238656105f3"
+    },
+    "e2e/retained-contracts.ts": {
+      "fixed": "8874c4f37c57de56eda9167888191921cfbb8d6a723ef694ef37a29d728a5596",
+      "retiring": "8874c4f37c57de56eda9167888191921cfbb8d6a723ef694ef37a29d728a5596"
+    },
+    "e2e/build-accounting.py": {
+      "fixed": "2f2b8a0bfa7ffd758feb31bbffdba308dd4866b21b8de3927a63430ec1ee7dfa",
+      "retiring": "1389e6e6b638264d72355bb4f60006ae6c9d0d96dc387c2e7dcdba0e94bb273b"
+    },
+    "scripts/retained-suite-coverage.ts": {
+      "fixed": "a31788b12fb074a4921dfd4c27660702d83459804924bbb8a254ecdcd2555546",
+      "retiring": "7673b49cad4992f39e1474a49c42328d09f9515c8444bae303fe2dc906e00e86"
+    }
+  },
+  "priorPairedProofs": {
+    "compact-1.0-foundation-evidence.json": "c9ecec2d0ed7a2805dea27cbed7f07bb68dba32a54eda778c82e7672209bfcfe",
+    "compact-1.0-retained-contracts-evidence.json": "d756eb09b1900b323dff4f3976af269bd10e41796781c49231588d1f93cf4415",
+    "compact-1.0-build-accounting-evidence.json": "038182f556ea89292d833fc610ce3845a5e744cd8f665cd11ef623cf6ab69c15",
+    "compact-1.0-native-cargo-evidence.json": "5ff0df596194ece4eb5309b8d500e2ac86942443325cb11876a25b3ab5f95450"
+  },
+  "nativeReplacements": {
+    "rust-foundation": {
+      "resultSha256": "2e8fd736dd075c7088cce1bb9762df4e7d359e5c3507b8b4a394af49cdcfa333",
+      "tools": 26
+    },
+    "retained-contracts": {
+      "resultSha256": "8eeb6140f6f8c0d109a652bdae50615857902e56f6e819bf11dfc18e9f55f371",
+      "mappedRows": 2
+    },
+    "build-accounting": {
+      "resultSha256": "b491ecf86c0aac9f6542a82c0bc2e68a93b20244588956e008b1eb88bd8bdd0c",
+      "samples": 20,
+      "churnWrites": 2560
+    }
+  },
+  "hostPreparation": {
+    "steps": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "resultSha256": "edf64a7d2699677be9a8c82eace6b15f772c3c4721faf32fd14c45fa3679b4e2",
+    "preparedSha256": "5b8b4e1b0b598304e0528f0f926754b770f8edb1de415b789c3a37844c8b9eb3"
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "sourceDigest": "424c3353bccc0af5770511fa1513dbfbf5df53555153f3fae3d36fbadfce4ae6",
+    "serverSha256": "01946ae466fa1ae2903567debc7466fced258174f19c97d218f2a222225abbbe",
+    "reporterSha256": "2746ddf1f6e5f8de32a094dd645a46415f02fdf75afb14d1e25587c931c33282",
+    "inputsSha256": "4a8389bbcfe0228d5641b707523786fadbcd9df55c8a884af5edadf4c1ed7f1f",
+    "caseScriptSha256": "f3cc1b5abaf2f1a8183adc8e932798ecb339ae43473c3b50f5bb2ee2757e0765",
+    "exchange": "compact-vm-summary-xmwWOmjU",
+    "exportManifestSha256": "dcd3e6bcac5a24a3381bc63a2581b7e2457550b1e8738a84c584d3f25dc7f2ee",
+    "comparisonSha256": "cb6775550e25a994ce5d5f0b724ff6511e3621bbc3f87515bd730a5d1a771adb"
+  },
+  "comparisons": {
+    "cases": 55,
+    "matchedFrozenCases": 52,
+    "byteIdenticalPairedSummaries": 52,
+    "rowsInOrdinaryFixture": 101,
+    "fixtureResults": {
+      "production": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "infrastructure": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "migration-probe": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "full-ordinary": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "all-registered": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "all-legacy": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "alias-alone": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "blocked-zero": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "blocked-nonzero": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "explicit-failed": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "skipped": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "bool-pass": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "bool-fail": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "null-fallback": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "unknown-precedence": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "pretty": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "older-line": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "deep": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "surrogates": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "infinite-metadata": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "literal-tab-key": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "raw-control": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "duplicate": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "truncated-unicode": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "within-unicode": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "boundary-in": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "boundary-out": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "missing-log": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "nonzero-missing-log": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "unrecognized": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "missing-exits": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "wrong-order": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "unknown-extra": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "invalid-numbers": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "trim-and-crlf": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "missing-export": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "invalid-export": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "nonzero-export": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "overflow-export": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "verify-failure": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "ack-failure": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "missing-cleanup": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "failed-cleanup": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "mutation-order": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "blocked-with-fail": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "linked-log": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": true
+      },
+      "large-log": {
+        "exit": 2,
+        "outcome": "blocked",
+        "complete": true
+      },
+      "large-malformed-exits": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "mismatched-ack": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      },
+      "pinned-executable": {
+        "exit": 0,
+        "outcome": "passed",
+        "complete": true
+      },
+      "non-regular-log": {
+        "exit": 1,
+        "outcome": "failed",
+        "complete": false
+      }
+    },
+    "history": {
+      "2026-11-25T12-05-20-830Z": {
+        "archiveSummarySha256": "c6f3c4aedfbe826bcbfe3e99865cee0b67730646dee48314f292d9d9250b8d4b",
+        "exitFileSha256": "f573db674f53a85421f606794f2d3fc900e8698ce211c7321cf0083f637d99c3",
+        "sourceOutcome": "passed",
+        "rowsCompared": 1
+      },
+      "2026-11-25T11-58-11-921Z": {
+        "archiveSummarySha256": "5be2faece92ef9038acb4ebdf2be5269502b48fb1c50c6bb352f31371c26938b",
+        "exitFileSha256": "34eada37eefa0df97c60b3f2852e1588c49953c5daa39a52561e32536a98109d",
+        "sourceOutcome": "failed",
+        "rowsCompared": 1
+      },
+      "2026-11-10T00-16-50-393Z": {
+        "archiveSummarySha256": "22159d4fbc1550628bdd6130a27c4258a97d811a46ef630dd59aacc9476028bc",
+        "exitFileSha256": "de8da976ed42db396529b17b666be20975eceaaed35430579274a6766e1f27ea",
+        "sourceOutcome": "passed",
+        "rowsCompared": 6
+      },
+      "2026-11-09T23-37-58-444Z": {
+        "archiveSummarySha256": "29166762262ad64d93b9cb3e29174c83d80edf24590b4ccd84996581649b67e5",
+        "exitFileSha256": "d7ddef7e50d5ceeda808fb61cfb205134a6fd351d98f0f936aa28e28ce3c56e9",
+        "sourceOutcome": "failed",
+        "rowsCompared": 5
+      }
+    }
+  },
+  "boundedIO": "The frozen reporter loaded each complete suite log then sliced its final 65536 UTF-16 code units. Rust reads at most 196612 bytes of a regular log, preserves the UTF-16 boundary, and scans one log at a time. A 24 MiB log and a 33 MiB malformed exits file ran through the paired check.",
+  "verification": "Each comparison invoked the full run function extracted from its Git revision inside the macOS 27 guest. A Terminal fixture supplied recorded files without driving a desktop. Timing inputs were deterministic. Both sides ran the real artifact validator. One positive case performed real acknowledgement; other cases supplied a controlled acknowledgement or failure. Console output, callback order, parsed JSON and exit status were compared. The four archived comparisons copied historical logs into isolated directories. Synthetic matrix-pass flags are comparator checks only.",
+  "retirement": "No maintained command uses the retired E2E files. Their original oracle bodies, already-compared results and source hashes remain pinned to Git. The separate rust-retained-contracts product E2E remains in the ordinary matrix.",
+  "reproduce": [
+    "./scripts/mcu-cargo fmt --all -- --check",
+    "./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "./scripts/mcu-dev check",
+    "bun run vm prepare",
+    "From the candidate checkout run workspace/artifacts/mcu-compact-rust-migration/vm-summary/pack.py then runner/run.sh with the built app. The exchange preserves the exact inputs, source snapshot and export manifest."
+  ],
+  "replacementRun": {
+    "commit": "5a2fd55cc9db942519a3fb638c0b9b0542537825",
+    "sourceDigest": "95822e32e9819e3a4aaaa4465f0900689046511699d268040d068cc0e86acb8c",
+    "developerBinarySha256": "f0c6a5470f9d10df8db6baf3c37c57dcbc2201a4b2d1c268b75164f734420632",
+    "sameServerSha256": "01946ae466fa1ae2903567debc7466fced258174f19c97d218f2a222225abbbe",
+    "artifactManifestSha256": "50348fe332f0d7937f6fe519620a71392da596ba4df199011de0cfd5c007ee5f",
+    "comparisonOutcome": "These three suites passed; a later unrelated numeric formatting comparison failed in the same capture. The corrected reporting candidate reran the full comparison separately."
+  },
+  "directNegativeExample": {
+    "entry": "./scripts/mcu-dev vm-report DIRECTORY",
+    "runFiles": {
+      "exits.txt": "native 0 1\n",
+      "native.log": "{\"outcome\":\"failed\",\"metric\":1e500}\n",
+      "artifact-export.exit": "2\n"
+    },
+    "stdinLines": [
+      {
+        "vm": "mcu-macos-27",
+        "runtime": "rust",
+        "names": [
+          "native"
+        ],
+        "launches": [
+          "bun run e2e"
+        ]
+      },
+      {
+        "phases": []
+      }
+    ],
+    "expectedHandshake": 2,
+    "expectedExit": 1,
+    "expectedFields": {
+      "outcome": "failed",
+      "complete": false,
+      "artifactExportExit": 2,
+      "artifactHostVerified": false,
+      "results[0].reportedOutcome": "failed"
+    },
+    "instructions": "Create the three runFiles in an empty directory. Invoke entry with that directory and send each stdinLines object as one JSON line. The reporter prints the export status after the first message. Read summary.json after it exits."
+  }
+}

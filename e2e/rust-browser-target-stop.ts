@@ -1,5 +1,5 @@
 // Called last by rust-browser-api in the guest: the production assertion behind the "target-stop"
-// row of scripts/retained-suite-coverage.ts. Stop applies to every session the engine knows at the
+// row of contracts/verification/retained-suites.json. Stop applies to every session the engine knows at the
 // moment it is pressed, so this runs after every other cell.
 //
 // Failure inventory, written before the cells: the operator's per-app Stop (stop_target with the

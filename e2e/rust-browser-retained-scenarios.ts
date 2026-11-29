@@ -1,5 +1,5 @@
 // Called near the end of rust-browser-api in the guest. These cells are the production assertions
-// behind the "browser" and "surfaces" rows of scripts/retained-suite-coverage.ts.
+// behind the "browser" and "surfaces" rows of contracts/verification/retained-suites.json.
 //
 // Failure inventory, written before the cells. Retained closures (legacy browser suite): a
 // locator, bound method, array element, frame, page, keyboard or tab saved in one cell stops
