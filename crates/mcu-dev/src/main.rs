@@ -8,6 +8,7 @@ mod clipboard_fixture;
 mod contract;
 mod eval_iteration;
 mod eval_report;
+mod eval_spend;
 mod guest_distribution;
 mod guest_helper;
 mod historical_inventory;
@@ -18,6 +19,7 @@ mod interaction;
 mod inventory;
 mod macho;
 mod module_graph;
+mod offline_data;
 mod package;
 mod performance_staging;
 mod predecessor_archive;
@@ -52,6 +54,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
+mcu-dev eval-spend (JSON request on stdin)\n\
 mcu-dev eval-iteration plan | analyze | events | status | commands [options]\n\
 mcu-dev eval-report --round NAME --out DIR [--previous REPORT] RUN_DIR...\n\
 mcu-dev build-support [--prepare-previous REF]\n\
@@ -124,6 +127,17 @@ fn run() -> Result<()> {
             std::process::exit(code);
         }
         return result;
+    }
+    if let Some(operation) = offline_data::command(&command) {
+        ensure!(
+            args.next().is_none(),
+            "{command} takes one JSON request on stdin"
+        );
+        if let Err(error) = offline_data::run(operation) {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return Ok(());
     }
     if command == "eval-iteration" {
         std::process::exit(eval_iteration::run(&args.collect::<Vec<_>>()));
