@@ -35,6 +35,16 @@ struct Stamp {
     ctime: i64,
     ctime_ns: i64,
 }
+impl Stamp {
+    // VirtioFS can report the ctime from before staging-name removal until cache refresh.
+    fn matches_except_ctime(self, other: Self) -> bool {
+        Self {
+            ctime: other.ctime,
+            ctime_ns: other.ctime_ns,
+            ..self
+        } == other
+    }
+}
 fn stamp(s: &Stat) -> Stamp {
     Stamp {
         dev: s.st_dev as u64,
@@ -291,7 +301,7 @@ impl Scan {
         Ok(())
     }
 }
-fn verify_object(
+fn verify_digest(
     shard: &OwnedFd,
     name: &OsStr,
     id: Stamp,
@@ -339,7 +349,7 @@ fn retain(
                 "unexpected object type or size"
             );
             let id = stamp(&st);
-            verify_object(&shard, OsStr::new(&name), id, digest, size, cancel)?;
+            verify_digest(&shard, OsStr::new(&name), id, digest, size, cancel)?;
             Ok(Some(id))
         })();
         o.identity = test.with_context(|| format!("corrupt artifact object: {digest}"))?;
@@ -474,10 +484,10 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
                 let original = o.identity.context("missing retained object identity")?;
                 if current != original {
                     ensure!(
-                        current.size == original.size && current.mode == original.mode,
+                        original.matches_except_ctime(current),
                         "corrupt artifact object: {digest}"
                     );
-                    verify_object(
+                    verify_digest(
                         &shard,
                         OsStr::new(&name),
                         current,
@@ -503,10 +513,17 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
             output_capacity(output).context("checking output capacity after publication")?;
             flush_guest()?;
             check(&lock).context("checking export identities after publication")?;
+            let name = OsStr::new(MANIFEST);
+            let named = located(&run, name)?;
             ensure!(
-                located(&run, OsStr::new(MANIFEST))? == manifest_id && current(&f)? == manifest_id,
+                manifest_id.matches_except_ctime(named) && current(&f)? == named,
                 "artifact manifest changed during export"
             );
+            if named != manifest_id {
+                let digest = hex::encode(Sha256::digest(&bytes));
+                verify_digest(&run, name, named, &digest, bytes.len() as u64, &cancel)
+                    .context("artifact manifest changed during export")?;
+            }
             checked(&cancel)?;
             lock.release()
         })();
