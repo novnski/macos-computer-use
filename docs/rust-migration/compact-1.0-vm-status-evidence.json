@@ -269,5 +269,134 @@
     "previousCandidate": "f6bff51fd09cbb4d6b8a52d819899a6022d0ab11",
     "failedExchange": "compact-vm-storage-status-U8fAnjYx",
     "observed": "The guest could run du but failed to launch the host-only timeout binary. Direct Rust supervision now bounds and reaps each status subprocess. A shared-volume sparse file and a local APFS sparse file can report different block counts; the independent quota oracle uses the actual filesystem allocation."
+  },
+  "afterSourceRetirement": {
+    "commit": "9daeb47cbe95bdc49435cc8052592dce0d9c130f",
+    "sourceDigest": "317f7d69d64ab1ceb2e624a7d545f244aaf8c09e77361809d71109acc97d3255",
+    "hostPreparationSha256": "494b5d369030a07bf22eac204e03c9aa955514536b3de2a637cebed8564a19ba",
+    "cleanCheckout": {
+      "commit": "9daeb47cbe95bdc49435cc8052592dce0d9c130f",
+      "freshCheckout": true,
+      "nodeModules": false,
+      "jsToolchain": false,
+      "legacyStorageSource": false,
+      "worktreeCount": 1,
+      "rows": 8,
+      "compilerAvailable": true,
+      "guest": "stopped",
+      "checkTarget": {
+        "ready": true,
+        "vm": "mcu-macos-27"
+      }
+    },
+    "realHost": {
+      "commit": "9daeb47cbe95bdc49435cc8052592dce0d9c130f",
+      "pairs": 5,
+      "timedPairs": 4,
+      "wallMs": {
+        "previous": [
+          6376.8,
+          6379.21,
+          6372.123,
+          6354.689
+        ],
+        "native": [
+          3578.069,
+          3488.352,
+          3655.713,
+          3481.141
+        ]
+      },
+      "medianMs": {
+        "previous": 6374.461499999999,
+        "native": 3533.2105
+      },
+      "worktrees": 6,
+      "ownershipRows": 48,
+      "positiveRows": 25,
+      "machineAllocatedBytes": 86605320192,
+      "independentFreeByteSamples": [
+        {
+          "previous": 831275880448,
+          "native": 831276048384
+        },
+        {
+          "native": 831291293696,
+          "previous": 831291330560
+        },
+        {
+          "previous": 831291256832,
+          "native": 831291256832
+        },
+        {
+          "native": 831291252736,
+          "previous": 831291244544
+        },
+        {
+          "previous": 831291273216,
+          "native": 831291273216
+        }
+      ],
+      "equalExceptVolumeFreeBytes": true,
+      "reportSha256": "446795c34d583ed85d7a2830d4d1f0d27442bfe68540f70f8cdcf360b65d90fe"
+    },
+    "guest": {
+      "vm": "mcu-macos-27",
+      "exchange": "compact-vm-storage-retired-AeDMY7zs",
+      "driverSha256": "90c791f830acb7e5620672ac016baa5645cb4f82693b31b49c54e35a77f2c9b4",
+      "packageServerSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+      "bundleManifestSha256": "7445586b043ca4086568def45f8bc68e43b965b44a7b5ab081c3c2468025ae5b",
+      "caseScriptSha256": "dea81cdee7fdc89cc4ac88243717e3f6d8f0e0cfc0173d3af109793edf13ef01",
+      "verifiedSnapshotSha256": "f5fea7cfae96ea08d013a4b512e4fbddfc7134f264dd538ed59211f30d2e0885",
+      "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+      "controlSha256": "f7ac03f53579c270fef18e8cb7c63c3c4d951b8b65b4ba5f8998665a0b97277d"
+    },
+    "inputArchiveSha256": "1b5754c18ca99f38d247917d39d1be6167f4fbb38d7912b016ad6bf9126a18a5",
+    "controlCount": 21,
+    "compilerTimeout": {
+      "partialReport": true,
+      "helperStopped": true,
+      "seconds": 60.17
+    },
+    "malformedDu": {
+      "invalidReadingsRefused": 3
+    },
+    "cancelledReaders": {
+      "exit": 143,
+      "readerPidsReaped": 3,
+      "successOutput": false
+    },
+    "workflows": {
+      "workflow-maintenance": {
+        "checksPerImplementation": 26,
+        "resultHashes": {
+          "previous": "f695f0d9f0f40700ad958520bc9be09b31018d7dc06176c2a5e0493c6299379d",
+          "native": "8313844dbb453a62e6e3c99a169f43460c44a48be2bf869028f8a1e39663aff6"
+        }
+      },
+      "workflow-prepared": {
+        "checksPerImplementation": 16,
+        "resultHashes": {
+          "previous": "0f306e82b11792c03655b5c0cb2d33829bd1c365bd3d5b6ab1b6a1b0c62145ee",
+          "native": "173af86068650a11c9ac26d387084505dae28627374c230d5a403baed7e116a2"
+        }
+      }
+    },
+    "sequentialArtifactChecks": 29,
+    "sequentialArtifactReceiptSha256": "e07cd77f1927a4b7a07f9f195535c7d6b09ae5ec645a5c993118bd4934c2dd20",
+    "reproduction": {
+      "nativeStatus": "./scripts/mcu-dev vm status",
+      "normalSuites": "bun run vm verify --suite workflow-maintenance --suite workflow-prepared",
+      "paired": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-storage-status/retired/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\"",
+      "harnessDirectory": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-storage-status/retired",
+      "harnessHashes": {
+        "host.py": "cabacb032c3d78586d9880a948c1cc610e96a92e9e9ccf3622e391d8d57e39cf",
+        "pack.py": "4c259152dc531a700e2d33538513fa7cd241f036423f884ab46aa71177b32118",
+        "cases.sh": "dea81cdee7fdc89cc4ac88243717e3f6d8f0e0cfc0173d3af109793edf13ef01",
+        "probe.py": "25db042fc34ee4ba7fcd0c8e492e03a1b3e06c7d7afc584d4c1ab29c865e4ea8",
+        "runner/run.sh": "13045f3e9640272e6ceb899cc38458564366967c077cc563a7580145552ebc16",
+        "runner/terminal.sh": "4390f3fa10dd459066276edd0f5d7f1999170be976c7af4c3e7d999572cd0604"
+      }
+    }
   }
 }
