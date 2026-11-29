@@ -22,6 +22,7 @@ mod product_build;
 mod provenance;
 mod resources;
 mod selection;
+mod suite_timeout;
 mod support_build;
 mod upgrade_inputs;
 mod verify_native;
@@ -44,6 +45,7 @@ mcu-dev architecture [--check | --modules]\n\
 mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-staged-size\n\
 mcu-dev check | check-source | check-eval | format\n\
+mcu-dev suite-timeout SECONDS SUITE COMMAND | suite-limits | suite-descendants PID\n\
 mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
@@ -70,6 +72,10 @@ fn run() -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     };
+    // Suite names and shell commands are positional, even when they look like driver flags.
+    if command == "suite-timeout" {
+        std::process::exit(suite_timeout::run(&args.collect::<Vec<_>>())?);
+    }
     let mut root = None;
     let mut rest = Vec::new();
     while let Some(arg) = args.next() {
@@ -86,6 +92,8 @@ fn run() -> Result<()> {
     }
     let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
     match command.as_str() {
+        "suite-limits" if rest.is_empty() => suite_timeout::limits(),
+        "suite-descendants" if rest.len() == 1 => suite_timeout::list(&rest[0]),
         "check" | "check-source" | "check-eval" | "format" | "setup-preview" => {
             let result = host_checks::run(&root, &command, &rest);
             if let Some(code) = build_process::cancellation() {

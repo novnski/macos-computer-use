@@ -15,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { resolve } from "node:path";
-import { boundedSuiteCommand } from "../scripts/vm-suite-timeout.js";
+import { boundedSuiteCommand } from "../scripts/vm-e2e-suites.js";
 
 type Record_ = { args: string[]; exit: number; output: string };
 const vm = "mcu-macos-27";
@@ -89,12 +89,11 @@ export async function verifyRescueAndTimeout(
 
   // Per-suite timeout. A suite that printed a passing summary and then hung, with a child of
   // its own, is ended with its whole group and reported as failed.
-  const timeoutTool = resolve(project, "scripts/vm-suite-timeout.ts");
+  const timeoutTool = [resolve(project, "dist/mcu-dev"), "suite-timeout"];
   const pids = resolve(sandbox, "hung-pids.txt");
   const started = Date.now();
   const hung = await run([
-    process.execPath,
-    timeoutTool,
+    ...timeoutTool,
     "2",
     "hung-suite",
     `echo $$ > '${pids}'; /bin/sleep 600 & echo $! >> '${pids}'; echo '{"outcome":"passed"}'; wait`,
@@ -122,25 +121,19 @@ export async function verifyRescueAndTimeout(
     }
     assert.equal(alive, false, `suite process ${pid} survived its timeout`);
   }
-  const passing = await run([
-    process.execPath,
-    timeoutTool,
-    "60",
-    "exit-three",
-    "exit 3",
-  ]);
+  const passing = await run([...timeoutTool, "60", "exit-three", "exit 3"]);
   assert.equal(passing.exit, 3, "the suite's own exit code passes through");
   assert.doesNotMatch(passing.output, /suite_timeout/);
-  const usage = await run([process.execPath, timeoutTool, "0", "bad", "true"]);
+  const usage = await run([...timeoutTool, "0", "bad", "true"]);
   assert.equal(usage.exit, 64);
   assert.match(
     boundedSuiteCommand("native", "bun run e2e"),
-    /^bun scripts\/vm-suite-timeout\.ts 1200 'native' 'bun run e2e'$/,
+    /^\.\/dist\/mcu-dev suite-timeout 1200 'native' 'bun run e2e'$/,
   );
   assert.match(boundedSuiteCommand("rust-capture-perf", "x"), / 10800 /);
   assert.match(
     boundedSuiteCommand("q", "echo 'it''s'", 'A="$b" '),
-    /^A="\$b" bun scripts\/vm-suite-timeout\.ts 1200 'q' 'echo '\\''it'\\'''\\''s'\\'''$/,
+    /^A="\$b" \.\/dist\/mcu-dev suite-timeout 1200 'q' 'echo '\\''it'\\'''\\''s'\\'''$/,
   );
 
   // Rescue. Each scenario gets its own host and guest home, so no evidence is shared.

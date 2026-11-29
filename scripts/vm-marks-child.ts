@@ -3,7 +3,15 @@ import { execFileSync, spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { constants } from "node:os";
 import { resolve } from "node:path";
-import { descendants } from "./vm-suite-timeout.js";
+function descendants(pid: number): number[] {
+  return JSON.parse(
+    execFileSync(
+      resolve(import.meta.dir, "../dist/mcu-dev"),
+      ["suite-descendants", String(pid)],
+      { encoding: "utf8" },
+    ),
+  );
+}
 
 export function verifiedExecutable(
   pid: number,

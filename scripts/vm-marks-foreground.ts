@@ -22,17 +22,17 @@ import {
   type WindowOrder,
 } from "../e2e/marks-physical-placement.js";
 import { signForTests } from "../e2e/sign.js";
-import { allSuites } from "./vm-e2e-suites.js";
+import {
+  allSuites,
+  boundedSuiteCommand,
+  suiteTimeoutSeconds,
+} from "./vm-e2e-suites.js";
 import {
   retireMarksChildFixtures,
   snapshotMarksChild,
   startMarksChild,
   verifiedExecutable,
 } from "./vm-marks-child.js";
-import {
-  boundedSuiteCommand,
-  suiteTimeoutSeconds,
-} from "./vm-suite-timeout.js";
 
 const sentinelBundle =
   "dev.novnski.macos-computer-use.fixture.marks-foreground";
