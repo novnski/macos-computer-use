@@ -236,7 +236,9 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         }
         "crates/mcu-substitution-guard/src/preferences.inc.rs" => Some("rust-type-text-d3"),
         "crates/mcu-dev/src/preparation_inputs.rs" => Some("workflow-prepared"),
-        "scripts/workflow-maintain.ts" => Some("workflow-maintenance"),
+        "crates/mcu-dev/src/guest_helper.rs" | "scripts/workflow-maintain.ts" => {
+            Some("workflow-maintenance")
+        }
         _ => None,
     }
 }

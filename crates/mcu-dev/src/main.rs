@@ -6,6 +6,7 @@ mod check_sources;
 mod clipboard_fixture;
 mod contract;
 mod guest_distribution;
+mod guest_helper;
 mod historical_inventory;
 mod host_checks;
 mod host_tools;
@@ -46,6 +47,7 @@ mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-staged-size\n\
 mcu-dev check | check-source | check-eval | format\n\
 mcu-dev suite-timeout SECONDS SUITE COMMAND | suite-limits | suite-descendants PID\n\
+mcu-dev guest-helper ROLE SOURCE EVENTS\n\
 mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
@@ -75,6 +77,13 @@ fn run() -> Result<()> {
     // Suite names and shell commands are positional, even when they look like driver flags.
     if command == "suite-timeout" {
         std::process::exit(suite_timeout::run(&args.collect::<Vec<_>>())?);
+    }
+    if command == "guest-helper" {
+        let result = guest_helper::run(&args.collect::<Vec<_>>());
+        if let Some(code) = build_process::cancellation() {
+            std::process::exit(code);
+        }
+        return result;
     }
     let mut root = None;
     let mut rest = Vec::new();

@@ -100,6 +100,13 @@ pub(super) fn capture(command: &mut Command, timeout: Option<Duration>) -> Resul
         .stderr(Stdio::piped());
     supervise(command, true, timeout)
 }
+pub(super) fn capture_stderr(command: &mut Command, timeout: Duration) -> Result<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    supervise(command, true, Some(timeout))
+}
 fn supervise(command: &mut Command, capture: bool, timeout: Option<Duration>) -> Result<Output> {
     let mut out = Output {
         code: 0,
@@ -125,13 +132,18 @@ fn supervise(command: &mut Command, capture: bool, timeout: Option<Duration>) ->
         if !capture {
             return Ok(child.wait()?);
         }
-        let mut stdout = child.stdout.take().context("missing command stdout")?;
+        let mut stdout = child.stdout.take();
         let mut stderr = child.stderr.take().context("missing command stderr")?;
-        nonblocking(&stdout)?;
+        if let Some(pipe) = &stdout {
+            nonblocking(pipe)?;
+        }
         nonblocking(&stderr)?;
         let start = Instant::now();
         loop {
-            let done_out = drain(&mut stdout, &mut out.stdout)?;
+            let done_out = match &mut stdout {
+                Some(pipe) => drain(pipe, &mut out.stdout)?,
+                None => true,
+            };
             let done_err = drain(&mut stderr, &mut out.stderr)?;
             if out.stdout.len() > MAX_STREAM || out.stderr.len() > MAX_STREAM {
                 out.exceeded = true;
@@ -147,8 +159,13 @@ fn supervise(command: &mut Command, capture: bool, timeout: Option<Duration>) ->
             }
             if timeout.is_some_and(|limit| start.elapsed() >= limit) {
                 anyhow::bail!(
-                    "{} version probe timed out",
-                    command.get_program().to_string_lossy()
+                    "{} {} timed out",
+                    command.get_program().to_string_lossy(),
+                    if stdout.is_some() {
+                        "version probe"
+                    } else {
+                        "compilation"
+                    }
                 );
             }
             thread::sleep(Duration::from_millis(5));

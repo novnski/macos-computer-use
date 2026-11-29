@@ -212,8 +212,8 @@ async function run(selected: string[]) {
             `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,
           ]
         : []),
-      `approve=$(bun scripts/vm-guest-helper.ts approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
-      `display=$(bun scripts/vm-guest-helper.ts display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
+      `approve=$(./dist/mcu-dev guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
+      `display=$(./dist/mcu-dev guest-helper display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
       ...names.map((name) =>
         marksAwareSuiteLine(name, allSuites[name], logs, rustForegroundSuites),
       ),
@@ -410,7 +410,7 @@ async function approveConsent() {
     stamp,
     [
       `cd ${guestRepo}`,
-      `approve=$(bun scripts/vm-guest-helper.ts approve ${logs}/approve.swift ${logs}/helper-cache.jsonl)`,
+      `approve=$(./dist/mcu-dev guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl)`,
       `"$approve" provoke > ${logs}/approvals.log 2>&1`,
     ],
     300_000,
@@ -466,7 +466,7 @@ async function terminalGrants() {
     stamp,
     [
       `cd ${guestRepo}`,
-      `helper=$(bun scripts/vm-guest-helper.ts grants "${shared}/out/${stamp}/grants.swift" "${shared}/out/${stamp}/helper-cache.jsonl") && "$helper" > "${shared}/out/${stamp}/grants.txt" 2>&1`,
+      `helper=$(./dist/mcu-dev guest-helper grants "${shared}/out/${stamp}/grants.swift" "${shared}/out/${stamp}/helper-cache.jsonl") && "$helper" > "${shared}/out/${stamp}/grants.txt" 2>&1`,
     ],
     300_000,
   );

@@ -229,15 +229,12 @@ try {
     { PATH: `${bin}:${process.env.PATH}` },
   );
   assert.equal(await Bun.file(resolve(wt, "README.md")).exists(), false);
-  const helper = resolve(project, "scripts/vm-guest-helper.ts");
+  const helper = [resolve(project, "dist/mcu-dev"), "guest-helper"];
   const source = resolve(artifact, "probe.swift");
   const events = resolve(artifact, "helper-cache.jsonl");
   await writeFile(source, 'print("helper-v1")\n');
   async function compile() {
-    const r = await command(
-      [process.execPath, helper, "probe", source, events],
-      project,
-    );
+    const r = await command([...helper, "probe", source, events], project);
     assert.equal(r.exit, 0, r.output);
     return r.stdout.trim();
   }
@@ -254,10 +251,7 @@ try {
   await compile();
   assert.match((await command([changed], project)).output, /helper-v2/);
   await writeFile(source, "this is invalid Swift\n");
-  const failed = await command(
-    [process.execPath, helper, "probe", source, events],
-    project,
-  );
+  const failed = await command([...helper, "probe", source, events], project);
   assert.notEqual(failed.exit, 0);
   results.push({ args: ["helper-invalid-compile"], ...failed });
   const logs = (await readFile(events, "utf8"))
