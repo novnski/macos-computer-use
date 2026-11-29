@@ -24,11 +24,11 @@ product drift refuses reuse. Preparation alone is not a runtime pass.
 The [suite registry](scripts/vm-suites.json) lists the supported `--crate` selections
 under `crateSuites`. Use `--suite NAME`
 to run one suite, or repeat it to batch suites. Explicit suites include their declared
-prerequisites. `verify --plan` previews automatic
-coverage for local edits. After committing work, use `bun run vm verify --plan --base <commit>`
-to compare that exact Git baseline with the current checkout, including staged, unstaged and
-untracked edits. The plan records the resolved commit under `baseCommit`. To repeat a preview, use that
-object ID as the base, keep the same checkout contents and drop `--plan`. `verify --all` selects the full ordinary release matrix.
+prerequisites. Run `./scripts/mcu-dev vm verify --plan` for a complete preview.
+Add `--base <commit>` to compare that revision with staged, unstaged and untracked edits.
+To execute the preview, use `bun run vm verify` with the same selectors, checkout contents
+and resolved `baseCommit`. `--all` selects the full ordinary matrix. List the ordered
+guest commands with `./scripts/mcu-dev vm suite-map` or include excluded suites with `--all`.
 The [native interaction loop](docs/features/interaction-loop.md) measures one public observe, click and independent readback against the app-owned engine.
 Performance lanes require explicit approval and a cost cap. Each session retains
 source and build receipts and timings. All worktrees use the same macOS 27 VM.

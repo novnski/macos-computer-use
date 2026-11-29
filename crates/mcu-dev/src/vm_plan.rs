@@ -62,8 +62,16 @@ fn preview(root: &Path, args: &[String]) -> Result<Preview> {
     } else {
         root
     };
+    let mut selection = selection::select(root, &options)?;
+    // The coordinator renders whole-number budgets as JSON integers.
+    if let Some(cap) = selection["costCapUsd"].as_f64()
+        && cap.fract() == 0.0
+        && cap.abs() <= 9_007_199_254_740_991.0
+    {
+        selection["costCapUsd"] = (cap as i64).into();
+    }
     Ok(Preview {
-        selection: selection::select(root, &options)?,
+        selection,
         source: provenance::snapshot(root)?,
         guest_inputs: inputs.guest_inputs,
         vm: format!("mcu-macos-{version}"),

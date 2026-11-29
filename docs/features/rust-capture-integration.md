@@ -41,7 +41,7 @@ not manufactured with product hooks and remains explicitly unproven.
 ## Separate acceptance lanes and remaining limits
 
 `rust-capture-displays` and `rust-capture-perf` are opt-in and excluded from the default suite
-matrix. `bun scripts/vm-e2e-suite-map.ts --all` exposes them to the central operator.
+matrix. `./scripts/mcu-dev vm suite-map --all` exposes them to the central operator.
 
 The [display matrix](rust-capture-displays.md) requires independently observed adjacent mixed
 density outputs with native 90/270-degree rotation. A single stock Tart output or portrait mode

@@ -110,7 +110,7 @@ try {
     ),
   );
   const map = await command(
-    [process.execPath, resolve(project, "scripts/vm-e2e-suite-map.ts")],
+    [resolve(project, "dist/mcu-dev"), "vm", "suite-map"],
     project,
   );
   assert.equal(map.exit, 0, map.output);

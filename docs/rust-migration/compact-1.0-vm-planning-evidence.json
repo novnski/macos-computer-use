@@ -1,0 +1,153 @@
+{
+  "gate": 3,
+  "commands": [
+    "./scripts/mcu-dev vm verify --plan [--os 27] [selection options]",
+    "./scripts/mcu-dev vm suite-map [--all]"
+  ],
+  "inputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "predecessor": "094a9c8d8da9af7c86a7052e78fabb585be20cc6",
+    "candidate": "50089622cd18e5acd1f5fe7e47e223e8f508017b",
+    "frozenSources": {
+      "scripts/vm.ts": "a3b43651bc7ac96a82a0c4e5af598445fbdef7073f794d0d4e4e03c03bc85ff4",
+      "scripts/workflow-plan.ts": "8173528a7daa08779e6c3bf00256dc4aeafd1aab97cb84039d171d107df1a947",
+      "scripts/vm-e2e-suite-map.ts": "24f6fee695936780f9846d867e61b1a68c74bf15118c762e67d6be8962f454b2",
+      "scripts/vm-e2e-suites.ts": "1dabec20b01f90b904d082394b6f827ab016926ddd134defe8fca079172d7717",
+      "scripts/vm-suites.json": "30d2f43762cb78dfa13f469db9d3fc887971c86a84faec2edd7a147e3d15ad20"
+    },
+    "candidateMaintenanceSha256": "9dbd77fdc32dda2445c8b1f105cdbc2dfd46b58eef1d3ac1f619684e91a208b9",
+    "archiveSha256": "57526dafa26c7e774155f924d1e21d034c3c482c44e169aa6c3b57dbbfbcc396"
+  },
+  "frozenComparison": "Ran the frozen coordinator, predecessor coordinator, updated coordinator, and native CLI against the same Git worktree and the same native selection and snapshot primitives. Compared the frozen and current registry to an independent projection, and compared the live full and ordinary map bytes to the new command.",
+  "sourceDigest": "c950a850a13231e2205dd1089d03d247c46bad7b70577f5b26a0f841d20061f0",
+  "hostPreparationSha256": "adad64e1f0812e2dd75196c28210d8059e2e317388d30295593e3dc3e70fba3c",
+  "cleanCheckout": {
+    "commit": "50089622cd18e5acd1f5fe7e47e223e8f508017b",
+    "jsToolchainInPath": false,
+    "nodeModulesInstalled": false,
+    "previewSha256": "e5069bee6f97772596c24774455b39ba466207db9c8fffa89806f8b619c66991",
+    "sourceDigest": "c950a850a13231e2205dd1089d03d247c46bad7b70577f5b26a0f841d20061f0",
+    "sourceFiles": 1925,
+    "guestInputs": [
+      "src",
+      "native",
+      "crates",
+      "contracts",
+      "e2e",
+      "scripts",
+      "assets",
+      "skills",
+      "eval",
+      "dist",
+      "node_modules",
+      "packaging",
+      "Cargo.toml",
+      "Cargo.lock",
+      "package.json",
+      "bun.lock",
+      "tsconfig.json",
+      "biome.json",
+      "rust-toolchain.toml",
+      ".mbx.toml",
+      "README.md",
+      ".gitignore",
+      ".githooks"
+    ],
+    "ordinaryRows": 101,
+    "ordinarySha256": "5aad034ef81a37655e941c253b0adbfc656d7e60b505c0853e21c8faac807acb",
+    "allRows": 149,
+    "allSha256": "acec400d90e6d7744bfc2c06f71b628d76c62a0bf110fcf77662aa251d3c1a69",
+    "noExecution": true,
+    "hostFixtureOverrideRefused": true
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "exchange": "compact-vm-planning-rb7H22Dk",
+    "driverSha256": "5d5a26d636feb1d5a59409df5c75c93989ea8a16b05b5f70e797b31f1a4058ab",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "bundleManifestSha256": "b65d86c858403017c1c45fb2024dff7b3fb7becf5443e24e27bff027fc2abf6b",
+    "caseScriptSha256": "922249a54b36e2b4ce558d3e0bd51aac4fd175f0e98f3d17d3f87545e54fd488",
+    "verifiedSnapshotSha256": "e463c52eb8be46ae709cd52b4130d31e3dbeb71b3fb7eee8ed7955af739d3390",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "controlSha256": "0f4099cc1a2bebf906a5a3fce119ac340e012cc63967d67c5ceb002649b70d2b"
+  },
+  "controls": [
+    "clean",
+    "qualified-os",
+    "ordinary",
+    "alias",
+    "alias-with-canonical",
+    "approved-performance",
+    "relative-receipt",
+    "tagged-base",
+    "unknown-suite",
+    "unsupported-target",
+    "performance-without-approval",
+    "duplicate-receipt",
+    "unknown-argument",
+    "dirty-mode-and-link",
+    "suite-maps",
+    "read-only-boundary"
+  ],
+  "suiteMaps": {
+    "frozen-ordinary": {
+      "rows": 101,
+      "sha256": "937cdab07d6c40aac614c6c9b68e3194aee98127c1ba98194a4cf9f04e916bc8"
+    },
+    "frozen-all": {
+      "rows": 149,
+      "sha256": "9f7ebe8bad36d07add17cf9cfc0f34605ed24398540d575e3f95fc6307e94fbb"
+    },
+    "previous-ordinary": {
+      "rows": 101,
+      "sha256": "5aad034ef81a37655e941c253b0adbfc656d7e60b505c0853e21c8faac807acb"
+    },
+    "previous-all": {
+      "rows": 149,
+      "sha256": "acec400d90e6d7744bfc2c06f71b628d76c62a0bf110fcf77662aa251d3c1a69"
+    },
+    "native-ordinary": {
+      "rows": 101,
+      "sha256": "5aad034ef81a37655e941c253b0adbfc656d7e60b505c0853e21c8faac807acb"
+    },
+    "native-all": {
+      "rows": 149,
+      "sha256": "acec400d90e6d7744bfc2c06f71b628d76c62a0bf110fcf77662aa251d3c1a69"
+    }
+  },
+  "readOnly": {
+    "rejected": 5,
+    "tartCalls": 0,
+    "workflowCacheCreated": false
+  },
+  "workflows": {
+    "workflow-maintenance": {
+      "checksPerVariant": 26,
+      "resultHashes": {
+        "previous": "7fad781f1896c9a255717285f0896a44864055990315c978dd22462c8c2eb31d",
+        "native": "2e2c802f1a38e69d97ab5375878db7af29e827ee715f14da6dec3c6103dfff5c"
+      }
+    },
+    "workflow-prepared": {
+      "checksPerVariant": 16,
+      "resultHashes": {
+        "previous": "46ce884c2bc8e05d8c993e9220f679f4c48a58167b326027f0b848ecff79a22a",
+        "native": "3082d48e77e6c1a5a1112a930d0634e4c8e4d2e3622797b72f80b585492539e0"
+      }
+    }
+  },
+  "reproduce": {
+    "normalGuestSuites": "bun run vm verify --suite workflow-maintenance --suite workflow-prepared",
+    "cleanHost": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-planning/clean-proof.py",
+    "paired": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-planning/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\"",
+    "harnessSha256": {
+      "runner/run.sh": "5cbdb527a913b175867ead02db73c898baea123dfb7b6d224d353acc58fab09d",
+      "runner/terminal.sh": "8aa9d24d7584e542b80fbc0de9b96e4fdfc2465a8c9039c85878d03455427606",
+      "cases.sh": "922249a54b36e2b4ce558d3e0bd51aac4fd175f0e98f3d17d3f87545e54fd488",
+      "probe.py": "9ce2ae0718fd1f065d880281ecf1594602cfa7239ad509d3595705210db9f00b",
+      "pack.py": "bedc7b8b0ac0c2efe11bff2b06664d1a25053ffdad2fa610143cf38c39716a9f",
+      "clean-proof.py": "c01cd87cd2907e0c6ae0b058429c26035215441fdc10e390d8827dc43d8b49e5"
+    }
+  },
+  "remaining": "Execution of VM sessions and the ordinary workflow suites still uses Bun."
+}

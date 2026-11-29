@@ -46,7 +46,7 @@ inventory are in [the consolidation plan](../rust-migration/consolidation-plan.m
 
 ## Verification
 
-`verify --plan` reads tracked changes and untracked source, computes SHA-256 identities,
+`./scripts/mcu-dev vm verify --plan` reads tracked changes and untracked source, computes SHA-256 identities,
 and prints exact suite selection without booting. Default coverage includes workflow,
 maintenance, native fixture and Rust foundation E2Es. Changes to recognized E2E entrypoints
 and mapped implementations add their owning suites. Shared or unknown inputs select the

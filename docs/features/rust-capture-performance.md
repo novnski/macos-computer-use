@@ -83,7 +83,7 @@ It also drives the actual builder CLI against a disposable clean outer repositor
 copy, its symlink alias and an incomplete top-level project must all refuse with an unchanged
 sentinel manifest and no build directory. These rejection cases never reach compilation.
 
-`bun scripts/vm-e2e-suite-map.ts` lists ordinary suites as `name|command` for operator scripts.
+`./scripts/mcu-dev vm suite-map` lists ordinary suites as `name|command` for operator scripts.
 `--all` also lists `rust-capture-perf`, `rust-capture-perf-contract` and `rust-capture-displays`, which require explicit staging
 or a capable display topology and are excluded from the default suite matrix.
 Operator scripts should consume this command instead of parsing a

@@ -52,7 +52,7 @@ bun run vm status
 
 `run` performs `bun run check`, `bun run check:rust`, `bunx tsc -p eval --noEmit` and
 `bun run build` before boot. `native` is `bun run e2e`, executed INSIDE the guest. Don't
-run that package command on the host. Suite names live in `scripts/vm-e2e-suites.ts`.
+run that package command on the host. Suite names live in `scripts/vm-suites.json`. Run `./scripts/mcu-dev vm suite-map` to list the ordinary commands.
 `verify --prepared` reuses those host steps only after checking an immutable preparation
 receipt; it still refreshes and verifies the guest. See [workflow maintenance](workflow-maintenance.md).
 Keep paired performance suites in one invocation because refresh clears guest artifacts.
