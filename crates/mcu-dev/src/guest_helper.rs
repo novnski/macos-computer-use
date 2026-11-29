@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     process::Command,
@@ -37,7 +37,7 @@ impl Writer {
                     fs::symlink_metadata(&path)?.is_dir(),
                     "Redirected helper lock refused"
                 );
-                let owner: Value = serde_json::from_slice(&fs::read(path.join("owner.json"))?)?;
+                let owner = read_record(&path.join("owner.json"))?;
                 let pid = owner["pid"]
                     .as_i64()
                     .and_then(|n| i32::try_from(n).ok())
@@ -73,11 +73,43 @@ impl Drop for Writer {
         }
     }
 }
+fn read_record(path: &Path) -> Result<Value> {
+    const RECORD_LIMIT: u64 = 4 * 1024 * 1024;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let info = file.metadata()?;
+    ensure!(
+        info.is_file() && info.len() <= RECORD_LIMIT,
+        "Invalid helper cache metadata"
+    );
+    let mut data = Vec::new();
+    file.take(RECORD_LIMIT + 1).read_to_end(&mut data)?;
+    ensure!(
+        data.len() as u64 <= RECORD_LIMIT,
+        "Oversized helper cache metadata"
+    );
+    Ok(serde_json::from_slice(&data)?)
+}
+fn continuing() -> Result<()> {
+    ensure!(
+        build_process::cancellation().is_none(),
+        "Swift helper compilation cancelled"
+    );
+    Ok(())
+}
 fn store(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().context("missing cache directory")?;
     let mut file = tempfile::Builder::new()
         .permissions(fs::Permissions::from_mode(0o666))
         .tempfile_in(parent)?;
+    if let Ok(existing) = fs::symlink_metadata(path)
+        && existing.is_file()
+    {
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(existing.mode() & 0o777))?;
+    }
     file.write_all(bytes)?;
     file.persist(path)?;
     Ok(())
@@ -85,7 +117,7 @@ fn store(path: &Path, bytes: &[u8]) -> Result<()> {
 fn binary_hash(path: &Path) -> Result<String> {
     let meta = fs::symlink_metadata(path)?;
     ensure!(
-        meta.is_file() && meta.len() <= MAX_BINARY,
+        meta.is_file() && (1..=MAX_BINARY).contains(&meta.len()),
         "Invalid or oversized helper cache entry (128 MiB limit)"
     );
     Ok(file_hash(path, false)?.0)
@@ -175,13 +207,12 @@ pub(super) fn run(args: &[String]) -> Result<()> {
     let key = hex::encode(hash.finalize());
     let binary = dir.join("helper");
     let entry = dir.join("entry.json");
-    let cached = fs::read(&entry)
+    let cached = read_record(&entry)
         .ok()
-        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
         .filter(|v| v["key"] == key)
         .and_then(|v| {
             let digest = binary_hash(&binary).ok()?;
-            (v["sha256"] == digest && fs::metadata(&binary).ok()?.mode() & 0o111 != 0)
+            (v["sha256"] == digest && fs::metadata(&binary).ok()?.mode() & 0o777 == 0o755)
                 .then_some(digest)
         });
     let hit = cached.is_some();
@@ -208,6 +239,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             )?)?;
             let digest = binary_hash(&partial)?;
             fs::set_permissions(&partial, fs::Permissions::from_mode(0o755))?;
+            continuing()?;
             partial.persist(&binary)?;
             store(
                 &entry,
@@ -218,6 +250,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             digest
         }
     };
+    continuing()?;
     let event = json!({"role":role,"key":key,"sha256":digest,"cacheHit":hit,"wallMs":(start.elapsed().as_secs_f64()*1000.0).round() as u64});
     let mut line = serde_json::to_vec(&event)?;
     line.push(b'\n');
