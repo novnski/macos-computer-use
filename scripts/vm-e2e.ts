@@ -244,7 +244,6 @@ async function run(selected: string[]) {
         runtime: productRuntime(),
         names,
         launches: names.map((name) => allSuites[name]),
-        foregroundRequired: rustForegroundSuites,
       }) + "\n",
     );
     await report.stdin.flush();

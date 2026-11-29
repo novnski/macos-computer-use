@@ -1,6 +1,6 @@
 //! Capture the suite outcomes before the coordinator verifies and acknowledges guest artifacts.
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::value::RawValue;
 use std::{collections::HashMap, fmt};
 
@@ -22,7 +22,10 @@ fn tail(path: &Path) -> std::io::Result<String> {
         .open(path)?;
     let info = file.metadata()?;
     if !info.is_file() {
-        return Ok(String::new());
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "suite log is not a regular file",
+        ));
     }
     // At most three UTF-8 bytes per UTF-16 unit. Include one boundary character.
     let bytes = info.len().min((3 * TAIL_UNITS + 4) as u64);
@@ -82,6 +85,12 @@ impl<'de> Deserialize<'de> for Field {
     }
 }
 fn verdict(candidate: &str) -> Option<String> {
+    // Byte-key decoding permits lone escaped surrogates as JavaScript does. Its
+    // raw-string fast path also permits literal controls, so validate records
+    // containing control bytes with the strict JSON skipper first.
+    if candidate.bytes().any(|b| b < 0x20) {
+        serde_json::from_str::<&RawValue>(candidate).ok()?;
+    }
     let fields: HashMap<Field, &RawValue> = serde_json::from_str(candidate).ok()?;
     let v = fields
         .get(&Field::Outcome)
@@ -116,16 +125,11 @@ fn outcome(dir: &Path, name: &str) -> Result<Option<String>> {
     let object = s.rfind("\n{").map(|i| &s[i + 1..]).unwrap_or(&s);
     Ok(verdict(object.trim_matches(space)).or_else(|| s.split('\n').rev().find_map(verdict)))
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct Line {
     pub line: String,
     pub invalid_log: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reported_outcome: Option<String>,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(super) struct Scan {
     pub rows: Vec<Line>,
     pub artifact_export_exit: Option<f64>,

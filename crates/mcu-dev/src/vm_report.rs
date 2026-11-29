@@ -54,7 +54,6 @@ struct Request {
     runtime: String,
     names: Vec<String>,
     launches: Vec<String>,
-    foreground_required: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -224,7 +223,9 @@ fn verified_directory(dir: &Path) -> Result<()> {
     Ok(())
 }
 pub(super) fn run(dir: &Path) -> Result<u8> {
-    let dir = dir.canonicalize()?;
+    let display_dir = std::path::absolute(dir)?;
+    let dir = display_dir.canonicalize()?;
+    let identity = fs::metadata(&dir)?;
     let mut input = io::stdin().lock();
     let req: Request = receive(&mut input).context("invalid VM report context")?;
     let scan = collect(&dir)?;
@@ -244,9 +245,20 @@ pub(super) fn run(dir: &Path) -> Result<u8> {
     {
         verification.artifact_verification_error = Some(format!("artifact verification: {e:#}"));
     }
-    publish(&dir, req, scan, verification)
+    let current = fs::metadata(&display_dir)?;
+    ensure!(
+        current.dev() == identity.dev() && current.ino() == identity.ino(),
+        "VM exchange directory changed during verification"
+    );
+    publish(&dir, &display_dir, req, scan, verification)
 }
-fn publish(dir: &Path, req: Request, scan: Scan, verification: Verified) -> Result<u8> {
+fn publish(
+    dir: &Path,
+    display_dir: &Path,
+    req: Request,
+    scan: Scan,
+    verification: Verified,
+) -> Result<u8> {
     ensure!(
         matches!(req.runtime.as_str(), "rust" | "legacy-baseline"),
         "unknown VM runtime"
@@ -266,7 +278,14 @@ fn publish(dir: &Path, req: Request, scan: Scan, verification: Verified) -> Resu
                 .all(|(n, c)| commands.get(n) == Some(c)),
         "launch commands do not match the prepared suite registry"
     );
-    let cleanup = if req.foreground_required {
+    let foreground_required = req.runtime == "rust"
+        && req.names.iter().any(|s| {
+            matches!(
+                s.as_str(),
+                "native-actions" | "system-ui" | "agent-desk-guard"
+            )
+        });
+    let cleanup = if foreground_required {
         read_marker(&dir.join("foreground-policy-cleanup.exit")).unwrap_or_else(|| "missing".into())
     } else {
         "not_applicable".into()
@@ -276,9 +295,8 @@ fn publish(dir: &Path, req: Request, scan: Scan, verification: Verified) -> Resu
             .artifact_verification_error
             .as_deref()
             .is_none_or(str::is_empty);
-    let mut complete = verified
-        && (!req.foreground_required || cleanup == "0")
-        && scan.rows.len() == req.names.len();
+    let mut complete =
+        verified && (!foreground_required || cleanup == "0") && scan.rows.len() == req.names.len();
     let mut passed = true;
     let mut failed = false;
     let mut blocked = false;
@@ -378,6 +396,6 @@ fn publish(dir: &Path, req: Request, scan: Scan, verification: Verified) -> Resu
     for line in diagnostics {
         println!("{line}");
     }
-    println!("{}", path.display());
+    println!("{}", display_dir.join("summary.json").display());
     Ok(code)
 }
