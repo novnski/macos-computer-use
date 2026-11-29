@@ -432,7 +432,8 @@ pub fn verify(run: &Path, write: bool) -> Result<Verified> {
 }
 fn receipt_hash(dir: &OwnedFd) -> Result<String> {
     let mut file = regular(dir, RECEIPT).context("unverified artifact snapshot")?;
-    file.lock_shared()?;
+    file.try_lock_shared()
+        .context("artifact verification receipt is busy")?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes)?;
     let r: Fields = fields(&bytes).context("unverified artifact snapshot")?;

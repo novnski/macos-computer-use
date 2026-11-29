@@ -178,7 +178,9 @@ fn atomic_file(
                     kind(&current) == FileType::RegularFile,
                     "redirected artifact receipt"
                 );
-                existing.lock()?;
+                existing
+                    .try_lock()
+                    .context("artifact verification receipt is busy")?;
                 let named = || -> Result<bool> {
                     let s = fs::statat(dir, target, AtFlags::SYMLINK_NOFOLLOW)?;
                     Ok((s.st_dev, s.st_ino) == (current.st_dev, current.st_ino))
