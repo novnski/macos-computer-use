@@ -1,0 +1,85 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "obligation": "rust-foundation",
+  "nativeCommand": "./dist/mcu-dev e2e rust-foundation",
+  "owner": "mcu-e2e",
+  "control": {
+    "sourceCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "serverSha256": "ab90ff93e4fe386cbf3b3b20d7f59ab0e586e5e89bf9e5a01cdfa60efa40a974",
+    "artifactManifestSha256": "dae5a56743ffc7307c9e40b42979bf0ac17abfeed4ed183050f6d18d29c15e2a",
+    "results": [
+      {
+        "server": "candidate",
+        "namesSha256": "eac9600eeaf14edffdfa70cee40877f0d77649bb5643b9f483e2a706f8171af9",
+        "toolResultSha256": "4b85381f3325b4d7106155de7623a846c7758e6b1740d48897bfa9af449a56f1",
+        "traceEvents": 13,
+        "receiptSha256": "3bbe66d50126eb45b6b3db56e61d3d9389d2d56075b99e3590c09799c22089ba",
+        "traceSha256": "bebcd5c542f3c288a3aa8bae6966b7197788515a92ced30be59431c6bdbd56f2"
+      }
+    ]
+  },
+  "acceptedCandidate": {
+    "sourceCommit": "e7227219ad59499a96c78bc8a0fa49e11d69ca6b",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "artifactManifestSha256": "e2b56fac876710667a15e51caf0563339d4ef6cdd5fa482f32c68382404fcbec",
+    "results": [
+      {
+        "server": "reference",
+        "namesSha256": "eac9600eeaf14edffdfa70cee40877f0d77649bb5643b9f483e2a706f8171af9",
+        "toolResultSha256": "4b85381f3325b4d7106155de7623a846c7758e6b1740d48897bfa9af449a56f1",
+        "traceEvents": 13,
+        "receiptSha256": "78d40fa19d52992353d47df3171b2c7196115c3406eea8f893454d140fa66ef2",
+        "traceSha256": "1102767804ab75708078c2f92ecbb8a6b0f8d4fff4a388e3c3bd957a9f29b559"
+      },
+      {
+        "server": "candidate",
+        "namesSha256": "eac9600eeaf14edffdfa70cee40877f0d77649bb5643b9f483e2a706f8171af9",
+        "toolResultSha256": "4b85381f3325b4d7106155de7623a846c7758e6b1740d48897bfa9af449a56f1",
+        "traceEvents": 13,
+        "receiptSha256": "d6317eee91a138a0b40b939926676aa0bf0230fe8dcfad24e675e91b1ba8ba4e",
+        "traceSha256": "756a9a8f0e5516d6cee1dbd42f90c0fd28691232ad08456c980ca30d193dc503"
+      }
+    ],
+    "controls": {
+      "extra-page": {
+        "exit": 1,
+        "outcome": "failed",
+        "error": "extra tools in the negotiated catalog",
+        "receiptSha256": "b547a376eb1e97504560b23ce9d00d102e64d59f10e8e263f5d5db55bb54360f"
+      },
+      "malformed-error": {
+        "exit": 1,
+        "outcome": "failed",
+        "error": "invalid JSON-RPC response for tools/call",
+        "receiptSha256": "ec47fe2a80bdafd3b86078ae842a1b2e1050278bf31c7d976156292ab8b11df7"
+      },
+      "missing-tools": {
+        "exit": 1,
+        "outcome": "failed",
+        "error": "invalid MCP initialization",
+        "receiptSha256": "67754f14fff86fa98e166c9c13dfb04cb5b1206658cffd579bed78212a07cf97"
+      },
+      "two-pages": {
+        "exit": 0,
+        "outcome": "passed",
+        "error": null,
+        "receiptSha256": "eec3bdf65fb98037c29693f19ff72e72fd02980e678b8297304d3334903e2561"
+      }
+    },
+    "referenceServerSha256": "ab90ff93e4fe386cbf3b3b20d7f59ab0e586e5e89bf9e5a01cdfa60efa40a974",
+    "developerDriverSha256": "24848e7e5004e2d7183812ba8f360b9c619b092ade7f3d03259fbeacf7b07a04",
+    "runtimePath": "/usr/bin:/bin:/usr/sbin:/sbin",
+    "absent": [
+      "node",
+      "bun",
+      "npm",
+      "tsc"
+    ]
+  },
+  "distribution": {
+    "outcome": "passed",
+    "receiptSha256": "b2a40475c5e4be3f5be4265112124ae99bff5d4394c77db36b1659ad1d985ac2",
+    "guestSha256": "85740f296450bdd39a7c8948fd255c58f19b5b3a3c1b5fb2f1dd987402e70d92"
+  },
+  "finalInstalledWorkerAcceptance": "open"
+}

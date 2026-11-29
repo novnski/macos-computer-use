@@ -19,6 +19,7 @@ Run `./scripts/mcu-dev architecture` to emit the complete current workspace depe
 | mcu-tool-schema | Tool profiles and native argument normalization |
 | mcu-scripts | AppleScript helper process and Apple events |
 | mcu-substitution-guard | Independent child that temporarily changes app-domain text preferences and restores them |
+| mcu-e2e | Native guest conformance suites and independent stdio MCP client, used only by the developer driver |
 | mcu-dev | Source identity, contract generation, coverage selection, packaging and artifact verification |
 
 ## Data and state
