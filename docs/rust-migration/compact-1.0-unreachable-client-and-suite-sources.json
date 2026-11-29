@@ -1,0 +1,104 @@
+{
+  "scope": "Remove retired, unreachable TypeScript sources. No suite registration, compiled product entry or independent retained assertion changes.",
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preCutover": "0268f613a6db76f4aca8e76d3136601146adaa32",
+  "sets": {
+    "retiredClientModules": {
+      "workerCandidate": "916a7118ed1a012d52a78b5e1c57cf222c28d3b1",
+      "deletedBlobs": {
+        "src/agent-desk.ts": "96ccabada22915bc17409fbff24684f513d47a09",
+        "src/browser-host.ts": "d2fd8122535f97f02edceefeb61f62a2c86dc45e",
+        "src/browsers.ts": "9a4bf39bfbbcb744384f6b3e7b249a3826b036ec",
+        "src/cli.ts": "1b459f4670dd3f9dfb9bf30649cc7d99ea71b9fb",
+        "src/clients.ts": "487b8057e22365117f047a52cbfbaf7ce08a2e2d",
+        "src/clipboard.ts": "3e8738c236847d1ea65bd34e4f721b380baf119c",
+        "src/config-files.ts": "36fec4ff70a1fed9f20bb3ff053a108b8ca7c567",
+        "src/doctor.ts": "a5817ad371146151cc185d6008824d4212095610",
+        "src/gateway.ts": "464a9e8835dc761ef40754ce8e6cd76e938b6e5c",
+        "src/layout.ts": "58182a5a98edeb751a42815a67c610a9057d64d3",
+        "src/ocr.ts": "28fd898a941ff6dd8a0229379dfc5b802a2e6b7c",
+        "src/progress.ts": "160849f9a474663ebb3897e55e135eddaee09788",
+        "src/repl-hoist.ts": "b697a2bc4bfd157e2afe90056d2a5163b292c63e",
+        "src/repl-worker.ts": "07a3186a54776c5daba111468c5d4de89c1d0091",
+        "src/repl.ts": "a0743a8ce79445ba1e6f4d4baee73ee7dc2a40b3",
+        "src/result-links.ts": "44b5431a8277a4c2d3da799526772f5640352d1b",
+        "src/result-shape.ts": "f82085d911f50dad11183bebff260e05960a8285",
+        "src/server.ts": "c38498d860c8fb802571b5fb84db7dcd48310a5c",
+        "src/service-rpc.ts": "46583293710209eccc8492e10a40900a02a58016",
+        "src/service-worker.ts": "664a87f35b67833ad82a9041217b8619b514b2ac",
+        "src/skills.ts": "523ceb6665a9b0cded63708a2214d16948b14e2a",
+        "src/topology-tools.ts": "64abaddf79fba5c98def76845a2de3dbd43a08c1",
+        "src/worker-connection.ts": "ac3032653efdce2a10b7aa097fdad4d1b6954299"
+      }
+    },
+    "retiredSuiteSources": {
+      "workerCandidate": "effd39577f9620c3100035ce4f40dcd4b3591ac2",
+      "deletedBlobs": {
+        "e2e/browser-host.ts": "f0e5dd4533083b7c40748acdb20e540cc88de386",
+        "e2e/browser.ts": "638825431a8b11176e9c92095f88c5f68a7db91b",
+        "e2e/documentation-support.ts": "d68b050bc9e6b2d9ea51d6b4807440082f261653",
+        "e2e/documentation.ts": "fe3df01c1000dbc101fe2fb2c5fe0e910e8c1dd2",
+        "e2e/image-fixture.ts": "b3f0f48873754dcb05ee5fce79d5c259e4ba5ba3",
+        "e2e/public-catalog-baseline.ts": "7393d46d1d1e674861fa8ade0690712a80f12e7a",
+        "e2e/rust-blocked-sites-lifecycle.ts": "1f94a183508e17b617ab7ad53303f4af1717a6a8",
+        "e2e/rust-blocked-sites-redirects.ts": "92cfec213c05a7d191afddf0398de8089b453b53",
+        "e2e/rust-blocked-sites.ts": "c0ef254cfea3ee35bc6b165873bbdfe51c78e4ed",
+        "e2e/rust-browser-extension.ts": "ee3cf1d4d31d446405e9fba2113fc6b16cbad7a3",
+        "e2e/rust-browser-resource-lifecycle.ts": "1e4b8adf63d41b64691feb1c4c8a4b439362b53e",
+        "e2e/rust-browser-transport-http.ts": "233af087e43bc15e76b16dba78c337b45970dcaa",
+        "e2e/rust-browser-transport-peer.ts": "dddfea0554c15481b176ca09a1feb5ae75d75f28",
+        "e2e/rust-browser-transport-profile.ts": "47d9832cad3228130b3a8ed7f87caa8c8c0f72db",
+        "e2e/rust-gateway-native.ts": "b12d124c9d15299c5c69c7279bcaa65328d92100",
+        "e2e/rust-js-bridge-validation.ts": "3fc6ca648dc7ca9633420c968b017c4aa269e689",
+        "e2e/rust-js-correlation.ts": "1c4b47d59e53058a11204d44e9a301f224c5531f",
+        "e2e/rust-js-images.ts": "e537dd8f378ea6326a11c118d473e3141b8fe5f5",
+        "e2e/rust-js-native-reads.ts": "aaf7a4129be131c85b692d03e0cd4ea90e715f84",
+        "e2e/rust-js-output-limits.ts": "c6fcdfabb90d015c5c5d67b980eba6ba33a1a32a",
+        "e2e/rust-js-utilities.ts": "aeace9728a27fd07a122f9eb3724b4184ba78071",
+        "e2e/rust-js.ts": "fdd01f7aef86566cef1a1042cdc3a75cae959cc5",
+        "e2e/rust-scroll-routing-support.ts": "dd4ca388d9590e4c04163588ce3ae233bcc12617",
+        "e2e/surfaces.ts": "64910d35284958a1a615b1b2794720dc424abd93",
+        "e2e/target-stop.ts": "ede45a53a1162967d6d165bcf4c65fe27e0c9639",
+        "e2e/transfers-phase-01.ts": "c2e86fbe57e4059855087c22d72876318970da2f",
+        "e2e/transfers-phase-02.ts": "eeb678a9266ab90666f7a292b1fd2d3a406a76eb",
+        "e2e/transfers.ts": "d863efa49640e99dbdb1957a0cf741e4cc59270d"
+      }
+    }
+  },
+  "preReceipts": [
+    {
+      "name": "src-cohort-51-graph-pre-r2",
+      "commit": "0268f613a6db76f4aca8e76d3136601146adaa32",
+      "checks": 225,
+      "sha256": "8bd03f21ceda065c0371c3ac9e1d97e4f31c1db19fdbc5fb0110bf0469ff8e81"
+    },
+    {
+      "name": "orphan-e2e-pre-0268f613",
+      "commit": "0268f613a6db76f4aca8e76d3136601146adaa32",
+      "checks": 10,
+      "sha256": "1ec811bdb227d58a9a283e880efe817eaf0b91fc7497e2bcaabc983aa3e891e7"
+    },
+    {
+      "name": "package-surface-a-r2",
+      "commit": "ec3a2927c7e64dc6fd57d2011cfa1dd13c35e9b2",
+      "checks": 81,
+      "sha256": "49b759bfbca5f2762eb092dd0d247452948a69592799e787fdf3e506e09740ab"
+    }
+  ],
+  "postEvidenceRoot": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts",
+  "postReceipts": [
+    "src-cohort-51-graph-post",
+    "orphan-e2e-post",
+    "package-surface-retirement-51"
+  ],
+  "acceptance": "Resolve the 120 executable roots through the real bundler without executing their modules, compare exact output digests and loaded source paths with pre, and check 149 registry classifications against the unchanged frozen 101 obligations. Verify all 6 actual packaged executables, resource pins and frozen public catalog bytes.",
+  "sourceSelection": "The current product uses the native executables. Historical dist/*.js fallback artifacts are produced from c7bb87d2 in their own checkout. Their original input blobs remain available in Git. The retired browser-extension/JavaScript test clusters have no active registry or package caller. The baseline catalog fixtures themselves remain. All standalone or documented cases still under examination remain in the checkout.",
+  "retained": "Seven actively imported src modules, 29 other legacy src modules and 22 E2E files under documentary/manual review remain. Neither source retirement nor preserved prior tests establish a new ordinary runner pass.",
+  "counts": {
+    "ordinary": 101,
+    "nativeRegistry": 23,
+    "bunDependent": 81,
+    "typescript": 753,
+    "javascript": 3
+  }
+}
