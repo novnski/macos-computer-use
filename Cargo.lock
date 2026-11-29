@@ -2836,6 +2836,7 @@ name = "mcu-dev"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "cc",
  "chrono",
  "hex",
  "indexmap",

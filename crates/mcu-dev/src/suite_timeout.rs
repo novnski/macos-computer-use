@@ -73,48 +73,35 @@ fn info(pid: i32) -> Option<libc::proc_bsdinfo> {
     } == len)
         .then(|| unsafe { info.assume_init() })
 }
-fn descendants(root: i32) -> Vec<Process> {
-    let Ok(table) = Command::new("/bin/ps")
-        .args(["-axo", "pid=,ppid="])
-        .output()
-    else {
-        return Vec::new();
-    };
-    let mut children: HashMap<i32, Vec<i32>> = HashMap::new();
-    for row in table.stdout.split(|b| *b == b'\n') {
-        let mut cols = row
-            .split(u8::is_ascii_whitespace)
-            .filter(|s| !s.is_empty())
-            .filter_map(|s| std::str::from_utf8(s).ok()?.parse::<i32>().ok());
-        if let (Some(pid), Some(ppid)) = (cols.next(), cols.next())
-            && pid > 1
-        {
-            children.entry(ppid).or_default().push(pid);
-        }
+type Children = HashMap<i32, Vec<Process>>;
+type Visit = extern "C" fn(*mut libc::c_void, i32, i32, u64, u64);
+unsafe extern "C" {
+    fn mcu_process_snapshot(context: *mut libc::c_void, visit: Visit) -> i32;
+}
+extern "C" fn record(table: *mut libc::c_void, pid: i32, parent: i32, sec: u64, usec: u64) {
+    if pid > 1 {
+        // The synchronous visitor receives the unique table borrowed by descendants.
+        let table = unsafe { &mut *table.cast::<Children>() };
+        table.entry(parent).or_default().push(Process {
+            pid,
+            started: (sec, usec),
+        });
     }
+}
+fn descendants(root: i32) -> Vec<Process> {
+    let mut table = Children::new();
+    let error = unsafe { mcu_process_snapshot((&mut table as *mut Children).cast(), record) };
+    if error != 0 {
+        eprintln!(
+            "guest process table: {}",
+            io::Error::from_raw_os_error(error)
+        );
+    }
+    let mut pending = table.remove(&root).unwrap_or_default();
     let mut found = Vec::new();
-    let mut pending = children
-        .remove(&root)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|p| (root, p))
-        .collect::<Vec<_>>();
-    while let Some((parent, pid)) = pending.pop() {
-        if let Some(i) = info(pid)
-            && i.pbi_ppid == parent as u32
-        {
-            found.push(Process {
-                pid,
-                started: (i.pbi_start_tvsec, i.pbi_start_tvusec),
-            });
-            pending.extend(
-                children
-                    .remove(&pid)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|p| (pid, p)),
-            );
-        }
+    while let Some(process) = pending.pop() {
+        pending.extend(table.remove(&process.pid).unwrap_or_default());
+        found.push(process);
     }
     found
 }
