@@ -1,0 +1,204 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "574340f59523d376c7aee33ff38395d2927e3f56",
+  "guest": "mcu-macos-27",
+  "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+  "sourceArchiveSha256": "6607fedf8b224b65ee43fefcf6afcf35457659bef0793c43a15df111d309b67c",
+  "guestInputManifestSha256": "e56069dbe3087bee720f644ee6d203a025685b17657940508c75a7ae92332fdc",
+  "guestArtifactManifestSha256": "4b9709ae406501f161f17f8060a37c4144feb460a4dc0291bf99a4f4ab58b442",
+  "suites": {
+    "rust-actions": {
+      "command": "./dist/mcu-dev e2e rust-actions",
+      "stableObservations": {
+        "role": "AXSlider",
+        "description": "Output volume",
+        "secure": false,
+        "value": "0.75",
+        "actions": [
+          "AXDecrement",
+          "AXIncrement"
+        ],
+        "buttonPress": true,
+        "increment": [
+          "AXIncrement",
+          true,
+          false,
+          "changed",
+          "0.8125"
+        ],
+        "decrement": [
+          "AXDecrement",
+          false,
+          "changed",
+          "0.75"
+        ],
+        "replayed": true,
+        "events": [
+          0.8125,
+          0.75
+        ],
+        "success": 2,
+        "refused": 1
+      },
+      "resultFields": [
+        "decrementResult",
+        "fixture",
+        "fixturePid",
+        "incrementResult",
+        "observation",
+        "outcome",
+        "replayText",
+        "traceEvents"
+      ],
+      "receipts": {
+        "control": {
+          "resultSha256": "49b20dbd28943e8fb139f69cb1eb9bbc6f54178702a24d461b38d866ab2b8902",
+          "stateSha256": "52afa3349c6f97c83706a77a0e97ba449429e05e0ca9b8c9b339eeaf66760fe6",
+          "traceSha256": "38ac6e7ec160e2d70546a473606ee505e52ad0eb132a08cfbac9a5449d61527e",
+          "traceEvents": 29
+        },
+        "native": {
+          "resultSha256": "ae86d936686fd0bb48c7ff8dc93897a48ce548f60e60835eed3a5af4b6fd5bb8",
+          "stateSha256": "dc1952f9f53dd00774a7af12b74d7a9fc12805d449d36a34f6903195fc1f6114",
+          "traceSha256": "2121386ab275eca8b7d18021aa052f0595c0539758c279da72d404689223e9f7",
+          "traceEvents": 29
+        }
+      },
+      "baselineSource": "e2e/rust-actions.ts",
+      "baselineSourceSha256": "ecade5fb8b91b7136413132596c16d6ec6b1917a9234553a695d9a8598cbb84c"
+    },
+    "rust-press": {
+      "command": "./dist/mcu-dev e2e rust-press",
+      "stableObservations": {
+        "initialButton": "Increment",
+        "expiration": 750,
+        "retainedId": true,
+        "successors": [
+          true,
+          true
+        ],
+        "dispatched": true,
+        "requiresObservation": [
+          false,
+          false
+        ],
+        "invalid": true,
+        "replay": true,
+        "expired": true,
+        "raceWinners": 1,
+        "refusedRace": true,
+        "panelOpened": true,
+        "panelClosed": true,
+        "delayedSettled": true,
+        "count": 3,
+        "increments": 3,
+        "panelOpen": false,
+        "success": 7,
+        "enoughRefusals": true
+      },
+      "resultFields": [
+        "chainedResult",
+        "closePanelResult",
+        "concurrentOutcomes",
+        "delayedPanelElapsedMs",
+        "delayedPanelResult",
+        "expiredText",
+        "fixture",
+        "fixturePid",
+        "invalidText",
+        "observation",
+        "openPanelResult",
+        "outcome",
+        "replayText",
+        "result",
+        "traceEvents"
+      ],
+      "receipts": {
+        "control": {
+          "resultSha256": "96e85e216f1b76b51292fc3d8f8d5bccda9c25b43def31dc1a3875064ac237ed",
+          "stateSha256": "b69bf234edb24ed0c3cb6eb5b630fb78fcb425b4b2efd548f79ee547cbb72a02",
+          "traceSha256": "74a3df59ceeb137987683b41a6dd0e54f98d67ca7c92d8f0ac1f7e66553f712c",
+          "traceEvents": 99
+        },
+        "native": {
+          "resultSha256": "b4149696f3fb194b42504efffae3b865edbfad348c7968f0474b33946a64afd2",
+          "stateSha256": "f8e477f3bb7a0e6eae9893662ba53ebef95e7d9fbd5b17cf152df8799e99a3b1",
+          "traceSha256": "3612abe2e6a82a741a64fa8ac3729e288acc860a30d5fd0655e30ba2b82c2643",
+          "traceEvents": 99
+        }
+      },
+      "baselineSource": "e2e/rust-press.ts",
+      "baselineSourceSha256": "4f8de91bbf3f6b7b4fb4d88482b68cd24b29604123fcadcaf7f9b823a6c988dc"
+    },
+    "rust-read-budget": {
+      "command": "./dist/mcu-dev e2e rust-read-budget",
+      "stableObservations": {
+        "cycleNodes": 1,
+        "cycleBelowCap": true,
+        "slowVisible": true,
+        "slowHealthy": true,
+        "partialStatus": {
+          "stopped": true,
+          "timedOutReads": 3
+        },
+        "partialTruncated": true,
+        "partialBelowLimit": true,
+        "partialHasCycle": true,
+        "omittedHung": true,
+        "stoppedRefused": true,
+        "countRecorded": true
+      },
+      "resultFields": [
+        "fixture",
+        "fixturePid",
+        "observation",
+        "outcome",
+        "scenarios",
+        "traceEvents"
+      ],
+      "receipts": {
+        "control": {
+          "resultSha256": "5e3b9a4e06a0e220ecf352ca56bfa87329ed7d387cdb91c07b5fbbae12082bfe",
+          "stateSha256": "e58257dff2452d3a70b2c1a3a680738bcb7078b0c84a21a20a0c11a926cfb72b",
+          "traceSha256": "b82524109f369bec56ed777ef819e5d45ee5b70781a491612743ab7371104242",
+          "traceEvents": 29
+        },
+        "native": {
+          "resultSha256": "f91207a5abc1b5ad090856e72e77f628078b42eb7b89d1260069f0ad198812f8",
+          "stateSha256": "a82edfe83e1dbba62a637fa89eceef806d394936faa12848e18c46c80bf74ba4",
+          "traceSha256": "86895d5e3bb9e6b7a9b08d13b0a45b44689c144d2f9daa1dce0d776c5bdd62db",
+          "traceEvents": 29
+        }
+      },
+      "baselineSource": "e2e/rust-read-budget.ts",
+      "baselineSourceSha256": "f665278ba6bfaf9849792435e9a522e039e5d3d3c82db3a477cd21c811ee133d"
+    }
+  },
+  "sharedTransportRegression": {
+    "suite": "rust-foundation",
+    "resultSha256": "41aa13366bcaff0b1ab39e0d29b25868d15226b8985d8e01b326061ba639f98d"
+  },
+  "planner": {
+    "explicitRustPress": [
+      "rust-press"
+    ],
+    "sharedFixtureAdditionalSuites": [
+      "rust-actions",
+      "rust-press",
+      "rust-read-budget"
+    ],
+    "checks": 35,
+    "receiptSha256": "d1eb560022ba19dd7862f2baf22bc48edaab098dc7278ef3208c4b8d095d88a4"
+  },
+  "nativeRuntimePath": "/usr/bin:/bin:/usr/sbin:/sbin",
+  "independentFixtures": [
+    "e2e/BatchFixture.swift",
+    "e2e/RustReadBudgetFixture.swift"
+  ],
+  "comparison": "Each implementation launched its own strictly signed AppKit fixture in the background, used the same private Rust server bytes and retained independent fixture, MCP and trace observations. Compared all report keys and the stable behavioral observations. PIDs, IDs, timings and allowed concurrent loser diagnostics are per-run evidence.",
+  "reproduction": "Build with ./scripts/mcu-dev build. In the existing managed guest run the three suite commands, or select them together with bun run vm verify --suite rust-actions --suite rust-press --suite rust-read-budget when certificate-backed installed-worker verification is available. The paired private run requires no installed worker.",
+  "finalCandidateAcceptance": "Pending certificate-signed full ordinary matrix.",
+  "retiredTypeScriptBytes": 35123,
+  "fixturePrecision": "Compared the emitted fixture object to the actual final AppKit fixture JSON, including every floating-point event timestamp.",
+  "nativeRunInputs": "Original TypeScript runners and Node modules were moved out of the working suite directory before the native run. Both implementations used the same compiled server and the same independent fixture sources."
+}
