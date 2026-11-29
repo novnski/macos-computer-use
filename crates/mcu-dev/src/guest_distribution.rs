@@ -201,16 +201,20 @@ fn exercise(
             .arg(format!("{VM}:{staged}/")),
     )?;
     let mut hash = guest("30");
-    hash.args(["/usr/bin/shasum", "-a", "256"]);
+    hash.args(["/usr/bin/openssl", "dgst", "-sha256", "-r"]);
     let paths: Vec<_> = files
         .keys()
         .map(|name| format!("{staged}/{name}"))
         .collect();
-    let hashes = String::from_utf8(checked(hash.args(&paths))?.stdout)?;
+    let started = Instant::now();
+    let result = checked(hash.args(&paths));
+    report["guestInputHashMs"] = json!(started.elapsed().as_millis());
+    report["guestInputHashTool"] = json!("/usr/bin/openssl dgst -sha256 -r");
+    let hashes = String::from_utf8(result?.stdout)?;
     let expected: Vec<_> = files
         .values()
         .zip(&paths)
-        .map(|(h, p)| format!("{h}  {p}"))
+        .map(|(h, p)| format!("{h} *{p}"))
         .collect();
     ensure!(
         hashes.lines().eq(expected.iter().map(String::as_str)),
@@ -254,7 +258,7 @@ fn exercise(
         "verify-native command {exit} produced no accessible receipt; guest stdout/stderr are in the host report (file check {present})"
     );
     let digest = String::from_utf8(
-        checked(guest("30").args(["/usr/bin/shasum", "-a", "256", &evidence]))?.stdout,
+        checked(guest("30").args(["/usr/bin/openssl", "dgst", "-sha256", "-r", &evidence]))?.stdout,
     )?;
     let bytes = checked(guest("30").args(["/bin/cat", &evidence]))?.stdout;
     let received = sha256(&bytes);

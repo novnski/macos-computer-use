@@ -33,13 +33,18 @@ fn publish(root: &Path, receipt: &Value) -> Result<()> {
     let mut raw = serde_json::to_vec_pretty(receipt)?;
     raw.push(b'\n');
     let mut files = Vec::new();
-    for name in RECEIPTS {
+    // The host preparation reader opens the build receipt as its commit marker.
+    for name in RECEIPTS.into_iter().rev() {
         let dest = root.join(name);
         let mut file = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
         file.write_all(&raw)?;
         files.push((file, dest));
     }
     for (file, dest) in files {
+        if let Some(code) = build_process::cancellation() {
+            invalidate(root)?;
+            anyhow::bail!("support publication cancelled ({code})");
+        }
         if let Err(e) = file.persist(dest) {
             invalidate(root)?;
             return Err(e.into());

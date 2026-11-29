@@ -90,6 +90,7 @@ fn run() -> Result<()> {
             println!(
                 "{}",
                 predecessor_archive::verify(
+                    &root,
                     &commit,
                     std::path::Path::new(&rest[1]),
                     std::path::Path::new(&rest[2])

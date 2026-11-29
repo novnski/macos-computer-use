@@ -1,64 +1,76 @@
-//! Reproduce the exact allowed Git patch without touching the checkout or its index.
-use crate::provenance::sha256;
-use anyhow::{Result, ensure};
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
+//! Inspect and build the selected revision from the same controlled worktree.
+use crate::provenance;
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use std::{fs, path::Path, process::Command};
 
-pub(super) fn guard_patch(root: &Path, commit: &str) -> Result<(bool, String)> {
-    let path = "scripts/cargo.py";
-    let old = Command::new("git")
-        .current_dir(root)
-        .args(["show", &format!("{commit}:{path}")])
-        .output()?;
-    let file = root.join(path);
-    if old.status.success() && old.stdout == fs::read(&file)? {
-        return Ok((false, sha256(b"")));
-    }
-    // A guard exactly matching an already-committed blob need not write into the user's repository.
-    let tmp = tempfile::Builder::new()
-        .prefix("guard-diff-")
-        .tempdir_in(root.join("build"))?;
-    let objects = tmp.path().join("objects");
-    fs::create_dir(&objects)?;
-    let location = Command::new("git")
-        .current_dir(root)
-        .args([
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-path",
-            "objects",
-        ])
-        .output()?;
-    ensure!(location.status.success(), "missing Git object directory");
-    let alternates = String::from_utf8(location.stdout)?;
-    let git = |args: &[&str]| -> Result<Vec<u8>> {
-        let out = Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .env("GIT_INDEX_FILE", tmp.path().join("index"))
-            .env("GIT_OBJECT_DIRECTORY", &objects)
-            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternates.trim_end())
-            .output()?;
+pub(super) fn with_checkout<T>(
+    root: &Path,
+    commit: &str,
+    copy_guard: bool,
+    work: impl FnOnce(&Path, bool, &Value) -> Result<T>,
+) -> Result<T> {
+    let mut temp = tempfile::Builder::new();
+    temp.prefix("previous-source-");
+    let tmp = if copy_guard {
+        temp.tempdir_in(root.join("build"))?
+    } else {
+        temp.tempdir()?
+    };
+    let checkout = tmp.path().join("source");
+    let git = |args: &[&str]| -> Result<()> {
+        let out = Command::new("git").current_dir(root).args(args).output()?;
         ensure!(
             out.status.success(),
-            "git {}: {}",
-            args[0],
-            String::from_utf8_lossy(&out.stderr)
+            "git worktree: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
         );
-        Ok(out.stdout)
+        Ok(())
     };
-    git(&["read-tree", commit])?;
-    let oid = String::from_utf8(git(&["hash-object", "-w", "--", path])?)?;
-    let mode = if fs::metadata(&file)?.permissions().mode() & 0o111 != 0 {
-        "100755"
-    } else {
-        "100644"
-    };
+    let name = checkout
+        .to_str()
+        .context("invalid predecessor checkout path")?;
     git(&[
-        "update-index",
-        "--add",
-        "--cacheinfo",
-        &format!("{mode},{},{path}", oid.trim()),
+        "-c",
+        "core.hooksPath=/dev/null",
+        "worktree",
+        "add",
+        "--detach",
+        name,
+        commit,
     ])?;
-    let patch = git(&["diff", "--cached", commit, "--", "."])?;
-    Ok((true, sha256(&patch)))
+    let result = (|| -> Result<T> {
+        let before = provenance::source(&checkout)?;
+        ensure!(
+            before["commit"] == commit && before["dirty"] == false,
+            "new predecessor checkout is not pristine"
+        );
+        let guard = "scripts/cargo.py";
+        let copied = if copy_guard {
+            let bytes = fs::read(root.join(guard))?;
+            let changed = match fs::read(checkout.join(guard)) {
+                Ok(pinned) => pinned != bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+                Err(e) => return Err(e.into()),
+            };
+            if changed {
+                fs::copy(root.join(guard), checkout.join(guard))?;
+            }
+            changed
+        } else {
+            false
+        };
+        let expected = if copied {
+            provenance::source(&checkout)?
+        } else {
+            before
+        };
+        ensure!(
+            expected["dirty"] == copied,
+            "unexpected predecessor worktree state"
+        );
+        work(&checkout, copied, &expected)
+    })();
+    git(&["worktree", "remove", "--force", name]).context("removing owned predecessor worktree")?;
+    result
 }
