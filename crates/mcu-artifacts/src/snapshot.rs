@@ -9,7 +9,7 @@ use serde::{
     Deserialize, Serialize,
     de::{self, SeqAccess, Visitor},
 };
-use serde_json::{Value, value::RawValue};
+use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -154,12 +154,24 @@ fn safe_path(path: &str) -> bool {
         && !path.contains('\0')
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
-fn integer(v: &Value, max: u64) -> Option<u64> {
-    let n = v.as_f64()?;
+// Decode only fields specified by the format. Historical producers can add JSON
+// metadata that is irrelevant to verification or materialization.
+type Fields<'a> = HashMap<String, &'a RawValue>;
+fn string(v: &Fields, key: &str) -> Option<String> {
+    serde_json::from_str(v.get(key)?.get()).ok()
+}
+fn number(v: &Fields, key: &str) -> Option<f64> {
+    serde_json::from_str(v.get(key)?.get()).ok()
+}
+fn integer(v: &Fields, key: &str, max: u64) -> Option<u64> {
+    let n = number(v, key)?;
     (n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= max as f64).then_some(n as u64)
 }
 impl Snapshot {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_checked(path, None)
+    }
+    fn open_checked(path: &Path, expected: Option<&str>) -> Result<Self> {
         let path = absolute(path)?;
         let parent = path.parent().context("missing manifest parent")?;
         let name = path
@@ -169,6 +181,11 @@ impl Snapshot {
             .to_owned();
         let directory = physical(parent, false)?;
         let (raw, id) = read_at(&directory, &name)?;
+        let sha256 = hex::encode(Sha256::digest(&raw));
+        ensure!(
+            expected.is_none_or(|s| s == sha256),
+            "artifact verification receipt mismatch"
+        );
         let envelope: Envelope =
             serde_json::from_slice(&raw).context("unsupported artifact manifest")?;
         ensure!(
@@ -185,23 +202,22 @@ impl Snapshot {
             name,
             identity: id,
             entries: Vec::with_capacity(envelope.entries.len()),
-            sha256: hex::encode(Sha256::digest(&raw)),
+            sha256,
             store: None,
         };
 
         for row in envelope.entries {
-            let v: Value = serde_json::from_str(row.get()).context("invalid artifact metadata")?;
-            let rel = v["path"]
-                .as_str()
+            let v: Fields = serde_json::from_str(row.get()).context("invalid artifact metadata")?;
+            let rel = string(&v, "path")
                 .filter(|s| safe_path(s))
                 .context("unsafe artifact path")?;
-            ensure!(!seen.contains_key(rel), "duplicate artifact path");
-            let mode = integer(&v["mode"], 0o777).context("invalid artifact metadata")? as u32;
-            let mtime = v["mtime"]
-                .as_f64()
+            ensure!(!seen.contains_key(&rel), "duplicate artifact path");
+            let mode = integer(&v, "mode", 0o777).context("invalid artifact metadata")? as u32;
+            let mtime = number(&v, "mtime")
                 .filter(|n| n.is_finite())
                 .context("invalid artifact metadata")?;
-            let kind = v["kind"].as_str().context("invalid artifact metadata")?;
+            let kind = string(&v, "kind").context("invalid artifact metadata")?;
+            let kind = kind.as_str();
             ensure!(
                 matches!(kind, "directory" | "file" | "link")
                     || envelope.version == 2.0 && matches!(kind, "fifo" | "socket"),
@@ -213,20 +229,18 @@ impl Snapshot {
             let node = match kind {
                 "directory" => Node::Directory,
                 "link" => Node::Link(
-                    v["target"]
-                        .as_str()
+                    string(&v, "target")
                         .filter(|s| !s.is_empty() && !s.contains('\0'))
-                        .context("unsafe artifact link")?
-                        .into(),
+                        .context("unsafe artifact link")?,
                 ),
                 "fifo" => Node::Fifo,
                 "socket" => Node::Socket,
                 "file" => {
-                    let digest = v["sha256"]
-                        .as_str()
+                    let digest = string(&v, "sha256")
                         .filter(|s| s.len() == 64 && super::lower_hex(s.as_bytes()))
                         .context("invalid artifact digest/size")?;
-                    let size = integer(&v["size"], 9_007_199_254_740_991)
+                    let digest = digest.as_str();
+                    let size = integer(&v, "size", 9_007_199_254_740_991)
                         .context("invalid artifact digest/size")?;
                     logical += size;
                     ensure!(logical <= budget, "artifact budget exceeded: run");
@@ -337,10 +351,10 @@ pub struct Verified {
     pub metadata_bytes: u64,
 }
 
-fn verified(run: &Path) -> Result<(Snapshot, Verified)> {
+fn verified(run: &Path, expected: Option<&str>) -> Result<(Snapshot, Verified)> {
     let (_, actual) = root(run, "run", false)?.context("missing artifact run")?;
     run_metadata(&actual)?;
-    let snapshot = Snapshot::open(&actual.join(MANIFEST))?;
+    let snapshot = Snapshot::open_checked(&actual.join(MANIFEST), expected)?;
     let usage = output_capacity(actual.parent().context("missing artifact output root")?)?;
     snapshot.check_identity()?;
     let receipt = Verified {
@@ -362,7 +376,7 @@ fn verified(run: &Path) -> Result<(Snapshot, Verified)> {
     Ok((snapshot, receipt))
 }
 pub fn verify(run: &Path, write: bool) -> Result<Verified> {
-    let (snapshot, receipt) = verified(run)?;
+    let (snapshot, receipt) = verified(run, None)?;
     if write {
         let bytes = serde_json::to_vec_pretty(&receipt)?;
         super::atomic_file(&snapshot.directory, RECEIPT, &bytes, true, None)?;
@@ -371,15 +385,12 @@ pub fn verify(run: &Path, write: bool) -> Result<Verified> {
 }
 fn receipt_hash(dir: &OwnedFd) -> Result<String> {
     let (bytes, _) = read_at(dir, RECEIPT).context("unverified artifact snapshot")?;
-    let r: Value = serde_json::from_slice(&bytes).context("unverified artifact snapshot")?;
+    let r: Fields = serde_json::from_slice(&bytes).context("unverified artifact snapshot")?;
     ensure!(
-        r["version"].as_f64() == Some(1.0),
+        number(&r, "version") == Some(1.0),
         "artifact verification receipt mismatch"
     );
-    Ok(r["manifestSha256"]
-        .as_str()
-        .context("artifact verification receipt mismatch")?
-        .to_owned())
+    string(&r, "manifestSha256").context("artifact verification receipt mismatch")
 }
 fn flush_guest() -> Result<()> {
     use std::{
@@ -429,13 +440,6 @@ pub fn acknowledge(source: &Path, path: &Path, cancelled: impl Fn() -> bool) -> 
             "artifact verification receipt mismatch"
         );
     }
-    // Check the receipt against manifest bytes before reading any objects, then verify the same snapshot.
-    let (bytes, _) = read_at(&dir, MANIFEST)?;
-    ensure!(
-        hex::encode(Sha256::digest(&bytes)) == expected,
-        "artifact verification receipt mismatch"
-    );
-    drop(bytes);
     let source_path = absolute(source)?;
     let source = physical(&source_path, false).context("redirected artifact source")?;
     let marker = || match fs::statat(&source, PENDING, AtFlags::SYMLINK_NOFOLLOW) {
@@ -455,7 +459,7 @@ pub fn acknowledge(source: &Path, path: &Path, cancelled: impl Fn() -> bool) -> 
     } else {
         None
     };
-    let (snapshot, receipt) = verified(run)?;
+    let (snapshot, receipt) = verified(run, Some(&expected))?;
     ensure!(
         receipt.manifest_sha256 == expected && receipt_hash(&dir)? == expected,
         "artifact verification receipt mismatch"

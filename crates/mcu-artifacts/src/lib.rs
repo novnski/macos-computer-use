@@ -166,6 +166,17 @@ fn atomic_file(
                         kind(&st) == FileType::RegularFile,
                         "redirected artifact receipt"
                     );
+                    let existing = fs::openat(
+                        dir,
+                        target,
+                        OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                        Mode::empty(),
+                    )?;
+                    let current = fs::fstat(&existing)?;
+                    ensure!(
+                        (current.st_dev, current.st_ino) == (st.st_dev, st.st_ino),
+                        "artifact receipt changed"
+                    );
                     fs::fchmod(&f, Mode::from_raw_mode(st.st_mode & 0o777))?;
                 }
                 Err(Errno::NOENT) => {}
