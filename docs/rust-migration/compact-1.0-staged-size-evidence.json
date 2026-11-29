@@ -1,0 +1,104 @@
+{
+  "obligation": "check:staged-size",
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "controlSource": "scripts/check-staged-file-size.ts",
+  "controlSha256": "c35077a88edb7d3f86a728ba576003cb75b8c4146bfbeeb8238673e412af0e71",
+  "candidateCommit": "2bd2177d5f66e37e9ad720161dcff4b5c400ccd6",
+  "nativeCommand": "./scripts/mcu-dev check-staged-size",
+  "hook": ".githooks/pre-commit",
+  "owner": "mcu-staged-size",
+  "cases": {
+    "empty": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "boundary-unstaged-larger": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "staged-larger": {
+      "exit": 1,
+      "controlStderrSha256": "7a08592ebcf86ea00dac245c0b80a421c1c095221939502bd8c93e3066c66e5b",
+      "nativeStderrSha256": "470c95653cdd759585e4ab1cf27b9310893482021f42799b8c6188eb865124a7"
+    },
+    "multiple-from-subdirectory": {
+      "exit": 1,
+      "controlStderrSha256": "6719c7eea998617e8e9f6ae2eac3d89633ae67764ef182a3247fd5ebd3a6d5f1",
+      "nativeStderrSha256": "72b7625cc9de4db9253382b42dd0cce7916183c3559dbb9ec1ed5006d0dbd4c4"
+    },
+    "explicit-exclusions": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "near-miss": {
+      "exit": 1,
+      "controlStderrSha256": "f1942af49a030eb95dc98c4e489f85b1f0e3caa81b8caaf13bce320f0322c98e",
+      "nativeStderrSha256": "e5d76f31a5fa8b1c43af2febe667d6ccbc0f90d1fab73fc48fdd1906341ab53d"
+    },
+    "rename-authored": {
+      "exit": 1,
+      "controlStderrSha256": "eae9f7a6e281197b07e1ba8578fcdcafe570f83cce5c72a7bddf66c7d3510cb5",
+      "nativeStderrSha256": "120b795ba26b2e654acfedcfa3b503aa89c9bb499c7694292d76edc78340b2d4"
+    },
+    "deleted": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "gitlink": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "symlink": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "alternate-index": {
+      "exit": 1,
+      "controlStderrSha256": "956fcde99c16b1e394d4fb4a680761d9b6affd067bca7676048aa6f3db11bd1e",
+      "nativeStderrSha256": "4e621966fabc81c7104b13894a98cc341973cdbd0884e75d180698bb6ddac944"
+    },
+    "main-index": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "hundred-files": {
+      "exit": 0,
+      "controlStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "nativeStderrSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "gitProcessStarts": {
+        "control": 202,
+        "native": 3,
+        "standalone": 3
+      }
+    },
+    "outside-git": {
+      "exit": 2,
+      "controlStderrSha256": "abe58d15f7e4b36bdb156380186667eadf34efd656e3651a696b9237b90a2522",
+      "nativeStderrSha256": "abe58d15f7e4b36bdb156380186667eadf34efd656e3651a696b9237b90a2522"
+    }
+  },
+  "hookCommit": "accepted small commit; refused oversized commit and preserved HEAD",
+  "comparison": "Compared exit, stdout and stderr for both Rust entry points with the frozen Bun control. The refusal text points to the new Rust exclusions file.",
+  "host": "Clean checkout on Apple Silicon with no node_modules, target, Bun, Node, npm or tsc on the executable path. Offline guarded rustc bootstrap built only the standalone checker. The tracked hook passed silently both on the clean checkout and with an unrelated staged README edit plus unparseable unstaged root/member manifests and lockfile. Compiler and admission failures retained diagnostics and preserved the last good binary.",
+  "coldHostLogSha256": "9c1a2c642a9432b9694054235e049521403cd378821ec5a75059472c406be761",
+  "nativeBulkIndex": 4096,
+  "cacheIdentity": "A stale executable refused the changed input fingerprint before checking the index; the normal hook rebuilt it.",
+  "changedGuardRegression": {
+    "suite": "build-accounting",
+    "samples": 20,
+    "confirmedChurnWrites": 6656,
+    "resultSha256": "9e28ad7095fa41778b1d69d745ade06eccecf24b48b272bb20f1635b9a5a104d"
+  },
+  "guest": "mcu-macos-27",
+  "guestInputManifestSha256": "d911a4b9042e08cf1a2e41aad91f9d2cc4fd8f4dcbcaceaea06575a6bb612db5",
+  "artifactManifestSha256": "7f1635e8723f96a13fef0e24c16d6c56bb4b3805e90a7b7a3ee5f1ff5eefcf21",
+  "comparisonRecipeSha256": "27fbbf67708c20f34bd843f203abfd68b7fe71b7a58ead82ce34daa82df1c0fe",
+  "repeat": "In a clean checkout, run ./scripts/mcu-dev check-staged-size. For the control, extract scripts/check-staged-file-size.ts at baselineCommit and invoke it with Bun in the same Git working directory and index."
+}

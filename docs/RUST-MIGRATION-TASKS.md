@@ -15,15 +15,21 @@ This is the status tracker for the migration starting at `c65e63eed0bfa68a1fee27
 | Item | Native owner | State and next proof |
 | --- | --- | --- |
 | Public product and stored formats | Owners in the scope inventory | Implementations already ship in six native executables. Rerun the frozen catalogs, app effects, cancellation/refusals and compatibility checks on the final candidate. |
-| Build, release, checks, install, source accounting | mcu-dev and mcu-cli | Native app build exists. Port remaining developer command implementations and verify both success and refusal through their normal entry points. |
+| Build, release, checks, install, source accounting | mcu-dev and mcu-cli | Native app build exists. The Git pre-commit hook and staged-size command now run in Rust. Port the remaining build and check commands. |
 | VM, selection, evidence and cleanup | mcu-dev | Planner and some verifiers are native. Port the rest of the coordinator, host/guest setup and artifact lifecycle. |
 | Ordinary E2Es | mcu-e2e and independent native fixtures, invoked by mcu-dev | 4/101 ordinary runners are native. The remaining 97 use Bun. See the port record below. |
 | Evaluation, design and standalone tools | Assigned Rust evaluation/development runners | Port maintained paths, preserve offline/mock and data contracts, retire unused source only with caller evidence. |
-| Legacy retirement | Component owners and mcu-dev packaging | At baseline 840 tracked .ts files, 3 .js files and legacy Swift worker sources remain. Preserve independent baselines in Git and verify retirement from a clean checkout. |
+| Legacy retirement | Component owners and mcu-dev packaging | 839 tracked TypeScript files and 3 JavaScript files remain, down from 843 combined at baseline. Legacy Swift worker sources remain. Preserve independent baselines in Git and verify retirement from a clean checkout. |
 | Certificate-backed acceptance | mcu-cli and VM coordinator | Waiting for a suitable signing identity. At goal creation this Mac reported zero valid identities. Previous installed-worker preflight selected 101 suites and ran zero. Independent ports proceed. |
 | Final review and evidence | Migration coordinator | Collect final commit/package hashes, per-obligation results, eligible local performance evidence, VM shutdown and clean Git readback. |
 
 Each suite row inherits the native verification owner and the acceptance rule in the frozen suite inventory. The reference is the entire baseline implementation, including imported assertions and fixture effects. A catalog name or a successful process exit alone cannot close a behavior. Full-profile compatibility tools retain their contracts even when a dedicated fixture is parked outside the ordinary matrix. Explicit/parked/baseline suites retain their original classifications and approval requirements. Run focused tests during porting. Reserve the complete gate for retirement or a materially changed final candidate. Update this queue after each batch and report the count remaining.
+
+## Verified developer commands
+
+| Baseline command | Native entry point | Evidence |
+| --- | --- | --- |
+| `check:staged-size` and Git pre-commit | `./scripts/mcu-dev check-staged-size` | [Paired results and baseline source hash](rust-migration/compact-1.0-staged-size-evidence.json). Both native entry points matched the frozen checker across 14 Git index cases. With 100 staged files Git process starts fell from 202 to 3. The hook compiles independently of workspace manifests and emits no output on success. The former developer-only TypeScript entry has no remaining caller. Its source is preserved at the fixed baseline. |
 
 ## Verified runner ports
 
