@@ -231,5 +231,24 @@
     "physicalHost": 1,
     "missingLease": 1,
     "filesCreated": 0
+  },
+  "postRetirement": {
+    "commit": "8a4c7c7a58d97a15ca14d60a942f84ebb1b79184",
+    "session": "2026-11-29T06-36-02-657Z",
+    "resultSha256": "2375c7ad9127c2849cbe3c0e2e24710babe97f0d37f5af4453f5f0ee0211161b",
+    "hostReceiptSha256": "f9f12c329d95623faed15165c4562d79dced3fcb7816cf4499d1f512261678de",
+    "guestReceiptSha256": "1fafe748d160989765c5acebe88be40bc279094715ba2c14a422c7c62aecdd64",
+    "verifiedInputs": 15,
+    "suite": "native-distribution",
+    "stopped": true,
+    "checks": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check",
+      "guest",
+      "stop"
+    ]
   }
 }
