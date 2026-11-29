@@ -28,6 +28,8 @@ mod support_build;
 mod upgrade_inputs;
 mod verify_native;
 mod verify_plan;
+mod vm_report;
+mod vm_result_log;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
@@ -54,6 +56,7 @@ mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev e2e rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
+mcu-dev vm-report collect|publish DIRECTORY\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
 
@@ -101,6 +104,17 @@ fn run() -> Result<()> {
     }
     let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
     match command.as_str() {
+        "vm-report" if rest.len() == 2 && rest[0] == "collect" => {
+            vm_result_log::collect(std::path::Path::new(&rest[1]))
+        }
+        "vm-report" if rest.len() == 2 && rest[0] == "publish" => {
+            let code = vm_report::publish(std::path::Path::new(&rest[1]))?;
+            if code != 0 {
+                std::process::exit(code.into());
+            }
+            Ok(())
+        }
+
         "suite-limits" if rest.is_empty() => suite_timeout::limits(),
         "suite-descendants" if rest.len() == 1 => suite_timeout::list(&rest[0]),
         "check" | "check-source" | "check-eval" | "format" | "setup-preview" => {

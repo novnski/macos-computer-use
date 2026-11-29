@@ -1,11 +1,11 @@
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import retainedInventory from "../contracts/verification/retained-suites.json" with {
+  type: "json",
+};
 import { productRuntime } from "./product-entrypoints.js";
-import {
-  acceptedReleaseScope,
-  suiteSurface,
-} from "./retained-suite-coverage.js";
 import {
   artifactPolicyEnvironment,
   checkArtifactCapacity,
@@ -229,76 +229,14 @@ async function run(selected: string[]) {
     ],
     4 * 3600_000,
   );
-  const rows = (
-    await Bun.file(resolve(dir, "exits.txt"))
-      .text()
-      .catch(() => "")
-  )
-    .trim()
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [name, exit, seconds] = line.split(" ");
-      const valid = /^\S+ \d+ \d+$/.test(line);
-      return {
-        name,
-        suite: allSuites[name],
-        valid,
-        exit: Number(exit),
-        seconds: Number(seconds),
-      };
-    });
-  const results = await Promise.all(
-    rows.map(async (row) => {
-      // Exit 0 alone is insufficient: older suites reported a blocked outcome and still exited 0.
-      const log = await Bun.file(resolve(dir, `${row.name}.log`))
-        .text()
-        .catch(() => "");
-      const tail = log.slice(-65536);
-      const lastObject = tail.lastIndexOf("\n{");
-      const candidates = [
-        lastObject >= 0 ? tail.slice(lastObject + 1).trim() : tail.trim(),
-        ...tail.split("\n").reverse(),
-      ];
-      let reportedOutcome: string | undefined;
-      for (const candidate of candidates) {
-        try {
-          const summary = JSON.parse(candidate);
-          const value =
-            summary?.outcome ??
-            summary?.status ??
-            (typeof summary?.passed === "boolean"
-              ? summary.passed
-                ? "passed"
-                : "failed"
-              : undefined);
-          if (["passed", "failed", "blocked", "skipped"].includes(value)) {
-            reportedOutcome = value;
-            break;
-          }
-        } catch {
-          /* Build/tool output is not a suite summary. */
-        }
-      }
-      return {
-        ...row,
-        reportedOutcome,
-        surface: suiteSurface(row.name, productRuntime()),
-        runtime:
-          suiteSurface(row.name, productRuntime()) === "legacy-baseline"
-            ? "legacy-baseline"
-            : "rust",
-      };
+  const driver = resolve(root, "scripts/mcu-dev");
+  const scan = JSON.parse(
+    execFileSync(driver, ["vm-report", "collect", dir], {
+      encoding: "utf8",
+      maxBuffer: 32 * 2 ** 20,
     }),
   );
-  const exportStatus = (
-    await Bun.file(resolve(dir, "artifact-export.exit"))
-      .text()
-      .catch(() => "missing")
-  ).trim();
-  const artifactExportExit = /^\d+$/.test(exportStatus)
-    ? Number(exportStatus)
-    : Number.NaN;
+  const artifactExportExit = scan.artifactExportExit;
   let artifactVerificationError: string | undefined;
   if (artifactExportExit === 0) {
     try {
@@ -323,85 +261,25 @@ async function run(selected: string[]) {
       );
     }
   }
-  const foregroundPolicyCleanup = rustForegroundSuites
-    ? (
-        await Bun.file(resolve(dir, "foreground-policy-cleanup.exit"))
-          .text()
-          .catch(() => "missing")
-      ).trim()
-    : "0";
-  const complete =
-    foregroundPolicyCleanup === "0" &&
-    artifactExportExit === 0 &&
-    !artifactVerificationError &&
-    results.length === names.length &&
-    results.every(
-      (row, index) =>
-        row.valid &&
-        row.name === names[index] &&
-        Number.isInteger(row.exit) &&
-        row.exit >= 0 &&
-        Number.isFinite(row.seconds) &&
-        row.seconds >= 0,
-    );
-  const passed =
-    complete &&
-    results.every(
-      (row) =>
-        row.exit === 0 &&
-        (row.reportedOutcome === undefined || row.reportedOutcome === "passed"),
-    );
-  const blocked = results.some((row) => row.reportedOutcome === "blocked");
-  const failed =
-    !complete ||
-    results.some(
-      (row) =>
-        row.reportedOutcome !== "blocked" &&
-        (row.exit !== 0 ||
-          row.reportedOutcome === "failed" ||
-          row.reportedOutcome === "skipped"),
-    );
-  const outcome = passed ? "passed" : !failed && blocked ? "blocked" : "failed";
-  const fullOrdinaryMatrix = ordinarySuites().every((name) =>
-    names.includes(name),
-  );
-  const rustAcceptance =
-    passed &&
-    results.some((row) => row.surface === "production") &&
-    results.every((row) => row.runtime !== "legacy-baseline");
-  await writeFile(
-    resolve(dir, "summary.json"),
-    JSON.stringify(
-      {
-        vm,
-        outcome,
-        runtime: productRuntime(),
-        rustAcceptance,
-        releaseAcceptance: rustAcceptance && fullOrdinaryMatrix,
-        fullOrdinaryMatrix,
-        scope: acceptedReleaseScope,
-        complete,
-        foregroundPolicyCleanup: rustForegroundSuites
-          ? foregroundPolicyCleanup
-          : "not_applicable",
-        artifactExportExit: Number.isFinite(artifactExportExit)
-          ? artifactExportExit
-          : null,
-        phases: vmPhases,
-        artifactHostVerified:
-          artifactExportExit === 0 && !artifactVerificationError,
-        artifactVerificationError,
-        expectedSuites: names,
-        results,
-      },
-      null,
-      2,
-    ),
-  );
-  for (const row of results)
-    console.log(`${row.name}: exit ${row.exit} (${row.seconds}s)`);
-  console.log(resolve(dir, "summary.json"));
-  if (!passed) process.exitCode = outcome === "blocked" ? 2 : 1;
+  const result = spawnSync(driver, ["vm-report", "publish", dir], {
+    input: JSON.stringify({
+      vm,
+      runtime: productRuntime(),
+      names,
+      commands: allSuites,
+      ordinary: ordinarySuites(),
+      inventory: retainedInventory,
+      foregroundRequired: rustForegroundSuites,
+      phases: vmPhases,
+      scan,
+      artifactVerificationError,
+    }),
+    stdio: ["pipe", "inherit", "inherit"],
+  });
+  if (result.error) throw result.error;
+  if (result.status === null)
+    throw new Error(`VM report interrupted by ${result.signal}`);
+  if (result.status !== 0) process.exitCode = result.status;
 }
 
 /** Triggers Terminal's capture alert and approves it, then reports what was pressed. */
