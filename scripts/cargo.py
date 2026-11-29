@@ -4,6 +4,7 @@
 Prefer huacnlee/cargo's shared store; retain the queue and disk guard.
 See docs/features/rust-build-cache.md for the failure contract and verification.
 """
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -13,6 +14,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -83,14 +85,15 @@ def main():
     args = sys.argv[1:]
     if not args or args == ["--help"]:
         print("python3 scripts/cargo.py build|check|clippy|fmt|metadata [Cargo args]\n"
-              "python3 scripts/cargo.py --status|--gc\n"
+              "python3 scripts/cargo.py --status|--gc|build-staged-size\n"
               "Private targets, 8 GiB action cache, 32 GiB aggregate cap, 4 GiB reservation, "
               "50 GiB free floor. See docs/features/rust-build-cache.md")
         return 0
     status = args == ["--status"]
     gc = args == ["--gc"]
     command = args[0]
-    if not status and not gc and command not in ("build", "check", "clippy", "fmt", "metadata"):
+    hook = args == ["build-staged-size"]
+    if not status and not gc and not hook and command not in ("build", "check", "clippy", "fmt", "metadata"):
         raise ValueError("Use build/check/clippy/fmt/metadata; run fixtures and E2Es in a VM")
     mode = os.environ.get("MCU_BUILD_CACHE", "auto")
     if mode not in ("auto", "0", "1"):
@@ -114,13 +117,13 @@ def main():
             raise ValueError(f"Path/config override is outside the build budget: {arg}")
     cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
     # A guest has no toolchain. Reporting status must still work there.
-    installed_fork = Path(cargo).exists() and "huacnlee/cargo" in plain([cargo, "--version"]).stdout
+    installed_fork = not hook and Path(cargo).exists() and "huacnlee/cargo" in plain([cargo, "--version"]).stdout
     use_fork = installed_fork and mode == "auto"
     if installed_fork and not use_fork:
         cargo = plain(["rustup", "which", "cargo"], cwd=ROOT).stdout.strip()
     binary = shutil.which("mbx") or str(Path.home() / ".local/bin/mbx")
     available = Path(binary).is_file()
-    if mode == "1" and not available:
+    if not hook and mode == "1" and not available:
         raise ValueError("mbx 1.26.0 is required but unavailable; see the Rust cache guide")
     env = dict(os.environ)
     if installed_fork and not use_fork:
@@ -195,7 +198,7 @@ def main():
     # Never unlink this inode. Kernel releases flock after the last inheriting child exits.
     lock_path = common / "mcu-build.lock"
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "r+") as lock:
+    with os.fdopen(fd, "r+") as lock, contextlib.ExitStack() as temporary:
         started = time.monotonic()
         # Cargo metadata is a JSON interface. Preserve historical build progress streams.
         progress_stream = sys.stderr if command == "metadata" else sys.stdout
@@ -239,7 +242,7 @@ def main():
                     raise ValueError("Cache remains oversized after collection; build not admitted")
 
         # Fallback must remain usable when diagnosing a broken cache executable.
-        if not use_fork and (mode != "0" or gc):
+        if not hook and not use_fork and (mode != "0" or gc):
             collect()
         before = snapshot()
         if gc:
@@ -257,8 +260,21 @@ def main():
         elif not use_cache and command in ("build", "check", "clippy"):
             print("Using plain Cargo; shared compiler cache disabled or unavailable", flush=True)
         executable = binary if use_cache else cargo
+        invocation = [executable, *args]
+        if hook:
+            # This fixed, std-only bootstrap must work while a workspace manifest is incomplete.
+            # The normal worktree admission, process-group cancellation and disk bounds still apply.
+            target = ROOT / "target/debug"
+            if target.is_symlink():
+                raise ValueError(f"Refusing symlink hook output: {target}")
+            target.mkdir(parents=True, exist_ok=True)
+            stage = Path(temporary.enter_context(tempfile.TemporaryDirectory(dir=target)))
+            built = stage / "mcu-staged-size"
+            rustc = shutil.which("rustc") or str(Path.home() / ".cargo/bin/rustc")
+            invocation = [rustc, "--edition=2024", "--crate-name=mcu_staged_size",
+                          str(ROOT / "crates/mcu-staged-size/src/main.rs"), "-o", str(built)]
         # Hold the repository lock through every compiler descendant even if this parent dies.
-        child = subprocess.Popen([executable, *args], cwd=ROOT, env=env,
+        child = subprocess.Popen(invocation, cwd=ROOT, env=env,
                                  start_new_session=True, pass_fds=(lock.fileno(),))
         interrupted = []
 
@@ -302,7 +318,7 @@ def main():
                     os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
         exit_code = child.wait()
-        if mode != "0" and not use_fork:
+        if not hook and mode != "0" and not use_fork:
             try:
                 collect()
             except (ValueError, OSError, subprocess.SubprocessError) as error:
@@ -313,13 +329,15 @@ def main():
         if after["projectBytes"] > LIMIT or after["freeBytes"] < after["freeFloorBytes"]:
             violation = "Build ended above storage ceiling/free-space floor"
         report = {"root": str(ROOT), "args": args, "cache": use_cache or use_fork,
-                  "backend": "huacnlee/cargo" if use_fork else "mbx" if use_cache else "cargo",
+                  "backend": "rustc" if hook else "huacnlee/cargo" if use_fork else "mbx" if use_cache else "cargo",
                   "wallMs": round((time.monotonic() - started) * 1000),
                   "exit": exit_code, "violation": violation, "before": before, "after": after}
         (common / "mcu-build-last.json").write_text(json.dumps(report, indent=2) + "\n")
         if violation:
             print(violation, file=sys.stderr)
             return 75
+        if hook and exit_code == 0 and not interrupted:
+            built.replace(target / "mcu-staged-size")
         return 128 + interrupted[0] if interrupted else (exit_code if exit_code >= 0 else 128 - exit_code)
 
 

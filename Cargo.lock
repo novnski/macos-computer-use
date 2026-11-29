@@ -2958,11 +2958,6 @@ dependencies = [
 [[package]]
 name = "mcu-staged-size"
 version = "0.1.0"
-dependencies = [
- "anyhow",
- "regex",
- "tempfile",
-]
 
 [[package]]
 name = "mcu-substitution-guard"
