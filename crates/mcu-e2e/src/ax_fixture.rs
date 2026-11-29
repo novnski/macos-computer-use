@@ -1,5 +1,5 @@
 //! Guest-only AppKit fixtures for native Accessibility probe suites.
-use crate::{guest, mcp::Mcp};
+use crate::{ax_preferences::Preferences, guest, mcp::Mcp};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -55,6 +55,7 @@ pub(super) struct Lab {
     binary: PathBuf,
     front: (String, u32),
     stopped: bool,
+    preferences: Option<Preferences>,
 }
 
 fn matches_pid(pid: i32, binary: &Path) -> bool {
@@ -81,6 +82,8 @@ pub(super) enum Fixture {
     Batch,
     ReadBudget,
     NativeActions,
+    ProtectedTarget,
+    Finance,
 }
 impl Lab {
     fn launch(
@@ -91,6 +94,18 @@ impl Lab {
         fixture: Fixture,
     ) -> Result<Self> {
         let (name, exe, source, bundle) = match fixture {
+            Fixture::ProtectedTarget => (
+                "Protected Target Fixture",
+                "SecurityAgent",
+                "e2e/RustReadBudgetFixture.swift",
+                "dev.novnski.macos-computer-use.fixture.protected-fallback",
+            ),
+            Fixture::Finance => (
+                "Batch Fixture",
+                "batch-fixture",
+                "e2e/BatchFixture.swift",
+                "dev.novnski.macos-computer-use.category-finance",
+            ),
             Fixture::ReadBudget => (
                 "Rust Read Budget Fixture",
                 "rust-read-budget-fixture",
@@ -124,15 +139,17 @@ impl Lab {
             compiler.args(["-framework", "WebKit"]);
         }
         checked(compiler.arg(source).arg("-o").arg(&binary))?;
-        let high = if fixture == Fixture::Batch {
-            "<key>NSHighResolutionCapable</key><true/>"
-        } else {
-            ""
+        let plist_extra = match fixture {
+            Fixture::Batch => "<key>NSHighResolutionCapable</key><true/>",
+            Fixture::Finance => {
+                "<key>LSApplicationCategoryType</key><string>public.app-category.finance</string>"
+            }
+            _ => "",
         };
         fs::write(
             app.join("Contents/Info.plist"),
             format!(
-                r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{bundle}</string><key>CFBundleName</key><string>{name}</string><key>CFBundleExecutable</key><string>{exe}</string><key>CFBundlePackageType</key><string>APPL</string>{high}</dict></plist>"#
+                r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{bundle}</string><key>CFBundleName</key><string>{name}</string><key>CFBundleExecutable</key><string>{exe}</string><key>CFBundlePackageType</key><string>APPL</string>{plist_extra}</dict></plist>"#
             ),
         )?;
         checked(
@@ -160,6 +177,13 @@ impl Lab {
         if suite == "rust-press" {
             cmd.env("MACOS_COMPUTER_USE_MIGRATION_OBSERVATION_TTL_MS", "750");
         }
+        let preferences = if fixture == Fixture::Finance {
+            let prefs = Preferences::blocked_app(&private, bundle)?;
+            cmd.env("MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN", &prefs.name);
+            Some(prefs)
+        } else {
+            None
+        };
         let state = private.join("fixture.json");
         let mut lab = Self {
             front: front()?,
@@ -170,6 +194,7 @@ impl Lab {
             bundle,
             dir,
             stopped: false,
+            preferences,
         };
         lab.mark("launching_fixture", suite)?;
         let mut launch = Command::new("/usr/bin/open");
@@ -217,6 +242,11 @@ impl Lab {
             )?;
         }
         Ok(())
+    }
+    pub fn preferences(&mut self) -> Result<&mut Preferences> {
+        self.preferences
+            .as_mut()
+            .context("missing fixture preference domain")
     }
     pub fn read(&self) -> Result<Value> {
         Ok(serde_json::from_slice(&fs::read(&self.state)?)?)
@@ -440,7 +470,7 @@ pub(super) fn run(
     task: &str,
     fixture: Fixture,
     scenario: impl FnOnce(&mut Lab) -> Result<Value>,
-    trace_check: impl FnOnce(&[Value], &str, &Value) -> Result<()>,
+    trace_check: impl FnOnce(&[Value], &str, &mut Value) -> Result<()>,
 ) -> Result<()> {
     guest::require_vm(suite)?;
     let dir = guest::artifact_dir(root, suite)?;
@@ -462,7 +492,7 @@ pub(super) fn run(
         report["fixture"] = lab.read()?;
         report["fixturePid"] = json!(lab.pid);
         report["outcome"] = json!("passed");
-        trace_check(&trace, &raw, &report)?;
+        trace_check(&trace, &raw, &mut report)?;
         Ok(report)
     })();
     match result {

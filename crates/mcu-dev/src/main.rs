@@ -50,7 +50,7 @@ mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
+mcu-dev e2e rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";

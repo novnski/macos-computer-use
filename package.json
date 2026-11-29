@@ -67,8 +67,8 @@
     "e2e:rust-select-text": "./scripts/mcu-dev e2e rust-select-text",
     "e2e:rust-insert-text": "./scripts/mcu-dev e2e rust-insert-text",
     "e2e:rust-read-budget": "./scripts/mcu-dev e2e rust-read-budget",
-    "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts",
-    "e2e:rust-blocklist": "bun e2e/rust-blocklist.ts",
+    "e2e:rust-protected-target": "./scripts/mcu-dev e2e rust-protected-target",
+    "e2e:rust-blocklist": "./scripts/mcu-dev e2e rust-blocklist",
     "check:source": "./scripts/mcu-dev check-source",
     "check:catalog": "./scripts/mcu-dev check-catalog"
   },

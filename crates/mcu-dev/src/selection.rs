@@ -225,6 +225,7 @@ pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
 fn implementation_suite(path: &str) -> Option<&'static str> {
     match path {
         "crates/mcu-e2e/src/build_accounting.rs" => Some("build-accounting"),
+        "crates/mcu-e2e/src/ax_preferences.rs" => Some("rust-blocklist"),
         "crates/mcu-e2e/src/ax_actions.rs" => Some("rust-actions"),
         "crates/mcu-e2e/src/ax_press.rs" => Some("rust-press"),
         "crates/mcu-e2e/src/ax_read_budget.rs" => Some("rust-read-budget"),
@@ -341,6 +342,7 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 continue;
             }
             let ax = match path.as_str() {
+                "crates/mcu-e2e/src/ax_policy.rs" => Some(mcu_e2e::ax_suites::POLICY_SUITES),
                 "crates/mcu-e2e/src/ax_text.rs" => Some(mcu_e2e::ax_suites::TEXT_SUITES),
                 "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_suites.rs" => {
                     Some(mcu_e2e::ax_suites::SUITES)

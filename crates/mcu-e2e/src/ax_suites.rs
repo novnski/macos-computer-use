@@ -3,10 +3,13 @@ use anyhow::{Result, bail, ensure};
 use serde_json::Value;
 use std::path::Path;
 pub const TEXT_SUITES: &[&str] = &["rust-values", "rust-select-text", "rust-insert-text"];
+pub const POLICY_SUITES: &[&str] = &["rust-protected-target", "rust-blocklist"];
 pub const SUITES: &[&str] = &[
     "rust-press",
     "rust-actions",
     "rust-read-budget",
+    "rust-protected-target",
+    "rust-blocklist",
     "rust-values",
     "rust-select-text",
     "rust-insert-text",
@@ -115,6 +118,22 @@ pub fn run(root: &Path, suite: &str) -> Result<()> {
                 );
                 spans(trace, "engine.insert_text", 2, 2, true)
             },
+        ),
+        "rust-protected-target" => ax::run(
+            root,
+            suite,
+            "executable-fallback",
+            Fixture::ProtectedTarget,
+            crate::ax_policy::protected,
+            crate::ax_policy::protected_trace,
+        ),
+        "rust-blocklist" => ax::run(
+            root,
+            suite,
+            "explicit-blocked-app",
+            Fixture::Finance,
+            crate::ax_policy::blocklist,
+            crate::ax_policy::blocklist_trace,
         ),
         _ => bail!("unknown AX suite {suite}"),
     }
