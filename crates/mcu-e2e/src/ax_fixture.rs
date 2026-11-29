@@ -227,6 +227,9 @@ impl Lab {
         }
         lab.mark("connecting_server", suite)?;
         let mut peer = Mcp::spawn(&mut cmd)?;
+        // Command retains its configured child-side sockets. Release them before
+        // the handshake so an exited server produces EOF immediately.
+        drop(cmd);
         peer.set_request_timeout(Duration::from_secs(30))?;
         peer.initialize(&client)?;
         lab.peer = Some(peer);
