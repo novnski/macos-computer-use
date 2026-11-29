@@ -159,46 +159,42 @@ fn atomic_file(
         if let Some(mode) = original_mode {
             fs::fchmod(&f, mode)?;
         }
-        if replace {
-            match fs::statat(dir, target, AtFlags::SYMLINK_NOFOLLOW) {
-                Ok(st) => {
-                    ensure!(
-                        kind(&st) == FileType::RegularFile,
-                        "redirected artifact receipt"
-                    );
-                    let existing = fs::openat(
-                        dir,
-                        target,
-                        OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
-                        Mode::empty(),
-                    )?;
-                    let current = fs::fstat(&existing)?;
-                    ensure!(
-                        (current.st_dev, current.st_ino) == (st.st_dev, st.st_ino),
-                        "artifact receipt changed"
-                    );
-                    fs::fchmod(&f, Mode::from_raw_mode(st.st_mode & 0o777))?;
-                }
-                Err(Errno::NOENT) => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
         f.write_all(bytes)?;
-        if replace {
-            fs::renameat(dir, name.as_str(), dir, target)?;
-        } else {
-            match fs::linkat(dir, name.as_str(), dir, target, AtFlags::empty()) {
-                Ok(()) | Err(Errno::EXIST) => {}
-                Err(e) => return Err(e.into()),
+        match fs::linkat(dir, name.as_str(), dir, target, AtFlags::empty()) {
+            Ok(()) => Ok(()),
+            Err(Errno::EXIST) if !replace => Ok(()),
+            Err(Errno::EXIST) => {
+                // Existing receipt: use only the exact inode we can write. Opening
+                // without truncation leaves a newly installed read-only receipt intact.
+                let prior = fs::openat(
+                    dir,
+                    target,
+                    OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                    Mode::empty(),
+                )?;
+                let mut existing = File::from(prior);
+                let current = fs::fstat(&existing)?;
+                ensure!(
+                    kind(&current) == FileType::RegularFile,
+                    "redirected artifact receipt"
+                );
+                existing.lock()?;
+                let named = || -> Result<bool> {
+                    let s = fs::statat(dir, target, AtFlags::SYMLINK_NOFOLLOW)?;
+                    Ok((s.st_dev, s.st_ino) == (current.st_dev, current.st_ino))
+                };
+                ensure!(named()?, "artifact receipt changed");
+                existing.write_all(bytes)?;
+                existing.set_len(bytes.len() as u64)?;
+                ensure!(named()?, "artifact receipt changed");
+                Ok(())
             }
+            Err(e) => Err(e.into()),
         }
-        Ok(())
     })();
-    if !replace || publish.is_err() {
-        let removed = fs::unlinkat(dir, name.as_str(), AtFlags::empty());
-        publish?;
-        removed?;
-    }
+    let removed = fs::unlinkat(dir, name.as_str(), AtFlags::empty());
+    publish?;
+    removed?;
     Ok(())
 }
 fn require_guest() -> Result<()> {

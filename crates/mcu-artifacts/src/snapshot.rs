@@ -156,14 +156,61 @@ fn safe_path(path: &str) -> bool {
 }
 // Decode only fields specified by the format. Historical producers can add JSON
 // metadata that is irrelevant to verification or materialization.
-type Fields<'a> = HashMap<String, &'a RawValue>;
-fn string(v: &Fields, key: &str) -> Option<String> {
-    serde_json::from_str(v.get(key)?.get()).ok()
+#[derive(Eq, Hash, PartialEq)]
+enum Key {
+    Path,
+    Kind,
+    Mode,
+    Mtime,
+    Target,
+    Digest,
+    Size,
+    Version,
+    ManifestHash,
+    Other,
 }
-fn number(v: &Fields, key: &str) -> Option<f64> {
-    serde_json::from_str(v.get(key)?.get()).ok()
+impl<'de> Deserialize<'de> for Key {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        struct Name;
+        impl Visitor<'_> for Name {
+            type Value = Key;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a JSON field name")
+            }
+            fn visit_bytes<E: de::Error>(self, v: &[u8]) -> std::result::Result<Key, E> {
+                Ok(match v {
+                    b"path" => Key::Path,
+                    b"kind" => Key::Kind,
+                    b"mode" => Key::Mode,
+                    b"mtime" => Key::Mtime,
+                    b"target" => Key::Target,
+                    b"sha256" => Key::Digest,
+                    b"size" => Key::Size,
+                    b"version" => Key::Version,
+                    b"manifestSha256" => Key::ManifestHash,
+                    _ => Key::Other,
+                })
+            }
+        }
+        d.deserialize_bytes(Name)
+    }
 }
-fn integer(v: &Fields, key: &str, max: u64) -> Option<u64> {
+type Fields<'a> = HashMap<Key, &'a RawValue>;
+fn fields(raw: &[u8]) -> Result<Fields<'_>> {
+    // Use the strict skipper as well as byte-string field names. This accepts
+    // escaped surrogate units in unknown keys while rejecting literal controls.
+    if raw.iter().any(|b| *b < 0x20) {
+        serde_json::from_slice::<&RawValue>(raw)?;
+    }
+    Ok(serde_json::from_slice(raw)?)
+}
+fn string(v: &Fields, key: Key) -> Option<String> {
+    serde_json::from_str(v.get(&key)?.get()).ok()
+}
+fn number(v: &Fields, key: Key) -> Option<f64> {
+    serde_json::from_str(v.get(&key)?.get()).ok()
+}
+fn integer(v: &Fields, key: Key, max: u64) -> Option<u64> {
     let n = number(v, key)?;
     (n.is_finite() && n.fract() == 0.0 && n >= 0.0 && n <= max as f64).then_some(n as u64)
 }
@@ -207,16 +254,16 @@ impl Snapshot {
         };
 
         for row in envelope.entries {
-            let v: Fields = serde_json::from_str(row.get()).context("invalid artifact metadata")?;
-            let rel = string(&v, "path")
+            let v: Fields = fields(row.get().as_bytes()).context("invalid artifact metadata")?;
+            let rel = string(&v, Key::Path)
                 .filter(|s| safe_path(s))
                 .context("unsafe artifact path")?;
             ensure!(!seen.contains_key(&rel), "duplicate artifact path");
-            let mode = integer(&v, "mode", 0o777).context("invalid artifact metadata")? as u32;
-            let mtime = number(&v, "mtime")
+            let mode = integer(&v, Key::Mode, 0o777).context("invalid artifact metadata")? as u32;
+            let mtime = number(&v, Key::Mtime)
                 .filter(|n| n.is_finite())
                 .context("invalid artifact metadata")?;
-            let kind = string(&v, "kind").context("invalid artifact metadata")?;
+            let kind = string(&v, Key::Kind).context("invalid artifact metadata")?;
             let kind = kind.as_str();
             ensure!(
                 matches!(kind, "directory" | "file" | "link")
@@ -229,18 +276,18 @@ impl Snapshot {
             let node = match kind {
                 "directory" => Node::Directory,
                 "link" => Node::Link(
-                    string(&v, "target")
+                    string(&v, Key::Target)
                         .filter(|s| !s.is_empty() && !s.contains('\0'))
                         .context("unsafe artifact link")?,
                 ),
                 "fifo" => Node::Fifo,
                 "socket" => Node::Socket,
                 "file" => {
-                    let digest = string(&v, "sha256")
+                    let digest = string(&v, Key::Digest)
                         .filter(|s| s.len() == 64 && super::lower_hex(s.as_bytes()))
                         .context("invalid artifact digest/size")?;
                     let digest = digest.as_str();
-                    let size = integer(&v, "size", 9_007_199_254_740_991)
+                    let size = integer(&v, Key::Size, 9_007_199_254_740_991)
                         .context("invalid artifact digest/size")?;
                     logical += size;
                     ensure!(logical <= budget, "artifact budget exceeded: run");
@@ -384,13 +431,16 @@ pub fn verify(run: &Path, write: bool) -> Result<Verified> {
     Ok(receipt)
 }
 fn receipt_hash(dir: &OwnedFd) -> Result<String> {
-    let (bytes, _) = read_at(dir, RECEIPT).context("unverified artifact snapshot")?;
-    let r: Fields = serde_json::from_slice(&bytes).context("unverified artifact snapshot")?;
+    let mut file = regular(dir, RECEIPT).context("unverified artifact snapshot")?;
+    file.lock_shared()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    let r: Fields = fields(&bytes).context("unverified artifact snapshot")?;
     ensure!(
-        number(&r, "version") == Some(1.0),
+        number(&r, Key::Version) == Some(1.0),
         "artifact verification receipt mismatch"
     );
-    string(&r, "manifestSha256").context("artifact verification receipt mismatch")
+    string(&r, Key::ManifestHash).context("artifact verification receipt mismatch")
 }
 fn flush_guest() -> Result<()> {
     use std::{
