@@ -1,0 +1,463 @@
+{
+  "gate": 3,
+  "suite": "vm-workflow",
+  "status": "partial",
+  "nativeCommand": "./dist/mcu-dev e2e vm-workflow --artifacts-only",
+  "inputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "predecessor": "9bdfb9de9ff623951600700cf9cf051b0fbacbb3",
+    "nativeCommit": "15a60775bb7314cd17a7a48378ba30e6211e4128",
+    "frozenSuiteSha256": "c6fbe4c446c35dbf09177bfe167bd8534507fa61d4cec079550dc38c501f6cf5",
+    "previousSuiteSha256": "a505bb97fbf811e3632274b294e94de2d77a9296c9fcb7239322931d6b38461f",
+    "candidateSuiteSha256": "5276d4c79fd76763c067d93a773b0ee2167d5917117075abdad5b655c49ccf75",
+    "archiveSha256": "c0796a81999866a67410fa890086a83243ec2ece329803ed00a34ce0a095fb66"
+  },
+  "pairedFixture": "Frozen suite source at the fixed baseline and its artifact implementation. The baseline uses the previously recorded compatible VM coordinator and staged dependencies. The predecessor uses its own unchanged artifact and suite entry points. The candidate uses the adapter bytes pinned above. All three ran in one guest against the same native driver.",
+  "host": {
+    "sourceDigest": "bd54a276c455e64378ee265aa62463087bdc0235fb50cb6e09b1f67003033145",
+    "buildReceiptSha256": "10e7e763637988a4ac0d5597cb643658e7d7d977d36e3770987333fc97369ebc",
+    "preparationSha256": "6ac62835ad6e5ce70f2493df5a3c01f81f3ba9f47f5ee80797e662d5a46a4283"
+  },
+  "guest": {
+    "name": "mcu-macos-27",
+    "exchange": "compact-workflow-artifacts-1oN3holk",
+    "driverSha256": "ffbc5422a7c3c87308940bf80baad3ff19611d37ec8b847caa86a8b22e71c78c",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "shellScriptSha256": "4e9db7fafc8af6b0f1144133ce4d07bb61a3e48c3d08b0ee15c31408b41fd0da",
+    "bundleManifestSha256": "795d3c763e26b10854bcbe8e7a661ab100e29a710c319eb701db25cb858dfde4",
+    "verifiedManifestSha256": "5cb215054e3655043b97ce268334493f9a3d84c8709fa085b09177c96d4d280c",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "scope": "Private developer workflow on ad-hoc package"
+  },
+  "receipts": {
+    "frozen": "7c0e9007781c75804555c69851d100b91a3618e6a69efb760daf8fbce6ce93a5",
+    "previous": "48beed9c0d3f3b2287554e72f879f67ebabe4b7544fb92658013244d895095d4",
+    "native": "28f8f56817279c5f4974a1a0fede3a88413a2d2838adafbd478bcc8c6ad42871",
+    "standalone": "1290555f63a6c453e874814fff76d8362fdb4a891ab7c1c665e7592dd70fa87d"
+  },
+  "comparisonSha256": "3b662407682d559e6142be2ceae8aa62819f86362e104237c13f2ecb55555b87",
+  "comparison": {
+    "outcome": "passed",
+    "orderedCalls": 45,
+    "artifactCalls": 29,
+    "artifactSuccesses": 14,
+    "standalonePath": "empty directory",
+    "standaloneUmask": "077",
+    "calls": [
+      {
+        "args": [
+          "scripts/vm.ts",
+          "help"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-macos-14",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-macos-15",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-macos-26",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-macos-27b",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-macos-27-granted",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-osworld2",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "mcu-macarena",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-e2e.ts",
+          "run",
+          "99",
+          "native"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "eval/runner.ts",
+          "prepare-base",
+          "--approved-vm"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "eval/runner.ts",
+          "run",
+          "--approved"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm.ts",
+          "bench",
+          "15"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm-rescue.ts",
+          "repair",
+          "mcu-osworld2"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "eval/runner.ts",
+          "mock"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm.ts",
+          "check"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "scripts/vm.ts",
+          "recover"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "export",
+          "LAB/source",
+          "LAB/out/run1"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "acknowledge",
+          "LAB/source",
+          "LAB/out/run1/artifacts.json"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/run1"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "acknowledge",
+          "LAB/source",
+          "LAB/out/run1/artifacts.json"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "export",
+          "LAB/source",
+          "LAB/out/run2"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/run2"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "acknowledge",
+          "LAB/source",
+          "LAB/out/run2/artifacts.json"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "restore",
+          "LAB/out/run1/artifacts.json",
+          "LAB/restored"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "export",
+          "LAB/source",
+          "LAB/out/fifo-run"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/fifo-run"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "restore",
+          "LAB/out/fifo-run/artifacts.json",
+          "LAB/fifo-restored"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "export",
+          "LAB/source",
+          "LAB/out/link-metadata-run"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/link-metadata-run"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "restore",
+          "LAB/out/link-metadata-run/artifacts.json",
+          "LAB/external-link-restore"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "preflight",
+          "LAB/out"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/run1"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "session-preflight",
+          "LAB/sessions"
+        ],
+        "exit": 0
+      },
+      {
+        "args": [
+          "artifacts",
+          "session-preflight",
+          "LAB/sessions"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "preflight",
+          "LAB/out"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "preflight",
+          "LAB/out"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/run1"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "acknowledge",
+          "LAB/source",
+          "LAB/out/run1/artifacts.json"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "export",
+          "LAB/source",
+          "LAB/out/quota"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "export",
+          "LAB/source",
+          "LAB/out/corrupt"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "verify",
+          "LAB/out/run1"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "acknowledge",
+          "LAB/source",
+          "LAB/out/run1/artifacts.json"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "restore",
+          "LAB/out/run1/unsafe.json",
+          "LAB/unsafe"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "restore",
+          "LAB/out/run1/unsafe.json",
+          "LAB/unsafe-link"
+        ],
+        "exit": 1
+      },
+      {
+        "args": [
+          "artifacts",
+          "restore",
+          "LAB/out/run1/artifacts.json",
+          "LAB/host"
+        ],
+        "exit": 1
+      }
+    ],
+    "commonReadback": {
+      "fixtureBytes": "repeatable fixture bytes",
+      "fixtureMode": 493,
+      "screenshotSha256": "0f4636c78f65d3639ece5a064b5ae753e3408614a14fb18ab4d7540d2c248543",
+      "relativeLink": "result.json",
+      "inertLink": "/not-a-real-external-fixture-target",
+      "fifoMode": 384,
+      "fifo": true,
+      "socket": true,
+      "pending": "quota must preserve this",
+      "externalRestoreAbsent": true,
+      "format": 2
+    },
+    "seconds": {
+      "frozen": 16.96,
+      "previous": 9.33,
+      "native": 2.67,
+      "standalone": 1.07
+    }
+  },
+  "timingScope": "One wall-clock sample per variant in the same guest. No general performance threshold.",
+  "remaining": "16 commands still exercise the Bun-based VM coordinator, rescue and evaluation CLI. The ordinary suite remains in the Bun count.",
+  "reproduce": {
+    "standard": "bun run vm verify --suite vm-workflow",
+    "preparedGuest": "MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev e2e vm-workflow --artifacts-only",
+    "pairedHarness": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/vm-workflow-artifacts/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\"",
+    "harnessHashes": {
+      "runner/run.sh": "546819a37e07ec8d2385ecdf6867b0b63b4df5a92b3162ad6eae5e114e957612",
+      "runner/terminal.sh": "65564d40d904c82de4375e6818ee466bbf5fa5b8612ac74420eefc93fd2a4007",
+      "pack.py": "cc210297d3f5afdd8322ba59ba106f04da862a8c05fcec16f9b06ce564cc1676",
+      "cases.sh": "4e9db7fafc8af6b0f1144133ce4d07bb61a3e48c3d08b0ee15c31408b41fd0da",
+      "compare.py": "f240af7adcbe3f002a3fbc3d9035303b51fc571f311ab1d7eafc32b36922e6ac"
+    }
+  }
+}
