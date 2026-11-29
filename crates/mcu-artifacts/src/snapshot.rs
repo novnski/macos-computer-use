@@ -365,7 +365,7 @@ pub fn verify(run: &Path, write: bool) -> Result<Verified> {
     let (snapshot, receipt) = verified(run)?;
     if write {
         let bytes = serde_json::to_vec_pretty(&receipt)?;
-        super::atomic_file(&snapshot.directory, RECEIPT, &bytes, true)?;
+        super::atomic_file(&snapshot.directory, RECEIPT, &bytes, true, None)?;
     }
     Ok(receipt)
 }
@@ -439,7 +439,13 @@ pub fn acknowledge(source: &Path, path: &Path, cancelled: impl Fn() -> bool) -> 
     let source_path = absolute(source)?;
     let source = physical(&source_path, false).context("redirected artifact source")?;
     let marker = || match fs::statat(&source, PENDING, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(s) => Ok(Some((s.st_dev, s.st_ino, s.st_ctime, s.st_ctime_nsec))),
+        Ok(s) => Ok(Some((
+            s.st_dev,
+            s.st_ino,
+            s.st_ctime,
+            s.st_ctime_nsec,
+            Mode::from_raw_mode(s.st_mode & 0o777),
+        ))),
         Err(rustix::io::Errno::NOENT) => Ok(None),
         Err(e) => Err(anyhow::Error::from(e)),
     };
@@ -484,7 +490,7 @@ pub fn acknowledge(source: &Path, path: &Path, cancelled: impl Fn() -> bool) -> 
     });
     if let Err(e) = persisted {
         if let Some(bytes) = prior {
-            crate::atomic_file(&source, PENDING, &bytes, false)
+            crate::atomic_file(&source, PENDING, &bytes, false, before.map(|m| m.4))
                 .context("could not rearm artifact marker after sync failed")?;
         }
         return Err(e);

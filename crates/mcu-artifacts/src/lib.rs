@@ -124,9 +124,15 @@ pub fn mark_run(path: &Path) -> Result<()> {
     let path = absolute(path)?;
     std::fs::create_dir_all(&path)?;
     let (dir, _) = root(&path, "run", false)?.context("missing artifact run")?;
-    atomic_file(&dir, MARKER, MARKER_BYTES, false)
+    atomic_file(&dir, MARKER, MARKER_BYTES, false, None)
 }
-fn atomic_file(dir: &OwnedFd, target: &str, bytes: &[u8], replace: bool) -> Result<()> {
+fn atomic_file(
+    dir: &OwnedFd,
+    target: &str,
+    bytes: &[u8],
+    replace: bool,
+    original_mode: Option<Mode>,
+) -> Result<()> {
     if !replace && exists_at(dir, Path::new(target))? {
         return Ok(());
     }
@@ -150,6 +156,9 @@ fn atomic_file(dir: &OwnedFd, target: &str, bytes: &[u8], replace: bool) -> Resu
     };
     let publish = (|| -> Result<()> {
         let mut f = File::from(fd);
+        if let Some(mode) = original_mode {
+            fs::fchmod(&f, mode)?;
+        }
         if replace {
             match fs::statat(dir, target, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(st) => {
