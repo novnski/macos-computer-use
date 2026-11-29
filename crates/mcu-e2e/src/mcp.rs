@@ -2,18 +2,26 @@
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, ErrorKind, Write},
     net::Shutdown,
     os::{fd::OwnedFd, unix::net::UnixStream},
     process::{Child, Command, Stdio},
     time::{Duration, Instant},
 };
 
+fn time_left(deadline: Instant) -> Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+        .context("MCP request timeout")
+}
+
 pub struct Mcp {
     child: Child,
     io: BufReader<UnixStream>,
     id: u32,
     timeout: Duration,
+    write_timeout: Duration,
 }
 impl Mcp {
     pub fn spawn(command: &mut Command) -> Result<Self> {
@@ -30,36 +38,73 @@ impl Mcp {
             io: BufReader::new(client),
             id: 0,
             timeout: Duration::from_secs(20),
+            write_timeout: Duration::from_secs(5),
         })
     }
     pub fn set_request_timeout(&mut self, timeout: Duration) -> Result<()> {
-        self.io.get_ref().set_write_timeout(Some(timeout))?;
+        ensure!(!timeout.is_zero(), "MCP request timeout must be positive");
         self.timeout = timeout;
+        self.write_timeout = timeout;
         Ok(())
     }
+
     pub fn send(&mut self, message: Value) -> Result<()> {
+        self.send_until(message, Instant::now() + self.write_timeout)
+    }
+
+    fn send_until(&mut self, message: Value, deadline: Instant) -> Result<()> {
+        let mut frame = serde_json::to_vec(&message)?;
+        frame.push(b'\n');
         let stream = self.io.get_mut();
-        serde_json::to_writer(&mut *stream, &message)?;
-        stream.write_all(b"\n")?;
+        let mut remaining = frame.as_slice();
+        while !remaining.is_empty() {
+            stream.set_write_timeout(Some(time_left(deadline)?))?;
+            match stream.write(remaining) {
+                Ok(0) => anyhow::bail!("MCP write closed"),
+                Ok(n) => remaining = &remaining[n..],
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            }
+        }
         Ok(())
     }
-    pub fn request(&mut self, method: &str, params: Value) -> Result<Value> {
-        self.id += 1;
-        self.send(json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}))?;
-        let deadline = Instant::now() + self.timeout;
+
+    fn frame(&mut self, method: &str, deadline: Instant) -> Result<Vec<u8>> {
+        let mut line = Vec::new();
         loop {
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .context("MCP response timeout")?;
-            self.io.get_ref().set_read_timeout(Some(remaining))?;
-            let mut line = Vec::new();
-            (&mut self.io)
-                .take(2 * 1024 * 1024)
-                .read_until(b'\n', &mut line)?;
+            self.io
+                .get_ref()
+                .set_read_timeout(Some(time_left(deadline)?))?;
+            let chunk = match self.io.fill_buf() {
+                Ok(chunk) => chunk,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            };
+            ensure!(!chunk.is_empty(), "{method}: incomplete MCP reply");
+            let newline = chunk.iter().position(|b| *b == b'\n');
+            let count = newline.map_or(chunk.len(), |i| i + 1);
             ensure!(
-                line.last() == Some(&b'\n'),
-                "{method}: missing or oversized reply"
+                line.len() + count <= 2 * 1024 * 1024,
+                "{method}: oversized MCP reply"
             );
+            line.extend_from_slice(&chunk[..count]);
+            self.io.consume(count);
+            if newline.is_some() {
+                return Ok(line);
+            }
+        }
+    }
+
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        let start = Instant::now();
+        let deadline = start + self.timeout;
+        self.id += 1;
+        self.send_until(
+            json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}),
+            deadline.min(start + self.write_timeout),
+        )?;
+        loop {
+            let line = self.frame(method, deadline)?;
             let row: Value = serde_json::from_slice(&line)?;
             ensure!(
                 row["jsonrpc"] == "2.0",
