@@ -1,0 +1,100 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "candidateCommit": "aec629856390a3ca1c10fc3039c67bb9152def44",
+  "obligation": "retained-contracts",
+  "nativeCommand": "./dist/mcu-dev e2e retained-contracts [--only SUITE]",
+  "owner": "mcu-e2e",
+  "cases": {
+    "ordinary": {
+      "exit": 0,
+      "matchingReport": true,
+      "matchedStdoutSummary": true,
+      "outcome": "passed",
+      "rows": [
+        "setup-ui-preview",
+        "installers"
+      ],
+      "pendingCount": 0,
+      "baselineSha256": "a65fbcf747c451d8c1dcbf955ab6631fa61f9624bd935531e91033c48bda6593",
+      "candidateSha256": "8eeb6140f6f8c0d109a652bdae50615857902e56f6e819bf11dfc18e9f55f371"
+    },
+    "setup": {
+      "exit": 0,
+      "matchingReport": true,
+      "matchedStdoutSummary": true,
+      "outcome": "passed",
+      "rows": [
+        "setup-ui-preview"
+      ],
+      "pendingCount": 0,
+      "baselineSha256": "0d80118727fc43263596a374e84b345484cce496a781d7f20952bdedeb401bf4",
+      "candidateSha256": "db2619cb62a49c000a40802bc085911078fe788cb90af3947864db71a774c3d7"
+    },
+    "installers": {
+      "exit": 0,
+      "matchingReport": true,
+      "matchedStdoutSummary": true,
+      "outcome": "passed",
+      "rows": [
+        "installers"
+      ],
+      "pendingCount": 0,
+      "baselineSha256": "aeebeb8eb55a35ace665c1b7a27e96f681f93900f551f658a5aac5b0e5a1564a",
+      "candidateSha256": "8e7443844a172e57da2650f459349e11838a6fa483fb96f75c639299f885bcc6"
+    },
+    "invalid": {
+      "exit": 1,
+      "matchingReport": false,
+      "matchedStdoutSummary": true
+    },
+    "legacy": {
+      "exit": 1,
+      "matchingReport": false,
+      "matchedStdoutSummary": true
+    },
+    "missing": {
+      "exit": 1,
+      "matchingReport": true,
+      "matchedStdoutSummary": true,
+      "outcome": "failed",
+      "rows": [
+        "setup-ui-preview",
+        "installers"
+      ],
+      "pendingCount": 0,
+      "baselineSha256": "75cc438bd8a6b1115fd5e7231328a9b512cd89a77f84673657036abb169ff25b",
+      "candidateSha256": "be62456257b7511cd431abb1811207e89528693b6f1bcf912a6572852a00a237"
+    },
+    "pending": {
+      "exit": 2,
+      "matchingReport": true,
+      "matchedStdoutSummary": true,
+      "outcome": "blocked",
+      "rows": [
+        "setup-ui-preview",
+        "installers"
+      ],
+      "pendingCount": 2,
+      "baselineSha256": "b94af159ddc6280d91041bd560bef319da2ab76bde9a7fb5bad0567da018a6fd",
+      "candidateSha256": "eda7e526e9b46b1382c826ae1e188fb03dd3c9369f8aee5fa96c811a0f9a322b"
+    },
+    "mixed": {
+      "exit": 1,
+      "matchingReport": true,
+      "matchedStdoutSummary": true,
+      "outcome": "failed",
+      "rows": [
+        "setup-ui-preview",
+        "installers"
+      ],
+      "pendingCount": 2,
+      "baselineSha256": "8b1e07c8aeceb94954c2b7e4f6d1870dbba3d4e86d9699287480aebef68e8fed",
+      "candidateSha256": "1f0d919dbbd90f9d4b5192eeb02c34c497e8ac66d7eeeecc79f157cf66b3cc96"
+    }
+  },
+  "scopeAndRowsEqualToFrozenControl": true,
+  "runtimePath": "/usr/bin:/bin:/usr/sbin:/sbin",
+  "controlManifestSha256": "7c9ca393543f9b98ee9904a65477a3eb392abaf017b410631490699d5ed39970",
+  "candidateManifestSha256": "ab3418a73984d653baf2ee26737e7d12101dd7971d10556fcc1f4da4b6a0e12f",
+  "acceptanceBoundary": "registry mapping only; mapped product suites must independently pass in the final release matrix"
+}

@@ -17,7 +17,7 @@ This is the status tracker for the migration starting at `c65e63eed0bfa68a1fee27
 | Public product and stored formats | Owners in the scope inventory | Implementations already ship in six native executables. Rerun the frozen catalogs, app effects, cancellation/refusals and compatibility checks on the final candidate. |
 | Build, release, checks, install, source accounting | mcu-dev and mcu-cli | Native app build exists. Port remaining developer command implementations and verify both success and refusal through their normal entry points. |
 | VM, selection, evidence and cleanup | mcu-dev | Planner and some verifiers are native. Port the rest of the coordinator, host/guest setup and artifact lifecycle. |
-| Ordinary E2Es | mcu-e2e and independent native fixtures, invoked by mcu-dev | 2/101 ordinary runners are native; 99 remain (98 Bun, 1 Python). See the port record below. In progress: retained-contracts registry and exit-code parity. |
+| Ordinary E2Es | mcu-e2e and independent native fixtures, invoked by mcu-dev | 3/101 ordinary runners are native; 98 remain (97 Bun, 1 Python). See the port record below. |
 | Evaluation, design and standalone tools | Assigned Rust evaluation/development runners | Port maintained paths, preserve offline/mock and data contracts, retire unused source only with caller evidence. |
 | Legacy retirement | Component owners and mcu-dev packaging | At baseline 840 tracked .ts files, 3 .js files and legacy Swift worker sources remain. Preserve independent baselines in Git and verify retirement from a clean checkout. |
 | Certificate-backed acceptance | mcu-cli and VM coordinator | Waiting for a suitable signing identity. At goal creation this Mac reported zero valid identities. Previous installed-worker preflight selected 101 suites and ran zero. Independent ports proceed. |
@@ -31,8 +31,9 @@ Each suite row inherits the native verification owner and the acceptance rule in
 | --- | --- | --- |
 | native-distribution | `./dist/mcu-dev verify-native --evidence artifacts/native-distribution/result.json` | Native at the fixed baseline. The final candidate must still pass. |
 | rust-foundation | `./dist/mcu-dev e2e rust-foundation` | [Paired evidence](rust-migration/compact-1.0-foundation-evidence.json). The original and native runners matched all 26 private probe tool names and the complete tool result on the same binary. The native runner also passed on the new binary with Node, Bun, npm and tsc unavailable. Guest controls covered paging, a trailing tool, a missing tools capability and an invalid error envelope. |
+| retained-contracts | `./dist/mcu-dev e2e retained-contracts [--only SUITE]` | [Eight paired guest comparisons](rust-migration/compact-1.0-retained-contracts-evidence.json). The full mapping and each selector match the original report, with missing, pending, mixed, invalid-selector and legacy-runtime outcomes preserved. This suite proves mapping integrity; the mapped production suites still require independent final results. |
 
-The standalone foundation TypeScript oracle is held for retirement acceptance. For a change to the shared MCP transport, include the explicit native-interaction-loop consumer as well as the mcu-e2e crate checks.
+The standalone TypeScript oracles for these ports are held for retirement acceptance. For a change to the shared MCP transport, include the explicit native-interaction-loop consumer as well as the mcu-e2e crate checks.
 
 ## Reconciliation of older work
 
