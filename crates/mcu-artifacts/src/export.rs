@@ -291,6 +291,24 @@ impl Scan {
         Ok(())
     }
 }
+fn verify_object(
+    shard: &OwnedFd,
+    name: &OsStr,
+    id: Stamp,
+    digest: &str,
+    size: u64,
+    cancel: &impl Fn() -> bool,
+) -> Result<()> {
+    let mut file = regular_at(shard, name, id)?;
+    ensure!(
+        hash(&mut file, size, cancel)? == digest
+            && current(&file)? == id
+            && located(shard, name)? == id,
+        "object digest or identity changed"
+    );
+    Ok(())
+}
+
 fn retain(
     root: &OwnedFd,
     store: &OwnedFd,
@@ -321,11 +339,7 @@ fn retain(
                 "unexpected object type or size"
             );
             let id = stamp(&st);
-            let mut f = regular_at(&shard, OsStr::new(&name), id)?;
-            ensure!(
-                hash(&mut f, size, cancel)? == digest && current(&f)? == id,
-                "object digest mismatch"
-            );
+            verify_object(&shard, OsStr::new(&name), id, digest, size, cancel)?;
             Ok(Some(id))
         })();
         o.identity = test.with_context(|| format!("corrupt artifact object: {digest}"))?;
@@ -452,12 +466,27 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
             scan.check_source(&root, &cancel)?;
             for o in &scan.objects {
                 checked(&cancel)?;
-                let digest = scan.manifest.entries[o.entry].sha256.as_deref().unwrap();
+                let entry = &scan.manifest.entries[o.entry];
+                let digest = entry.sha256.as_deref().unwrap();
                 let shard = fs::openat(&store, &digest[..2], DIRECTORY, Mode::empty())?;
-                ensure!(
-                    Some(located(&shard, OsStr::new(&format!("{digest}.blob")))?) == o.identity,
-                    "corrupt artifact object: {digest}"
-                );
+                let name = format!("{digest}.blob");
+                let current = located(&shard, OsStr::new(&name))?;
+                let original = o.identity.context("missing retained object identity")?;
+                if current != original {
+                    ensure!(
+                        current.size == original.size && current.mode == original.mode,
+                        "corrupt artifact object: {digest}"
+                    );
+                    verify_object(
+                        &shard,
+                        OsStr::new(&name),
+                        current,
+                        digest,
+                        entry.size.unwrap(),
+                        &cancel,
+                    )
+                    .with_context(|| format!("corrupt artifact object: {digest}"))?;
+                }
             }
             Ok(())
         };
