@@ -339,6 +339,34 @@ fn receipt_hash(dir: &OwnedFd) -> Result<String> {
         .context("artifact verification receipt mismatch")?
         .to_owned())
 }
+fn flush_guest() -> Result<()> {
+    use std::{
+        process::Stdio,
+        thread,
+        time::{Duration, Instant},
+    };
+    let mut child = Command::new("/bin/sync")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .context("artifact persistence failed")?;
+    let end = Instant::now() + Duration::from_secs(30);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                ensure!(status.success(), "artifact persistence failed: {status}");
+                return Ok(());
+            }
+            Ok(None) if Instant::now() < end => thread::sleep(Duration::from_millis(25)),
+            other => {
+                let _ = child.kill();
+                let _ = child.wait();
+                other.context("artifact persistence failed")?;
+                bail!("artifact persistence failed: sync timed out");
+            }
+        }
+    }
+}
 pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
     super::require_guest()?;
     let path = absolute(path)?;
@@ -373,6 +401,11 @@ pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
         Err(e) => Err(anyhow::Error::from(e)),
     };
     let before = marker()?;
+    let prior = if before.is_some() {
+        Some(read_at(&source, PENDING)?.0)
+    } else {
+        None
+    };
     let (snapshot, receipt) = verified(run)?;
     ensure!(
         receipt.manifest_sha256 == expected && receipt_hash(&dir)? == expected,
@@ -389,14 +422,12 @@ pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
-    let flush = Command::new("/usr/bin/timeout")
-        .args(["-k", "5", "30", "/bin/sync"])
-        .output()?;
-    if !flush.status.success() {
-        bail!(
-            "artifact persistence failed: {}",
-            String::from_utf8_lossy(&flush.stderr)
-        );
+    if let Err(e) = flush_guest() {
+        if let Some(bytes) = prior {
+            crate::atomic_file(&source, PENDING, &bytes, false)
+                .context("could not rearm artifact marker after sync failed")?;
+        }
+        return Err(e);
     }
     ensure!(
         marker()?.is_none(),
