@@ -17,7 +17,7 @@ use std::{
         fd::{AsRawFd, FromRawFd},
         unix::ffi::OsStrExt,
     },
-    path::{Component, Path},
+    path::Path,
     sync::atomic::{AtomicU64, Ordering},
 };
 fn validate_at(entry: &Entry, dest: &Path) -> Result<()> {
@@ -25,34 +25,6 @@ fn validate_at(entry: &Entry, dest: &Path) -> Result<()> {
         ensure!(
             dest.join(&entry.path).as_os_str().as_bytes().len() < 104,
             "Unix socket restore path too long; choose a shorter destination"
-        );
-    }
-    if let Node::Link(target) = &entry.node {
-        let t = Path::new(target);
-        ensure!(!t.is_absolute(), "unsafe artifact link");
-        let mut parts = Vec::new();
-        for c in entry
-            .path
-            .parent()
-            .unwrap_or(Path::new(""))
-            .components()
-            .chain(t.components())
-        {
-            match c {
-                Component::Normal(n) => parts.push(n),
-                Component::ParentDir => {
-                    ensure!(parts.pop().is_some(), "unsafe artifact link");
-                }
-                Component::CurDir => {}
-                _ => bail!("unsafe artifact link"),
-            }
-        }
-        // Preserve the frozen destination policy for first components beginning with two dots.
-        ensure!(
-            !parts
-                .first()
-                .is_some_and(|n| n.as_bytes().starts_with(b"..")),
-            "unsafe artifact link"
         );
     }
     Ok(())
@@ -118,6 +90,12 @@ fn socket_at(parent: &OwnedFd, name: &OsStr) -> Result<()> {
 }
 fn timestamp(ms: f64) -> Result<Timespec> {
     let s = ms / 1000.;
+    if s < 0.0 {
+        return Ok(Timespec {
+            tv_sec: 0,
+            tv_nsec: rustix::fs::UTIME_NOW,
+        });
+    }
     let whole = s.floor();
     ensure!(
         whole >= i64::MIN as f64 && whole < i64::MAX as f64,
@@ -316,6 +294,7 @@ pub fn restore(manifest: &Path, destination: &Path) -> Result<()> {
     for e in &snapshot.entries {
         validate_at(e, &destination)?;
     }
+    crate::links::validate(&snapshot.entries, &destination)?;
     let leaf = destination
         .file_name()
         .context("existing restore destination")?;

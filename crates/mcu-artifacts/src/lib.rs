@@ -1,4 +1,5 @@
 //! Native storage accounting and marking for guest artifact snapshots.
+mod links;
 pub mod policy;
 mod restore;
 mod snapshot;
