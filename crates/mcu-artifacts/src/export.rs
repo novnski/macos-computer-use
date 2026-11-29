@@ -367,7 +367,8 @@ fn retain(
             );
             fs::fchmod(&*temp, Mode::from_raw_mode(0o444))?;
             checked(cancel)
-        })?;
+        })
+        .with_context(|| format!("publishing artifact object {digest}"))?;
         let id = current(&f)?;
         ensure!(
             located(&shard, OsStr::new(&name))? == id,
@@ -433,9 +434,12 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
         let store = existing_dir(&out, STORE)?;
         let budget = policy::limit(policy::STORE)?;
         let logical = policy::limit(policy::RUN)?;
-        let used = output_capacity(output)?.payload_bytes;
-        let mut scan = Scan::read(&root, logical, &cancel)?;
-        let retained = retain(&root, &store, &mut scan, used, budget, &cancel)?;
+        let used = output_capacity(output)
+            .context("checking output capacity before export")?
+            .payload_bytes;
+        let mut scan = Scan::read(&root, logical, &cancel).context("reading artifact source")?;
+        let retained = retain(&root, &store, &mut scan, used, budget, &cancel)
+            .context("retaining artifact objects")?;
         let check = |lock: &Lock| -> Result<()> {
             checked(&cancel)?;
             lock.check()?;
@@ -457,18 +461,19 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
             }
             Ok(())
         };
-        check(&lock)?;
+        check(&lock).context("checking export identities before manifest publication")?;
         let bytes = serde_json::to_vec_pretty(&scan.manifest)?;
         let f = publish(&run, MANIFEST, Mode::from_raw_mode(0o666), |t| {
             t.write_all(&bytes)?;
             checked(&cancel)
-        })?;
+        })
+        .context("publishing artifact manifest")?;
         let finalize = (|| -> Result<()> {
             let manifest_id = current(&f)?;
             checked(&cancel)?;
-            output_capacity(output)?;
+            output_capacity(output).context("checking output capacity after publication")?;
             flush_guest()?;
-            check(&lock)?;
+            check(&lock).context("checking export identities after publication")?;
             ensure!(
                 located(&run, OsStr::new(MANIFEST))? == manifest_id && current(&f)? == manifest_id,
                 "artifact manifest changed during export"

@@ -3,7 +3,7 @@ use crate::{DIRECTORY, directories::same_dir, temporary};
 use anyhow::{Context, Result, ensure};
 use rustix::{
     fd::OwnedFd,
-    fs::{self, AtFlags, Mode},
+    fs::{self, AtFlags, Mode, OFlags},
 };
 use std::fs::File;
 
@@ -59,29 +59,45 @@ pub(super) fn publish(
     let (temp, mut f) = temporary(dir, mode)?;
     let id = fs::fstat(&f)?;
     let owned = |path: &str| -> Result<bool> {
-        let named = fs::statat(dir, path, AtFlags::SYMLINK_NOFOLLOW)?;
+        let named = fs::statat(dir, path, AtFlags::SYMLINK_NOFOLLOW)
+            .with_context(|| format!("reading published name {path}"))?;
         Ok((id.st_dev, id.st_ino) == (named.st_dev, named.st_ino))
     };
     let mut linked = false;
-    let result = (|| -> Result<()> {
-        fill(&mut f)?;
+    let result = (|| -> Result<File> {
+        fill(&mut f).context("writing staged artifact")?;
         ensure!(owned(&temp)?, "artifact staging changed during export");
-        fs::linkat(dir, temp.as_str(), dir, name, AtFlags::empty())?;
+        fs::linkat(dir, temp.as_str(), dir, name, AtFlags::empty())
+            .context("linking staged artifact")?;
         linked = true;
-        ensure!(owned(name)?, "artifact publication changed during export");
-        Ok(())
+        // VirtioFS resolves fstat through the name used to open the file.
+        // Keep a descriptor opened under the name that survives staging cleanup.
+        let published = File::from(fs::openat(
+            dir,
+            name,
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?);
+        let actual = fs::fstat(&published)?;
+        ensure!(
+            (id.st_dev, id.st_ino) == (actual.st_dev, actual.st_ino),
+            "artifact publication changed during export"
+        );
+        Ok(published)
     })();
     let removed = (|| -> Result<()> {
         ensure!(owned(&temp)?, "artifact staging changed during export");
         fs::unlinkat(dir, temp.as_str(), AtFlags::empty())?;
         Ok(())
     })();
-    if let Err(error) = result.and(removed) {
-        if linked && owned(name)? {
-            fs::unlinkat(dir, name, AtFlags::empty())
-                .context("rolling back artifact publication")?;
+    match result.and_then(|published| removed.map(|()| published)) {
+        Ok(published) => Ok(published),
+        Err(error) => {
+            if linked && owned(name)? {
+                fs::unlinkat(dir, name, AtFlags::empty())
+                    .context("rolling back artifact publication")?;
+            }
+            Err(error)
         }
-        return Err(error);
     }
-    Ok(f)
 }
