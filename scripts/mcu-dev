@@ -7,9 +7,10 @@ case "$#:${1:-}:${2:-}" in
         set -- "$@" --source-checkout "$project" ;;
 esac
 case "${1:-}" in
-    check|check-source|check-eval|format|setup-preview)
+    check|check-source|check-eval|format|setup-preview|vm)
         # Read the launcher's architecture before handing off to a thin Rust driver.
-        if [ -z "${MCU_HOST_CHECK_ARCH:-}" ]; then MCU_HOST_CHECK_ARCH=$(/usr/bin/uname -m); export MCU_HOST_CHECK_ARCH; fi
+        if [ "$1" = vm ]; then unset ANTHROPIC_API_KEY;
+        elif [ -z "${MCU_HOST_CHECK_ARCH:-}" ]; then MCU_HOST_CHECK_ARCH=$(/usr/bin/uname -m); export MCU_HOST_CHECK_ARCH; fi
         explicit_root=false
         for arg do [ "$arg" != --source-checkout ] || explicit_root=true; done
         if [ "$explicit_root" = false ]; then set -- "$@" --source-checkout "$project"; fi ;;

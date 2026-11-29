@@ -29,6 +29,7 @@ mod support_build;
 mod upgrade_inputs;
 mod verify_native;
 mod verify_plan;
+mod vm_plan;
 mod vm_report;
 mod vm_result_log;
 
@@ -58,6 +59,7 @@ mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev e2e rust-operator-state | rust-foreground-policy | vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
+mcu-dev vm verify --plan [selection options] | vm suite-map [--all]\n\
 mcu-dev vm-report DIRECTORY\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -107,6 +109,7 @@ fn run() -> Result<()> {
     let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
     match command.as_str() {
         "artifacts" => artifact_capacity::run(&rest),
+        "vm" => vm_plan::run(&root, &rest),
         "vm-report" if rest.len() == 1 => {
             let code = vm_report::run(std::path::Path::new(&rest[0]))?;
             if code != 0 {

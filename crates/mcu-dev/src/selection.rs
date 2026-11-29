@@ -62,7 +62,11 @@ fn changed_paths(root: &Path, base: &str) -> Result<Vec<String>> {
         &["diff", "--no-renames", "--name-only", "-z", base, "--"][..],
         &["ls-files", "--others", "--exclude-standard", "-z"],
     ] {
-        let output = Command::new("git").current_dir(root).args(args).output()?;
+        let output = Command::new("git")
+            .env_remove("ANTHROPIC_API_KEY")
+            .current_dir(root)
+            .args(args)
+            .output()?;
         ensure!(
             output.status.success(),
             "git {}: {}",
@@ -213,6 +217,17 @@ impl Registry {
     }
 }
 
+pub(super) fn print_suite_map(all: bool) -> Result<()> {
+    let registry = Registry::parse(include_bytes!("../../../scripts/vm-suites.json"))?;
+    let ordinary: HashSet<_> = registry.ordinary().into_iter().collect();
+    for Suite(name, command, _) in &registry.commands {
+        if all || ordinary.contains(name) {
+            println!("{name}|{command}");
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn reporting_suites() -> Result<(HashMap<String, String>, Vec<String>)> {
     let registry = Registry::parse(include_bytes!("../../../scripts/vm-suites.json"))?;
     let ordinary = registry.ordinary();
@@ -249,7 +264,9 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
             Some("rust-capture-confirmation")
         }
         "crates/mcu-substitution-guard/src/preferences.inc.rs" => Some("rust-type-text-d3"),
-        "crates/mcu-dev/src/preparation_inputs.rs" => Some("workflow-prepared"),
+        "crates/mcu-dev/src/preparation_inputs.rs" | "crates/mcu-dev/src/vm_plan.rs" => {
+            Some("workflow-prepared")
+        }
         "crates/mcu-dev/src/guest_helper.rs" | "scripts/workflow-maintain.ts" => {
             Some("workflow-maintenance")
         }

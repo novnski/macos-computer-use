@@ -14,6 +14,7 @@ pub fn sha256(bytes: &[u8]) -> String {
 
 fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
+        .env_remove("ANTHROPIC_API_KEY")
         .args(args)
         .current_dir(root)
         .output()

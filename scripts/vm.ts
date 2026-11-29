@@ -42,12 +42,11 @@ const benchmarkApiKey =
     : undefined;
 process.env.ANTHROPIC_API_KEY = "";
 const root = workflowRoot();
-let plan: (ReturnType<typeof verificationPlan> & { vm: string }) | undefined;
+let plan: ReturnType<typeof verificationPlan> | undefined;
 if (action === "verify") {
   const args = process.argv.slice(3);
-  const os = args.indexOf("--os");
-  version = os >= 0 ? args.splice(os, 2)[1] : "27";
-  plan = { ...verificationPlan(root, args), vm: managedVm(version) };
+  plan = verificationPlan(root, args);
+  version = plan.vm;
   if (args.includes("--plan")) {
     console.log(JSON.stringify(plan, null, 2));
     process.exit(0);

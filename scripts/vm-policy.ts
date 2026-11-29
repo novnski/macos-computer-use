@@ -12,7 +12,9 @@ import {
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
-export const vmVersions = ["27"] as const;
+import registry from "./vm-suites.json" with { type: "json" };
+
+export const vmVersions = [registry.vmVersion];
 export const vmState = resolve(homedir(), "Library/Caches/mcu-vm");
 const lock = resolve(vmState, "workflow.lock");
 type Owner = { pid: number; token: string; label: string; startedAt: string };
@@ -35,7 +37,7 @@ function alive(pid: number) {
 
 export function managedVm(version: string) {
   const name = version.startsWith("mcu-macos-") ? version.slice(10) : version;
-  if (!(vmVersions as readonly string[]).includes(name))
+  if (!vmVersions.includes(name))
     throw new Error(
       `Unmanaged VM ${version}. Use one of ${vmVersions.join(", ")}; duplicate/golden/feature VMs are forbidden.`,
     );

@@ -1,31 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 
-export const guestInputs = [
-  "src",
-  "native",
-  "crates",
-  "contracts",
-  "e2e",
-  "scripts",
-  "assets",
-  "skills",
-  "eval",
-  "dist",
-  "node_modules",
-  "packaging",
-  "Cargo.toml",
-  "Cargo.lock",
-  "package.json",
-  "bun.lock",
-  "tsconfig.json",
-  "biome.json",
-  "rust-toolchain.toml",
-  ".mbx.toml",
-  "README.md",
-  ".gitignore",
-  ".githooks",
-];
+import registry from "./vm-suites.json" with { type: "json" };
+
+export const guestInputs = registry.guestInputs;
 export function workflowRoot() {
   const override = process.env.MCU_WORKFLOW_TEST_ROOT;
   if (override) {
@@ -85,9 +63,7 @@ export function sourceIdentity(root: string) {
 }
 
 export function verificationPlan(root: string, args: string[]) {
-  return {
-    ...nativeResult<Selection>("plan", root, args),
-    source: sourceIdentity(root),
-    guestInputs,
-  };
+  return nativeResult<
+    Selection & { source: Source; guestInputs: string[]; vm: string }
+  >("vm", root, ["verify", "--plan", ...args]);
 }
