@@ -195,8 +195,10 @@ half second, never in a test worker.
 ### App icon (1C)
 
 `assets/AppIcon.icon` (Icon Composer) is compiled by `actool` into `Assets.car` (`CFBundleIconName`);
-`scripts/icon.swift` draws the same design into `AppIcon.icns` and the extension icons, used alone when
-`actool` is missing.
+`scripts/icon.swift` drew the same design into `AppIcon.icns` and the extension icons. Its last
+callers left the build in `4dede4a5` and the script was retired; its bytes are at
+`924eed525ae40b3a3940dcfb7afc16a08fdb4f2a:scripts/icon.swift`. No fallback runs when `actool` is
+missing.
 
 ## Verification
 
@@ -229,7 +231,10 @@ their readback is `feedback.cursors`. A covered target keeps its shadow and only
 `bun e2e/browser-features.ts` checks that a blocked site is refused at once with `site_blocked_by_user`
 while another tab works. `bun e2e/setup-ui.ts preview` compiles the 2C setup window and the 6C menu
 again (its harness was repaired: it no longer compiled on trunk). `bun e2e/activity.ts` and
-`bun e2e/setup-ui.ts live` cover the cursor and menu contracts that did not change.
+`bun e2e/setup-ui.ts live` cover the cursor and menu contracts that did not change. The `live` mode
+is historical: it built the Swift worker, whose sources are in Git at
+`c7bb87d2ddc83566b4f98755865ab03b86f6a66c` under `native/`, and it no longer builds from this tree
+([source inventory](../rust-migration/gate-2-swift-inventory.md)).
 
 Not verified here (Phase 2 ran `bun run build`, `bun run check` and offscreen renders only, per the
 orchestration protocol): every suite above runs centrally.

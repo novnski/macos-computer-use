@@ -124,6 +124,17 @@ bun e2e/setup-ui.ts consent   # LIVE: current ScreenCaptureKit answer on a separ
                               # to read the installed worker without restarting it)
 ```
 
+Only `preview` is a current check. It runs as the registry row `legacy-baseline-setup-ui-preview`.
+`live`, `consent` and `chrome` are historical: they built and drove the Swift worker and the
+Chromium extension, and their results were recorded on 16 October 2026
+([verification](VERIFICATION-2026-10-16.md)). The worker sources they compiled are in Git at
+`c7bb87d2ddc83566b4f98755865ab03b86f6a66c` under `native/` (tree
+`0c58434bc7f3b25d940749a17371df1377caad69`). `live` and `consent` no longer build from this tree.
+The Rust product's operator and setup behavior is checked by `rust-operator-state`,
+`rust-operator-ui` and `rust-app`. Two recorded `live` assertions have no native counterpart yet: a
+target that quits leaves the status menu, and Done closes the setup window. See the
+[source inventory](rust-migration/gate-2-swift-inventory.md).
+
 Results and screenshots are written to `artifacts/setup-ui-<mode>-<time>/`. Preview images carry a
 "PREVIEW · not live" badge and only show rendering of injected states; they do not prove that a macOS
 permission changed. The live suite needs Accessibility and Screen Recording already granted to the
