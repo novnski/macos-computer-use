@@ -242,6 +242,7 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         "crates/mcu-e2e/src/ax_press.rs" => Some("rust-press"),
         "crates/mcu-e2e/src/ax_read_budget.rs" => Some("rust-read-budget"),
         "crates/mcu-e2e/src/retained.rs" => Some("retained-contracts"),
+        "crates/mcu-e2e/src/operator_state.rs" => Some("rust-operator-state"),
         "crates/mcu-e2e/src/foreground_policy.rs" => Some("rust-foreground-policy"),
         "crates/mcu-e2e/src/foundation.rs" => Some("rust-foundation"),
         "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs" => {
@@ -365,11 +366,18 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 | "crates/mcu-e2e/src/ax_suites.rs" => Some(mcu_e2e::ax_suites::SUITES),
                 _ => None,
             };
+            if path == "crates/mcu-e2e/src/operator_host.rs" {
+                for name in ["rust-operator-state", "rust-foreground-policy"] {
+                    add_suite(&mut suites, name);
+                }
+                continue;
+            }
             if matches!(
                 path.as_str(),
                 "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_app.rs"
             ) {
                 add_suite(&mut suites, "rust-foreground-policy");
+                add_suite(&mut suites, "rust-operator-state");
             }
             if let Some(affected) = ax {
                 for suite in affected

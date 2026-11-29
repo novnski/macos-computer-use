@@ -170,7 +170,7 @@
     ["rust-engine-ipc", "bun e2e/rust-engine-ipc.ts"],
     ["rust-engine-deadline", "bun e2e/rust-engine-deadline.ts"],
     ["rust-engine-read-cancel", "bun e2e/rust-engine-read-cancel.ts"],
-    ["rust-operator-state", "bun e2e/rust-operator-state.ts"],
+    ["rust-operator-state", "./dist/mcu-dev e2e rust-operator-state"],
     ["rust-focus-guard", "bun e2e/rust-focus-guard.ts"],
     ["rust-foreground-policy", "./dist/mcu-dev e2e rust-foreground-policy"],
     ["rust-dock-role-policy", "bun e2e/rust-dock-role-policy.ts"],
@@ -224,6 +224,7 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "rust-operator-state",
       "rust-foreground-policy",
       "vm-workflow",
       "rust-actions",

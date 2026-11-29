@@ -47,6 +47,7 @@ fn owned_pids(binary: &Path) -> Result<Vec<i32>> {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Fixture {
     Batch,
+    OperatorState,
     ReadBudget,
     NativeActions,
     ProtectedTarget,
@@ -118,11 +119,15 @@ impl App {
                 "e2e/RustReadBudgetFixture.swift",
                 BUDGET,
             ),
-            Fixture::Batch => (
+            Fixture::Batch | Fixture::OperatorState => (
                 "Batch Fixture",
                 "batch-fixture",
                 "e2e/BatchFixture.swift",
-                BATCH,
+                if fixture == Fixture::Batch {
+                    BATCH
+                } else {
+                    "dev.novnski.macos-computer-use.fixture.operator-state"
+                },
             ),
             Fixture::NativeActions => (
                 "Native Actions Fixture",

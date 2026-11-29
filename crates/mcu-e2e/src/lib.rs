@@ -14,5 +14,7 @@ pub mod foreground_policy;
 pub mod foundation;
 mod guest;
 pub mod mcp;
+mod operator_host;
+pub mod operator_state;
 pub mod retained;
 pub mod vm_workflow_artifacts;
