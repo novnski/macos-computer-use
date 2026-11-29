@@ -22,7 +22,7 @@
     "format": "./scripts/mcu-dev format",
     "e2e": "bun e2e/run.ts",
     "start": "\"./build/macOS Computer Use Worker.app/Contents/MacOS/mcu\" mcp",
-    "install:local": "bun scripts/install.ts",
+    "install:local": "./scripts/mcu-dev install-local",
     "e2e:native": "MACOS_COMPUTER_USE_WORKER_MODE=daemon bun e2e/run.ts",
     "e2e:lifecycle": "bun e2e/lifecycle.ts",
     "e2e:agent-desk": "bun e2e/agent-desk.ts",

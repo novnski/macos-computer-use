@@ -2,6 +2,15 @@
 # Bootstrap the native developer tool. The macOS VM receives this host-built executable.
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [ "${1:-}" = install-local ]; then
+    shift
+    # CoreFoundation replaces this variable inside the driver, so the caller's travels as arguments.
+    if [ "${__CF_USER_TEXT_ENCODING+set}" = set ]; then
+        set -- install-local --source-checkout "$project" --caller-cf-user-text-encoding set "$__CF_USER_TEXT_ENCODING" ${1+"$@"}
+    else
+        set -- install-local --source-checkout "$project" --caller-cf-user-text-encoding absent '' ${1+"$@"}
+    fi
+fi
 case "$#:${1:-}:${2:-}" in
     1:build:|1:build-support:|3:build-support:--prepare-previous)
         set -- "$@" --source-checkout "$project" ;;

@@ -11,6 +11,7 @@ mod guest_helper;
 mod historical_inventory;
 mod host_checks;
 mod host_tools;
+mod install_local;
 mod interaction;
 mod inventory;
 mod macho;
@@ -41,6 +42,7 @@ use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
 mcu-dev build-support [--prepare-previous REF]\n\
+mcu-dev install-local --source-checkout ROOT --caller-cf-user-text-encoding absent|set VALUE [installer arguments]\n\
 mcu-dev cargo --source-checkout ROOT -- [Cargo command]\n\
 mcu-dev verify-predecessor-archive REF APP RECEIPT\n\
 mcu-dev app [--out APP] [--skip-build]\n\
@@ -88,6 +90,12 @@ fn run() -> Result<()> {
     // Suite names and shell commands are positional, even when they look like driver flags.
     if command == "suite-timeout" {
         std::process::exit(suite_timeout::run(&args.collect::<Vec<_>>())?);
+    }
+    // Installer arguments are opaque, even when they look like driver flags.
+    if command == "install-local" {
+        std::process::exit(install_local::dispatch(
+            &env::args_os().skip(2).collect::<Vec<_>>(),
+        )?);
     }
     if command == "guest-helper" {
         let result = guest_helper::run(&args.collect::<Vec<_>>());

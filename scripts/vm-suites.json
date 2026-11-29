@@ -230,7 +230,7 @@
     ["installers", "bun e2e/rust-distribution-installers.ts", "retained"],
     ["doctor", "bun run e2e:doctor"],
     ["cli-diagnostics", "bun e2e/cli-diagnostics.ts"],
-    ["lifecycle", "bun scripts/install.ts && bun run e2e:lifecycle"],
+    ["lifecycle", "./scripts/mcu-dev install-local && bun run e2e:lifecycle"],
     [
       "legacy-baseline-setup-ui-preview",
       "MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/setup-ui.ts preview",

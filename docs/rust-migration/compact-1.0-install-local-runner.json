@@ -1,0 +1,22 @@
+{
+  "scope": "Native explicit installer launcher over the existing transactional CLI",
+  "frozenCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preRetirement": {
+    "commit": "997a8fbc949050abc0175a280553d8af2026c247",
+    "driverSha256": "65ff0ce4c4e9bd85e8e0476b97ebbd7749d229fe961cfbd37fe31aa4a7139032",
+    "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-W05-pre2-06iDrTEe",
+    "manifestSha256": "16259a06cdadca82ba9fde68ba98fe48a5532585edaf49efec0c63b1413b99f1",
+    "cases": 38,
+    "matchedReadbacks": 76,
+    "mismatches": [],
+    "skips": [],
+    "resultEntry": "paired/install-local/result.json",
+    "caseScriptSha256": "106407beaa37678dcbf4a9daf7bac75c53659a9e1289c2bdc6635df7119398b3",
+    "inputsSha256": "6626da07ba32f35d4e25a9abed7ddd55ec64bf488937b8eab2ad04346d1fb73a"
+  },
+  "postRetirement": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/W05-final/attestation.json",
+    "reproduction": "Pack the exact commit with workers/W05/post/pack.sh. Verify the install:local alias, source-rooted launcher, lifecycle precommand, installer refusals and JS-free native invocation inside the existing guest."
+  },
+  "certificateBackedInstallAcceptance": "Open. Genuine ad-hoc signature refusal is part of this launcher comparison."
+}
