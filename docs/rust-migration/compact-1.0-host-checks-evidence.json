@@ -1,0 +1,282 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "4fdfcca323e5d2a31944597e17fec8b943f2f4c2",
+  "nativeOwner": "mcu-dev",
+  "obligation": "Host source and full checks, formatting, and the eval typecheck stage of VM preparation.",
+  "entryPoints": [
+    "./scripts/mcu-dev check",
+    "./scripts/mcu-dev check-source",
+    "./scripts/mcu-dev format",
+    "./scripts/mcu-dev check-eval",
+    "./scripts/mcu-dev setup-preview --check"
+  ],
+  "frozenReference": [
+    "bun run check",
+    "bun run check:source",
+    "bun run format",
+    "bun x --no-install tsc -p eval --noEmit",
+    "bun scripts/check-setup-preview.ts"
+  ],
+  "sourceContract": "contracts/verification/setup-preview.json supplies the flags and eleven Swift sources to both the host typecheck and the independent compiled guest preview.",
+  "historicalPreviewControlSha256": "d127749e6e8ba5b074ee308e3a85886bbbde2cad4f284ad63853b3663e94abeb",
+  "host": {
+    "commit": "f9a799af0978366d725d455ea483c5c3596fa8e6",
+    "cases": {
+      "full": {
+        "frozen": {
+          "exit": 0,
+          "seconds": 7.045,
+          "logSha256": "a60930a4bfe52a9e5a69637b1339f397a5c18c0c45ab36c416361232926fb5ff"
+        },
+        "native": {
+          "exit": 0,
+          "seconds": 3.711,
+          "logSha256": "c85cd76638793e5199c76166dcad0e7d69a73f0029fe48583912da2491cd02de"
+        }
+      },
+      "eval": {
+        "frozen": {
+          "exit": 0,
+          "seconds": 0.196,
+          "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "native": {
+          "exit": 0,
+          "seconds": 0.145,
+          "logSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      "generated-drift": {
+        "frozen": {
+          "exit": 1,
+          "seconds": 0.079,
+          "logSha256": "6e9eba97a3a12c612458cf0621666ec6b8ced553476da197e14cf1310d3cd4d7"
+        },
+        "native": {
+          "exit": 1,
+          "seconds": 0.203,
+          "logSha256": "1ffffbec79a6aac0b5bbf9706f77707b5a3416ea8eb2c98625e6c371828920e7"
+        }
+      },
+      "catalog-refusal": {
+        "frozen": {
+          "exit": 1,
+          "seconds": 3.818,
+          "logSha256": "e4a13c692aa196535892c9a96e3e4fc4fd92d4968c44533f8010fa4bd8a93a5a"
+        },
+        "native": {
+          "exit": 1,
+          "seconds": 7.45,
+          "logSha256": "35595c15752254a36e2dc7b7d972b2af950737fd0ca6cc13b1c5034fc56302a0"
+        }
+      },
+      "early-types": {
+        "frozen": {
+          "exit": 1,
+          "seconds": 0.724,
+          "logSha256": "842d28fff34c03bfaaa328d1e1adad1feb5adf1afa4d633cff49ae9a7294ff66"
+        },
+        "native": {
+          "exit": 1,
+          "seconds": 0.653,
+          "logSha256": "373c769e525019aee3ac35019b7a7284d80d807adba3ec4a56c930ab4af70591"
+        }
+      },
+      "eval-type-failure": {
+        "frozen": {
+          "exit": 1,
+          "seconds": 0.202,
+          "logSha256": "e97887c4f9fdc96ea3243246d5bf4449ef05808a10fa3c8a777be2d8cbf5362c"
+        },
+        "native": {
+          "exit": 1,
+          "seconds": 0.136,
+          "logSha256": "e97887c4f9fdc96ea3243246d5bf4449ef05808a10fa3c8a777be2d8cbf5362c"
+        }
+      },
+      "swift-failure": {
+        "frozen": {
+          "exit": 1,
+          "seconds": 1.183,
+          "logSha256": "a6101bfb2e3fdf4ffe084fd5ec3dee4f5611124bbcb48c10155c0a90a60dfedf"
+        },
+        "native": {
+          "exit": 1,
+          "seconds": 1.24,
+          "logSha256": "4df149f7fff788600356be6c8cb049b3ca85513a5422e98273c02eb1d111dce3"
+        }
+      },
+      "biome-refusal": {
+        "frozen": {
+          "exit": 1,
+          "seconds": 3.761,
+          "logSha256": "6a4117d2f37122e4481afce1c2963e0fe6d1f62af437dd763325459653c576f8"
+        },
+        "native": {
+          "exit": 1,
+          "seconds": 3.582,
+          "logSha256": "37e17a1595aa5c9fffa77001dde982711097a3ff104176986d3bf8565ddeefcd"
+        }
+      },
+      "format": {
+        "frozen": {
+          "exit": 0,
+          "seconds": 0.596,
+          "logSha256": "1b921872a770d563f11bbc464dabb43322c9fe9ac3ac1cb60e6548ab2e0bc86e"
+        },
+        "native": {
+          "exit": 0,
+          "seconds": 0.553,
+          "logSha256": "9be094d7ab9fa613c69d9c90b2ef2934800e6681d60302e0f665da1f5d575e94"
+        }
+      },
+      "format-again": {
+        "frozen": {
+          "exit": 0,
+          "seconds": 0.604,
+          "logSha256": "76e23d36bf0f4aa35650c3f28c17d31abcca9b52a6ca60452fca44f6cae5f7d6"
+        },
+        "native": {
+          "exit": 0,
+          "seconds": 0.554,
+          "logSha256": "97af6228f68ef43c258401c5700dee6f0b2830a43cadf82083aa581a0b6eb67f"
+        }
+      }
+    },
+    "formatBytes": "export const hostProbe = 42;\n",
+    "otherFormattedPaths": [],
+    "excludedExecutables": [
+      "bun",
+      "node",
+      "npm",
+      "npx",
+      "tsc",
+      "python",
+      "python3"
+    ],
+    "swiftPreviewSources": 11
+  },
+  "hostMethod": "Two disposable checkouts of the same implementation revision used the same installed dependencies and packaged server. The control restored the three original package commands and the two Swift preview TypeScript files from baseline. Only the native side excluded the listed executables from PATH. The native TypeScript compiler and Biome package binaries were present. Full checks asserted all 16 default, 16 core and 39 full tools. Both formatting passes produced the same file bytes.",
+  "nativeDependencies": {
+    "typescript": {
+      "path": "node_modules/@typescript/typescript-darwin-arm64/lib/tsc",
+      "sha256": "a82f731365ad69d5c4c15f5e18fba4584bf3b7b839960172a76c3462b5114bf2",
+      "version": "Version 7.0.2",
+      "format": "Mach-O 64-bit executable arm64"
+    },
+    "biome": {
+      "path": "node_modules/@biomejs/cli-darwin-arm64/biome",
+      "sha256": "3636796d8c78bfcfe0d45946dc93e21e12d27a49eba7401e18af1ea854d25503",
+      "version": "Version: 2.5.15",
+      "format": "Mach-O 64-bit executable arm64"
+    }
+  },
+  "scopeNotes": [
+    "The root and eval legacy TypeScript sources still require their installed compiled TypeScript compiler and standard library. Their retirement is open.",
+    "Existing Bun package aliases and VM/E2E coordinators still work. An explicit custom executable for the native entry points must be Mach-O.",
+    "The native formatter inherits available environment metadata. It sets BIOME_DISTRIBUTION and propagates the package manager from npm_config_user_agent. With no JS runtime it does not manufacture JS_RUNTIME_NAME or JS_RUNTIME_VERSION."
+  ],
+  "guest": [
+    {
+      "sourceCommit": "fdc77855f7984d9682fa12088e03ca60f0e0920e",
+      "dirty": false,
+      "sourceDigest": "b427dbb3d37d2044c42cb739fba1dd3e2a9e03558d5f6eee45695945334a836b",
+      "receipt": "compact-host-checks-bcd5RSZb",
+      "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+      "exportManifestSha256": "b54732d161aeeec062c879c6ffb93f276671a63f5a09ca08ea5424c13be565a2",
+      "driverSha256": "9c559375f52d4b958837799b2f7e7d9079689a11bf994d7fa4bbbc9751f54e00",
+      "ordinaryConsumers": {
+        "frozen": {
+          "workflowPreparedCalls": 16,
+          "workflowReceiptSha256": "89671205e1cf5f1cfee39a6eef61c7c453964cdb4befa1a1a01d2d0071addcab",
+          "uiPreviewChecks": 73,
+          "uiReadbackEntries": 50,
+          "previewSha256": "0c1f732fe3f56730cb00a3b5fd890a4b424eda5357e0ba6e7f55060d92e1e64d"
+        },
+        "native": {
+          "workflowPreparedCalls": 16,
+          "workflowReceiptSha256": "c3019061b2201cd1ff2b5aa80089d8fd58e836914601e164e965839067627eaa",
+          "uiPreviewChecks": 73,
+          "uiReadbackEntries": 50,
+          "previewSha256": "77dc8ab942b97f8383ec0fccfbf76bf6a957a9beda78f035a00db996ea918c6b"
+        }
+      }
+    },
+    {
+      "sourceCommit": "4fdfcca323e5d2a31944597e17fec8b943f2f4c2",
+      "dirty": false,
+      "sourceDigest": "cecdbec75c2d29c43493eb1caa1fae6bb3aacb1b955757c9398c752d76e6cc0f",
+      "receipt": "compact-host-checks-WxySRGeW",
+      "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+      "exportManifestSha256": "b2ee194cd9145ad60d644e2dc76425fb1040898370b374c3adaa9bc846760339",
+      "driverSha256": "075d73ac86bdf80a15dc139330971db44b1c01bcf3f6199fb09dfcd6141260cc",
+      "ordinaryConsumers": {
+        "frozen": {
+          "workflowPreparedCalls": 16,
+          "workflowReceiptSha256": "7c76e8564d4ad4aeef3d5817718bc742f740c528278b9825ebd28f5a57cfe01d",
+          "uiPreviewChecks": 73,
+          "uiReadbackEntries": 50,
+          "previewSha256": "4e15a8dc92de0ccfa4dafe9b0bc308676f1693cc02d529b6051da7a7a45f74b8"
+        },
+        "native": {
+          "workflowPreparedCalls": 16,
+          "workflowReceiptSha256": "3eec40206d4f03ac772f8a9fb71a8dacefdc9b8ba937c1bce64f6d07be7ed848",
+          "uiPreviewChecks": 73,
+          "uiReadbackEntries": 50,
+          "previewSha256": "34f1ebd3806c340c72819ee4a9216cdc870861b85ed95df57facef5fdf02496a"
+        }
+      },
+      "isolatedControls": {
+        "true-compiler": 0,
+        "false-compiler": 1,
+        "dangling-compiler": 1,
+        "directory-compiler": 1,
+        "script-compiler": 1,
+        "original-absolute": 0,
+        "native-absolute": 0,
+        "original-relative": 0,
+        "native-relative": 0,
+        "original-pkg-main": 0,
+        "native-pkg-main": 0,
+        "original-pkg-script-main": 1,
+        "native-pkg-script-main": 1,
+        "original-exact": 0,
+        "native-exact": 0,
+        "original-wildcard": 0,
+        "native-wildcard": 0,
+        "original-inactive-array": 0,
+        "native-inactive-array": 0,
+        "original-empty-array": 1,
+        "native-empty-array": 1,
+        "original-blocked": 1,
+        "native-blocked": 1,
+        "swift-arguments-frozen": 0,
+        "swift-arguments-native": 0,
+        "stdout-1048576": 0,
+        "stdout-1048577": 1,
+        "stderr-1048576": 0,
+        "stderr-1048577": 1,
+        "cancelledSwift": 143
+      },
+      "compilerArgumentsSha256": "fd002d672dcee1c8311c9551e68f75aa32143e0073c46ad212289b4556c604b4"
+    }
+  ],
+  "preparation": {
+    "sourceCommit": "4fdfcca323e5d2a31944597e17fec8b943f2f4c2",
+    "resultSha256": "87729acac7dc60f10638cffa6f9e31a4d7f64274984f8e5e9263f80c2f2473b3",
+    "preparedSha256": "87ca1e83b19be7e912ade47b00b1603ef589a2a9943a244a29449bf036dae08a",
+    "session": "2026-11-29T05-03-17-012Z",
+    "stages": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ]
+  },
+  "reproduce": [
+    "Use the matching implementation checkout, installed lockfile dependencies and the macOS 27 SDK. Run ./scripts/mcu-dev build and each listed entry point. Run format on a disposable checkout.",
+    "Run bun run vm prepare and bun run vm verify --prepared RECEIPT --suite workflow-prepared --suite setup-ui-preview with the existing guest. The outer VM and suite drivers still require Bun.",
+    "Local paired controls and immutable logs are under the host-checks evidence directory in workspace/artifacts/mcu-compact-rust-migration. Each guest export contains its cases.sh, Terminal commands, input hashes, source snapshot and verified artifact index."
+  ]
+}
