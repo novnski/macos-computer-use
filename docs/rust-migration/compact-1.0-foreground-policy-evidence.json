@@ -1,0 +1,125 @@
+{
+  "suite": "rust-foreground-policy",
+  "gate": 3,
+  "nativeOwner": "mcu-e2e via mcu-dev e2e rust-foreground-policy",
+  "frozenInputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "candidate": "7fba3c4636d02071dce413f1769c1e4fdf278a15",
+    "frozenSourceSha256": {
+      "e2e/focus-guard.ts": "34ffdaa38b85b9bcbb422123c2b2345509a1b4640a18fbf7f9aec90f6ce15348",
+      "e2e/rust-environment.ts": "202052ec5360038c402dd878fc7b2b379877c4f8c661452479ecbb9b588303d4",
+      "e2e/rust-foreground-policy.ts": "5ebc019f51f7f9a4082a736c39c53218bb479aef4dc3ca4eda290097bb9272fb",
+      "scripts/product-entrypoints.ts": "f2ca6a57f4fc943930f6a1de286dc8213d244de74cccd9648681d64d149bf81f"
+    },
+    "dependenciesReceipt": "6607fedf8b224b65ee43fefcf6afcf35457659bef0793c43a15df111d309b67c",
+    "archiveSha256": "655674a33c840a7e79aa140ea773bf7db7a61309b34d88c9ac4405db1c1adb4b"
+  },
+  "verifiedCommit": "7fba3c4636d02071dce413f1769c1e4fdf278a15",
+  "sourceDigest": "5330bf42152430c31403a97f38ab45271c5ad135c0dff55bd96ca18eb597d576",
+  "hostPreparationSha256": "41e69d8c1cc8b68640ccf2940512593502c566ee4bbb36ae902be65869c4ff9e",
+  "preparedSha256": "c7fa09e24d52be27f7efde768d9f50ffa52ad75f3b2403331796cc690aaeca71",
+  "guest": {
+    "name": "mcu-macos-27",
+    "exchange": "compact-foreground-policy-Yr9MdyGf",
+    "packageSigning": "ad hoc, verified in guest",
+    "packageArchiveSha256": "6805fde3adf5b7c395974b3460a1e950b2db3845453f30f5ccb8419086ad44b7",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "driverSha256": "497116acda55c99bb30465131f5fa054cf9e5b399d76fafc524f2d9123e7b9fe",
+    "caseScriptSha256": "3872b38fa547499c49dfaeb580694d86820c1660a6603a366bc9be1bc11b3789",
+    "bundleManifestSha256": "0262648aa59445b0bd3d7f9da917dbe9357292c036a943d5e3b5cd057396b315",
+    "verifiedSnapshotSha256": "f2f4686324f89b34b644376fb6db2534729f8bb67c5df20b3a8b50a4c1d1e122",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "nativeEnvironment": "Node, Bun, npm and tsc unavailable in PATH"
+  },
+  "observations": {
+    "outcome": "passed",
+    "readback": {
+      "initial": {
+        "mode": "never",
+        "idleSeconds": 30,
+        "allowedNow": false,
+        "persistent": true
+      },
+      "whenIdle": {
+        "mode": "when_idle",
+        "idleSeconds": 3600,
+        "allowedNow": false,
+        "persistent": true
+      },
+      "always": {
+        "mode": "always",
+        "idleSeconds": 30,
+        "allowedNow": true,
+        "persistent": true
+      },
+      "restored": {
+        "mode": "always",
+        "idleSeconds": 30,
+        "allowedNow": true,
+        "persistent": true
+      },
+      "persisted": {
+        "mode": "always",
+        "idleSeconds": 30
+      },
+      "fileMode": "0600",
+      "authorization": [
+        "refused",
+        "refused",
+        "success"
+      ],
+      "socketRemoved": true
+    },
+    "negativeOverrideRefused": true,
+    "excludedFromEquality": [
+      "measured input idle time",
+      "trace timestamps and per-process identities"
+    ],
+    "frozenResultSha256": "d4315851ac07c5f1f5f722e98110cd2c67efcece9c0b3df52da5ed76f0cb0e75",
+    "nativeResultSha256": "8f1e59df474c9b7e4a207da882503b4670faa4fc04b93433acd38b3a4c0cc593"
+  },
+  "independentFiles": {
+    "frozen": {
+      "foreground-policy.json": "f6677a552fee0e049d30635a98b9891e5dafee5a708e3347b8c4c85a822486b9",
+      "app-trace.jsonl": "eed0edbffa13ea4a8fc3b080b26a1122819ec53ebf166eb183f541ef7071bbdd",
+      "foreground-session-one-trace.jsonl": "e839b2610f13c19601d23d174e80fe0c9a1cf7fb2104153109137d218af2a056",
+      "foreground-session-two-trace.jsonl": "d73bd8e4262713dc712ab0f2708e1b87f20c07e9558568796b1e918fe07fdf66",
+      "ready-one": "652bdc0eedddda513266f8dbc08b5e1aecaa932c5453f1958bd7a8c6c9fc7afc",
+      "ready-two": "652bdc0eedddda513266f8dbc08b5e1aecaa932c5453f1958bd7a8c6c9fc7afc",
+      "stop-one": "a11c3d917a2149a4b548217038bc8f2dd2130a1966e0c7af5c4225d81f25a8c3",
+      "stop-two": "a11c3d917a2149a4b548217038bc8f2dd2130a1966e0c7af5c4225d81f25a8c3"
+    },
+    "native": {
+      "foreground-policy.json": "f6677a552fee0e049d30635a98b9891e5dafee5a708e3347b8c4c85a822486b9",
+      "app-trace.jsonl": "a95afb9b1834cfb8e83efe165e013ae5860d88d56e1addf07fd6bd668ee33be3",
+      "foreground-session-one-trace.jsonl": "70b5805ee02b8004d40bfcbead44bb54dfc3dcf0c7fcaff9f8a4216d7b632d9f",
+      "foreground-session-two-trace.jsonl": "c3c03d070918db1fbdbbd70dc0349d7237ac722cddec1221201ee20cf785b8cb",
+      "ready-one": "287d2bebe102dbfdf0b76fe68e58dbb2acba00f1024d4ffe85e34f164baef720",
+      "ready-two": "287d2bebe102dbfdf0b76fe68e58dbb2acba00f1024d4ffe85e34f164baef720",
+      "stop-one": "a11c3d917a2149a4b548217038bc8f2dd2130a1966e0c7af5c4225d81f25a8c3",
+      "stop-two": "a11c3d917a2149a4b548217038bc8f2dd2130a1966e0c7af5c4225d81f25a8c3"
+    }
+  },
+  "scenarios": [
+    "Two live hosts and two independent MCP clients",
+    "Default never and 3600-second when_idle are refused",
+    "Operator file sets always and authorization succeeds",
+    "Mode persists in an owner-only file and a fresh host",
+    "Foreground focus is retained, both sockets disappear and four child stderr streams stay quiet",
+    "Trace contains exactly two refused and one successful authorization",
+    "Invalid main override and host execution refused"
+  ],
+  "reproduce": {
+    "preparedGuest": "MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev e2e rust-foreground-policy",
+    "normal": "bun run vm verify --suite rust-foreground-policy",
+    "paired": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/foreground-policy/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\"",
+    "inputsDirectory": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/foreground-policy",
+    "harnessSha256": {
+      "runner/run.sh": "5f7e7cf4ae3c56ab194e49a5a1dce82e4ea748353db28bc6da6afb09235905c5",
+      "runner/terminal.sh": "bc2cb0946f0ccfd88a9d74b7da74390847e7da2b926e5b5adcfae1657a2b4925",
+      "cases.sh": "3872b38fa547499c49dfaeb580694d86820c1660a6603a366bc9be1bc11b3789",
+      "compare.py": "72ac27ad293869ccb5971a5cfc74bef87e83eb936633a4c8e748943efca1f625",
+      "pack.py": "b865a7d71dc7c339c733830a3e08040b76b9ec49fd44106552720c6c170390bf"
+    }
+  }
+}
