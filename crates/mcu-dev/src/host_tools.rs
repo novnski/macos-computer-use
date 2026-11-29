@@ -74,12 +74,19 @@ impl Export {
             Self::Path(p) => Choice::File(p),
             Self::Absent(()) => Choice::Blocked,
             Self::Sequence(list) => {
+                let mut fallback = if list.is_empty() {
+                    Choice::Blocked
+                } else {
+                    Choice::Unmatched
+                };
                 for v in list {
-                    if let result @ Choice::File(_) = v.target() {
-                        return result;
+                    match v.target() {
+                        file @ Choice::File(_) => return file,
+                        Choice::Blocked => fallback = Choice::Blocked,
+                        Choice::Unmatched => {}
                     }
                 }
-                Choice::Blocked
+                fallback
             }
             Self::Map(map) => {
                 for (k, v) in map {
