@@ -38,6 +38,7 @@ struct Dependency {
 
 // These components must be independently usable without linking the native engine.
 const ENGINE_INDEPENDENT: &[&str] = &[
+    "mcu-artifacts",
     "mcu-dev",
     "mcu-gateway",
     "mcu-image",
@@ -71,7 +72,7 @@ fn check(graph: &Graph) -> Result<()> {
                 if dep == root
                     || (dep == "mcu-engine" && ENGINE_INDEPENDENT.contains(&root.as_str()))
                     || (dep == "mcu-dev" && root != "mcu-dev")
-                    || (dep == "mcu-e2e" && root != "mcu-dev")
+                    || (matches!(dep.as_str(), "mcu-e2e" | "mcu-artifacts") && root != "mcu-dev")
                     || (root == "mcu-e2e" && dep == "mcu-engine")
                 {
                     bail!("forbidden workspace dependency: {}", next.join(" -> "));

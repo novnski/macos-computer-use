@@ -42,7 +42,7 @@ stamp="$project/target/debug/.mcu-dev-inputs"
 inputs() (
     cd "$project"
     /usr/bin/openssl dgst -sha256 -r Cargo.toml Cargo.lock rust-toolchain.toml package.json scripts/vm-suites.json contracts/verification/retained-suites.json scripts/cargo.py \
-        crates/mcu-dev/Cargo.toml crates/mcu-dev/build.rs crates/mcu-dev/src/process_snapshot.c crates/mcu-dev/src/*.rs crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs \
+        crates/mcu-artifacts/Cargo.toml crates/mcu-artifacts/src/*.rs crates/mcu-dev/Cargo.toml crates/mcu-dev/build.rs crates/mcu-dev/src/process_snapshot.c crates/mcu-dev/src/*.rs crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs \
         crates/mcu-staged-size/Cargo.toml crates/mcu-staged-size/src/*.rs crates/mcu-cargo/Cargo.toml crates/mcu-cargo/src/*.rs
 )
 current=$(inputs)

@@ -1,6 +1,8 @@
 // Guest-only evidence transport: immutable deduplicated bytes, never loose host .app bundles.
+
+import { execFile, execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { createReadStream, realpathSync } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -17,7 +19,8 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { promisify } from "node:util";
 
 import {
   restoreIpcNode,
@@ -43,23 +46,34 @@ type Manifest = {
 const pending = ".vm-export-pending";
 const digestPattern = /^[a-f0-9]{64}$/;
 const maxEntries = 100_000;
-const limit = (key: string, ceiling: number) => {
-  const value = Number(process.env[key] ?? ceiling);
-  if (!Number.isSafeInteger(value) || value <= 0 || value > ceiling)
-    throw new Error(`invalid ${key}: must be 1..${ceiling}`);
-  return value;
-};
-export function artifactPolicyEnvironment() {
-  const policies = [
-    ["MCU_ARTIFACT_STORE_MAX_BYTES", 8 * 2 ** 30],
-    ["MCU_ARTIFACT_RUN_MAX_BYTES", 2 * 2 ** 30],
-    ["MCU_ARTIFACT_METADATA_MAX_BYTES", 2 * 2 ** 30],
-    ["MCU_ARTIFACT_RUN_METADATA_MAX_BYTES", 256 * 2 ** 20],
-    ["MCU_ARTIFACT_SESSION_MAX_BYTES", 2 * 2 ** 30],
-  ] as const;
-  return policies
-    .filter(([key]) => process.env[key] !== undefined)
-    .map(([key, maximum]) => `export ${key}=${limit(key, maximum)}`);
+// Host bootstrapping belongs to the checkout that owns this module. Guests
+// use its already-staged native executable, including during artifact rescue.
+const execute = promisify(execFile);
+function driver() {
+  const scripts = realpathSync(import.meta.dir);
+  return process.env.MACOS_COMPUTER_USE_E2E_VM === "1"
+    ? resolve(scripts, "../dist/mcu-dev")
+    : resolve(scripts, "mcu-dev");
+}
+function policyValue(args: string[]) {
+  return JSON.parse(
+    execFileSync(driver(), ["artifacts", ...args], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+  );
+}
+const limit = (key: string): number => policyValue(["limit", key]);
+export function artifactPolicyEnvironment(): string[] {
+  return policyValue(["policy"]);
+}
+async function inspect(action: string, path: string) {
+  const { stdout } = await execute(
+    driver(),
+    ["artifacts", action, resolve(path)],
+    { encoding: "utf8" },
+  );
+  return stdout;
 }
 async function hash(path: string) {
   const digest = createHash("sha256");
@@ -93,113 +107,23 @@ function syncGuestFiles() {
     throw new Error(`artifact persistence failed: ${flush.stderr.toString()}`);
 }
 export async function markArtifactRun(path: string) {
-  await mkdir(path, { recursive: true });
-  if (!(await lstat(path)).isDirectory())
-    throw new Error("redirected artifact run");
-  path = await realpath(path); // The configured host cache parent may itself be a symlink.
-  await realDirectory(path);
-  const marker = resolve(path, "artifact-format.json");
-  if (!(await present(marker)))
-    await writeFile(
-      marker,
-      JSON.stringify({ version: 1, format: "sha256-artifact-snapshot" }),
-      { flag: "wx" },
-    );
+  await inspect("mark", path);
 }
-export async function checkRunMetadata(path: string) {
-  if (!(await lstat(path)).isDirectory())
-    throw new Error("redirected artifact run");
-  path = await realpath(path);
-  const maximum = limit("MCU_ARTIFACT_RUN_METADATA_MAX_BYTES", 256 * 2 ** 20);
-  let bytes = 0;
-  async function walk(current: string) {
-    const info = await lstat(current);
-    if (info.isSymbolicLink())
-      throw new Error(`redirected artifact metadata: ${current}`);
-    if (info.isDirectory()) {
-      if (basename(current).endsWith(".app"))
-        throw new Error(`loose app bundle in artifact output: ${current}`);
-      for (const name of await readdir(current))
-        await walk(resolve(current, name));
-    } else if (!info.isFile())
-      throw new Error(`unsupported artifact metadata: ${current}`);
-    bytes += Math.max(info.size, info.blocks * 512);
-    if (bytes > maximum)
-      throw new Error(`run metadata budget exceeded: ${path}`);
-  }
-  await realDirectory(path);
-  await walk(path);
-  return bytes;
+export async function checkRunMetadata(path: string): Promise<number> {
+  return JSON.parse(await inspect("metadata", path));
 }
-async function storeBytes(store: string) {
-  if (!(await present(store))) return 0;
-  await realDirectory(store);
-  let bytes = 0;
-  for (const prefix of await readdir(store)) {
-    if (!/^[a-f0-9]{2}$/.test(prefix))
-      throw new Error("unexpected artifact store entry");
-    await realDirectory(resolve(store, prefix));
-    for (const name of await readdir(resolve(store, prefix))) {
-      if (!/^[a-f0-9]{64}\.blob$/.test(name) || !name.startsWith(prefix))
-        throw new Error("unexpected artifact object name");
-      const info = await lstat(resolve(store, prefix, name));
-      if (!info.isFile())
-        throw new Error("artifact object is not a regular file");
-      bytes += Math.max(info.size, info.blocks * 512);
-    }
-  }
-  return bytes;
-}
-export async function checkArtifactCapacity(output: string) {
-  artifactPolicyEnvironment(); // Validate every supplied override before boot, even with an empty store.
-  const maximum = limit("MCU_ARTIFACT_METADATA_MAX_BYTES", 2 * 2 ** 30);
-  const payloadMaximum = limit("MCU_ARTIFACT_STORE_MAX_BYTES", 8 * 2 ** 30);
-  if (!(await present(output))) return { payloadBytes: 0, metadataBytes: 0 };
-  if (!(await lstat(output)).isDirectory())
-    throw new Error("redirected artifact output");
-  output = await realpath(output);
-  await realDirectory(output);
-  const payloadBytes = await storeBytes(resolve(output, "_artifact-objects"));
-  if (payloadBytes > payloadMaximum)
-    throw new Error("artifact budget exceeded: store");
-  let metadataBytes = 0;
-  for (const name of await readdir(output)) {
-    const path = resolve(output, name);
-    if (
-      /^(approve-|check-)[0-9T-]+Z$/.test(name) ||
-      (await present(resolve(path, "artifact-format.json"))) ||
-      (await present(resolve(path, "artifacts.json")))
-    ) {
-      metadataBytes += await checkRunMetadata(path);
-      if (metadataBytes > maximum)
-        throw new Error(
-          "artifact metadata budget exceeded: archive evidence before another run",
-        );
-    }
-  }
+export async function checkArtifactCapacity(
+  path: string,
+): Promise<{ payloadBytes: number; metadataBytes: number }> {
+  const { payloadBytes, metadataBytes } = JSON.parse(
+    await inspect("preflight", path),
+  );
   return { payloadBytes, metadataBytes };
 }
-
-export async function checkSessionCapacity(path: string) {
-  const maximum = limit("MCU_ARTIFACT_SESSION_MAX_BYTES", 2 * 2 ** 30);
-  if (!(await present(path))) return { sessionBytes: 0 };
-  if (!(await lstat(path)).isDirectory())
-    throw new Error("redirected artifact sessions");
-  path = await realpath(path);
-  let sessionBytes = 0;
-  for (const name of await readdir(path)) {
-    const current = resolve(path, name);
-    const info = await lstat(current);
-    if (info.isSymbolicLink() || (!info.isDirectory() && !info.isFile()))
-      throw new Error("redirected artifact session metadata");
-    sessionBytes += info.isDirectory()
-      ? await checkRunMetadata(current)
-      : Math.max(info.size, info.blocks * 512);
-    if (sessionBytes > maximum)
-      throw new Error(
-        "session metadata budget exceeded: archive evidence before another run",
-      );
-  }
+export async function checkSessionCapacity(
+  path: string,
+): Promise<{ sessionBytes: number }> {
+  const { sessionBytes } = JSON.parse(await inspect("session-preflight", path));
   return { sessionBytes };
 }
 function safePath(path: string) {
@@ -237,8 +161,8 @@ async function exportArtifacts(source: string, destination: string) {
       );
     const store = resolve(output, "_artifact-objects");
     await directory(store);
-    const budget = limit("MCU_ARTIFACT_STORE_MAX_BYTES", 8 * 2 ** 30);
-    const runBudget = limit("MCU_ARTIFACT_RUN_MAX_BYTES", 2 * 2 ** 30);
+    const budget = limit("MCU_ARTIFACT_STORE_MAX_BYTES");
+    const runBudget = limit("MCU_ARTIFACT_RUN_MAX_BYTES");
     let retained = (await checkArtifactCapacity(output)).payloadBytes;
     const entries: Entry[] = [];
     const objects = new Map<string, { path: string; size: number }>();
@@ -376,7 +300,7 @@ async function validateManifest(path: string) {
   const store = resolve(dirname(path), manifest.store);
   const seen = new Map<string, Entry["kind"]>();
   let logicalBytes = 0;
-  const runBudget = limit("MCU_ARTIFACT_RUN_MAX_BYTES", 2 * 2 ** 30);
+  const runBudget = limit("MCU_ARTIFACT_RUN_MAX_BYTES");
   for (const entry of manifest.entries) {
     safePath(entry.path);
     if (seen.has(entry.path)) throw new Error("duplicate artifact path");

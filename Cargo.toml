@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/mcu-app",
+  "crates/mcu-artifacts",
   "crates/mcu-cli",
   "crates/mcu-cargo",
   "crates/mcu-dev",

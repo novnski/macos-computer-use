@@ -217,6 +217,11 @@
     ]
   ],
   "crateSuites": {
+    "mcu-artifacts": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "workflow-prepared"
+    ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
       "rust-actions",

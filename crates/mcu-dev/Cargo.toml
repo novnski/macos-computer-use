@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+mcu-artifacts = { path = "../mcu-artifacts" }
 indexmap = { version = "2", features = ["serde"] }
 mcu-cargo = { path = "../mcu-cargo" }
 libc.workspace = true
