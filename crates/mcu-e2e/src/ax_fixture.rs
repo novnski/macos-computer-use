@@ -76,23 +76,39 @@ fn owned_pids(binary: &Path) -> Result<Vec<i32>> {
         .filter(|pid| matches_pid(*pid, binary))
         .collect())
 }
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Fixture {
+    Batch,
+    ReadBudget,
+    NativeActions,
+}
 impl Lab {
-    pub fn launch(root: &Path, dir: PathBuf, suite: &str, task: &str) -> Result<Self> {
-        let budget = suite == "rust-read-budget";
-        let (name, exe, source, bundle) = if budget {
-            (
+    fn launch(
+        root: &Path,
+        dir: PathBuf,
+        suite: &str,
+        task: &str,
+        fixture: Fixture,
+    ) -> Result<Self> {
+        let (name, exe, source, bundle) = match fixture {
+            Fixture::ReadBudget => (
                 "Rust Read Budget Fixture",
                 "rust-read-budget-fixture",
                 "e2e/RustReadBudgetFixture.swift",
                 BUDGET,
-            )
-        } else {
-            (
+            ),
+            Fixture::Batch => (
                 "Batch Fixture",
                 "batch-fixture",
                 "e2e/BatchFixture.swift",
                 BATCH,
-            )
+            ),
+            Fixture::NativeActions => (
+                "Native Actions Fixture",
+                "native-actions-fixture",
+                "e2e/NativeActionsFixture.swift",
+                "dev.novnski.macos-computer-use.fixture.native-actions",
+            ),
         };
         let app = dir.join(format!("{name}.app"));
         let mac = app.join("Contents/MacOS");
@@ -100,24 +116,18 @@ impl Lab {
         let binary = mac.join(exe);
         let private = dir.join("private");
         fs::DirBuilder::new().mode(0o700).create(&private)?;
-        checked(
-            Command::new("/usr/bin/xcrun")
-                .current_dir(root)
-                .args([
-                    "swiftc",
-                    "-swift-version",
-                    "5",
-                    "-framework",
-                    "AppKit",
-                    source,
-                    "-o",
-                ])
-                .arg(&binary),
-        )?;
-        let high = if budget {
-            ""
-        } else {
+        let mut compiler = Command::new("/usr/bin/xcrun");
+        compiler
+            .current_dir(root)
+            .args(["swiftc", "-swift-version", "5", "-framework", "AppKit"]);
+        if fixture == Fixture::NativeActions {
+            compiler.args(["-framework", "WebKit"]);
+        }
+        checked(compiler.arg(source).arg("-o").arg(&binary))?;
+        let high = if fixture == Fixture::Batch {
             "<key>NSHighResolutionCapable</key><true/>"
+        } else {
+            ""
         };
         fs::write(
             app.join("Contents/Info.plist"),
@@ -162,13 +172,16 @@ impl Lab {
             stopped: false,
         };
         lab.mark("launching_fixture", suite)?;
-        checked(
-            Command::new("/usr/bin/open")
-                .args(["-g", "-n"])
-                .arg(&app)
-                .arg("--args")
-                .arg(&lab.state),
-        )?;
+        let mut launch = Command::new("/usr/bin/open");
+        launch
+            .args(["-g", "-n"])
+            .arg(&app)
+            .arg("--args")
+            .arg(&lab.state);
+        if fixture == Fixture::NativeActions {
+            launch.arg("main");
+        }
+        checked(&mut launch)?;
         let s = lab.wait(
             15_000,
             |s| s["pid"].as_i64().is_some_and(|p| p > 1),
@@ -179,6 +192,14 @@ impl Lab {
             matches_pid(lab.pid, &lab.binary),
             "fixture PID does not own the launched binary"
         );
+        if fixture == Fixture::NativeActions {
+            fs::write(lab.state.with_extension("json.cmd"), "focus prefilled")?;
+            lab.wait(
+                5000,
+                |s| s["focus"] == "prefilled",
+                "prefilled text field focus",
+            )?;
+        }
         lab.mark("connecting_server", suite)?;
         let mut peer = Mcp::spawn(&mut cmd)?;
         peer.set_request_timeout(Duration::from_secs(30))?;
@@ -264,12 +285,6 @@ impl Lab {
     }
     pub fn observe(&mut self, limit: u32, depth: u32) -> Result<Value> {
         observation(&self.observe_raw(limit, depth)?)
-    }
-    pub fn trace(&self) -> Result<Vec<Value>> {
-        fs::read_to_string(self.dir.join("private/trace.jsonl"))?
-            .lines()
-            .map(|l| serde_json::from_str(l).map_err(Into::into))
-            .collect()
     }
     fn stop_fixture(&mut self) -> Result<()> {
         if self.stopped {
@@ -409,17 +424,18 @@ pub(super) fn span(v: &Value, op: &str) -> bool {
     v["event"] == "span_end" && v.pointer("/fields/operation").is_some_and(|s| s == op)
 }
 
-pub fn run(
+pub(super) fn run(
     root: &Path,
     suite: &str,
     task: &str,
+    fixture: Fixture,
     scenario: impl FnOnce(&mut Lab) -> Result<Value>,
-    trace_check: impl FnOnce(&[Value], &Value) -> Result<()>,
+    trace_check: impl FnOnce(&[Value], &str, &Value) -> Result<()>,
 ) -> Result<()> {
     guest::require_vm(suite)?;
     let dir = guest::artifact_dir(root, suite)?;
     let result = (|| -> Result<Value> {
-        let mut lab = Lab::launch(root, dir.clone(), suite, task)?;
+        let mut lab = Lab::launch(root, dir.clone(), suite, task, fixture)?;
         let report = scenario(&mut lab);
         let closed = lab.close();
         let mut report = match (report, closed) {
@@ -427,12 +443,16 @@ pub fn run(
             (Err(e), _) | (_, Err(e)) => return Err(e),
             (Ok(v), Ok(())) => v,
         };
-        let trace = lab.trace()?;
-        trace_check(&trace, &report)?;
+        let raw = fs::read_to_string(dir.join("private/trace.jsonl"))?;
+        let trace = raw
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<Vec<Value>, _>>()?;
         report["traceEvents"] = json!(trace.len());
         report["fixture"] = lab.read()?;
         report["fixturePid"] = json!(lab.pid);
         report["outcome"] = json!("passed");
+        trace_check(&trace, &raw, &report)?;
         Ok(report)
     })();
     match result {

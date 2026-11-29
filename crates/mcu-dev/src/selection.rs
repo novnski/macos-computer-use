@@ -340,11 +340,17 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 }
                 continue;
             }
+            if path == "crates/mcu-e2e/src/ax_text.rs" {
+                for suite in mcu_e2e::ax_suites::TEXT_SUITES {
+                    add_suite(&mut suites, suite);
+                }
+                continue;
+            }
             if matches!(
                 path.as_str(),
                 "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_suites.rs"
             ) {
-                for suite in ["rust-actions", "rust-press", "rust-read-budget"] {
+                for suite in mcu_e2e::ax_suites::suites() {
                     add_suite(&mut suites, suite);
                 }
                 continue;

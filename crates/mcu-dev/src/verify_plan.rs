@@ -173,7 +173,17 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         None,
     )?;
     let mut expected: Vec<String> = serde_json::from_value(baseline["suites"].clone())?;
-    expected.extend(["rust-actions", "rust-press", "rust-read-budget"].map(str::to_owned));
+    expected.extend(
+        [
+            "rust-actions",
+            "rust-press",
+            "rust-read-budget",
+            "rust-values",
+            "rust-insert-text",
+            "rust-select-text",
+        ]
+        .map(str::to_owned),
+    );
     expected.sort();
     let mut selected: Vec<String> = serde_json::from_value(shared["suites"].clone())?;
     selected.sort();
@@ -182,6 +192,24 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         "shared AX changes lost focused coverage"
     );
     fs::remove_file(repo.join(fixture_source))?;
+    let text_source = "crates/mcu-e2e/src/ax_text.rs";
+    write(text_source)?;
+    let text_plan = plan(
+        "text-field checks select their three ordinary consumers",
+        &[],
+        None,
+    )?;
+    let mut expected: Vec<String> = serde_json::from_value(baseline["suites"].clone())?;
+    expected.extend(["rust-values", "rust-select-text", "rust-insert-text"].map(str::to_owned));
+    expected.sort();
+    let mut selected: Vec<String> = serde_json::from_value(text_plan["suites"].clone())?;
+    selected.sort();
+    ensure!(
+        text_plan["coverage"] == "selected" && selected == expected,
+        "incorrect text-field suite selection"
+    );
+    fs::remove_file(repo.join(text_source))?;
+
     let focused = plan(
         "one native AX suite without unrelated work",
         &["--suite", "rust-press"],
