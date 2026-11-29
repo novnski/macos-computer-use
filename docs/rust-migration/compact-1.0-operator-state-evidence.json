@@ -175,5 +175,30 @@
       "compare.py": "0c775acaea3187f081076167b9ce385d1635a1c1cb3fd7153b6b9b61dcc0a396",
       "pack.py": "1b4c14542e548121b7238f8dd86c299091e654e1695bd090c7f4ee1b6edb1fc2"
     }
+  },
+  "afterSourceRetirement": {
+    "commit": "c9e388c1ad900068d0821354a56e33bc2a711de3",
+    "exchange": "compact-operator-retired-Xonyjpmc",
+    "sourceDigest": "695a323870e1bb56cf37fe1b6fd87f14477c20a8093674ee03c490c6ca08a48e",
+    "packageArchiveSha256": "ea471ba08470399d57201f0a38c9dd31b6da663a8f5fe861bdd13b225c5a4cd4",
+    "bundleManifestSha256": "d39ac8da61cf9647a17d1f5a13ba4df72b18b577f910d907e2201df492d514a0",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "driverSha256": "48247b5c9d578f8778a8a8940287ed33ad3c9300c0bfb9bf740dd542e2f737b8",
+    "independentSwiftFixtureSha256": "27b3763178b69f044986580fe8a1311c43f1ddaff19cb934100dc14cae046e9f",
+    "suiteResultSha256": {
+      "rust-operator-state": "1ca5aae491759d9dfeb22d067b74bbcd60ca3ab877e75f18ad47ee524f9d92f7",
+      "rust-foreground-policy": "ed509fc939fef03ff9f0ddd4127e1b46c8b16a302295bbdd3f2145c6521e25f7"
+    },
+    "plannerResultSha256": "f7718295936a833a8ed2f6a5d36b500029716005414cdb321fc410d68f33a99c",
+    "plannerChecks": 37,
+    "hostPreparationSha256": "1640957a0d78f6d259f4a46e70a63e23ec6994e68896841a5442d1fcf4931cc6",
+    "verifiedSnapshotSha256": "a715339f8820de640223791e769b7f78ad2468a47f3569509be57900bc477cc8",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "commands": [
+      "./dist/mcu-dev e2e rust-operator-state",
+      "./dist/mcu-dev e2e rust-foreground-policy",
+      "./dist/mcu-dev verify-plan --evidence artifacts/retirement/selection.json"
+    ],
+    "guestInputs": "Staged app bundle, native binaries, original Swift fixture and capture scripts. No TypeScript E2E or JS toolchain staged."
   }
 }
