@@ -10,6 +10,7 @@ members = [
   "crates/mcu-protocol",
   "crates/mcu-server",
   "crates/mcu-scripts",
+  "crates/mcu-staged-size",
   "crates/mcu-substitution-guard",
   "crates/mcu-telemetry",
   "crates/mcu-tool-schema",

@@ -2,4 +2,4 @@
 set -eu
 
 repo_root="$(git rev-parse --show-toplevel)"
-exec bun "$repo_root/scripts/check-staged-file-size.ts"
+exec "$repo_root/scripts/mcu-dev" check-staged-size

@@ -26,6 +26,7 @@ mcu-dev plan [--base COMMIT] [--crate CRATE | --suite NAME | --all] [--prepared 
 mcu-dev contract --check | --write\n\
 mcu-dev architecture [--check | --modules]\n\
 mcu-dev check-installed-worker --app PATH\n\
+mcu-dev check-staged-size\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
@@ -56,6 +57,13 @@ fn run() -> Result<()> {
     }
     let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
     match command.as_str() {
+        "check-staged-size" if rest.is_empty() => {
+            let code = mcu_staged_size::run(&root);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
         "app" => {
             let mut args = rest.iter();
             let mut out = None;

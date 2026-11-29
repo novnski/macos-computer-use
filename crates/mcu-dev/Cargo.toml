@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+mcu-staged-size = { path = "../mcu-staged-size" }
 mcu-e2e = { path = "../mcu-e2e" }
 proc-macro2 = "1"
 syn = { version = "2.0.119", default-features = false, features = ["full", "parsing", "visit"] }

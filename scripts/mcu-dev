@@ -5,17 +5,24 @@ project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 if [ "${MACOS_COMPUTER_USE_E2E_VM:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" = 1 ]; then
     exec "$project/dist/mcu-dev" "$@"
 fi
-tool="$project/target/debug/mcu-dev"
-stamp="$project/target/debug/.mcu-dev-inputs"
+package=mcu-dev
+if [ "$#" = 1 ] && [ "$1" = check-staged-size ]; then
+    package=mcu-staged-size
+    shift
+fi
+tool="$project/target/debug/$package"
+stamp="$project/target/debug/.$package-inputs"
 inputs() (
     cd "$project"
-    /usr/bin/shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml package.json scripts/vm-suites.json \
-        crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs \
-        crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs
+    set -- Cargo.toml Cargo.lock rust-toolchain.toml crates/mcu-staged-size/Cargo.toml crates/mcu-staged-size/src/*.rs
+    if [ "$package" = mcu-dev ]; then
+        set -- "$@" package.json scripts/vm-suites.json crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs
+    fi
+    /usr/bin/shasum -a 256 "$@"
 )
 current=$(inputs)
 if [ ! -x "$tool" ] || [ ! -f "$stamp" ] || [ "$current" != "$(cat "$stamp")" ]; then
-    (cd "$project" && python3 scripts/cargo.py build --locked -p mcu-dev) >&2
+    (cd "$project" && python3 scripts/cargo.py build --locked -p "$package") >&2
     [ "$current" = "$(inputs)" ] || { echo 'Developer tool sources changed during compilation' >&2; exit 1; }
     printf '%s\n' "$current" > "$stamp.$$"
     mv -f "$stamp.$$" "$stamp"

@@ -2835,6 +2835,7 @@ dependencies = [
  "chrono",
  "hex",
  "mcu-e2e",
+ "mcu-staged-size",
  "proc-macro2",
  "regex",
  "serde",
@@ -2952,6 +2953,15 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+]
+
+[[package]]
+name = "mcu-staged-size"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "regex",
+ "tempfile",
 ]
 
 [[package]]
