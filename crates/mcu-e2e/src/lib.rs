@@ -9,6 +9,7 @@ mod ax_press;
 mod ax_read_budget;
 pub mod ax_suites;
 mod ax_text;
+pub mod benchmark_iteration;
 pub mod build_accounting;
 pub mod distribution_package;
 pub mod drag_slider;

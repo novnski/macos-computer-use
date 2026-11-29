@@ -213,27 +213,46 @@ does not claim those steps were performed or mark the RM-085 live gate complete.
 
 ## Verification
 
-`e2e/benchmark-iteration.ts` drives the real CLI in subprocesses against a synthetic
-15-task report/trace/watcher fixture. It refuses to run outside a test VM. It does not
+`./dist/mcu-dev e2e benchmark-iteration` drives the real CLI in subprocesses against a
+synthetic 15-task report/trace/watcher fixture. It refuses to run outside a test VM. It does not
 launch the native fixture, worker, model or a supplied live command. The fixture covers
 the failure contracts before implementation, including terminal/recovered attribution,
 immutable plans/bundles, bad inputs, resumable watcher cursors, and full-round plateau.
-Plateau/budget scenarios live in `e2e/benchmark-iteration-stopping.ts` under the same
-suite and shared CLI harness; all scenarios contribute to the same repeatable artifact.
-Adversarial path, checkpoint, privacy, sparse-trace, imported-plan and latency-recovery
-scenarios live in `e2e/benchmark-iteration-audit.ts` and use that same VM-only harness.
-The controller is native: `crates/mcu-dev/src/eval_iteration.rs` and `eval_iteration/`. The suite
-starts it through `scripts/mcu-dev`. `eval/lib/iteration.ts`, `iteration-plan.ts` and
-`iteration-render.ts` remain only as the suite's independent TypeScript oracle.
+The suite is `crates/mcu-e2e/src/benchmark_iteration.rs`: plateau and budget scenarios are in
+`benchmark_iteration/stopping.rs`, and adversarial path, checkpoint, privacy, sparse-trace,
+imported-plan and latency-recovery scenarios are in `benchmark_iteration/audit.rs`. All 21
+checks contribute to the same repeatable artifact.
+
+The controller is `crates/mcu-dev/src/eval_iteration.rs` and `eval_iteration/`. The suite starts
+it through `scripts/mcu-dev` and shares no code with it: its digest and file hashes come from
+`benchmark_iteration/oracle.rs` and the system `shasum`.
 
 ```sh
 bun run build
 bun run check
-bunx tsc -p eval --noEmit
-bunx biome check eval/lib/iteration.ts eval/lib/iteration-plan.ts eval/lib/iteration-render.ts
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
   bun scripts/vm-e2e.ts run mcu-macos-27 benchmark-iteration
 ```
+
+### Earlier TypeScript sources
+
+The suite and controller were first written in TypeScript. Those files are no longer in the
+tree. They stay in Git history, and these blob ids pin the exact sources that the native forms
+were compared with:
+
+| File | Commit | Blob |
+|---|---|---|
+| `eval/iteration.ts` | `c65e63ee` | `8953251adffe919e2b8dcff204c8611c05daef9c` |
+| `eval/lib/iteration.ts` | `c65e63ee` | `96c8411cbcc8dd78952648cacca9cb7e08af993a` |
+| `eval/lib/iteration-plan.ts` | `c65e63ee` | `e01a5f4eb1d84a7349b945cc7ffd84a8e86dcde1` |
+| `eval/lib/iteration-render.ts` | `c65e63ee` | `fd42738afaaa72256e0a25413fc4a202983997cf` |
+| `e2e/benchmark-iteration.ts` | `c65e63ee` | `1d6d87a91d41010813e73a45ddea0f128f4fc7a6` |
+| `e2e/benchmark-iteration-audit.ts` | `c65e63ee` | `60816ed2b47b4b5e61bc834e511a513372f0538f` |
+| `e2e/benchmark-iteration-stopping.ts` | `c65e63ee` | `348c7f3c54494535785b6e180687eb13403186c0` |
+| `e2e/benchmark-iteration.ts`, starting the native controller | `b58353a5` | `c01b2db85fea9bfeb7f622f33d303a849eebd253` |
+
+`git show <commit>:<file>` restores any of them. The first controller version, `eb75279a`, wrote
+analyses without `plateauHash` and `traceAlerts`; the controller still accepts those as history.
 
 The repeatable VM artifact is `artifacts/benchmark-iteration/result.json` and its Markdown
 companion, copied into the VM exchange folder by `vm-e2e.ts`. It points to the retained

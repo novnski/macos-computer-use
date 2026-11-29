@@ -36,7 +36,7 @@
     ["workflow-benchmark", "bun e2e/workflow-benchmark.ts", "parked"],
     ["rust-build-cache", "python3 e2e/rust-build-cache.py", "explicit"],
     ["vm-workflow", "./dist/mcu-dev e2e vm-workflow"],
-    ["benchmark-iteration", "bun e2e/benchmark-iteration.ts", "parked"],
+    ["benchmark-iteration", "./dist/mcu-dev e2e benchmark-iteration", "parked"],
     [
       "bench",
       "rm -rf artifacts/bench-vm && MACOS_COMPUTER_USE_E2E_RUNTIME=legacy-baseline bun e2e/bench.ts --repeat 20 --label vm --out artifacts/bench-vm",
