@@ -28,6 +28,7 @@ pub mod telemetry;
 pub mod vm_workflow_artifacts;
 // The foreground fixture covers seven wait behaviors. The registered waits suite remains independent.
 pub mod waits_public;
+pub mod workflow_benchmark;
 pub mod workflow_coordinator;
 pub mod workflow_maintenance;
 pub mod workflow_prepared;

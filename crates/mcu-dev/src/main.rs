@@ -459,6 +459,7 @@ fn run() -> Result<()> {
         "e2e" if rest == ["benchmark-iteration"] => mcu_e2e::benchmark_iteration::run(&root),
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),
         "e2e" if rest == ["workflow-prepared"] => mcu_e2e::workflow_prepared::run(&root),
+        "e2e" if rest == ["workflow-benchmark"] => mcu_e2e::workflow_benchmark::run(&root),
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {
             verify_native::run(&root, std::path::Path::new(&rest[1]))
