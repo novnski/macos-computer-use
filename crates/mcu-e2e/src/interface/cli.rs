@@ -119,3 +119,23 @@ pub(super) fn launcher(app: &Path) -> Result<(PathBuf, String)> {
     );
     Ok((mcu, actual))
 }
+
+/// `adhoc`, `certificate` or `unreadable`, from `codesign -dv`. Nothing is signed or changed,
+/// and a bundle that cannot be described is recorded as such instead of failing the caller.
+pub(super) fn signature_kind(app: &Path) -> &'static str {
+    let Ok(described) = capture(
+        Command::new("/usr/bin/codesign")
+            .args(["-d", "--verbose=2"])
+            .arg(app),
+    ) else {
+        return "unreadable";
+    };
+    let text = format!("{}{}", described.stdout, described.stderr);
+    let adhoc = text.lines().any(|line| line.trim() == "Signature=adhoc");
+    let certificate = text.lines().any(|line| line.starts_with("Authority="));
+    match (described.code == Some(0), adhoc, certificate) {
+        (true, true, false) => "adhoc",
+        (true, false, true) => "certificate",
+        _ => "unreadable",
+    }
+}

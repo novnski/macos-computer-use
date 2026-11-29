@@ -83,6 +83,38 @@ async function command(args: string[], env: Record<string, string>) {
   } catch {}
   return { exit, json, data: json.data, code: json.error?.code };
 }
+/**
+ * The three installer refusals, run by the native phase in its own empty private HOME: one
+ * `{ exit, code }` per command. A phase that fails or publishes nothing yields no record, so
+ * every check that reads one fails.
+ */
+function nativeRefusals(product: string) {
+  const phase = Bun.spawnSync(
+    [resolve(root, "dist/mcu-dev"), "e2e", "cli-install-refusals"],
+    {
+      cwd: root,
+      env: {
+        ...process.env,
+        MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH:
+          process.env.MACOS_COMPUTER_USE_E2E_PRODUCT_APP_PATH ?? product,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const directory = /^cli-install-refusals (?:passed|failed): (.+)$/m.exec(
+    phase.stdout.toString(),
+  )?.[1];
+  let records: { command?: string; exit?: number; code?: string }[] = [];
+  try {
+    if (phase.exitCode === 0 && directory)
+      records = JSON.parse(
+        readFileSync(resolve(directory, "result.json"), "utf8"),
+      ).checks;
+  } catch {}
+  return (name: string) =>
+    records.find((record) => record.command === name) ?? {};
+}
 type Row = {
   id: string;
   status: string;
@@ -266,22 +298,21 @@ try {
     applications,
     ".macos-computer-use-rollback.app",
   );
-  const noRollback = await command(["rollback"], installEnv);
+  // These three run in the native phase. Each keeps its own row and predicate here.
+  const refused = nativeRefusals(app);
+  const noRollback = refused("rollback");
   check(
     "repair: rollback with no predecessor names that, not a raw I/O error",
     noRollback.exit === 1 && noRollback.code === "rollback_unavailable",
     noRollback.code,
   );
-  const noInstall = await command(["uninstall"], installEnv);
+  const noInstall = refused("uninstall");
   check(
     "repair: uninstall with nothing installed says so",
     noInstall.exit === 1 && noInstall.code === "not_installed",
     noInstall.code,
   );
-  const noSource = await command(
-    ["install", resolve(home, "missing.app")],
-    installEnv,
-  );
+  const noSource = refused("install");
   check(
     "repair: a missing install source says so",
     noSource.exit === 1 && noSource.code === "install_source_missing",
