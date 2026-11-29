@@ -38,7 +38,8 @@ fn seconds(raw: &str) -> Option<u64> {
     (n.fract() == 0.0 && (1.0..=CEILING as f64).contains(&n)).then_some(n as u64)
 }
 
-pub(super) fn limits() -> Result<()> {
+/// Ordinary and explicit suite deadlines in seconds, after the validated override.
+pub(super) fn policy() -> Result<(u64, u64)> {
     let value = env::var_os(OVERRIDE)
         .map(|s| {
             s.to_str()
@@ -46,10 +47,12 @@ pub(super) fn limits() -> Result<()> {
                 .with_context(|| format!("invalid {OVERRIDE}: must be 1..{CEILING}"))
         })
         .transpose()?;
-    println!(
-        "{}",
-        json!({"ordinary":value.unwrap_or(1200),"explicit":value.unwrap_or(10800)})
-    );
+    Ok((value.unwrap_or(1200), value.unwrap_or(10800)))
+}
+
+pub(super) fn limits() -> Result<()> {
+    let (ordinary, explicit) = policy()?;
+    println!("{}", json!({"ordinary":ordinary,"explicit":explicit}));
     Ok(())
 }
 

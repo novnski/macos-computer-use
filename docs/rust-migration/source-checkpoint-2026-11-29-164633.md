@@ -24,3 +24,9 @@ The fixed comparison commit is `c65e63eed0bfa68a1fee27ec283e65c6a197c31e`. The a
 The runner for workflow maintenance depends on the candidate suite command. Its earlier comparison used the previous implementation of that consumer. The approved lifecycle, drag-slider and observe ports use the central driver’s worker selection where applicable. The slider version with its own selector and the install launcher that restored an entire kernel-recorded environment are superseded. The public install path preserves the caller’s text-encoding variable and inherits its other live environment.
 
 All entries above are unregistered at this checkpoint. Their worker branches and subsequent comparison candidates are local evidence of preparation. Build and guest receipts for any later cutover must identify the exact integrated commit.
+
+## Subsequent integration
+
+The suite command now has its native deadline-policy accessor in `suite_timeout.rs`. The existing `suite-limits` command uses the same validation and output. The pending fingerprint runner now opts into the same bounded 10 MiB client reply size as the frozen SDK and the accepted observation runner. Its worker staging callback and guest comparison remain open.
+
+The live workflow-maintenance runner uses the consumer that passed its frozen 26-record comparison. The later consumer that invokes the provisional native suite command is preserved in the preceding source checkpoint, together with the renderer source, pending a separate caller cutover.

@@ -1,6 +1,9 @@
 //! The public product path: a private socket directory, the receipt-checked `mcu` launcher and
 //! instance-bound engine cleanup through the product's own lifecycle commands.
-use crate::{ax_app::checked, mcp::Mcp};
+use crate::{
+    ax_app::checked,
+    mcp::{Mcp, SDK_REPLY_LIMIT},
+};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -205,6 +208,8 @@ impl Product {
         // Command retains the child-side sockets; release them so an exited server reads as EOF.
         drop(command);
         peer.set_request_timeout(Duration::from_secs(60))?;
+        // Paired reads carry the window PNG; the frozen client accepted it up to this size.
+        peer.set_reply_limit(SDK_REPLY_LIMIT)?;
         peer.initialize(client)?;
         Ok(peer)
     }
