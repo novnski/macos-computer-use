@@ -443,7 +443,7 @@ fn receipt_hash(dir: &OwnedFd) -> Result<String> {
     );
     string(&r, Key::ManifestHash).context("artifact verification receipt mismatch")
 }
-fn flush_guest() -> Result<()> {
+pub(super) fn flush_guest() -> Result<()> {
     use std::{
         process::Stdio,
         thread,

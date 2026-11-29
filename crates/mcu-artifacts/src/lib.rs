@@ -1,4 +1,6 @@
 //! Native storage accounting and marking for guest artifact snapshots.
+mod export;
+pub use export::{Exported, export};
 mod links;
 pub mod policy;
 mod restore;
@@ -126,6 +128,26 @@ pub fn mark_run(path: &Path) -> Result<()> {
     let (dir, _) = root(&path, "run", false)?.context("missing artifact run")?;
     atomic_file(&dir, MARKER, MARKER_BYTES, false, None)
 }
+fn temporary(dir: &OwnedFd, mode: Mode) -> Result<(String, File)> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    loop {
+        let name = format!(
+            ".artifact-format-{}-{}.tmp",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        match fs::openat(
+            dir,
+            name.as_str(),
+            OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            mode,
+        ) {
+            Ok(fd) => return Ok((name, File::from(fd))),
+            Err(Errno::EXIST) => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
 fn atomic_file(
     dir: &OwnedFd,
     target: &str,
@@ -136,26 +158,8 @@ fn atomic_file(
     if !replace && exists_at(dir, Path::new(target))? {
         return Ok(());
     }
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let (name, fd) = loop {
-        let name = format!(
-            ".artifact-format-{}-{}.tmp",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        match fs::openat(
-            dir,
-            name.as_str(),
-            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-            Mode::from_raw_mode(0o666),
-        ) {
-            Ok(fd) => break (name, fd),
-            Err(Errno::EXIST) => continue,
-            Err(e) => return Err(e.into()),
-        }
-    };
+    let (name, mut f) = temporary(dir, Mode::from_raw_mode(0o666))?;
     let publish = (|| -> Result<()> {
-        let mut f = File::from(fd);
         if let Some(mode) = original_mode {
             fs::fchmod(&f, mode)?;
         }

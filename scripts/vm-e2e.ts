@@ -233,7 +233,7 @@ async function run(selected: string[]) {
               `if rm -rf -- "$mcu_fg_dir" && [[ ! -e "$mcu_fg_dir" ]]; then print -r -- 0 > ${logs}/foreground-policy-cleanup.exit; else print -r -- 1 > ${logs}/foreground-policy-cleanup.exit; fi`,
             ]
           : []),
-        `bun scripts/vm-artifacts.ts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
+        `./dist/mcu-dev artifacts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
         "pkill -f 'vm-helpers/approve/helper watch'",
       ],
       4 * 3600_000,

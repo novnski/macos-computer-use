@@ -23,6 +23,18 @@ pub(super) fn run(args: &[String]) -> Result<()> {
                 })?
             );
         }
+        [a, s, d] if a == "export" => {
+            crate::build_process::install_signals()?;
+            let result = mcu_artifacts::export(Path::new(s), Path::new(d), || {
+                crate::build_process::cancellation().is_some()
+            });
+            if result.is_err()
+                && let Some(code) = crate::build_process::cancellation()
+            {
+                std::process::exit(code);
+            }
+            println!("{}", serde_json::to_string(&result?)?);
+        }
         [a, p, d] if a == "restore" => {
             mcu_artifacts::restore(Path::new(p), Path::new(d))?;
             println!("artifact restore complete");
@@ -52,7 +64,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             session_capacity(Path::new(p))?
         ),
         _ => bail!(
-            "usage: mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST"
+            "usage: mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST"
         ),
     }
     Ok(())
