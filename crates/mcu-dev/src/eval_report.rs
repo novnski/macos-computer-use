@@ -14,6 +14,11 @@ mod tasks;
 use anyhow::{Context, Result, bail, ensure};
 use indexmap::IndexMap;
 use js::Json;
+/// JavaScript's `Number(text)` and number-to-text, shared with the benchmark plan.
+pub(super) use js::number_text as js_number_text;
+pub(super) fn js_number(text: &str) -> f64 {
+    js::number(Some(&Json::string(text)))
+}
 use regex::Regex;
 use std::{collections::HashMap, env, fs, path::Path};
 

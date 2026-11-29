@@ -35,6 +35,7 @@ mod upgrade_inputs;
 mod verify_native;
 mod verify_plan;
 mod vm_artifact_rescue;
+mod vm_bench_plan;
 mod vm_help;
 mod vm_lease;
 mod vm_maintain;
@@ -76,6 +77,7 @@ mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev e2e rust-telemetry-offline [--artifact DIR] | rust-distribution-installers | rust-scroll-routing | rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-operator-state | rust-foreground-policy | workflow-maintenance | vm-workflow [--artifacts-only] | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | workflow-prepared | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
+mcu-dev vm bench [VM] --plan [benchmark options]\n\
 mcu-dev vm maintain [--plan | --worktree PATH | --retire PATH --approved-sha256 DIGEST]\n\
 mcu-dev performance-stage --guest-root PATH [--include-performance] | --cleanup DIRECTORY\n\
 mcu-dev vm help | status | prepare | check | stop | recover | rescue-artifacts | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\

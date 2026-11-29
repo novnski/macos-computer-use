@@ -41,9 +41,12 @@ const benchmarkApiKey =
     : undefined;
 process.env.ANTHROPIC_API_KEY = "";
 const root = workflowRoot();
-if (action === "prepare" || action === "check") {
-  // The native driver owns the host preparation session: its arguments, lease, steps,
-  // receipts and result. A signal sent to this process is passed on so the session ends there.
+// A benchmark is handed over only for its plan. Booting, leasing and spending stay here.
+const benchmarkPlanOnly =
+  action === "bench" && process.argv.slice(3).includes("--plan");
+if (action === "prepare" || action === "check" || benchmarkPlanOnly) {
+  // The native driver owns the host preparation session (its arguments, lease, steps,
+  // receipts and result) and the benchmark plan. A signal sent to this process is passed on.
   const session = Bun.spawn(
     [
       resolve(import.meta.dir, "mcu-dev"),

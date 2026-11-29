@@ -115,6 +115,11 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        // Only the plan is native: a benchmark that boots and spends stays with the coordinator.
+        Some((action, flags)) if action == "bench" && flags.iter().any(|flag| flag == "--plan") => {
+            workflow_root(root)?;
+            super::vm_bench_plan::run(&inputs()?.vm_version, flags)
+        }
         Some((action, [vm])) if action == "check-target" => {
             vm_storage::check_target(&inputs()?.vm_version, vm)
         }
