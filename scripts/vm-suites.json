@@ -224,6 +224,7 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "vm-workflow",
       "rust-actions",
       "rust-press",
       "rust-read-budget",

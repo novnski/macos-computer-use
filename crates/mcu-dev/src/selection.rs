@@ -235,6 +235,7 @@ pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
 // build and runner inputs fall through to the full ordinary matrix.
 fn implementation_suite(path: &str) -> Option<&'static str> {
     match path {
+        "crates/mcu-e2e/src/vm_workflow_artifacts.rs" => Some("vm-workflow"),
         "crates/mcu-e2e/src/build_accounting.rs" => Some("build-accounting"),
         "crates/mcu-e2e/src/ax_preferences.rs" => Some("rust-blocklist"),
         "crates/mcu-e2e/src/ax_actions.rs" => Some("rust-actions"),

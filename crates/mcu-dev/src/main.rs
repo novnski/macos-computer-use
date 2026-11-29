@@ -55,7 +55,7 @@ mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
+mcu-dev e2e vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
 mcu-dev vm-report DIRECTORY\n\
@@ -290,6 +290,21 @@ fn run() -> Result<()> {
         "__build-accounting-writer" if rest.is_empty() => mcu_e2e::build_accounting::writer(),
         "e2e" if rest.len() == 1 && mcu_e2e::ax_suites::SUITES.contains(&rest[0].as_str()) => {
             mcu_e2e::ax_suites::run(&root, &rest[0])
+        }
+        "e2e" if rest == ["vm-workflow", "--artifacts-only"] => {
+            build_process::install_signals()?;
+            let result = mcu_e2e::vm_workflow_artifacts::run(&root, |cmd| {
+                let output = build_process::capture(cmd, Some(std::time::Duration::from_secs(10)))?;
+                ensure!(!output.exceeded, "artifact CLI output exceeded its bound");
+                Ok((
+                    output.code,
+                    String::from_utf8([output.stdout, output.stderr].concat())?,
+                ))
+            });
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            result
         }
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),

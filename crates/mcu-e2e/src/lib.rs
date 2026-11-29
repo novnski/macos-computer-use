@@ -14,3 +14,4 @@ pub mod foundation;
 mod guest;
 pub mod mcp;
 pub mod retained;
+pub mod vm_workflow_artifacts;
