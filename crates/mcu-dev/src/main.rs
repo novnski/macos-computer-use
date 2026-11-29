@@ -110,7 +110,19 @@ fn run() -> Result<()> {
     let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
     match command.as_str() {
         "artifacts" => artifact_capacity::run(&rest),
-        "vm" => vm_plan::run(&root, &rest),
+        "vm" => {
+            if rest
+                .first()
+                .is_some_and(|s| matches!(s.as_str(), "status" | "check-storage" | "check-target"))
+            {
+                build_process::install_signals()?;
+            }
+            let result = vm_plan::run(&root, &rest);
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            result
+        }
         "vm-report" if rest.len() == 1 => {
             let code = vm_report::run(std::path::Path::new(&rest[0]))?;
             if code != 0 {

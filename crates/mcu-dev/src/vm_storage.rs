@@ -9,8 +9,9 @@ use std::{
     mem::MaybeUninit,
     os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::Command,
     thread,
+    time::Duration,
 };
 
 const GIB: u64 = 1 << 30;
@@ -65,25 +66,21 @@ const SCOPES: [(&str, &str, &str, u64); 8] = [
     ),
 ];
 
-fn bounded(seconds: &str, program: impl AsRef<OsStr>) -> Command {
-    let mut c = Command::new("/usr/bin/timeout");
-    c.args(["-k", "2", seconds])
-        .arg(program)
-        .env_remove("ANTHROPIC_API_KEY");
-    c
+fn read(command: &mut Command, seconds: u64) -> Result<super::build_process::Output> {
+    super::build_process::capture_readonly(
+        command.env_remove("ANTHROPIC_API_KEY"),
+        Duration::from_secs(seconds),
+    )
 }
-fn output(command: &mut Command, label: &str) -> Result<Vec<u8>> {
-    let result = command
-        .output()
-        .with_context(|| format!("starting {label}"))?;
+fn output(command: &mut Command, seconds: u64, label: &str) -> Result<Vec<u8>> {
+    let result = read(command, seconds).with_context(|| format!("starting {label}"))?;
     ensure!(
-        result.status.success(),
+        result.code == 0,
         "{label}: {}",
         String::from_utf8_lossy(&result.stderr).trim()
     );
     Ok(result.stdout)
 }
-
 fn worktrees(root: &Path) -> Result<Vec<PathBuf>> {
     let data = output(
         Command::new("git")
@@ -91,6 +88,7 @@ fn worktrees(root: &Path) -> Result<Vec<PathBuf>> {
             .arg("-C")
             .arg(root)
             .args(["worktree", "list", "--porcelain", "-z"]),
+        30,
         "listing Git worktrees",
     )?;
     Ok(data
@@ -108,7 +106,7 @@ fn allocation(path: &Path) -> Result<u64> {
         return Ok(m.len());
     }
     // One du per scope preserves hard-link deduplication within, but never across, budgets.
-    let bytes = output(bounded("60", "du").arg("-sk").arg(path), "du")?;
+    let bytes = output(Command::new("du").arg("-sk").arg(path), 60, "du")?;
     let kib = std::str::from_utf8(&bytes)?
         .split_whitespace()
         .next()
@@ -196,7 +194,8 @@ struct Machines {
 }
 fn machines(version: &str) -> Result<Machines> {
     let data = output(
-        bounded("10", "tart").args(["list", "--format", "json"]),
+        Command::new("tart").args(["list", "--format", "json"]),
+        10,
         "tart inventory failed",
     )?;
     let inventory: Vec<Value> = serde_json::from_slice(&data)?;
@@ -280,27 +279,22 @@ pub(super) fn check_target(version: &str, vm: &str) -> Result<()> {
         "Stop the existing VM first: {}. Only one VM may run.",
         other.join(", ")
     );
-    println!(
-        "{}",
-        serde_json::to_string(&json!({"vm":allowed,"ready":true}))?
-    );
+    println!("{}", json!({"vm":allowed,"ready":true}));
     Ok(())
 }
 fn compiler(root: &Path) -> Result<Value> {
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = bounded("60", env::current_exe()?)
-        .current_dir(root)
-        .args(["cargo", "--source-checkout"])
-        .arg(root)
-        .args(["--", "--status"])
-        .output()?;
-    if status.success() {
-        return Ok(serde_json::from_slice(&stdout)?);
+    let result = read(
+        Command::new(env::current_exe()?)
+            .current_dir(root)
+            .args(["cargo", "--source-checkout"])
+            .arg(root)
+            .args(["--", "--status"]),
+        60,
+    )?;
+    if result.code == 0 {
+        return Ok(serde_json::from_slice(&result.stdout)?);
     }
-    let text = String::from_utf8_lossy(&stderr);
+    let text = String::from_utf8_lossy(&result.stderr);
     let end = text.chars().count().saturating_sub(2000);
     Ok(json!({"unavailable":text.chars().skip(end).collect::<String>()}))
 }
