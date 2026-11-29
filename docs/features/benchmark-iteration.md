@@ -1,6 +1,6 @@
 # Offline benchmark iteration control (RM-085)
 
-`eval/iteration.ts` prepares and checkpoints the benchmark loop without operating a VM,
+`./scripts/mcu-dev eval-iteration` prepares and checkpoints the benchmark loop without operating a VM,
 starting a worker, calling a model, loading a credential or executing a command. It consumes
 the `report.json` written by `./scripts/mcu-dev eval-report`. The existing operator scripts remain the
 live execution boundary described in AGENTS.md. No merge or push decision is automated.
@@ -87,8 +87,8 @@ Never put an API key, token or secret in these inputs or command arguments.
 ```
 
 ```sh
-bun eval/iteration.ts plan --input request.json --previous prior/report.json --out smoke-4/plan.json
-bun eval/iteration.ts commands --plan smoke-4/plan.json
+./scripts/mcu-dev eval-iteration plan --input request.json --previous prior/report.json --out smoke-4/plan.json
+./scripts/mcu-dev eval-iteration commands --plan smoke-4/plan.json
 ```
 
 `commands` prints `dryRun: true` and the exact supplied argv as data. It does not supply
@@ -102,11 +102,11 @@ cannot establish plateau. Digests detect accidental changes, not malicious tampe
 ## Analyze, compare and resume
 
 ```sh
-bun eval/iteration.ts analyze --plan smoke-4/plan.json --report smoke-4/report.json \
+./scripts/mcu-dev eval-iteration analyze --plan smoke-4/plan.json --report smoke-4/report.json \
   --traces smoke-4/normalized-traces.jsonl --state smoke-4/state.json --out smoke-4/analysis-1 \
   --elapsed-ms 1800000 --history prior/analysis.json
-bun eval/iteration.ts status --plan smoke-4/plan.json --state smoke-4/state.json
-bun eval/iteration.ts events --plan smoke-4/plan.json --state smoke-4/state.json --log smoke-4/watch.log
+./scripts/mcu-dev eval-iteration status --plan smoke-4/plan.json --state smoke-4/state.json
+./scripts/mcu-dev eval-iteration events --plan smoke-4/plan.json --state smoke-4/state.json --log smoke-4/watch.log
 ```
 
 Supply repeated `--history` arguments in chronological order for earlier **analysis.json**
@@ -222,13 +222,15 @@ Plateau/budget scenarios live in `e2e/benchmark-iteration-stopping.ts` under the
 suite and shared CLI harness; all scenarios contribute to the same repeatable artifact.
 Adversarial path, checkpoint, privacy, sparse-trace, imported-plan and latency-recovery
 scenarios live in `e2e/benchmark-iteration-audit.ts` and use that same VM-only harness.
-The offline controller's Markdown rendering is isolated in `eval/lib/iteration-render.ts`.
+The controller is native: `crates/mcu-dev/src/eval_iteration.rs` and `eval_iteration/`. The suite
+starts it through `scripts/mcu-dev`. `eval/lib/iteration.ts`, `iteration-plan.ts` and
+`iteration-render.ts` remain only as the suite's independent TypeScript oracle.
 
 ```sh
 bun run build
 bun run check
 bunx tsc -p eval --noEmit
-bunx biome check eval/iteration.ts eval/lib/iteration.ts eval/lib/iteration-plan.ts eval/lib/iteration-render.ts
+bunx biome check eval/lib/iteration.ts eval/lib/iteration-plan.ts eval/lib/iteration-render.ts
 "$HOME/Library/Application Support/macos-computer-use/e2e-lock.sh" \
   bun scripts/vm-e2e.ts run mcu-macos-27 benchmark-iteration
 ```

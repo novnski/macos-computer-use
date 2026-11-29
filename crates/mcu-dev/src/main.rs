@@ -6,6 +6,7 @@ mod check_catalog;
 mod check_sources;
 mod clipboard_fixture;
 mod contract;
+mod eval_iteration;
 mod eval_report;
 mod guest_distribution;
 mod guest_helper;
@@ -49,6 +50,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
+mcu-dev eval-iteration plan | analyze | events | status | commands [options]\n\
 mcu-dev eval-report --round NAME --out DIR [--previous REPORT] RUN_DIR...\n\
 mcu-dev build-support [--prepare-previous REF]\n\
 mcu-dev install-local --source-checkout ROOT --caller-cf-user-text-encoding absent|set VALUE [installer arguments]\n\
@@ -117,6 +119,9 @@ fn run() -> Result<()> {
             std::process::exit(code);
         }
         return result;
+    }
+    if command == "eval-iteration" {
+        std::process::exit(eval_iteration::run(&args.collect::<Vec<_>>()));
     }
     if command == "eval-report" {
         let raw: Vec<_> = args.collect();

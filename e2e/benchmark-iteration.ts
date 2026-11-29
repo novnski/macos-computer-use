@@ -32,7 +32,8 @@ await writeFile(
   resolve(output, "result.json"),
   JSON.stringify({ ok: false, status: "running", workspace }),
 );
-const cli = resolve(root, "eval/iteration.ts");
+// The native controller, through the public source-rooted launcher.
+const cli = resolve(root, "scripts/mcu-dev");
 const checks: string[] = [];
 async function json(path: string, value: unknown) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`);
@@ -41,11 +42,12 @@ async function read<T>(path: string): Promise<T> {
   return JSON.parse(await readFile(path, "utf8")) as T;
 }
 async function run(args: string[], ok = true) {
-  const proc = Bun.spawn([process.execPath, cli, ...args], {
+  const proc = Bun.spawn([cli, "eval-iteration", ...args], {
     cwd: workspace,
     stdout: "pipe",
     stderr: "pipe",
-    env: { PATH: process.env.PATH ?? "" },
+    // PATH plus the launcher's switch for the VM's prebuilt driver.
+    env: { PATH: process.env.PATH ?? "", MACOS_COMPUTER_USE_E2E_VM: "1" },
   });
   const [stdout, stderr, exit] = await Promise.all([
     new Response(proc.stdout).text(),
