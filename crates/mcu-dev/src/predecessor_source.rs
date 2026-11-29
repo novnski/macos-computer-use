@@ -56,7 +56,7 @@ pub(super) fn with_checkout<T>(
             let mut bytes = if native {
                 b"#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd -P)\nexec \"$root/target/debug/mcu-predecessor-guard\" cargo --source-checkout \"$root\" -- \"$@\"\n".to_vec()
             } else {
-                fs::read(root.join(guard))?
+                include_bytes!("../../../scripts/cargo.py").to_vec()
             };
             bytes.extend_from_slice(
                 format!(

@@ -22,13 +22,29 @@ unsafe extern "C" {
     fn setsid() -> i32;
     fn fcntl(fd: i32, cmd: i32, ...) -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
+    fn alarm(seconds: u32) -> u32;
 }
 static STOP: AtomicI32 = AtomicI32::new(0);
+static OWNED_GROUP: AtomicI32 = AtomicI32::new(0);
 extern "C" fn interrupted(s: i32) {
-    let _ = STOP.compare_exchange(0, s, SeqCst, SeqCst);
+    let group = OWNED_GROUP.load(SeqCst);
+    // These calls are async-signal-safe. A filesystem walk can be slow; never
+    // wait for it to finish before stopping a compiler in its own session.
+    if s == 14 {
+        if group > 0 && STOP.load(SeqCst) != 0 {
+            unsafe {
+                kill(-group, 9);
+            }
+        }
+    } else if STOP.compare_exchange(0, s, SeqCst, SeqCst).is_ok() && group > 0 {
+        unsafe {
+            kill(-group, 15);
+            alarm(5);
+        }
+    }
 }
 pub fn install() -> Result<()> {
-    for s in [1, 2, 15] {
+    for s in [1, 2, 14, 15] {
         if unsafe { signal(s, interrupted as *const () as usize) } == usize::MAX {
             return Err(io::Error::last_os_error().into());
         }
@@ -107,6 +123,15 @@ struct Group {
     active: bool,
 }
 impl Group {
+    fn register(&self) {
+        OWNED_GROUP.store(self.child.id() as i32, SeqCst);
+        if cancelled().is_some() {
+            self.signal(15);
+            unsafe {
+                alarm(5);
+            }
+        }
+    }
     fn signal(&self, s: i32) {
         unsafe {
             kill(-(self.child.id() as i32), s);
@@ -137,6 +162,10 @@ impl Drop for Group {
         if self.active {
             let _ = self.stop();
         }
+        OWNED_GROUP.store(0, SeqCst);
+        unsafe {
+            alarm(0);
+        }
     }
 }
 pub fn helper(command: &mut Command) -> Result<Vec<u8>> {
@@ -155,6 +184,7 @@ pub fn helper(command: &mut Command) -> Result<Vec<u8>> {
             .spawn()?,
         active: true,
     };
+    group.register();
     let status = loop {
         if cancelled().is_some() {
             group.stop()?;
@@ -208,6 +238,7 @@ pub fn supervise(stores: &Stores, lock: &File, mut cmd: Command) -> Result<Outco
     };
     let mut next = Instant::now();
     let mut violation = None;
+    group.register();
     let status = loop {
         if cancelled().is_some() || violation.is_some() {
             group.stop()?;
