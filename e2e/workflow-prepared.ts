@@ -10,6 +10,7 @@ import {
   readFile,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -198,9 +199,11 @@ if (action === "build") {
     resolve(root, "dist/prepared-fixture-runtime"),
     "original-output",
   );
-  await chmod(resolve(root, "dist/prepared-fixture-runtime"), 0o755);
+  const productPath = resolve(root, "dist/prepared-fixture-runtime");
+  const originalMode = (await stat(productPath)).mode & 0o777;
+  await chmod(productPath, 0o755);
   await cli(["prepare", "--prepared", receipt], /Build outputs changed/);
-  await chmod(resolve(root, "dist/prepared-fixture-runtime"), 0o644);
+  await chmod(productPath, originalMode);
   await symlink("input.txt", resolve(root, "node_modules/alias"));
   await cli(["prepare", "--prepared", receipt], /Dependencies changed/);
   await rm(resolve(root, "node_modules/alias"));

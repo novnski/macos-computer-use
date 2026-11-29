@@ -254,6 +254,10 @@ fn publish(dir: &Path, c: &Capture, receipt: Option<&Prepared>) -> Result<()> {
     if let Some(r) = receipt {
         ready.push(stage(dir, RECEIPT, &serde_json::to_vec_pretty(r)?)?);
     }
+    ensure!(
+        crate::build_process::cancellation().is_none(),
+        "preparation cancelled before publication"
+    );
     let mut created = Vec::new();
     for (dest, tmp) in ready {
         let meta = tmp.as_file().metadata()?;
