@@ -46,19 +46,34 @@ impl Preferences {
         );
         Ok(())
     }
+    fn is_empty(&self) -> Result<bool> {
+        let read = Command::new("/usr/bin/defaults")
+            .args(["read", &self.name])
+            .output()?;
+        if read.status.success() {
+            // defaults prints an empty OpenStep dictionary as braces and whitespace.
+            return Ok(read
+                .stdout
+                .into_iter()
+                .filter(|b| !b.is_ascii_whitespace())
+                .eq(*b"{}"));
+        }
+        let list = Command::new("/usr/bin/defaults").arg("domains").output()?;
+        Ok(list.status.success()
+            && !String::from_utf8_lossy(&list.stdout)
+                .split(',')
+                .any(|d| d.trim() == self.name))
+    }
     pub fn clear(&mut self) -> Result<()> {
         let out = Command::new("/usr/bin/defaults")
             .args(["delete", &self.name])
             .output()?;
         if !out.status.success() {
-            // The setting may have already been removed. Confirm absence separately,
-            // so actual deletion failures still fail the suite.
-            let domains = Command::new("/usr/bin/defaults").arg("domains").output()?;
+            // macOS can retain an empty registered domain after deletion.
+            // Check its contents first. If the domain is unreadable, accept only
+            // an inventory that explicitly confirms it is absent.
             ensure!(
-                domains.status.success()
-                    && !String::from_utf8_lossy(&domains.stdout)
-                        .split(',')
-                        .any(|d| d.trim() == self.name),
+                self.is_empty()?,
                 "could not clear fixture preference domain {}",
                 self.name
             );
