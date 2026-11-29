@@ -69,8 +69,10 @@ with the same guest-only environment. Then, on the host, run
 `acknowledge "$HOME/macos-computer-use/artifacts" <shared-run>/artifacts.json` with the
 same guest-only environment. Never acknowledge an unverified snapshot. Normal VM session
 commands perform all three steps automatically. A read-only capacity check is available as
-`bun scripts/vm-artifacts.ts preflight <host-out-root>`. Archive evidence explicitly if a
+`./scripts/mcu-dev artifacts preflight <host-out-root>`. Archive evidence explicitly if a
 budget is full; no test command expires old results to make room.
+
+The `mcu-artifacts` crate also exposes per-run metadata and session-directory totals through `./scripts/mcu-dev artifacts metadata RUN` and `./scripts/mcu-dev artifacts session-preflight SESSIONS`. Use `./scripts/mcu-dev plan --crate mcu-artifacts` for its focused guest checks.
 
 The existing Spotlight Search Privacy exclusion for
 `/Volumes/iulianT7/mcu-vm/mcu-macos-27/out` must remain in place for legacy outputs.

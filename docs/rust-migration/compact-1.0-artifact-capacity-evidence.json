@@ -1,0 +1,720 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "candidateCommit": "fe1ce2c9b6b7b77a482f25b59ca0bc90c986e911",
+  "owner": "mcu-artifacts via mcu-dev artifacts",
+  "commands": [
+    "policy",
+    "limit NAME",
+    "mark PATH",
+    "metadata RUN",
+    "preflight OUTPUT",
+    "session-preflight SESSIONS"
+  ],
+  "frozenInputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "predecessor": "3a75234f3991231b6d38a338b4d06d39785e3c55",
+    "frozenArtifactSourceSha256": "78efb3ef45429a8e0e5e8d58c885a942965ecb9a1694bb10cc17e6115c5dcef7",
+    "frozenWorkflowSuiteSha256": "c6fbe4c446c35dbf09177bfe167bd8534507fa61d4cec079550dc38c501f6cf5",
+    "candidateWorkflowSuiteSha256": "a505bb97fbf811e3632274b294e94de2d77a9296c9fcb7239322931d6b38461f",
+    "archiveSha256": "24683d7786bb8a5749ac6cea7a7ed124771f6bd20b519d2377917a543184e974"
+  },
+  "hostPreparation": {
+    "sourceDigest": "6f25cfc2f2473d8faba1578fecb7099e6a7e09b87c335870e19da85ce202686d",
+    "receiptSha256": "d7600bb644c5dbadf8dadfb6f00bab2518a94f956c55f2b69822973b47bd8cd0",
+    "preparedSha256": "aacd144896c3a6a4252836f6467ef2256d16702f01272e8895d205b2e3e69e03",
+    "stages": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ]
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "exchange": "compact-artifact-capacity-rCd5D0V2",
+    "verifiedArtifactManifestSha256": "788237fb7677dc2bcd48b0e08ec2f40772c10ca5b1beb2a6d048db4069519c14",
+    "sourceDigest": "6f25cfc2f2473d8faba1578fecb7099e6a7e09b87c335870e19da85ce202686d",
+    "nativeDriverSha256": "c007c3644308b6616333e5d55a279aee159896aa84e08f8183f4b73c2b379625",
+    "archiveSha256": "24683d7786bb8a5749ac6cea7a7ed124771f6bd20b519d2377917a543184e974",
+    "casesSha256": "44e853a7d95201c8678ef4995e80675640952fae9f9d7504c3aeab740ff9d6c8",
+    "realSharedMountReadback": {
+      "message": "artifact capacity available",
+      "payloadBytes": 3942994432,
+      "metadataBytes": 72499200
+    }
+  },
+  "pairedWorkflows": {
+    "vm-workflow": {
+      "frozen": {
+        "calls": 45,
+        "exitCodes": [
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "reportSha256": "1a7b0ee80286a57f1eacf66b0de24b7d4dbdccffd5fddde1abf37d688defe15b",
+        "sourceCommit": "fe1ce2c9b6b7b77a482f25b59ca0bc90c986e911"
+      },
+      "native": {
+        "calls": 45,
+        "exitCodes": [
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          1,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "reportSha256": "64ac397d4e505e6612ff23ff2bce33098de63f6b0a4adf1d963dab6f3659cd90",
+        "sourceCommit": "fe1ce2c9b6b7b77a482f25b59ca0bc90c986e911"
+      }
+    },
+    "workflow-maintenance": {
+      "frozen": {
+        "calls": 26,
+        "exitCodes": [
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          124,
+          3,
+          64,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0
+        ],
+        "reportSha256": "b6a69b09702bbc6d44d2fe64b7a4c75098ac828522e3ec2ddf3552e061e15674",
+        "sourceCommit": "f16d08df8dea464b211ddf02c3f53768cbb3c7ad"
+      },
+      "native": {
+        "calls": 26,
+        "exitCodes": [
+          0,
+          0,
+          1,
+          1,
+          0,
+          0,
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          1,
+          1,
+          0,
+          1,
+          124,
+          3,
+          64,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0,
+          0
+        ],
+        "reportSha256": "507501074e9d4e1843e12083cb24927c7c5aad8e1ce14e666c0ca57ed10e4a99",
+        "sourceCommit": "47de0dbed99e48cf8080edb7aed077b417054abd"
+      }
+    },
+    "workflow-prepared": {
+      "frozen": {
+        "calls": 16,
+        "exitCodes": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0
+        ],
+        "reportSha256": "1d3ceb9da744261f90519328369a2fcfa2b4979517bc92079fa98d36bb9ce8dc",
+        "sourceCommit": "f16d08df8dea464b211ddf02c3f53768cbb3c7ad"
+      },
+      "native": {
+        "calls": 16,
+        "exitCodes": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          0
+        ],
+        "reportSha256": "0b6861aaf50aee0c0c31a4c652faeff2eed972e4a98fc39fb80c1f4b66063f78",
+        "sourceCommit": "47de0dbed99e48cf8080edb7aed077b417054abd"
+      }
+    }
+  },
+  "controlledResults": {
+    "absent-output": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 0,
+        "metadataBytes": 0
+      }
+    },
+    "absent-sessions": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "sessionBytes": 0
+      }
+    },
+    "empty-policy": {
+      "exit": 0,
+      "value": []
+    },
+    "limit-MCU_ARTIFACT_STORE_MAX_BYTES": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_STORE_MAX_BYTES=8589934592"
+      ]
+    },
+    "excess-MCU_ARTIFACT_STORE_MAX_BYTES": {
+      "exit": 1
+    },
+    "limit-MCU_ARTIFACT_RUN_MAX_BYTES": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=2147483648"
+      ]
+    },
+    "excess-MCU_ARTIFACT_RUN_MAX_BYTES": {
+      "exit": 1
+    },
+    "limit-MCU_ARTIFACT_METADATA_MAX_BYTES": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_METADATA_MAX_BYTES=2147483648"
+      ]
+    },
+    "excess-MCU_ARTIFACT_METADATA_MAX_BYTES": {
+      "exit": 1
+    },
+    "limit-MCU_ARTIFACT_RUN_METADATA_MAX_BYTES": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_METADATA_MAX_BYTES=268435456"
+      ]
+    },
+    "excess-MCU_ARTIFACT_RUN_METADATA_MAX_BYTES": {
+      "exit": 1
+    },
+    "limit-MCU_ARTIFACT_SESSION_MAX_BYTES": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_SESSION_MAX_BYTES=2147483648"
+      ]
+    },
+    "excess-MCU_ARTIFACT_SESSION_MAX_BYTES": {
+      "exit": 1
+    },
+    "numeric-0": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=16"
+      ]
+    },
+    "numeric-1": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=16"
+      ]
+    },
+    "numeric-2": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=16"
+      ]
+    },
+    "numeric-3": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=16"
+      ]
+    },
+    "numeric-4": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=16"
+      ]
+    },
+    "numeric-5": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_RUN_MAX_BYTES=16"
+      ]
+    },
+    "invalid-0": {
+      "exit": 1
+    },
+    "invalid-1": {
+      "exit": 1
+    },
+    "invalid-2": {
+      "exit": 1
+    },
+    "invalid-3": {
+      "exit": 1
+    },
+    "invalid-4": {
+      "exit": 1
+    },
+    "invalid-5": {
+      "exit": 1
+    },
+    "invalid-6": {
+      "exit": 1
+    },
+    "invalid-7": {
+      "exit": 1
+    },
+    "invalid-8": {
+      "exit": 1
+    },
+    "override-order": {
+      "exit": 0,
+      "value": [
+        "export MCU_ARTIFACT_STORE_MAX_BYTES=4",
+        "export MCU_ARTIFACT_RUN_METADATA_MAX_BYTES=8",
+        "export MCU_ARTIFACT_SESSION_MAX_BYTES=2"
+      ]
+    },
+    "session-unrelated-override": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "sessionBytes": 0
+      }
+    },
+    "empty-output": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 0,
+        "metadataBytes": 0
+      }
+    },
+    "empty-sessions": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "sessionBytes": 0
+      }
+    },
+    "create-marker": {
+      "exit": 0,
+      "value": null
+    },
+    "existing-marker": {
+      "exit": 0,
+      "value": null
+    },
+    "mixed-live-and-unmarked": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 1000001,
+        "metadataBytes": 37312
+      }
+    },
+    "metadata-tree": {
+      "exit": 0,
+      "value": 28928
+    },
+    "payload-equal": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 1000001,
+        "metadataBytes": 37312
+      }
+    },
+    "payload-under": {
+      "exit": 1
+    },
+    "metadata-equal": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 1000001,
+        "metadataBytes": 37312
+      }
+    },
+    "metadata-under": {
+      "exit": 1
+    },
+    "run-equal": {
+      "exit": 0,
+      "value": 28928
+    },
+    "run-under": {
+      "exit": 1
+    },
+    "aliased-parent": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 1000001,
+        "metadataBytes": 37312
+      }
+    },
+    "redirected-root": {
+      "exit": 1
+    },
+    "session-charges": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "sessionBytes": 8288
+      }
+    },
+    "session-equal": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "sessionBytes": 8288
+      }
+    },
+    "session-under": {
+      "exit": 1
+    },
+    "redirected-session": {
+      "exit": 1
+    },
+    "loose-app": {
+      "exit": 1
+    },
+    "fifo-metadata": {
+      "exit": 1
+    },
+    "linked-metadata": {
+      "exit": 1
+    },
+    "redirected-managed-run": {
+      "exit": 1
+    },
+    "unmarked-legacy-link": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 1000001,
+        "metadataBytes": 37312
+      }
+    },
+    "invalid-shard": {
+      "exit": 1
+    },
+    "invalid-name": {
+      "exit": 1
+    },
+    "wrong-prefix": {
+      "exit": 1
+    },
+    "non-regular-object": {
+      "exit": 1
+    },
+    "redirected-shard": {
+      "exit": 1
+    },
+    "linked-root-suffix-0": {
+      "exit": 1
+    },
+    "linked-root-suffix-1": {
+      "exit": 1
+    },
+    "linked-root-suffix-2": {
+      "exit": 1
+    },
+    "parent-normalization": {
+      "exit": 0,
+      "value": {
+        "message": "artifact capacity available",
+        "payloadBytes": 1000001,
+        "metadataBytes": 37312
+      }
+    },
+    "deep-low-fd": {
+      "levels": 108,
+      "softFdLimit": 48,
+      "metadataBytes": 14560
+    },
+    "concurrent-native-marker": {
+      "writers": 24,
+      "files": [
+        "artifact-format.json"
+      ]
+    }
+  },
+  "actualHostPreflight": {
+    "preflight": {
+      "reportedBytes": {
+        "message": "artifact capacity available",
+        "payloadBytes": 4003434496,
+        "metadataBytes": 91367040
+      },
+      "samplesMs": {
+        "frozen": [
+          874.969,
+          586.698,
+          564.627,
+          573.052,
+          585.093,
+          555.389
+        ],
+        "bridge": [
+          202.733,
+          208.401,
+          194.268,
+          189.115,
+          190.226,
+          202.33
+        ],
+        "native": [
+          133.158,
+          139.477,
+          140.504,
+          136.747,
+          139.712,
+          139.093
+        ]
+      },
+      "medianMs": {
+        "frozen": 579.072,
+        "bridge": 198.299,
+        "native": 139.285
+      }
+    },
+    "session-preflight": {
+      "reportedBytes": {
+        "message": "artifact capacity available",
+        "sessionBytes": 172243552
+      },
+      "samplesMs": {
+        "frozen": [
+          355.475,
+          95.118,
+          104.488,
+          102.237,
+          98.641,
+          99.44
+        ],
+        "bridge": [
+          82.904,
+          80.25,
+          67.992,
+          79.697,
+          76.619,
+          72.175
+        ],
+        "native": [
+          21.652,
+          21.726,
+          23.965,
+          22.813,
+          21.716,
+          20.513
+        ]
+      },
+      "medianMs": {
+        "frozen": 100.838,
+        "bridge": 78.158,
+        "native": 21.721
+      }
+    }
+  },
+  "hostMeasurement": "Six rotating invocations per implementation per command against the live SSD cache. All measurements used the same observed byte totals, with no concurrent VM session. Times include process startup. The bridge runs the existing Bun public entry and dispatches the scan to Rust.",
+  "recoveredEvidence": {
+    "failedCandidate": "f16d08df8dea464b211ddf02c3f53768cbb3c7ad",
+    "originalExchange": "compact-artifact-capacity-5FqrnuyO",
+    "recoveryExchange": "compact-capacity-recovery-EXba7FyX",
+    "manifestSha256": "3de69d94b9e729743ba90d7c697bfa991591a916f5ae3779e8e5382ec0be54f6",
+    "verifiedReceiptSha256": "a2747c2e5fca9cc213b6228d98793e4b82c24a28c273abdb428c04970c6eaddc",
+    "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "recovery": "The initial guest export stopped while reading a directory on the virtiofs mount. The frozen transport exported the preserved private evidence in a new directory, host verification confirmed its digest and the guest acknowledged it. Only then was the failed run\u2019s private scratch directory removed. The final candidate read the same shared mount and completed its own export.",
+    "initialFixtureSetup": "The initial private checkout omitted the agent-guide input needed by the eval CLI. The frozen and candidate workflow suites both stopped before their artifact cases. The final private checkout includes the original guide."
+  },
+  "method": "The guest ran the original budget functions, the Rust CLI and the remaining TypeScript API with the same fixture tree. A separate lstat-based observer calculated each expected charge. The focused Cargo route selects the VM workflow, maintenance and prepared-receipt suites. The native CLI checks ran without node, npm, Bun or tsc on PATH. Negative runs used only private, generated directories.",
+  "reproduce": [
+    "./scripts/mcu-cargo check --locked -p mcu-artifacts",
+    "./scripts/mcu-dev plan --crate mcu-artifacts",
+    "./scripts/mcu-dev artifacts preflight OUTPUT",
+    "./scripts/mcu-dev artifacts session-preflight SESSIONS",
+    "bun run vm verify --crate mcu-artifacts",
+    "From the implementation checkout, the private paired harness is under workspace/artifacts/mcu-compact-rust-migration/artifact-capacity. Its guest exchanges preserve the case scripts, exact inputs and independently verified artifact manifests.",
+    "For the exact independent numerical oracle, for each payload or metadata file sum max(st_size, st_blocks * 512). Include managed directory metadata for runs, exclude directory allocation inside the object store, and exclude the top-level sessions directory. The 108-level, 48-descriptor case uses the same formula."
+  ],
+  "remaining": "Guest export, restore, verification and acknowledgement still have TypeScript orchestration. This is intermediate migration evidence.",
+  "capacityCapture": {
+    "commit": "47de0dbed99e48cf8080edb7aed077b417054abd",
+    "exchange": "compact-artifact-capacity-NGB4xCLi",
+    "verifiedExportSha256": "4680e8684cafa5969872fb7c32ae00de33a8babcbe006a6ddeee188d6575458c",
+    "comparisonSha256": "b64d0cbada20dc6cf05ae6d4c0677efce4191b0fd1daed99310e96571cadfa5d",
+    "sharedMount": {
+      "message": "artifact capacity available",
+      "payloadBytes": 3942910464,
+      "metadataBytes": 71887360
+    },
+    "casesPassed": 64,
+    "sharedMarkerSha256": "89526297f9cf14764ddb13b4b8e4e2a6f51b21f6e558d1d646b324abee66ad2d",
+    "aggregateOutcome": "failed",
+    "reason": "All quota cases passed. The old and new workflow E2Es both expected mode 0755 while their input was created as 0700 under the harness umask. The follow-up sets the fixture mode explicitly and runs the original under 022 and the candidate under both 022 and 077."
+  },
+  "umaskChecks": {
+    "control": "022",
+    "native": [
+      "022",
+      "077"
+    ],
+    "privateUmaskResultSha256": "27faa8c10b8b629ed67cd11e61858cad91a750f7f23f164cb69a4fd59c1c3493",
+    "checksPerRun": 45,
+    "independentFileReadback": {
+      "frozen": {
+        "modes": [
+          "0o755",
+          "0o755"
+        ],
+        "contentSha256": "61ad551861c5abbb8ac36a66db414927ba65b1f6430892c5505dc013bf3f5864"
+      },
+      "native": {
+        "modes": [
+          "0o755",
+          "0o755"
+        ],
+        "contentSha256": "61ad551861c5abbb8ac36a66db414927ba65b1f6430892c5505dc013bf3f5864"
+      },
+      "native-077": {
+        "modes": [
+          "0o755",
+          "0o755"
+        ],
+        "contentSha256": "61ad551861c5abbb8ac36a66db414927ba65b1f6430892c5505dc013bf3f5864"
+      }
+    },
+    "socketPathSetup": "The private test checkout used a short guest path so closed.sock fit within the existing 104-byte Darwin Unix socket bound. In the earlier longer checkout both control and candidate correctly refused the long socket path before reaching the specific unsafe-link refusal under test. No restore path policy or assertion changed."
+  }
+}
