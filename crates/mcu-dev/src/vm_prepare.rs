@@ -1,9 +1,13 @@
 //! Public `vm prepare` and `vm check`: the host checks, the build and the preparation receipt.
 //! Neither action starts, stops or changes a guest. Every other action stays with the outer
 //! coordinator, whose commands, evidence files and messages this module reproduces.
+//!
+//! A checkout whose package entries are the standard ones is prepared without Bun or Node: the
+//! commands those entries stand for are started directly and the receipt is version 3. Any other
+//! checkout keeps the package commands behind `bun run` and the version 2 receipt.
 mod children;
 
-use super::{build_process, provenance, vm_lease::Lease};
+use super::{build_process, preparation_inputs, provenance, vm_lease::Lease};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
@@ -30,7 +34,8 @@ struct Session<'a> {
     sessions: &'a Path,
     directory: &'a Path,
     digest: &'a Value,
-    bun: &'a str,
+    /// The coordinator's Bun version. `None` when no JavaScript runtime takes part.
+    bun: Option<&'a str>,
     token: &'a str,
     steps: Vec<Step>,
 }
@@ -154,9 +159,29 @@ fn indented(compact: &str, mut depth: usize) -> String {
     out
 }
 
+type Commands = Vec<Vec<Vec<String>>>;
+
 impl Session<'_> {
+    /// One of the standard commands: a script of this checkout, or this driver.
+    fn direct(&self, words: &[String]) -> Result<Command> {
+        let script = words[0].strip_prefix("./");
+        let mut command = match script {
+            Some(script) => Command::new(self.root.join(script)),
+            None => Command::new(env::current_exe()?),
+        };
+        command.args(&words[1..]);
+        if script.is_none() {
+            command.arg("--source-checkout").arg(self.root);
+        }
+        Ok(command)
+    }
+
     /// Validate an earlier receipt, or run the five host steps and seal a new one.
-    fn prepare(&mut self, receipt: Option<&Path>) -> Result<(Reply, Option<u64>)> {
+    fn prepare(
+        &mut self,
+        receipt: Option<&Path>,
+        standard: Option<Commands>,
+    ) -> Result<(Reply, Option<u64>)> {
         if let Some(path) = receipt {
             let started = Instant::now();
             let reply: Reply =
@@ -166,20 +191,36 @@ impl Session<'_> {
             return Ok((reply, Some(ms)));
         }
         let inputs: Value = serde_json::from_slice(&self.receipt("inputs", json!({}))?)?;
-        // The package commands belong to the workflow root, so they stay behind `bun run`.
-        let package = |script: &str| {
-            let mut command = Command::new("bun");
-            command.args(["run", script]);
-            command
-        };
-        self.step("check", package("check:source"))?;
-        self.step("rust-check", package("check:rust"))?;
-        let mut eval = Command::new(env::current_exe()?);
-        eval.args(["check-eval", "--source-checkout"])
-            .arg(self.root);
-        self.step("eval-check", eval)?;
-        self.step("build", package("build"))?;
-        self.step("catalog-check", package("check:catalog"))?;
+        const STEPS: [&str; 5] = [
+            "check",
+            "rust-check",
+            "eval-check",
+            "build",
+            "catalog-check",
+        ];
+        if let Some(standard) = standard {
+            // Standard package entries: start what they stand for, without Bun or a shell.
+            for (name, lines) in STEPS.into_iter().zip(&standard) {
+                let commands = lines.iter().map(|words| self.direct(words));
+                let commands = commands.collect::<Result<_>>()?;
+                self.step(name, commands)?;
+            }
+        } else {
+            // Custom package commands belong to the workflow root, so they stay behind `bun run`.
+            let package = |script: &str| {
+                let mut command = Command::new("bun");
+                command.args(["run", script]);
+                vec![command]
+            };
+            self.step("check", package("check:source"))?;
+            self.step("rust-check", package("check:rust"))?;
+            let mut eval = Command::new(env::current_exe()?);
+            eval.args(["check-eval", "--source-checkout"])
+                .arg(self.root);
+            self.step("eval-check", vec![eval])?;
+            self.step("build", package("build"))?;
+            self.step("catalog-check", package("check:catalog"))?;
+        }
         let sealed = self.receipt("seal", json!({ "inputs": inputs, "steps": self.steps }))?;
         let reply: Reply = serde_json::from_slice(&sealed)?;
         println!(
@@ -201,7 +242,19 @@ pub(super) fn run(root: &Path, version: &str, action: &str, args: &[String]) -> 
     let request = request(version, args)?;
     // A signal must end the session through the code below, or the lease would be left behind.
     build_process::install_signals()?;
-    let bun = children::coordinator_bun()?;
+    let standard = match request.receipt {
+        None => preparation_inputs::standard_commands(root)?,
+        Some(_) => None,
+    };
+    let bun = match (&request.receipt, &standard) {
+        // Standard commands are started directly: no JavaScript runtime is needed or reported.
+        (None, Some(_)) => None,
+        // Custom package commands run behind Bun, and the version 2 receipt binds its version.
+        (None, None) => Some(children::coordinator_bun()?),
+        // A version 2 receipt can only be verified with Bun. A version 3 receipt needs none,
+        // so its absence is not an error here: the receipt command refuses if it must.
+        (Some(_), _) => children::coordinator_bun().ok(),
+    };
     let sessions = env::home_dir()
         .context("missing home directory")?
         .join("Library/Caches/mcu-vm/sessions");
@@ -221,11 +274,11 @@ pub(super) fn run(root: &Path, version: &str, action: &str, args: &[String]) -> 
         sessions: &sessions,
         directory: &directory,
         digest: &source["digest"],
-        bun: &bun,
+        bun: bun.as_deref(),
         token: &lease.token,
         steps: Vec::new(),
     };
-    let attempt = session.prepare(request.receipt.as_deref());
+    let attempt = session.prepare(request.receipt.as_deref(), standard);
     let mut failure = attempt
         .as_ref()
         .err()

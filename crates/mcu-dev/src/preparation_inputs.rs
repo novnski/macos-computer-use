@@ -1,4 +1,5 @@
 //! The version-2 receipt hashes JSON records in the frozen coordinator's field and UTF-16 order.
+//! The version-3 receipt names its tools as typed data and involves no JavaScript runtime.
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -16,6 +17,70 @@ use std::{
 pub(super) struct Inputs {
     pub dependencies_digest: String,
     pub tools_digest: String,
+}
+/// One native compiler as it resolves in the checkout: the file that runs and, when an installed
+/// package ships it, that package. A replacement placed in `.bin` has no package.
+#[derive(Serialize, Deserialize, PartialEq)]
+pub(super) struct Compiler {
+    name: String,
+    path: PathBuf,
+    sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    package: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+}
+/// What a version-3 receipt binds in place of the version-2 tools digest. No field names Bun or
+/// Node: neither takes part in a native preparation.
+#[derive(Serialize, Deserialize, PartialEq)]
+pub(super) struct NativeTools {
+    toolchain: String,
+    platform: String,
+    architecture: String,
+    rust: String,
+    cargo: String,
+    compilers: Vec<Compiler>,
+    /// Each build variable with the sha256 of its value, so no value is written out.
+    environment: Vec<(String, Option<String>)>,
+}
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NativeInputs {
+    pub dependencies_digest: String,
+    pub tools: NativeTools,
+}
+
+/// The package entries of a standard checkout, by the check each one serves.
+const STANDARD: [(&str, &str); 5] = [
+    ("check:source", "./scripts/mcu-dev check-source"),
+    (
+        "check:rust",
+        "./scripts/mcu-cargo fmt --all -- --check && ./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
+    ),
+    // The evaluation check has no package entry: the driver runs it.
+    ("", "mcu-dev check-eval"),
+    ("build", "./scripts/mcu-dev build"),
+    ("check:catalog", "./scripts/mcu-dev check-catalog"),
+];
+/// The commands behind the five checks, in receipt order, each as argument lists that run one
+/// after another. `None` unless every package entry is exactly the standard one: only then is
+/// starting these commands directly the same as running the package entry.
+pub(super) fn standard_commands(root: &Path) -> Result<Option<Vec<Vec<Vec<String>>>>> {
+    let package = match fs::read(root.join("package.json")) {
+        Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    let standard = STANDARD
+        .iter()
+        .all(|(entry, line)| entry.is_empty() || package["scripts"][entry] == *line);
+    Ok(standard.then(|| {
+        let words = |command: &str| command.split(' ').map(str::to_owned).collect();
+        STANDARD
+            .iter()
+            .map(|(_, line)| line.split(" && ").map(words).collect())
+            .collect()
+    }))
 }
 
 pub(super) fn digest(value: &impl Serialize) -> Result<String> {
@@ -178,18 +243,8 @@ pub(super) fn dependencies(root: &Path) -> Result<String> {
     }
     Ok(hex::encode(hash.finalize()))
 }
-pub(super) fn tools(root: &Path, bun: &str, architecture: &str) -> Result<String> {
-    #[derive(Serialize)]
-    struct Toolchain<'a> {
-        bun: &'a str,
-        platform: &'static str,
-        architecture: &'a str,
-        node: String,
-        rust: String,
-        cargo: String,
-        environment: Vec<(&'static str, Option<String>)>,
-    }
-    let environment = [
+fn environment() -> Vec<(&'static str, Option<String>)> {
+    [
         "MACOS_COMPUTER_USE_UNIVERSAL",
         "MACOS_COMPUTER_USE_SIGNING_IDENTITY",
         "MACOS_COMPUTER_USE_NODE_PATH",
@@ -203,7 +258,19 @@ pub(super) fn tools(root: &Path, bun: &str, architecture: &str) -> Result<String
     ]
     .into_iter()
     .map(|name| (name, env::var(name).ok()))
-    .collect();
+    .collect()
+}
+pub(super) fn tools(root: &Path, bun: &str, architecture: &str) -> Result<String> {
+    #[derive(Serialize)]
+    struct Toolchain<'a> {
+        bun: &'a str,
+        platform: &'static str,
+        architecture: &'a str,
+        node: String,
+        rust: String,
+        cargo: String,
+        environment: Vec<(&'static str, Option<String>)>,
+    }
     ensure!(
         matches!(architecture, "arm64" | "x64"),
         "invalid coordinator architecture"
@@ -215,7 +282,67 @@ pub(super) fn tools(root: &Path, bun: &str, architecture: &str) -> Result<String
         node: version(root, "node", &["--version"])?,
         rust: version(root, "rustc", &["--version", "--verbose"])?,
         cargo: version(root, "cargo", &["--version"])?,
-        environment,
+        environment: environment(),
+    })
+}
+/// The installed package that ships `binary`, read from the nearest manifest inside its package.
+fn shipped_by(binary: &Path) -> Option<(String, String)> {
+    for directory in binary.ancestors().skip(1) {
+        if directory
+            .file_name()
+            .is_some_and(|name| name == "node_modules" || name == ".bin")
+        {
+            return None;
+        }
+        if let Ok(bytes) = fs::read(directory.join("package.json")) {
+            let manifest: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+            let text = |key: &str| manifest[key].as_str().map(str::to_owned);
+            return text("name").zip(text("version"));
+        }
+    }
+    None
+}
+/// The tools of a native preparation, each identified by what actually runs.
+pub(super) fn native_tools(root: &Path, architecture: &str) -> Result<NativeTools> {
+    use crate::host_tools::Tool;
+    ensure!(
+        matches!(architecture, "arm64" | "x64"),
+        "invalid coordinator architecture"
+    );
+    let compiler = |name: &str, tool: Tool| -> Result<Compiler> {
+        let path = tool.binary(root)?;
+        let (package, version) = shipped_by(&path).unzip();
+        Ok(Compiler {
+            name: name.to_owned(),
+            sha256: file_hash(&path, true)?.0,
+            path,
+            package,
+            version,
+        })
+    };
+    Ok(NativeTools {
+        toolchain: "native".to_owned(),
+        platform: "darwin".to_owned(),
+        architecture: architecture.to_owned(),
+        rust: version(root, "rustc", &["--version", "--verbose"])?,
+        cargo: version(root, "cargo", &["--version"])?,
+        compilers: vec![
+            compiler("typescript", Tool::Typescript)?,
+            compiler("biome", Tool::Biome)?,
+        ],
+        environment: environment()
+            .into_iter()
+            .map(|(name, value)| {
+                let hashed = value.map(|text| crate::provenance::sha256(text.as_bytes()));
+                (name.to_owned(), hashed)
+            })
+            .collect(),
+    })
+}
+pub(super) fn native(root: &Path, architecture: &str) -> Result<NativeInputs> {
+    Ok(NativeInputs {
+        dependencies_digest: dependencies(root)?,
+        tools: native_tools(root, architecture)?,
     })
 }
 pub(super) fn collect(root: &Path, bun: &str, architecture: &str) -> Result<Inputs> {

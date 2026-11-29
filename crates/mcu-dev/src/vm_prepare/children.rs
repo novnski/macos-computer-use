@@ -171,7 +171,11 @@ impl Session<'_> {
     pub(super) fn receipt(&self, operation: &str, mut body: Value) -> Result<Vec<u8>> {
         body["directory"] = json!(self.directory);
         body["sourceDigest"] = json!(self.digest);
-        body["bun"] = json!(self.bun);
+        // Without a Bun version the receipt command works natively and names no JavaScript runtime.
+        match self.bun {
+            Some(bun) => body["bun"] = json!(bun),
+            None => body["toolchain"] = json!("native"),
+        }
         body["architecture"] = json!(architecture());
         let mut command = Command::new(env::current_exe()?);
         command
@@ -194,8 +198,9 @@ impl Session<'_> {
         Ok(done.stdout)
     }
 
-    /// Run one host step into its log. The evidence budget is read every two seconds.
-    pub(super) fn step(&mut self, name: &'static str, mut command: Command) -> Result<()> {
+    /// Run one host step into its log. The evidence budget is read every two seconds. A step
+    /// with several commands runs them in order and stops at the first that fails.
+    pub(super) fn step(&mut self, name: &'static str, commands: Vec<Command>) -> Result<()> {
         ensure!(
             build_process::cancellation().is_none(),
             "Session interrupted"
@@ -203,33 +208,42 @@ impl Session<'_> {
         let log = self.directory.join(format!("{name}.log"));
         println!("{name} → {}", log.display());
         let output = fs::File::create(&log)?;
-        self.environment(&mut command)
-            .env("MCU_HOST_CHECK_ARCH", architecture())
-            .env("MCU_NATIVE_DISTRIBUTION_SESSION", "")
-            .stdin(Stdio::null())
-            .stdout(output.try_clone()?)
-            .stderr(output)
-            .process_group(0);
-        if name == "build" {
-            command.env("MCU_PRODUCT_BUILD_PHASE_DIRECTORY", self.directory);
-        }
         let started = Instant::now();
-        let mut child = command
-            .spawn()
-            .with_context(|| format!("start {}", command.get_program().display()))?;
-        let (mut next, mut budget) = (started + BUDGET_INTERVAL, None);
-        let status = wait(&mut child, || {
-            if budget.is_none() && Instant::now() >= next {
-                next = Instant::now() + BUDGET_INTERVAL;
-                budget = mcu_artifacts::run_metadata(self.directory)
-                    .err()
-                    .map(|error| format!("{error:#}"));
+        let (mut next, mut budget, mut exit) = (started + BUDGET_INTERVAL, None, 0);
+        for mut command in commands {
+            // A signal between two commands must not let the step count as passed.
+            if let Some(signal) = build_process::cancellation() {
+                exit = signal;
             }
-            budget.is_some()
-                || started.elapsed() >= STEP_LIMIT
-                || build_process::cancellation().is_some()
-        })?;
-        let exit = code(status);
+            if exit != 0 || budget.is_some() {
+                break;
+            }
+            self.environment(&mut command)
+                .env("MCU_HOST_CHECK_ARCH", architecture())
+                .env("MCU_NATIVE_DISTRIBUTION_SESSION", "")
+                .stdin(Stdio::null())
+                .stdout(output.try_clone()?)
+                .stderr(output.try_clone()?)
+                .process_group(0);
+            if name == "build" {
+                command.env("MCU_PRODUCT_BUILD_PHASE_DIRECTORY", self.directory);
+            }
+            let mut child = command
+                .spawn()
+                .with_context(|| format!("start {}", command.get_program().display()))?;
+            let status = wait(&mut child, || {
+                if budget.is_none() && Instant::now() >= next {
+                    next = Instant::now() + BUDGET_INTERVAL;
+                    budget = mcu_artifacts::run_metadata(self.directory)
+                        .err()
+                        .map(|error| format!("{error:#}"));
+                }
+                budget.is_some()
+                    || started.elapsed() >= STEP_LIMIT
+                    || build_process::cancellation().is_some()
+            })?;
+            exit = code(status);
+        }
         self.steps.push(Step {
             name,
             exit,

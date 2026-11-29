@@ -1,6 +1,7 @@
-//! Seal and revalidate the v2 evidence consumed by the VM coordinator.
+//! Seal and revalidate the evidence consumed by the VM coordinator. Version 2 binds the Bun and
+//! Node that ran the package commands. Version 3 binds a native preparation, which ran none.
 use crate::{
-    preparation_inputs::{self as inputs, Inputs, digest, file_hash},
+    preparation_inputs::{self as inputs, Inputs, NativeInputs, digest, file_hash},
     provenance, upgrade_inputs,
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -25,6 +26,7 @@ const RUST_MANIFEST: &str = "Contents/Resources/rust-build-manifest.json";
 const SUPPORT: &str = "e2e-support-manifest.json";
 const PROVENANCE: &str = "build-provenance.json";
 const RECEIPT: &str = "prepared.json";
+const INVALID: &str = "Prepared receipt is invalid or belongs to another checkout";
 
 #[derive(Serialize)]
 struct WorkerFile {
@@ -44,7 +46,11 @@ struct Build {
     rust_manifest_sha256: String,
     sdk: String,
     swift: String,
-    bun: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bun: Option<String>,
+    /// Present only when no JavaScript runtime took part in the preparation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    toolchain: Option<&'static str>,
     worker_files: Vec<WorkerFile>,
 }
 #[derive(Deserialize)]
@@ -73,6 +79,17 @@ struct Evidence {
     #[serde(flatten)]
     step: Step,
     sha256: String,
+    /// Version 3 only: the argument lists that were started for this check.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    command: Option<Vec<Vec<String>>>,
+}
+/// What a receipt binds besides source, outputs and checks: version 2 its tools digest, version 3
+/// its typed tools.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+enum Bound {
+    Legacy(Inputs),
+    Native(NativeInputs),
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,7 +99,7 @@ struct Prepared {
     source_digest: String,
     build_digest: String,
     #[serde(flatten)]
-    inputs: Inputs,
+    inputs: Bound,
     checks: Vec<Evidence>,
 }
 #[derive(Serialize)]
@@ -132,7 +149,8 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<WorkerFile>) -> Result<()> {
 }
 
 // JSON.stringify's key order is part of the v2 digest; keep named struct fields in wire order.
-fn capture(root: &Path, expected: &str, bun: &str) -> Result<Capture> {
+// Without a Bun version the provenance is the native one: version 2, no `bun` field.
+fn capture(root: &Path, expected: &str, bun: Option<&str>) -> Result<Capture> {
     let app = root.join(APP);
     physical_directory(&root.join("build"))?;
     physical_directory(&app)?;
@@ -191,13 +209,14 @@ fn capture(root: &Path, expected: &str, bun: &str) -> Result<Capture> {
         "Source changed during verification/build"
     );
     let value = Build {
-        version: 1,
+        version: if bun.is_some() { 1 } else { 2 },
         source_digest: expected.to_owned(),
         support_manifest_sha256: provenance::sha256(&support),
         rust_manifest_sha256: provenance::sha256(&manifest),
         sdk: inputs::version(root, "xcrun", &["--show-sdk-path"])?,
         swift: inputs::version(root, "xcrun", &["swiftc", "--version"])?,
-        bun: bun.to_owned(),
+        bun: bun.map(str::to_owned),
+        toolchain: bun.is_none().then_some("native"),
         worker_files: files,
     };
     Ok(Capture {
@@ -273,10 +292,18 @@ fn publish(dir: &Path, c: &Capture, receipt: Option<&Prepared>) -> Result<()> {
     }
     Ok(())
 }
-fn seal(root: &Path, dir: &Path, source: &str, bun: &str, data: &Value) -> Result<Success> {
+fn seal(root: &Path, dir: &Path, source: &str, bun: Option<&str>, data: &Value) -> Result<Success> {
     let mut steps: Vec<Step> = serde_json::from_value(data["steps"].clone())?;
+    // Without Bun only the standard package commands can have been started.
+    let commands = match bun {
+        Some(_) => None,
+        None => Some(
+            inputs::standard_commands(root)?
+                .context("A native preparation needs the standard package commands")?,
+        ),
+    };
     let mut checks = Vec::new();
-    for name in CHECKS {
+    for (index, name) in CHECKS.into_iter().enumerate() {
         let i = steps
             .iter()
             .position(|s| s.name == name)
@@ -284,23 +311,27 @@ fn seal(root: &Path, dir: &Path, source: &str, bun: &str, data: &Value) -> Resul
         let step = steps.remove(i);
         ensure!(step.exit == 0, "Cannot prepare without a successful {name}");
         let sha256 = file_hash(&step.log, true)?.0;
-        checks.push(Evidence { step, sha256 });
+        checks.push(Evidence {
+            step,
+            sha256,
+            command: commands.as_ref().map(|all| all[index].clone()),
+        });
     }
-    let before: Inputs = serde_json::from_value(data["inputs"].clone())?;
+    let before: Bound = serde_json::from_value(data["inputs"].clone())?;
     let c = capture(root, source, bun)?;
-    let current = inputs::collect(
-        root,
-        bun,
-        data["architecture"]
-            .as_str()
-            .context("missing coordinator architecture")?,
-    )?;
+    let architecture = data["architecture"]
+        .as_str()
+        .context("missing coordinator architecture")?;
+    let current = match bun {
+        Some(bun) => Bound::Legacy(inputs::collect(root, bun, architecture)?),
+        None => Bound::Native(inputs::native(root, architecture)?),
+    };
     ensure!(
         current == before,
         "Dependencies/toolchain changed during preparation"
     );
     let r = Prepared {
-        version: 2,
+        version: if bun.is_some() { 2 } else { 3 },
         checkout: root.into(),
         source_digest: source.into(),
         build_digest: digest(&c.value)?,
@@ -317,35 +348,63 @@ fn reuse(
     root: &Path,
     dir: &Path,
     source: &str,
-    bun: &str,
+    bun: Option<&str>,
     path: &Path,
     architecture: &str,
 ) -> Result<Success> {
     let bytes = regular_bytes(path, Some(64 * 1024))?;
-    let r: Prepared = serde_json::from_slice(&bytes)
-        .context("Prepared receipt is invalid or belongs to another checkout")?;
+    let r: Prepared = serde_json::from_slice(&bytes).context(INVALID)?;
+    let native = matches!(r.inputs, Bound::Native(_));
     ensure!(
-        r.version == 2 && r.checkout == root && r.checks.len() == CHECKS.len(),
-        "Prepared receipt is invalid or belongs to another checkout"
+        r.version == if native { 3 } else { 2 }
+            && r.checkout == root
+            && r.checks.len() == CHECKS.len(),
+        INVALID
     );
     ensure!(
         r.source_digest == source,
         "Source changed since preparation; run vm prepare again"
     );
-    for (check, name) in r.checks.iter().zip(CHECKS) {
+    // A version 3 receipt must name exactly the commands this checkout's package entries stand for.
+    let commands = match native {
+        true => Some(inputs::standard_commands(root)?.context(
+            "Prepared receipt needs the standard package commands; run vm prepare again",
+        )?),
+        false => None,
+    };
+    for (index, (check, name)) in r.checks.iter().zip(CHECKS).enumerate() {
         ensure!(
             check.step.name == name
                 && check.step.exit == 0
+                && commands
+                    .as_ref()
+                    .is_none_or(|all| check.command.as_ref() == Some(&all[index]))
                 && file_hash(&check.step.log, true).is_ok_and(|(h, _)| h == check.sha256),
             "Prepared {name} evidence is missing or changed"
         );
     }
+    let (bun, dependencies) = match &r.inputs {
+        // Version 3 names no JavaScript runtime, so a caller's Bun is not part of what it binds.
+        Bound::Native(bound) => {
+            ensure!(
+                inputs::native_tools(root, architecture)? == bound.tools,
+                "Toolchain/configuration changed since preparation"
+            );
+            (None, &bound.dependencies_digest)
+        }
+        Bound::Legacy(bound) => {
+            let bun = bun.context(
+                "This version 2 receipt binds the Bun and Node that prepared it, and Bun is not available to verify it; run vm prepare again",
+            )?;
+            ensure!(
+                inputs::tools(root, bun, architecture)? == bound.tools_digest,
+                "Toolchain/configuration changed since preparation"
+            );
+            (Some(bun), &bound.dependencies_digest)
+        }
+    };
     ensure!(
-        inputs::tools(root, bun, architecture)? == r.inputs.tools_digest,
-        "Toolchain/configuration changed since preparation"
-    );
-    ensure!(
-        inputs::dependencies(root)? == r.inputs.dependencies_digest,
+        inputs::dependencies(root)? == *dependencies,
         "Dependencies changed since preparation; run vm prepare again"
     );
     let c = capture(root, source, bun)
@@ -400,7 +459,13 @@ pub(super) fn run(root: &Path, operation: &str) -> Result<()> {
             .as_str()
             .with_context(|| format!("missing preparation {k}"))
     };
+    // A native session sends `toolchain: "native"` and no Bun version. A receipt being reused
+    // decides for itself whether it needs one.
+    let native = data["toolchain"] == "native";
     let value = match operation {
+        "inputs" if native => {
+            serde_json::to_string(&inputs::native(root, string("architecture")?)?)?
+        }
         "inputs" => serde_json::to_string(&inputs::collect(
             root,
             string("bun")?,
@@ -414,7 +479,11 @@ pub(super) fn run(root: &Path, operation: &str) -> Result<()> {
                 serde_json::to_string(&last(&dir)?)?
             } else {
                 let source = string("sourceDigest")?;
-                let bun = string("bun")?;
+                let bun = match operation {
+                    "reuse" => data["bun"].as_str(),
+                    _ if native => None,
+                    _ => Some(string("bun")?),
+                };
                 match operation {
                     "seal" => serde_json::to_string(&seal(root, &dir, source, bun, &data)?)?,
                     "reuse" => serde_json::to_string(&reuse(
