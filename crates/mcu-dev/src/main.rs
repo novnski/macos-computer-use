@@ -6,9 +6,12 @@ mod check_catalog;
 mod check_sources;
 mod clipboard_fixture;
 mod contract;
+mod eval_catalog;
 mod eval_iteration;
 mod eval_report;
+mod eval_selection;
 mod eval_spend;
+mod eval_task_list;
 mod guest_distribution;
 mod guest_helper;
 mod historical_inventory;
@@ -54,7 +57,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
-mcu-dev eval-spend (JSON request on stdin)\n\
+mcu-dev eval-catalog | eval-selection | eval-spend | eval-task-list (JSON request on stdin)\n\
 mcu-dev eval-iteration plan | analyze | events | status | commands [options]\n\
 mcu-dev eval-report --round NAME --out DIR [--previous REPORT] RUN_DIR...\n\
 mcu-dev build-support [--prepare-previous REF]\n\

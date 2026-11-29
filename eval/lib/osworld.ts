@@ -6,9 +6,10 @@
 // under sandbox-exec, which allows file writes only in the episode's own folder.
 import { spawn } from "node:child_process";
 import { createWriteStream, existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { offlineNative } from "./offline-native.js";
 import { execLocal, type Guest } from "./vm.js";
 
 /** Both live in the checkout that runs the runner and are gitignored: `bun eval/runner.ts
@@ -88,12 +89,10 @@ export async function setupOsworld(root: string, log: (line: string) => void) {
 export async function unsupportedTasks(
   root: string,
 ): Promise<Record<string, string>> {
-  const path = resolve(root, "eval/osworld/unsupported.json");
-  if (!existsSync(path)) return {};
-  const listed = JSON.parse(await readFile(path, "utf8")) as {
-    tasks: Record<string, string>;
-  };
-  return listed.tasks;
+  return offlineNative<Record<string, string>>("eval-task-list", {
+    operation: "unsupported",
+    root,
+  });
 }
 
 /** File writes only below `directory` (the episode's folder, which also holds TMPDIR). */

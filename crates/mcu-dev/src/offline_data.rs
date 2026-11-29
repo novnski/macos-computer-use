@@ -7,7 +7,10 @@ type Operation = fn(Value) -> Result<Value>;
 
 pub(super) fn command(name: &str) -> Option<Operation> {
     Some(match name {
+        "eval-catalog" => super::eval_catalog::run,
+        "eval-selection" => super::eval_selection::run,
         "eval-spend" => super::eval_spend::run,
+        "eval-task-list" => super::eval_task_list::run,
         _ => return None,
     })
 }

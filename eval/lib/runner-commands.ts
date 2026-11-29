@@ -1,9 +1,8 @@
 // Read-only runner commands: neither boots a VM, builds, nor calls a model.
 import { resolve } from "node:path";
 import { offlineNative } from "./offline-native.js";
-import { unsupportedTasks } from "./osworld.js";
 import { benchmarkLedgerPath } from "./spend.js";
-import { excludedTasks, loadMacArena, selectTasks } from "./tasks.js";
+import type { SkippedTask } from "./tasks.js";
 
 type Flag = (name: string) => string | undefined;
 
@@ -14,28 +13,42 @@ export const benchmarkFamily = (suite: string) =>
       ? "macosworld"
       : "macarena";
 
-/** What a run would select and leave out. */
+type TaskList = {
+  suite: string;
+  catalogued: number;
+  runnable: number;
+  selected: string[];
+  excluded: SkippedTask[];
+};
+
+/** What a run would select and leave out, decided by the developer driver (`eval-task-list`). */
 export async function tasksCommand(root: string, flag: Flag) {
-  const suite = flag("suite") ?? "macarena";
-  const selection = selectTasks(
-    await loadMacArena(
-      resolve(flag("base") ?? resolve(root, "eval/vendor/MacArena")),
-    ),
-    {
-      family: benchmarkFamily(suite),
-      excluded: await excludedTasks(root, flag("exclusions")),
-      unsupported: await unsupportedTasks(root),
-      only: flag("tasks")?.split(","),
-    },
-  );
+  const listed = offlineNative<TaskList>("eval-task-list", {
+    operation: "tasks",
+    root,
+    suite: flag("suite"),
+    base: resolve(flag("base") ?? resolve(root, "eval/vendor/MacArena")),
+    exclusions: flag("exclusions"),
+    tasks: flag("tasks"),
+  });
+  // The printed keys keep the runner's order, whatever order the driver wrote them in.
   console.log(
     JSON.stringify(
       {
-        suite,
-        catalogued: selection.catalogued,
-        runnable: selection.runnable,
-        selected: selection.selected.map((task) => task.id),
-        excluded: selection.skipped,
+        suite: listed.suite,
+        catalogued: listed.catalogued,
+        runnable: listed.runnable,
+        selected: listed.selected,
+        excluded: listed.excluded.map(
+          ({ id, family, source, reason, decision, restore }) => ({
+            id,
+            family,
+            source,
+            reason,
+            decision,
+            restore,
+          }),
+        ),
       },
       null,
       2,
