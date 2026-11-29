@@ -7,7 +7,7 @@ code discovery, implementation, verification and recovery from routine failures.
 Ask the requester when a product decision changes the outcome or an action needs
 their authorization. Routine choices of files, crates and suites belong to the agent.
 In a fresh clone, enable the [tracked commit hook](.githooks/README.md) with
-`git config --local core.hooksPath .githooks`. Run `bun run check:staged-size`
+`git config --local core.hooksPath .githooks`. Run `./scripts/mcu-dev check-staged-size`
 on the staged changes before committing.
 
 1. Identify the observable behavior that must change and the failure that would prove
@@ -79,7 +79,7 @@ Never clone/pull/create a VM during routine testing or recovery.
 
 1. Finish the coding session and its source/static checks first. Use Bun/TypeScript, Swift
    and the existing Rust workspace/build tools. No unit tests; use the native fixture E2Es.
-   Read [Rust cache policy](docs/features/rust-build-cache.md). Use `python3 scripts/cargo.py
+   Read [Rust cache policy](docs/features/rust-build-cache.md). Use `./scripts/mcu-cargo
    check --locked -p <changed-crate>` in the edit loop, `bun run build:rust` for workspace
    builds and `bun run check:rust` for lint. They queue across linked worktrees and prefer installed `huacnlee/cargo`, sharing
    its SSD-backed compiler store while preserving checkout binary paths. Never bypass the guard, share a mutable

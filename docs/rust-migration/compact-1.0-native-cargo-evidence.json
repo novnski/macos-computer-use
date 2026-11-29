@@ -1,0 +1,265 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "90a79d52bbd0f75b52e58f88f49e609d915e865b",
+  "obligations": [
+    "build:rust",
+    "build:status",
+    "build:gc",
+    "check:rust",
+    "staged-size standalone compilation",
+    "guarded metadata",
+    "build-accounting",
+    "rust-build-cache (explicit)"
+  ],
+  "entryPoint": "./scripts/mcu-cargo",
+  "nativeOwner": "mcu-cargo; also embedded in the guest mcu-dev",
+  "sourceCompatibility": "scripts/cargo.py forwards older callers to the native executable. The normal developer build and Git hook run without Python. Original policy is pinned at baselineCommit.",
+  "frozenGuardSha256": "3eaea3f2960a65816846966c0ddfae80ebaa5f90afd12fb4ae2ef30772b0a10c",
+  "nativeBootstrapBytes": 583968,
+  "host": {
+    "coldStatusWhileBuildLocked": {
+      "seconds": 1.7612810410209931,
+      "queueRefusal": 75,
+      "ownerPreserved": true
+    },
+    "forkStatus": {
+      "seconds": {
+        "frozen": 0.8926839170162566,
+        "native": 0.50465587497456
+      },
+      "matchedAllStaticFields": true,
+      "differingFields": [
+        "freeBytes"
+      ],
+      "backend": "huacnlee/cargo",
+      "rows": 4
+    },
+    "stockStatus": {
+      "seconds": {
+        "frozen": 0.8382494999677874,
+        "native": 0.4567758750054054
+      },
+      "matchedAllStaticFields": true,
+      "differingFields": [
+        "freeBytes"
+      ],
+      "backend": "legacy",
+      "rows": 4
+    },
+    "bad-cache": 2,
+    "bad-wait": 2,
+    "bad-reserve": 2,
+    "target-env": 2,
+    "target-arg": 2,
+    "bad-command": 2,
+    "compilerReport": {
+      "backend": "huacnlee/cargo",
+      "exit": 0,
+      "args": [
+        "check",
+        "--locked",
+        "-p",
+        "mcu-staged-size"
+      ]
+    },
+    "cleanBuild": {
+      "manifestSha256": "792d474e2a65839489f04caaf7ac09e2b8fa343a371f24acb318755f4ff678db",
+      "supportFiles": 8,
+      "productExecutables": 6,
+      "upgradeInputs": {
+        "commit": "1441c4bde7561a6a881bd616e067177ec6c23b2e",
+        "prepared": false,
+        "ref": "origin/main",
+        "selectedBy": "merge-base",
+        "skipped": "adhoc-candidate"
+      }
+    },
+    "workspace-build": {
+      "command": [
+        "./scripts/mcu-cargo",
+        "build",
+        "--workspace",
+        "--locked"
+      ],
+      "exit": 0,
+      "backend": "huacnlee/cargo",
+      "receiptSha256": "2681b319d061eaa71e875313fccd8fcd3e47d5703e3f90ac69ae2fe1cdd348ca"
+    },
+    "workspace-clippy": {
+      "command": [
+        "./scripts/mcu-cargo",
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--locked",
+        "--",
+        "-D",
+        "warnings"
+      ],
+      "exit": 0,
+      "backend": "huacnlee/cargo",
+      "receiptSha256": "6633a1aa7eca846648c9154c13844f9b76052f1f58ad9a2d5d8306efd0cc773c"
+    }
+  },
+  "coldHost": {
+    "commit": "90a79d52bbd0f75b52e58f88f49e609d915e865b",
+    "queuedBootstrapCancellation": 143,
+    "remainingOwnedGroupMembers": 0,
+    "changedInputsExit": 2,
+    "staleExecutablePublished": false,
+    "coldRecovery": true,
+    "callerUmask": "022",
+    "hookMode": "0o755"
+  },
+  "cleanBuildExcludedTools": [
+    "node",
+    "bun",
+    "npm",
+    "tsc",
+    "python3",
+    "python",
+    "shasum"
+  ],
+  "collection": {
+    "frozen": {
+      "cache": "Library/Caches/macos-computer-use/rust/c489d9b27837453a",
+      "receiptKeys": [
+        "action_store",
+        "byte_accounting",
+        "dry_run",
+        "generated",
+        "incremental",
+        "incremental_max_bytes",
+        "max_bytes",
+        "max_total_bytes",
+        "target_max_bytes",
+        "targets",
+        "version"
+      ],
+      "backend": "legacy"
+    },
+    "native": {
+      "cache": "Library/Caches/macos-computer-use/rust/c489d9b27837453a",
+      "receiptKeys": [
+        "action_store",
+        "byte_accounting",
+        "dry_run",
+        "generated",
+        "incremental",
+        "incremental_max_bytes",
+        "max_bytes",
+        "max_total_bytes",
+        "target_max_bytes",
+        "targets",
+        "version"
+      ],
+      "backend": "legacy"
+    }
+  },
+  "statusTimings": {
+    "sha": "90a79d52bbd0f75b52e58f88f49e609d915e865b",
+    "seconds": {
+      "native": [
+        0.4585,
+        0.453,
+        0.5247,
+        0.479,
+        0.5826
+      ],
+      "baseline": [
+        0.8429,
+        1.0035,
+        0.813,
+        0.8395,
+        0.9281
+      ]
+    },
+    "medianSeconds": {
+      "native": 0.479,
+      "baseline": 0.8429
+    },
+    "differingFields": [
+      [
+        "freeBytes"
+      ],
+      [
+        "freeBytes"
+      ],
+      [
+        "freeBytes"
+      ],
+      [
+        "paths",
+        "totalBytes",
+        "freeBytes"
+      ],
+      [
+        "paths",
+        "totalBytes",
+        "freeBytes"
+      ]
+    ],
+    "backend": "huacnlee/cargo",
+    "sharedBytesLast": 6533956704
+  },
+  "performanceBoundary": "Five alternating warmed status queries against the same actual shared store, measured at the CLI. These are not full product build timings.",
+  "guest": {
+    "name": "mcu-macos-27",
+    "stopped": true,
+    "packageSupportSha256": "38120509b68be6c6e7025b59b0e7ffa9ad5bd2395a74e8fbef262dee2e722103",
+    "transferManifestSha256": "f9dc76b8f6b5513e99632d578a09047a1741005336bd1ec5b190574aa9361f9d",
+    "artifactManifestSha256": "b80e01711a6d79510d797953338c3a356384e2727a30e96ebcd8814daf024f08",
+    "cacheSuite": {
+      "checks": [
+        "cross-worktree cache restoration",
+        "changed source and independent binary ownership",
+        "compiler exit 101 preserved without retry",
+        "invalid waiting and target overrides rejected",
+        "aggregate worktree storage refuses sparse oversize",
+        "symlink target refused",
+        "cache collection preserves checkout outputs",
+        "zero-timeout and queued cancellation preserve owner",
+        "queued worktree starts after owner releases",
+        "admitted cancellation releases compiler group and lock",
+        "SIGKILL parent leaves admission locked until compiler descendants exit",
+        "explicit plain Cargo fallback remains guarded"
+      ],
+      "commandExits": {
+        "0": 21,
+        "101": 1,
+        "2": 6,
+        "75": 3
+      },
+      "comparedCommands": 31,
+      "frozenReceiptSha256": "cb2fc8d3fa48c63c8451d1ddbbad3fe12213f226548de72dc69858d3e7c73a9d",
+      "nativeReceiptSha256": "0abb42280d16597e5c085392c9ce82d5240957f3716acdeb327d0db33bb47385"
+    },
+    "accounting": {
+      "control": {
+        "receiptSha256": "c6fc009bcb43574ff84f06d0ebcc2842d8aa1ffbe2ce53a7d03d3bd2ab2badd7",
+        "samples": 20
+      },
+      "native": {
+        "receiptSha256": "53296efbd4f7400bef99a01725d93b3d6f617a3f027a9ef85c7f0ecbe16b5449",
+        "samples": 20,
+        "confirmedChurnWrites": 3072
+      }
+    }
+  },
+  "interop": "Darwin libSystem supplies CommonCrypto SHA-256, statvfs capacity, directory-fd-relative fstatat/openat/readdir, compiler sessions and signals. The fixed standalone compiler has no Cargo dependencies or workspace build scripts.",
+  "firstAttempt": {
+    "outcome": "guest harness stopped before executing its assertions",
+    "cause": "external /usr/bin/timeout not installed on this guest",
+    "receiptSha256": "9557eebe489e5ff942edda37268cdde4bb85760fedba62bd1705f7b00ffa1646",
+    "correction": "Native backend commands enforce their deadline and process-group cleanup internally. External test timing uses the guest Python harness."
+  },
+  "reproduce": [
+    "Run ./scripts/mcu-cargo --status and compare its paths, backend, capacities and byte totals to scripts/cargo.py at baselineCommit on the same Git worktree and store.",
+    "From a clean checkout with Python, Bun, Node, npm and tsc unavailable on PATH, set SDKROOT and MACOS_COMPUTER_USE_SIGNING_IDENTITY=-, run .githooks/pre-commit and ./scripts/mcu-dev build. Inspect the two support manifests and verify the app signature.",
+    "In the managed mcu-macos-27 guest, run ./dist/mcu-dev e2e build-accounting and python3 e2e/rust-build-cache.py with the documented Rust and mbx read-only shares. Compare all assertions with their frozen suite sources and guard."
+  ],
+  "remaining": "The explicit rust-build-cache test harness is still Python. The VM coordinator and 97 ordinary suite runners still use Bun. No installed-worker or final-candidate acceptance was attempted in this batch.",
+  "sdkLayoutReadback": "stat size=144 mode=4 ino=8 size=96 blocks=104; dirent name=21; statvfs size=64",
+  "cleanBuildObservation": "The clean release build emitted rust-objcopy warnings for intermediates. Package signing and the independent final byte checks passed.",
+  "historicalCompatibility": "The tracked guard replacement in a temporary predecessor worktree binds the specific policy fingerprint of the invoking native driver. Issuing fresh certificate-backed predecessors remains in the signing gate."
+}
