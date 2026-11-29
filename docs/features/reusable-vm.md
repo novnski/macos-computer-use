@@ -222,17 +222,15 @@ allocation above **250 GiB**, or less than **50 GiB** available on the VM volume
 before launching another guest and never resolves capacity pressure by making a new image.
 `./scripts/mcu-dev vm status` reports the inventory, measured allocation, free bytes and policy problems.
 
-For an explicit audit/retirement of the old layout (no evidence/log deletion):
+That command and `./scripts/mcu-dev vm check-storage` are the read-only storage checks. They need
+nothing else.
 
-```sh
-bun scripts/vm-storage.ts --retired-utm-dir /Volumes/iulianT7/macos-computer-use/vms
-# Apply the exact printed/recorded allowlist only when retiring that old layout:
-bun scripts/vm-storage.ts --apply --retired-utm-dir /Volumes/iulianT7/macos-computer-use/vms
-```
-
-The cleanup refuses running Tart/UTM guests, verifies the keeper first, limits deletion
-to the named retired project VMs/bundles, and saves before/after inventories and measured free
-space under `artifacts/vm-storage-*/result.json`. It never deletes exchange/evidence directories.
+The retirement of the old layout is finished. `scripts/vm-storage.ts` was its one-time tool: without
+`--apply` it listed seven named extra Tart VMs and six named UTM bundles under
+`/Volumes/iulianT7/macos-computer-use/vms` and recorded the inventory and free space; with `--apply`
+it deleted them. None of those targets remains: the Tart directory holds only `mcu-macos-27` and the
+UTM directory is gone. The script left the tree and its bytes are at
+`c65e63eed0bfa68a1fee27ec283e65c6a197c31e:scripts/vm-storage.ts`.
 
 A live workflow owner blocks a second job immediately. The lease is shared across checkouts
 and nested commands inherit its token; stale locks are never automatically stolen.

@@ -1,7 +1,8 @@
 // Performance gate for e2e/bench.ts results (docs/features/evaluation.md, "Performance gate").
 // Compares a candidate bench result with a baseline and lists every budget check; any breach fails.
 
-import { dataFlag } from "../src/untrusted.js";
+// The flag the product puts before results that carry app content, kept here as a literal.
+const dataFlag = "[untrusted data]";
 
 type Profile = "claudeCode" | "codex" | "executor";
 const profiles: Profile[] = ["claudeCode", "codex", "executor"];
