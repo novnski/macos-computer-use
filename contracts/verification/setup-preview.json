@@ -1,0 +1,26 @@
+{
+  "targets": {
+    "arm64": "arm64-apple-macos14.2",
+    "x64": "x86_64-apple-macos14.2"
+  },
+  "arguments": [
+    "-swift-version",
+    "5",
+    "-parse-as-library",
+    "-framework",
+    "AppKit",
+    "-framework",
+    "ApplicationServices",
+    "native/Permissions.swift",
+    "native/Browsers.swift",
+    "native/Feedback.swift",
+    "native/Capture.swift",
+    "native/PrivacyStatus.swift",
+    "native/ForegroundPolicy.swift",
+    "native/SetupScenes.swift",
+    "native/InterfaceKit.swift",
+    "native/InterfaceArt.swift",
+    "native/MenuBarArt.swift",
+    "e2e/SetupPreview.swift"
+  ]
+}

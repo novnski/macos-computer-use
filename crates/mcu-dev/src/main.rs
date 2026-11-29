@@ -7,6 +7,8 @@ mod clipboard_fixture;
 mod contract;
 mod guest_distribution;
 mod historical_inventory;
+mod host_checks;
+mod host_tools;
 mod interaction;
 mod inventory;
 mod macho;
@@ -41,6 +43,8 @@ mcu-dev contract --check | --write\n\
 mcu-dev architecture [--check | --modules]\n\
 mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-staged-size\n\
+mcu-dev check | check-source | check-eval | format\n\
+mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
@@ -82,6 +86,17 @@ fn run() -> Result<()> {
     }
     let root = root.unwrap_or(env::current_dir()?).canonicalize()?;
     match command.as_str() {
+        "check" | "check-source" | "check-eval" | "format" | "setup-preview" => {
+            let result = host_checks::run(&root, &command, &rest);
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            let code = result?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
         "check-staged-size" if rest.is_empty() => {
             let code = mcu_staged_size::run(&root);
             if code != 0 {

@@ -6,6 +6,14 @@ case "$#:${1:-}:${2:-}" in
     1:build:|1:build-support:|3:build-support:--prepare-previous)
         set -- "$@" --source-checkout "$project" ;;
 esac
+case "${1:-}" in
+    check|check-source|check-eval|format|setup-preview)
+        # Read the launcher's architecture before handing off to a thin Rust driver.
+        if [ -z "${MCU_HOST_CHECK_ARCH:-}" ]; then MCU_HOST_CHECK_ARCH=$(/usr/bin/uname -m); export MCU_HOST_CHECK_ARCH; fi
+        explicit_root=false
+        for arg do [ "$arg" != --source-checkout ] || explicit_root=true; done
+        if [ "$explicit_root" = false ]; then set -- "$@" --source-checkout "$project"; fi ;;
+esac
 if [ "${MACOS_COMPUTER_USE_E2E_VM:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" = 1 ]; then
     exec "$project/dist/mcu-dev" "$@"
 fi

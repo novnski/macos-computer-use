@@ -238,6 +238,7 @@ if (action === "help" || action === "--help") {
       cwd: root,
       env: {
         ...process.env,
+        MCU_HOST_CHECK_ARCH: process.arch,
         ANTHROPIC_API_KEY: modelApiKey ?? "",
         MCU_NATIVE_DISTRIBUTION_SESSION:
           name === "guest" && focusedDistribution ? directory : "",
@@ -293,7 +294,12 @@ if (action === "help" || action === "--help") {
       const inputs = await receipt("inputs");
       await step("check", ["bun", "run", "check:source"]);
       await step("rust-check", ["bun", "run", "check:rust"]);
-      await step("eval-check", ["bun", "x", "tsc", "-p", "eval", "--noEmit"]);
+      await step("eval-check", [
+        resolve(import.meta.dir, "mcu-dev"),
+        "check-eval",
+        "--source-checkout",
+        root,
+      ]);
       await step("build", ["bun", "run", "build"]);
       await step("catalog-check", ["bun", "run", "check:catalog"]);
       const saved = await receipt<Reusable>("seal", { inputs, steps });

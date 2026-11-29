@@ -2838,6 +2838,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "hex",
+ "indexmap",
  "libc",
  "mcu-cargo",
  "mcu-e2e",

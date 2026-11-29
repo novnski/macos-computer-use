@@ -1,9 +1,10 @@
 //! The VM coordinator cancels its immediate child. Relay cancellation to the owned build group.
 use anyhow::{Context, Result, ensure};
 use std::{
-    io,
+    io::{self, Read},
+    os::fd::AsRawFd,
     os::unix::process::{CommandExt, ExitStatusExt},
-    process::Command,
+    process::{Command, Stdio},
     sync::atomic::{AtomicI32, Ordering::SeqCst},
     thread,
     time::{Duration, Instant},
@@ -56,17 +57,59 @@ pub fn install_signals() -> Result<()> {
     Ok(())
 }
 
-pub fn run(command: &mut Command) -> Result<i32> {
-    run_bounded(command, None)
+pub(crate) struct Output {
+    pub code: i32,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub exceeded: bool,
+}
+const MAX_STREAM: usize = 1024 * 1024;
+
+fn nonblocking(pipe: &impl AsRawFd) -> io::Result<()> {
+    let fd = pipe.as_raw_fd();
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+fn drain(pipe: &mut impl Read, bytes: &mut Vec<u8>) -> io::Result<bool> {
+    let mut buf = [0; 8192];
+    loop {
+        let room = buf.len().min(MAX_STREAM + 1 - bytes.len());
+        if room == 0 {
+            return Ok(false);
+        }
+        match pipe.read(&mut buf[..room]) {
+            Ok(0) => return Ok(true),
+            Ok(n) => bytes.extend_from_slice(&buf[..n]),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
 }
 
-pub(super) fn run_bounded(
-    command: &mut Command,
-    limit: Option<(Duration, [&std::fs::File; 2])>,
-) -> Result<i32> {
-    let signal = INTERRUPTED.load(SeqCst);
-    if signal != 0 {
-        return Ok(128 + signal);
+pub fn run(command: &mut Command) -> Result<i32> {
+    Ok(supervise(command, false, None)?.code)
+}
+pub(super) fn capture(command: &mut Command, timeout: Option<Duration>) -> Result<Output> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    supervise(command, true, timeout)
+}
+fn supervise(command: &mut Command, capture: bool, timeout: Option<Duration>) -> Result<Output> {
+    let mut out = Output {
+        code: 0,
+        stdout: Vec::new(),
+        stderr: Vec::new(),
+        exceeded: false,
+    };
+    if let Some(code) = cancellation() {
+        out.code = code;
+        return Ok(out);
     }
     let mut child = command
         .process_group(0)
@@ -77,46 +120,50 @@ pub(super) fn run_bounded(
     let signal = INTERRUPTED.load(SeqCst);
     if signal != 0 {
         interrupt(signal);
-    } // Cancellation raced with spawn.
-    let mut refused = None;
-    let status = if let Some((limit, outputs)) = limit {
-        let end = Instant::now() + limit;
+    }
+    let status = (|| -> Result<_> {
+        if !capture {
+            return Ok(child.wait()?);
+        }
+        let mut stdout = child.stdout.take().context("missing command stdout")?;
+        let mut stderr = child.stderr.take().context("missing command stderr")?;
+        nonblocking(&stdout)?;
+        nonblocking(&stderr)?;
+        let start = Instant::now();
         loop {
-            match child.try_wait() {
-                Ok(Some(s)) => break Ok(s),
-                Err(e) => break Err(e),
-                Ok(None) => {}
-            }
-            refused = if Instant::now() >= end {
-                Some("timed out")
-            } else if outputs
-                .iter()
-                .any(|f| f.metadata().map_or(true, |m| m.len() > 1024 * 1024))
-            {
-                Some("exceeded its output limit")
-            } else {
-                None
-            };
-            if refused.is_some() {
+            let done_out = drain(&mut stdout, &mut out.stdout)?;
+            let done_err = drain(&mut stderr, &mut out.stderr)?;
+            if out.stdout.len() > MAX_STREAM || out.stderr.len() > MAX_STREAM {
+                out.exceeded = true;
                 unsafe {
                     libc::kill(-group, libc::SIGKILL);
                 }
-                break child.wait();
+                return Ok(child.wait()?);
+            }
+            if let Some(status) = child.try_wait()?
+                && ((done_out && done_err) || cancellation().is_some())
+            {
+                return Ok(status);
+            }
+            if timeout.is_some_and(|limit| start.elapsed() >= limit) {
+                anyhow::bail!(
+                    "{} version probe timed out",
+                    command.get_program().to_string_lossy()
+                );
             }
             thread::sleep(Duration::from_millis(5));
         }
-    } else {
-        child.wait()
-    };
+    })();
+    if status.is_err() {
+        unsafe {
+            libc::kill(-group, libc::SIGKILL);
+        }
+        let _ = child.wait();
+    }
     let signal = INTERRUPTED.load(SeqCst);
     if signal != 0 {
-        // The leader may exit before its compiler finishes handling TERM.
         let deadline = Instant::now() + Duration::from_secs(15);
-        while unsafe { libc::kill(-group, 0) } == 0 {
-            ensure!(
-                Instant::now() < deadline,
-                "cancelled build group {group} did not stop"
-            );
+        while unsafe { libc::kill(-group, 0) } == 0 && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(50));
         }
     }
@@ -124,18 +171,19 @@ pub(super) fn run_bounded(
     unsafe {
         libc::alarm(0);
     }
-    if let Some(reason) = refused {
-        anyhow::bail!(
-            "{} version probe {reason}",
-            command.get_program().to_string_lossy()
-        );
-    }
+    ensure!(
+        signal == 0 || unsafe { libc::kill(-group, 0) } != 0,
+        "cancelled build group {group} did not stop"
+    );
     let status = status?;
-    Ok(if signal != 0 {
+    out.code = if signal != 0 {
         128 + signal
+    } else if out.exceeded {
+        1
     } else {
         status
             .code()
             .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
-    })
+    };
+    Ok(out)
 }

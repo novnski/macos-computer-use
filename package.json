@@ -16,10 +16,10 @@
     "build:gc": "./scripts/mcu-cargo --gc",
     "generate:set-value-contract": "./scripts/mcu-dev contract --write",
     "check:set-value-contract": "./scripts/mcu-dev contract --check",
-    "check": "bun run check:source && bun run check:catalog",
+    "check": "./scripts/mcu-dev check",
     "check:rust": "./scripts/mcu-cargo fmt --all -- --check && ./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
     "check:staged-size": "./scripts/mcu-dev check-staged-size",
-    "format": "biome check --write src scripts e2e package.json tsconfig.json biome.json",
+    "format": "./scripts/mcu-dev format",
     "e2e": "bun e2e/run.ts",
     "start": "\"./build/macOS Computer Use Worker.app/Contents/MacOS/mcu\" mcp",
     "install:local": "bun scripts/install.ts",
@@ -69,7 +69,7 @@
     "e2e:rust-read-budget": "./scripts/mcu-dev e2e rust-read-budget",
     "e2e:rust-protected-target": "bun e2e/rust-protected-target.ts",
     "e2e:rust-blocklist": "bun e2e/rust-blocklist.ts",
-    "check:source": "bun run check:set-value-contract && tsc --noEmit && ./scripts/mcu-dev architecture --check && ./scripts/mcu-dev check-sources && bun scripts/check-setup-preview.ts && biome check src scripts e2e package.json tsconfig.json biome.json",
+    "check:source": "./scripts/mcu-dev check-source",
     "check:catalog": "./scripts/mcu-dev check-catalog"
   },
   "dependencies": {

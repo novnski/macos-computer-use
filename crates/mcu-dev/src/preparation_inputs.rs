@@ -7,7 +7,7 @@ use std::{
     io::{self, Read},
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::Duration,
 };
 
@@ -83,58 +83,18 @@ pub(super) fn file_hash(path: &Path, follow: bool) -> Result<(String, u32)> {
 // The inputs to VM preparation still include legacy compilers. Match the versions that actually
 // participated until the remaining source and evaluation checks are native.
 pub(super) fn version(root: &Path, command: &str, args: &[&str]) -> Result<String> {
-    let stdout = tempfile::tempfile()?;
-    let stderr = tempfile::tempfile()?;
-    let mut cmd = Command::new(command);
-    cmd.current_dir(root)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?);
-    // Bound writes between polls as well as after exit, including the unused stream.
-    use std::os::unix::process::CommandExt;
-    unsafe {
-        cmd.pre_exec(|| {
-            let mut limit = libc::rlimit {
-                rlim_cur: 0,
-                rlim_max: 0,
-            };
-            if libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            limit.rlim_cur = limit.rlim_cur.min(1024 * 1024 + 1);
-            limit.rlim_max = limit.rlim_cur;
-            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
-    let status = crate::build_process::run_bounded(
-        &mut cmd,
-        Some((Duration::from_secs(30), [&stdout, &stderr])),
+    let out = crate::build_process::capture(
+        Command::new(command).current_dir(root).args(args),
+        Some(Duration::from_secs(30)),
     )?;
+    ensure!(!out.exceeded, "oversized version result");
     ensure!(
-        stdout.metadata()?.len() <= 1024 * 1024 && stderr.metadata()?.len() <= 1024 * 1024,
-        "oversized version result"
+        out.code == 0,
+        "{command} {args:?} failed ({}): {}",
+        out.code,
+        String::from_utf8_lossy(&out.stderr).trim()
     );
-    use std::io::Seek;
-    let read = |mut f: fs::File| -> Result<String> {
-        f.rewind()?;
-        ensure!(
-            f.metadata()?.len() <= 1024 * 1024,
-            "oversized version result"
-        );
-        let mut s = String::new();
-        f.read_to_string(&mut s)?;
-        Ok(s.trim().to_owned())
-    };
-    ensure!(
-        status == 0,
-        "{command} {args:?} failed ({status}): {}",
-        read(stderr)?
-    );
-    read(stdout)
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 
 // Follow existing symlink ancestors before interpreting "..", even if the

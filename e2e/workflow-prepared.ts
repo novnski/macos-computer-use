@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -31,7 +32,6 @@ await mkdir(artifact, { recursive: true });
 const root = await realpath(await mkdtemp(resolve(tmpdir(), "mcu-prepared-")));
 const bin = resolve(root, "bin");
 const evidence: unknown[] = [];
-const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
 async function executable(path: string, contents: string) {
   await writeFile(path, contents);
   await chmod(path, 0o755);
@@ -81,9 +81,18 @@ try {
       resolve(bin, name),
       `#!/bin/sh\necho fixture-${name}-v1\n`,
     );
-  await executable(
+  const compiler = resolve(
+    project,
+    "node_modules",
+    `@typescript/typescript-darwin-${process.arch}`,
+    "lib",
+  );
+  await cp(compiler, resolve(root, "node_modules/native-typescript/lib"), {
+    recursive: true,
+  });
+  await symlink(
+    "../native-typescript/lib/tsc",
     resolve(root, "node_modules/.bin/tsc"),
-    `#!/bin/sh\nexec ${quote(resolve(project, "node_modules/.bin/tsc"))} "$@"\n`,
   );
   await writeFile(resolve(root, "node_modules/input.txt"), "dependency-v1");
   await symlink("missing-tool", resolve(root, "node_modules/stale-tool"));
