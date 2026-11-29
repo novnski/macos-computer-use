@@ -1,0 +1,89 @@
+{
+  "kind": "partial run reproduction commands",
+  "source": "18a6766cdf37bb852a63febfc9678b01f0d6a257",
+  "runRoot": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633",
+  "reproduceAccepted": {
+    "cwd": "a clean checkout of the batch sha, e.g. git worktree add --detach \"$CHECKOUT\" <sha> && cd \"$CHECKOUT\"",
+    "prerequisites": "export RUN_ROOT=/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633; repository holds restartBase and frozenBaseline; a guest slot (the runner takes the VM lease and builds nothing)",
+    "runners": "two distinct runners: receipts/<name>/runner/run.sh takes the absolute candidate .app; receipts/W01-final/kit/harness/runner/run.sh takes its proof directory and needs scripts/vm-e2e-host.ts in the checkout",
+    "columns": [
+      "sha",
+      "receipt",
+      "command",
+      "allPathsExist",
+      "missing"
+    ],
+    "rows": [
+      [
+        "7c751ed419c4",
+        "W03-final",
+        "D=\"$RUN_ROOT/receipts/W03-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "361a9ba45c19",
+        "gui-final",
+        "D=\"$RUN_ROOT/receipts/gui-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "a0014e50edb7",
+        "W01-final",
+        "D=\"$RUN_ROOT/receipts/W01-final\"; bash \"$D/kit/harness/runner/run.sh\" \"$D/proof\"",
+        1,
+        []
+      ],
+      [
+        "3191151e9bc2",
+        "W05-final",
+        "D=\"$RUN_ROOT/receipts/W05-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "fe158092e2ba",
+        "W02-final",
+        "D=\"$RUN_ROOT/receipts/W02-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "fe158092e2ba",
+        "W04-final",
+        "D=\"$RUN_ROOT/receipts/W04-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "5690331b14b5",
+        "coordinator-final",
+        "D=\"$RUN_ROOT/receipts/coordinator-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "9df19a4ac8df",
+        "eval-final",
+        "D=\"$RUN_ROOT/receipts/eval-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ],
+      [
+        "18a6766cdf37",
+        "scroll-final-r2",
+        "D=\"$RUN_ROOT/receipts/scroll-final-r2\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\"",
+        1,
+        []
+      ]
+    ]
+  },
+  "generateIndex": "any cwd: python3 \"$RUN_ROOT/integration/handoff/partial-index.py\" --repo \"$CHECKOUT\" --source 18a6766cdf37 --remote origin/main (reads the local remote-tracking ref; fetch first)",
+  "historicalFailedScrollReplay": {
+    "receipt": "scroll-final",
+    "status": "failed harness assertion; kept for audit",
+    "passingReplay": "scroll-final-r2",
+    "command": "D=\"$RUN_ROOT/receipts/scroll-final\"; ./scripts/mcu-cargo build --locked -p mcu-dev && bash \"$D/runner/run.sh\" \"$D/candidate/build/macOS Computer Use Worker.app\""
+  }
+}
