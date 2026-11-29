@@ -213,6 +213,17 @@ impl Registry {
     }
 }
 
+pub(super) fn reporting_suites() -> Result<(HashMap<String, String>, Vec<String>)> {
+    let registry = Registry::parse(include_bytes!("../../../scripts/vm-suites.json"))?;
+    let ordinary = registry.ordinary();
+    let commands = registry
+        .commands
+        .into_iter()
+        .map(|Suite(name, command, _)| (name, command))
+        .collect();
+    Ok((commands, ordinary))
+}
+
 pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
     let registry = Registry::parse(&fs::read(root.join("scripts/vm-suites.json"))?)?;
     let mut crates: Vec<_> = registry.crate_suites.into_keys().collect();

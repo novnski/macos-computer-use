@@ -1,10 +1,9 @@
-import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import retainedInventory from "../contracts/verification/retained-suites.json" with {
-  type: "json",
-};
+import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
+
 import { productRuntime } from "./product-entrypoints.js";
 import {
   artifactPolicyEnvironment,
@@ -177,109 +176,123 @@ async function run(selected: string[]) {
     throw error;
   }
   const logs = `"${shared}/out/${stamp}"`;
-  const dir = await terminal(
-    stamp,
-    [
-      // Legacy baseline keeps its existing guest-only setting; Rust uses a private file below.
-      ...(productRuntime() === "legacy-baseline"
-        ? [
-            "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
-          ]
-        : []),
-      ...(rustForegroundSuites
-        ? [
-            `mcu_fg_dir=$(mktemp -d "\${TMPDIR:-/tmp}/mcu-e2e-foreground.XXXXXXXX") || { touch ${logs}/DONE; exit 1; }`,
-            `trap 'rm -rf -- "$mcu_fg_dir"' EXIT`,
-            `chmod 700 "$mcu_fg_dir" && [[ "$(stat -f %u "$mcu_fg_dir")" == "$(id -u)" ]] || { touch ${logs}/DONE; exit 1; }`,
-            `for suite in native-actions system-ui agent-desk-guard; do mcu_fg_file="$mcu_fg_dir/$suite.json"; (umask 077; print -r -- '{"mode":"always","idleSeconds":30}' > "$mcu_fg_file") && chmod 600 "$mcu_fg_file" || { touch ${logs}/DONE; exit 1; }; done`,
-          ]
-        : []),
-      `cd ${guestRepo}`,
-      "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
-      "export MACOS_COMPUTER_USE_E2E_VM=1",
-      ...(process.env.MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS === "1"
-        ? ["export MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS=1"]
-        : []),
-      ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL === "1"
-        ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL=1"]
-        : []),
-      ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP === "1"
-        ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP=1"]
-        : []),
-      ...artifactPolicyEnvironment(),
-      `export MCU_VM_E2E_ARTIFACTS=${logs}`,
-      `export MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT="${shared}/out/${stamp}/lifecycle-pre-fresh.json"`,
-      ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
-        ? [
-            `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,
-          ]
-        : []),
-      `approve=$(./dist/mcu-dev guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
-      `display=$(./dist/mcu-dev guest-helper display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
-      ...names.map((name) =>
-        marksAwareSuiteLine(name, allSuites[name], logs, rustForegroundSuites),
-      ),
-      ...(rustForegroundSuites
-        ? [
-            `if rm -rf -- "$mcu_fg_dir" && [[ ! -e "$mcu_fg_dir" ]]; then print -r -- 0 > ${logs}/foreground-policy-cleanup.exit; else print -r -- 1 > ${logs}/foreground-policy-cleanup.exit; fi`,
-          ]
-        : []),
-      `bun scripts/vm-artifacts.ts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
-      "pkill -f 'vm-helpers/approve/helper watch'",
-    ],
-    4 * 3600_000,
+  const report = Bun.spawn(
+    [resolve(root, "dist/mcu-dev"), "vm-report", exchangeDirectory],
+    { stdin: "pipe", stdout: "pipe", stderr: "inherit" },
   );
-  const driver = resolve(root, "scripts/mcu-dev");
-  const scan = JSON.parse(
-    execFileSync(driver, ["vm-report", "collect", dir], {
-      encoding: "utf8",
-      maxBuffer: 32 * 2 ** 20,
-    }),
-  );
-  const artifactExportExit = scan.artifactExportExit;
-  let artifactVerificationError: string | undefined;
-  if (artifactExportExit === 0) {
-    try {
-      await timed("host-artifact-verification", () =>
-        verifyArtifactSnapshot(dir),
-      );
-      const acknowledgement = timedSync("artifact-acknowledgement", () =>
-        guest(
-          `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
-          { timeoutMs: 120_000 },
+  try {
+    const dir = await terminal(
+      stamp,
+      [
+        // Legacy baseline keeps its existing guest-only setting; Rust uses a private file below.
+        ...(productRuntime() === "legacy-baseline"
+          ? [
+              "defaults write dev.novnski.macos-computer-use.worker ForegroundPolicy always",
+            ]
+          : []),
+        ...(rustForegroundSuites
+          ? [
+              `mcu_fg_dir=$(mktemp -d "\${TMPDIR:-/tmp}/mcu-e2e-foreground.XXXXXXXX") || { touch ${logs}/DONE; exit 1; }`,
+              `trap 'rm -rf -- "$mcu_fg_dir"' EXIT`,
+              `chmod 700 "$mcu_fg_dir" && [[ "$(stat -f %u "$mcu_fg_dir")" == "$(id -u)" ]] || { touch ${logs}/DONE; exit 1; }`,
+              `for suite in native-actions system-ui agent-desk-guard; do mcu_fg_file="$mcu_fg_dir/$suite.json"; (umask 077; print -r -- '{"mode":"always","idleSeconds":30}' > "$mcu_fg_file") && chmod 600 "$mcu_fg_file" || { touch ${logs}/DONE; exit 1; }; done`,
+            ]
+          : []),
+        `cd ${guestRepo}`,
+        "export MACOS_COMPUTER_USE_E2E_FOREGROUND=1",
+        "export MACOS_COMPUTER_USE_E2E_VM=1",
+        ...(process.env.MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS === "1"
+          ? ["export MACOS_COMPUTER_USE_MARKS_DIAGNOSTICS=1"]
+          : []),
+        ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL === "1"
+          ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP_ALL=1"]
+          : []),
+        ...(process.env.MACOS_COMPUTER_USE_E2E_SESSION_TAP === "1"
+          ? ["export MACOS_COMPUTER_USE_E2E_SESSION_TAP=1"]
+          : []),
+        ...artifactPolicyEnvironment(),
+        `export MCU_VM_E2E_ARTIFACTS=${logs}`,
+        `export MACOS_COMPUTER_USE_LIFECYCLE_PREFRESH_REPORT="${shared}/out/${stamp}/lifecycle-pre-fresh.json"`,
+        ...(process.env.MACOS_COMPUTER_USE_E2E_FILTER
+          ? [
+              `export MACOS_COMPUTER_USE_E2E_FILTER='${process.env.MACOS_COMPUTER_USE_E2E_FILTER.replaceAll("'", "'\\''")}'`,
+            ]
+          : []),
+        `approve=$(./dist/mcu-dev guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) || { touch ${logs}/DONE; exit 1; }; "$approve" watch > ${logs}/approvals.log 2>&1 &`,
+        `display=$(./dist/mcu-dev guest-helper display ${logs}/display.swift ${logs}/helper-cache.jsonl) && "$display" ${displayWidth} ${displayHeight} > ${logs}/display.log 2>&1 || { touch ${logs}/DONE; exit 1; }`,
+        ...names.map((name) =>
+          marksAwareSuiteLine(
+            name,
+            allSuites[name],
+            logs,
+            rustForegroundSuites,
+          ),
         ),
-      );
-      await writeFile(
-        resolve(dir, "artifact-acknowledge.log"),
-        acknowledgement,
-      );
-    } catch (error) {
-      artifactVerificationError = String(error);
-      await writeFile(
-        resolve(dir, "artifact-verification-error.json"),
-        JSON.stringify({ error: artifactVerificationError }, null, 2),
-      );
+        ...(rustForegroundSuites
+          ? [
+              `if rm -rf -- "$mcu_fg_dir" && [[ ! -e "$mcu_fg_dir" ]]; then print -r -- 0 > ${logs}/foreground-policy-cleanup.exit; else print -r -- 1 > ${logs}/foreground-policy-cleanup.exit; fi`,
+            ]
+          : []),
+        `bun scripts/vm-artifacts.ts export "$HOME/macos-computer-use/artifacts" ${logs} > ${logs}/artifact-export.log 2>&1; echo $? > ${logs}/artifact-export.exit`,
+        "pkill -f 'vm-helpers/approve/helper watch'",
+      ],
+      4 * 3600_000,
+    );
+    report.stdin.write(
+      JSON.stringify({
+        vm,
+        runtime: productRuntime(),
+        names,
+        launches: names.map((name) => allSuites[name]),
+        foregroundRequired: rustForegroundSuites,
+      }) + "\n",
+    );
+    await report.stdin.flush();
+    const lines = createInterface({
+      input: Readable.from(report.stdout),
+      crlfDelay: Infinity,
+    })[Symbol.asyncIterator]();
+    const first = await lines.next();
+    if (first.done)
+      throw new Error("Native VM reporter exited before artifact verification");
+    const artifactExportExit = JSON.parse(first.value);
+    let artifactVerificationError: string | undefined;
+    if (artifactExportExit === 0) {
+      try {
+        await timed("host-artifact-verification", () =>
+          verifyArtifactSnapshot(dir),
+        );
+        const acknowledgement = timedSync("artifact-acknowledgement", () =>
+          guest(
+            `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
+            { timeoutMs: 120_000 },
+          ),
+        );
+        await writeFile(
+          resolve(dir, "artifact-acknowledge.log"),
+          acknowledgement,
+        );
+      } catch (error) {
+        artifactVerificationError = String(error);
+        await writeFile(
+          resolve(dir, "artifact-verification-error.json"),
+          JSON.stringify({ error: artifactVerificationError }, null, 2),
+        );
+      }
+    }
+    report.stdin.write(
+      JSON.stringify({ phases: vmPhases, artifactVerificationError }) + "\n",
+    );
+    await report.stdin.end();
+    for await (const line of lines) console.log(line);
+    const code = await report.exited;
+    if (code !== 0) process.exitCode = code;
+  } finally {
+    if (report.exitCode === null) {
+      report.kill();
+      await report.exited;
     }
   }
-  const result = spawnSync(driver, ["vm-report", "publish", dir], {
-    input: JSON.stringify({
-      vm,
-      runtime: productRuntime(),
-      names,
-      commands: allSuites,
-      ordinary: ordinarySuites(),
-      inventory: retainedInventory,
-      foregroundRequired: rustForegroundSuites,
-      phases: vmPhases,
-      scan,
-      artifactVerificationError,
-    }),
-    stdio: ["pipe", "inherit", "inherit"],
-  });
-  if (result.error) throw result.error;
-  if (result.status === null)
-    throw new Error(`VM report interrupted by ${result.signal}`);
-  if (result.status !== 0) process.exitCode = result.status;
 }
 
 /** Triggers Terminal's capture alert and approves it, then reports what was pressed. */

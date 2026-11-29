@@ -1,13 +1,12 @@
 //! Publish the VM coordinator's recorded results after the artifact verification handshake.
-use crate::vm_result_log::{Scan, read_marker, space};
+use crate::vm_result_log::{Scan, collect, read_marker, space};
 use anyhow::{Context, Result, ensure};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Number, Value};
 use std::{
-    collections::HashMap,
     fs,
-    io::{self, Write},
+    io::{self, BufRead, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::Path,
 };
@@ -54,23 +53,24 @@ struct Request {
     vm: String,
     runtime: String,
     names: Vec<String>,
-    commands: HashMap<String, String>,
-    ordinary: Vec<String>,
-    inventory: Inventory,
+    launches: Vec<String>,
     foreground_required: bool,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Verified {
     phases: Vec<IndexMap<String, Value>>,
-    scan: Scan,
     artifact_verification_error: Option<String>,
 }
 impl Request {
-    fn surface(&self, name: &str) -> &'static str {
+    fn surface(&self, inventory: &Inventory, name: &str) -> &'static str {
         if INFRA.contains(&name) {
             "infrastructure"
         } else if self.runtime == "legacy-baseline"
             || matches!(name, "bench" | "legacy-baseline-verification")
             || name
                 .strip_prefix("legacy-baseline-")
-                .is_some_and(|s| self.inventory.coverage.iter().any(|r| r.legacy == s))
+                .is_some_and(|s| inventory.coverage.iter().any(|r| r.legacy == s))
         {
             "legacy-baseline"
         } else if name.starts_with("rust-") && !PRODUCTION_RUST.contains(&name) {
@@ -89,7 +89,7 @@ fn number(s: Option<&str>) -> f64 {
         "-Infinity" => return f64::NEG_INFINITY,
         _ => {}
     }
-    let radix = match s.as_bytes().get(..2) {
+    let radix: u32 = match s.as_bytes().get(..2) {
         Some(b"0x" | b"0X") => 16,
         Some(b"0b" | b"0B") => 2,
         Some(b"0o" | b"0O") => 8,
@@ -100,13 +100,35 @@ fn number(s: Option<&str>) -> f64 {
         if digits.is_empty() {
             return f64::NAN;
         }
-        return digits
-            .chars()
-            .try_fold(0.0, |sum, c| {
-                c.to_digit(radix)
-                    .map(|n| sum * f64::from(radix) + f64::from(n))
-            })
-            .unwrap_or(f64::NAN);
+        let width = radix.trailing_zeros();
+        let mut bits = 0usize;
+        let mut top = 0u64;
+        let mut round = false;
+        let mut sticky = false;
+        for ch in digits.chars() {
+            let Some(digit) = ch.to_digit(radix) else {
+                return f64::NAN;
+            };
+            for shift in (0..width).rev() {
+                let bit = (digit >> shift) & 1;
+                if bits == 0 && bit == 0 {
+                    continue;
+                }
+                bits += 1;
+                match bits {
+                    1..=53 => top = (top << 1) | u64::from(bit),
+                    54 => round = bit != 0,
+                    _ => sticky |= bit != 0,
+                }
+            }
+        }
+        if bits > 1024 {
+            return f64::INFINITY;
+        }
+        if round && (sticky || top & 1 != 0) {
+            top += 1;
+        }
+        return top as f64 * 2f64.powi(bits.saturating_sub(53) as i32);
     }
     if !s
         .bytes()
@@ -179,38 +201,90 @@ struct Summary<'a> {
     expected_suites: &'a [String],
     results: Vec<Row<'a>>,
 }
-pub(super) fn publish(dir: &Path) -> Result<u8> {
-    let req: Request =
-        serde_json::from_reader(io::stdin().lock()).context("invalid VM report inputs")?;
+fn receive<T: serde::de::DeserializeOwned>(input: &mut impl BufRead) -> Result<T> {
+    let mut line = String::new();
+    ensure!(
+        input.read_line(&mut line)? != 0,
+        "VM report coordinator disconnected"
+    );
+    Ok(serde_json::from_str(&line)?)
+}
+fn verified_directory(dir: &Path) -> Result<()> {
+    let receipt: Value = serde_json::from_slice(&fs::read(dir.join("artifacts-verified.json"))?)?;
+    let (digest, _) = crate::preparation_inputs::file_hash(&dir.join("artifacts.json"), false)?;
+    ensure!(
+        receipt["version"] == 1 && receipt["manifestSha256"] == digest,
+        "artifact verification receipt mismatch"
+    );
+    ensure!(
+        fs::read_to_string(dir.join("artifact-acknowledge.log"))?.trim()
+            == "artifact acknowledgement complete; pending marker cleared and synced",
+        "missing guest acknowledgement"
+    );
+    Ok(())
+}
+pub(super) fn run(dir: &Path) -> Result<u8> {
+    let dir = dir.canonicalize()?;
+    let mut input = io::stdin().lock();
+    let req: Request = receive(&mut input).context("invalid VM report context")?;
+    let scan = collect(&dir)?;
+    println!(
+        "{}",
+        serde_json::to_string(&scan.artifact_export_exit.and_then(as_json))?
+    );
+    io::stdout().flush()?;
+    let mut verification: Verified =
+        receive(&mut input).context("missing VM artifact verification result")?;
+    if scan.artifact_export_exit == Some(0.0)
+        && verification
+            .artifact_verification_error
+            .as_deref()
+            .is_none_or(str::is_empty)
+        && let Err(e) = verified_directory(&dir)
+    {
+        verification.artifact_verification_error = Some(format!("artifact verification: {e:#}"));
+    }
+    publish(&dir, req, scan, verification)
+}
+fn publish(dir: &Path, req: Request, scan: Scan, verification: Verified) -> Result<u8> {
     ensure!(
         matches!(req.runtime.as_str(), "rust" | "legacy-baseline"),
         "unknown VM runtime"
     );
+    let (commands, ordinary) = crate::selection::reporting_suites()?;
+    let inventory: Inventory = serde_json::from_slice(include_bytes!(
+        "../../../contracts/verification/retained-suites.json"
+    ))?;
     ensure!(
-        !req.names.is_empty()
-            && req.names.iter().all(|n| req.commands.contains_key(n))
-            && !req.ordinary.is_empty(),
-        "invalid suite selection"
+        req.vm == "mcu-macos-27"
+            && !req.names.is_empty()
+            && req.names.len() == req.launches.len()
+            && req
+                .names
+                .iter()
+                .zip(&req.launches)
+                .all(|(n, c)| commands.get(n) == Some(c)),
+        "launch commands do not match the prepared suite registry"
     );
     let cleanup = if req.foreground_required {
         read_marker(&dir.join("foreground-policy-cleanup.exit")).unwrap_or_else(|| "missing".into())
     } else {
         "not_applicable".into()
     };
-    let verified = req.scan.artifact_export_exit == Some(0.0)
-        && req
+    let verified = scan.artifact_export_exit == Some(0.0)
+        && verification
             .artifact_verification_error
             .as_deref()
             .is_none_or(str::is_empty);
     let mut complete = verified
         && (!req.foreground_required || cleanup == "0")
-        && req.scan.rows.len() == req.names.len();
+        && scan.rows.len() == req.names.len();
     let mut passed = true;
     let mut failed = false;
     let mut blocked = false;
     let mut results = Vec::new();
     let mut diagnostics = Vec::new();
-    for (index, item) in req.scan.rows.iter().enumerate() {
+    for (index, item) in scan.rows.iter().enumerate() {
         let mut parts = item.line.split(' ');
         let name = parts.next().unwrap_or("");
         let ex = parts.next();
@@ -218,7 +292,8 @@ pub(super) fn publish(dir: &Path) -> Result<u8> {
         let digit = |s: Option<&str>| {
             s.is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
         };
-        let valid = !name.is_empty()
+        let valid = !item.invalid_log
+            && !name.is_empty()
             && !name.chars().any(space)
             && digit(ex)
             && digit(duration)
@@ -237,10 +312,10 @@ pub(super) fn publish(dir: &Path) -> Result<u8> {
         blocked |= reported == Some("blocked");
         failed |= reported != Some("blocked")
             && (exit != 0.0 || matches!(reported, Some("failed" | "skipped")));
-        let surface = req.surface(name);
+        let surface = req.surface(&inventory, name);
         results.push(Row {
             name,
-            suite: req.commands.get(name).map(String::as_str),
+            suite: commands.get(name).map(String::as_str),
             valid,
             exit: as_json(exit),
             seconds: as_json(seconds),
@@ -267,7 +342,7 @@ pub(super) fn publish(dir: &Path) -> Result<u8> {
     } else {
         ("failed", 1)
     };
-    let full = req.ordinary.iter().all(|n| req.names.contains(n));
+    let full = ordinary.iter().all(|n| req.names.contains(n));
     let accept = passed
         && results.iter().any(|r| r.surface == "production")
         && results.iter().all(|r| r.runtime != "legacy-baseline");
@@ -278,13 +353,13 @@ pub(super) fn publish(dir: &Path) -> Result<u8> {
         rust_acceptance: accept,
         release_acceptance: accept && full,
         full_ordinary_matrix: full,
-        scope: &req.inventory.scope,
+        scope: &inventory.scope,
         complete,
         foreground_policy_cleanup: &cleanup,
-        artifact_export_exit: req.scan.artifact_export_exit.and_then(as_json),
-        phases: &req.phases,
+        artifact_export_exit: scan.artifact_export_exit.and_then(as_json),
+        phases: &verification.phases,
         artifact_host_verified: verified,
-        artifact_verification_error: req.artifact_verification_error.as_deref(),
+        artifact_verification_error: verification.artifact_verification_error.as_deref(),
         expected_suites: &req.names,
         results,
     };
