@@ -141,5 +141,19 @@
     "Compare the four evidence files with captureBuildProvenance/savePreparation at baselineCommit. The v2 digest uses the original JSON field order, UTF-16 name ordering and complete Unix modes.",
     "In mcu-macos-27 run bun e2e/workflow-prepared.ts with the normal staged toolchain. It exercises the real VM coordinator against a temporary Git checkout without starting a nested VM."
   ],
-  "remaining": "The outer VM coordinator, this ordinary E2E harness, and the source/evaluation checks still use Bun. V2 receipts therefore still include the actual Bun/Node and installed dependency identities. This batch is not final signed release acceptance."
+  "remaining": "The outer VM coordinator, this ordinary E2E harness, and the source/evaluation checks still use Bun. V2 receipts therefore still include the actual Bun/Node and installed dependency identities. This batch is not final signed release acceptance.",
+  "postRetirement": {
+    "commit": "31e0e7fb9090741ef2d03e55542df696924ee1c6",
+    "preparedReceiptSha256": "7d9366f1b60f5c42955d8d96573c749d3222d47634a3762b649e5355de23d44b",
+    "reuseValidationMs": 10814,
+    "repeatedHostChecks": 0,
+    "suite": "native-distribution",
+    "outcome": "passed",
+    "guestVerifiedInputs": 15,
+    "guestReceiptSha256": "2aff228d68db55915fd637d14e1c47ebcb70b57c3549401af51b70c5b2bb17d8",
+    "hostVerificationSha256": "75ffcf0c201d688db635e1b70d66c0270bf63509e7696c71ee551335a2ca0707",
+    "latestPointerResultSha256": "eaef9fc23adfb16ee4fb2a3e54f82d83d54b90ae580d91e48cfa56ac04144e1a",
+    "cleanup": true,
+    "stopped": true
+  }
 }
