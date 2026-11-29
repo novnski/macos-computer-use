@@ -1,0 +1,403 @@
+//! Read-only disk ownership, Tart inventory and readiness for the VM coordinator.
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::{
+    env,
+    ffi::{CString, OsStr},
+    fs, io,
+    mem::MaybeUninit,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    path::{Path, PathBuf},
+    process::{Command, Output},
+    thread,
+};
+
+const GIB: u64 = 1 << 30;
+const SCOPES: [(&str, &str, &str, u64); 8] = [
+    (
+        "artifacts",
+        "evidence",
+        "pinned; archive before retirement",
+        32,
+    ),
+    (
+        "research",
+        "research evidence",
+        "pinned; archive before retirement",
+        8,
+    ),
+    (
+        "build",
+        "build products and scratch",
+        "preserve produced evidence; private checkout",
+        8,
+    ),
+    (
+        "dist",
+        "built distribution",
+        "preserve provenance before retirement",
+        4,
+    ),
+    (
+        "node_modules",
+        "dependencies",
+        "reproducible; Bun copy-on-write",
+        8,
+    ),
+    (
+        "eval/node_modules",
+        "dependencies",
+        "reproducible; Bun copy-on-write",
+        8,
+    ),
+    (
+        "eval/.venv-osworld",
+        "prepared benchmark environment",
+        "pinned environment owner",
+        4,
+    ),
+    (
+        "eval/vendor",
+        "benchmark catalog",
+        "pinned prepared input",
+        2,
+    ),
+];
+
+fn bounded(seconds: &str, program: impl AsRef<OsStr>) -> Command {
+    let mut c = Command::new("/usr/bin/timeout");
+    c.args(["-k", "2", seconds])
+        .arg(program)
+        .env_remove("ANTHROPIC_API_KEY");
+    c
+}
+fn output(command: &mut Command, label: &str) -> Result<Vec<u8>> {
+    let result = command
+        .output()
+        .with_context(|| format!("starting {label}"))?;
+    ensure!(
+        result.status.success(),
+        "{label}: {}",
+        String::from_utf8_lossy(&result.stderr).trim()
+    );
+    Ok(result.stdout)
+}
+
+fn worktrees(root: &Path) -> Result<Vec<PathBuf>> {
+    let data = output(
+        Command::new("git")
+            .env_remove("ANTHROPIC_API_KEY")
+            .arg("-C")
+            .arg(root)
+            .args(["worktree", "list", "--porcelain", "-z"]),
+        "listing Git worktrees",
+    )?;
+    Ok(data
+        .split(|b| *b == 0)
+        .filter_map(|line| line.strip_prefix(b"worktree "))
+        .map(|p| PathBuf::from(OsStr::from_bytes(p)))
+        .collect())
+}
+fn allocation(path: &Path) -> Result<u64> {
+    if !path.try_exists()? {
+        return Ok(0);
+    }
+    let m = fs::symlink_metadata(path)?;
+    if m.is_symlink() {
+        return Ok(m.len());
+    }
+    // One du per scope preserves hard-link deduplication within, but never across, budgets.
+    let bytes = output(bounded("60", "du").arg("-sk").arg(path), "du")?;
+    let kib = std::str::from_utf8(&bytes)?
+        .split_whitespace()
+        .next()
+        .context("missing du allocation")?
+        .parse::<u64>()?;
+    kib.checked_mul(1024)
+        .filter(|n| *n < 1 << 53)
+        .with_context(|| format!("Cannot account for storage: {}", path.display()))
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Row {
+    path: PathBuf,
+    owner: &'static str,
+    policy: &'static str,
+    bytes: u64,
+    limit_bytes: u64,
+    shared: bool,
+}
+#[derive(Serialize)]
+struct Ownership {
+    rows: Vec<Row>,
+    problems: Vec<String>,
+}
+fn ownership(roots: &[PathBuf]) -> Result<Ownership> {
+    let mut rows: Vec<_> = roots
+        .iter()
+        .flat_map(|root| {
+            SCOPES.map(|(name, owner, policy, limit)| Row {
+                path: root.join(name),
+                owner,
+                policy,
+                limit_bytes: limit * GIB,
+                bytes: 0,
+                shared: false,
+            })
+        })
+        .collect();
+    // Keep report and error order stable while overlapping independent filesystem scans.
+    let workers = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let sizes = thread::scope(|s| {
+        let tasks: Vec<_> = (0..workers)
+            .map(|i| {
+                let work = rows.iter().skip(i).step_by(workers);
+                s.spawn(move || work.map(|r| allocation(&r.path)).collect::<Vec<_>>())
+            })
+            .collect();
+        tasks
+            .into_iter()
+            .map(|t| {
+                t.join()
+                    .map_err(|_| anyhow::anyhow!("storage scan interrupted"))
+            })
+            .collect::<Result<Vec<_>>>()
+    })?;
+    let mut sizes: Vec<_> = sizes.into_iter().map(Vec::into_iter).collect();
+    let mut totals = indexmap::IndexMap::new();
+    for (index, row) in rows.iter_mut().enumerate() {
+        row.bytes = sizes[index % workers]
+            .next()
+            .context("missing storage measurement")??;
+        let (bytes, _) = totals.entry(row.owner).or_insert((0u64, row.limit_bytes));
+        *bytes = bytes
+            .checked_add(row.bytes)
+            .context("storage total overflow")?;
+    }
+    let problems=totals.into_iter().filter(|(_, (used,limit))|used>limit).map(|(owner,(_,limit))|format!("{owner} exceeds aggregate {} GiB budget; preserve/archive evidence before continuing",limit/GIB)).collect();
+    Ok(Ownership { rows, problems })
+}
+pub(super) fn check(root: &Path) -> Result<()> {
+    let result = ownership(&worktrees(root)?)?;
+    ensure!(result.problems.is_empty(), "{}", result.problems.join("; "));
+    println!("{}", serde_json::to_string(&result)?);
+    Ok(())
+}
+struct Machines {
+    inventory: Vec<Value>,
+    allocated_bytes: u64,
+    free_bytes: u64,
+    budget_gi_b: u64,
+    reserve_gi_b: u64,
+    problems: Vec<String>,
+}
+fn machines(version: &str) -> Result<Machines> {
+    let data = output(
+        bounded("10", "tart").args(["list", "--format", "json"]),
+        "tart inventory failed",
+    )?;
+    let inventory: Vec<Value> = serde_json::from_slice(&data)?;
+    let home = env::var_os("TART_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|p| p.join(".tart")))
+        .context("missing Tart home")?
+        .canonicalize()?;
+    let allowed = format!("mcu-macos-{version}");
+    let mut allocated = 0u64;
+    let mut unexpected = Vec::new();
+    for row in &inventory {
+        let name = row["Name"].as_str().context("missing Tart VM name")?;
+        if name.starts_with("mcu-") {
+            ensure!(
+                Path::new(name).file_name() == Some(OsStr::new(name)),
+                "invalid Tart VM name"
+            );
+            if name != allowed {
+                unexpected.push(name);
+            }
+            let disk = home.join("vms").join(name).join("disk.img");
+            let blocks = fs::metadata(&disk)
+                .with_context(|| format!("accounting for {}", disk.display()))?
+                .blocks();
+            allocated = allocated
+                .checked_add(blocks.checked_mul(512).context("VM disk size overflow")?)
+                .context("VM disk total overflow")?;
+        }
+    }
+    let name = CString::new(home.as_os_str().as_bytes())?;
+    let mut stat = MaybeUninit::<libc::statfs>::uninit();
+    if unsafe { libc::statfs(name.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    let stat = unsafe { stat.assume_init() };
+    let free = stat
+        .f_bavail
+        .checked_mul(u64::from(stat.f_bsize))
+        .context("VM volume size overflow")?;
+    let mut problems = Vec::new();
+    if !unexpected.is_empty() {
+        problems.push(format!(
+            "Redundant project VM(s): {}",
+            unexpected.join(", ")
+        ));
+    }
+    if allocated > 250 * GIB {
+        problems.push("Project VM disks exceed the 250 GiB storage budget; prune guest-generated data in place".into());
+    }
+    if free < 50 * GIB {
+        problems
+            .push("Less than 50 GiB free on the VM volume; reclaim storage before testing".into());
+    }
+    Ok(Machines {
+        inventory,
+        allocated_bytes: allocated,
+        free_bytes: free,
+        budget_gi_b: 250,
+        reserve_gi_b: 50,
+        problems,
+    })
+}
+pub(super) fn check_target(version: &str, vm: &str) -> Result<()> {
+    let allowed = format!("mcu-macos-{version}");
+    ensure!(
+        vm == allowed || vm == version,
+        "Unmanaged VM {vm}. Use one of {version}; duplicate/golden/feature VMs are forbidden."
+    );
+    let status = machines(version)?;
+    ensure!(status.problems.is_empty(), "{}", status.problems.join("; "));
+    let other: Vec<_> = status
+        .inventory
+        .iter()
+        .filter(|r| r["State"] == "running")
+        .filter_map(|r| r["Name"].as_str())
+        .filter(|name| *name != vm)
+        .collect();
+    ensure!(
+        other.is_empty(),
+        "Stop the existing VM first: {}. Only one VM may run.",
+        other.join(", ")
+    );
+    println!(
+        "{}",
+        serde_json::to_string(&json!({"vm":allowed,"ready":true}))?
+    );
+    Ok(())
+}
+fn compiler(root: &Path) -> Result<Value> {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = bounded("60", env::current_exe()?)
+        .current_dir(root)
+        .args(["cargo", "--source-checkout"])
+        .arg(root)
+        .args(["--", "--status"])
+        .output()?;
+    if status.success() {
+        return Ok(serde_json::from_slice(&stdout)?);
+    }
+    let text = String::from_utf8_lossy(&stderr);
+    let end = text.chars().count().saturating_sub(2000);
+    Ok(json!({"unavailable":text.chars().skip(end).collect::<String>()}))
+}
+fn measured(result: Result<Value>, problems: &mut Vec<String>) -> Value {
+    match result {
+        Ok(value) => value,
+        Err(e) => {
+            let failure = format!("Error: {e:#}");
+            problems.push(failure.clone());
+            json!({"failure":failure})
+        }
+    }
+}
+pub(super) fn status(root: &Path, version: &str) -> Result<()> {
+    let state = env::home_dir()
+        .context("missing home directory")?
+        .join("Library/Caches/mcu-vm");
+    let roots = worktrees(root)?;
+    let (mut owned, compiler, machines) = thread::scope(|scope| -> Result<_> {
+        let vm_task = scope.spawn(|| machines(version));
+        let compiler_task = scope.spawn(|| compiler(root));
+        let owned = ownership(&roots)?;
+        let compiler = compiler_task
+            .join()
+            .map_err(|_| anyhow::anyhow!("compiler status interrupted"))??;
+        let machines = vm_task
+            .join()
+            .map_err(|_| anyhow::anyhow!("Tart inventory interrupted"))??;
+        Ok((owned, compiler, machines))
+    })?;
+    let path = state.join(format!("mcu-macos-{version}/out"));
+    let mut artifact = measured(
+        mcu_artifacts::output_capacity(&path)
+            .map(|c| json!({"payloadBytes":c.payload_bytes,"metadataBytes":c.metadata_bytes})),
+        &mut owned.problems,
+    );
+    artifact["version"] = json!(version);
+    artifact["path"] = json!(path);
+    let sessions = measured(
+        mcu_artifacts::session_capacity(&state.join("sessions")).map(|n| json!({"sessionBytes":n})),
+        &mut owned.problems,
+    );
+    let latest = state.join("last-result.json");
+    let latest: Value = if latest.try_exists()? {
+        serde_json::from_slice(&fs::read(latest)?)?
+    } else {
+        Value::Null
+    };
+    let mut problems = machines.problems.clone();
+    problems.extend(owned.problems.iter().cloned());
+    let legacy = root.join("artifacts/vm");
+    let budget = json!({
+        "rows": owned.rows,
+        "problems": owned.problems,
+        "legacyExports": {
+            "path": legacy,
+            "bytes": allocation(&legacy)?,
+            "policy": "pinned historical evidence; included in checkout artifacts budget",
+        },
+    });
+    let mut preserved = Vec::new();
+    for name in [
+        "mcu-macos-14",
+        "mcu-macos-15",
+        "mcu-macos-26",
+        "mcu-macos-27",
+        "mcu-macos-27b",
+    ] {
+        let dir = state.join(name).join("out");
+        if dir.try_exists()? {
+            preserved.push(dir);
+        }
+    }
+    let next = if problems.is_empty() {
+        json!(["bun run vm verify --plan", "bun run vm maintain --plan"])
+    } else {
+        json!(problems)
+    };
+    let report = json!({
+        "version": 1,
+        "repository": root,
+        "worktrees": roots,
+        "inventory": machines.inventory,
+        "allocatedBytes": machines.allocated_bytes,
+        "freeBytes": machines.free_bytes,
+        "budgetGiB": machines.budget_gi_b,
+        "reserveGiB": machines.reserve_gi_b,
+        "problems": problems,
+        "preservedLegacyScopes": preserved,
+        "legacyPolicy": "Loose historical evidence is pinned outside new export quotas. New exports use only bounded object stores; retired VM names cannot receive new sessions.",
+        "ownership": budget,
+        "compiler": compiler,
+        "artifacts": [artifact],
+        "sessions": sessions,
+        "latest": latest,
+        "nextActions": next,
+    });
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}

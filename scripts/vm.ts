@@ -6,7 +6,6 @@ import {
   verificationPlan,
   workflowRoot,
 } from "./workflow-plan.js";
-import { assertOwnedStorage, storageOverview } from "./workflow-storage.js";
 // Session gate: all host compilation finishes before a single headless guest starts.
 
 import { closeSync, openSync } from "node:fs";
@@ -22,6 +21,8 @@ import {
 } from "./vm-e2e-suites.js";
 import {
   acquireVmLease,
+  assertOwnedStorage,
+  storageOverview,
   managedVm,
   recoverVmLease,
   vmInventory,

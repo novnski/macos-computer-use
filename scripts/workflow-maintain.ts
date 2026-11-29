@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { acquireVmLease, vmInventory } from "./vm-policy.js";
+import { acquireVmLease, vmInventory, storageOverview } from "./vm-policy.js";
 import { git } from "./workflow-plan.js";
-import { storageOverview, worktrees } from "./workflow-storage.js";
+function worktrees(root: string) {
+  return git(root, ["worktree", "list", "--porcelain", "-z"])
+    .split("\0")
+    .filter((s) => s.startsWith("worktree "))
+    .map((s) => s.slice(9));
+}
 export function retirementPlan(root: string, path: string) {
   path = resolve(path);
   const registered = worktrees(root);

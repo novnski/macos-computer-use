@@ -45,7 +45,7 @@ type Selection = {
   baseCommit?: string;
 };
 
-function nativeResult<T>(
+export function nativeResult<T>(
   command: string,
   root: string,
   args: string[] = [],

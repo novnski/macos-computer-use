@@ -264,6 +264,7 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
             Some("rust-capture-confirmation")
         }
         "crates/mcu-substitution-guard/src/preferences.inc.rs" => Some("rust-type-text-d3"),
+        "crates/mcu-dev/src/vm_storage.rs" => Some("workflow-prepared"),
         "crates/mcu-dev/src/preparation_inputs.rs" | "crates/mcu-dev/src/vm_plan.rs" => {
             Some("workflow-prepared")
         }

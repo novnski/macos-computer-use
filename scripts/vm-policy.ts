@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 import registry from "./vm-suites.json" with { type: "json" };
+import { nativeResult, workflowRoot } from "./workflow-plan.js";
 
 export const vmVersions = [registry.vmVersion];
 export const vmState = resolve(homedir(), "Library/Caches/mcu-vm");
@@ -101,16 +102,13 @@ export function vmStorage() {
 }
 
 export function assertOnlyTargetRunning(vm: string) {
-  managedVm(vm);
-  const storage = vmStorage();
-  if (storage.problems.length) throw new Error(storage.problems.join("; "));
-  const other = storage.inventory.filter(
-    (row) => row.State === "running" && row.Name !== vm,
-  );
-  if (other.length)
-    throw new Error(
-      `Stop the existing VM first: ${other.map((row) => row.Name).join(", ")}. Only one VM may run.`,
-    );
+  nativeResult("vm", resolve(import.meta.dir, ".."), ["check-target", vm]);
+}
+export function assertOwnedStorage(root = workflowRoot()) {
+  return nativeResult("vm", root, ["check-storage"]);
+}
+export function storageOverview(root = workflowRoot()) {
+  return nativeResult<Record<string, unknown>>("vm", root, ["status"]);
 }
 
 /** Shared by the session CLI, legacy E2E entry point and benchmark runner across worktrees. */

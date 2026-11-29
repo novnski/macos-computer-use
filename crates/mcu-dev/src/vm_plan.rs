@@ -1,5 +1,5 @@
 //! Read-only projections used by the VM coordinator and by agents before starting a session.
-use super::{provenance, selection};
+use super::{provenance, selection, vm_storage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -22,9 +22,32 @@ struct Preview {
     vm: String,
 }
 
+fn workflow_root(root: &Path) -> Result<std::path::PathBuf> {
+    if let Some(path) = env::var_os("MCU_WORKFLOW_TEST_ROOT").filter(|v| !v.is_empty()) {
+        ensure!(
+            env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") && {
+                let r = Command::new("/usr/sbin/sysctl")
+                    .args(["-n", "kern.hv_vmm_present"])
+                    .env_remove("ANTHROPIC_API_KEY")
+                    .output()?;
+                r.status.success() && r.stdout.trim_ascii() == b"1"
+            },
+            "Workflow fixture override is guest-only"
+        );
+        Ok(Path::new(&path).canonicalize()?)
+    } else {
+        Ok(root.to_owned())
+    }
+}
+
+fn inputs() -> Result<VmInputs> {
+    Ok(serde_json::from_slice(include_bytes!(
+        "../../../scripts/vm-suites.json"
+    ))?)
+}
+
 fn preview(root: &Path, args: &[String]) -> Result<Preview> {
-    let inputs: VmInputs =
-        serde_json::from_slice(include_bytes!("../../../scripts/vm-suites.json"))?;
+    let inputs = inputs()?;
     let mut options = args.to_vec();
     let mut version = inputs.vm_version.as_str();
     let requested;
@@ -45,23 +68,6 @@ fn preview(root: &Path, args: &[String]) -> Result<Preview> {
         options.iter().any(|arg| arg == "--plan"),
         "vm verify requires --plan for a read-only preview"
     );
-    let target;
-    let root = if let Some(path) = env::var_os("MCU_WORKFLOW_TEST_ROOT").filter(|v| !v.is_empty()) {
-        ensure!(
-            env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") && {
-                let r = Command::new("/usr/sbin/sysctl")
-                    .args(["-n", "kern.hv_vmm_present"])
-                    .env_remove("ANTHROPIC_API_KEY")
-                    .output()?;
-                r.status.success() && r.stdout.trim_ascii() == b"1"
-            },
-            "Workflow fixture override is guest-only"
-        );
-        target = Path::new(&path).canonicalize()?;
-        &target
-    } else {
-        root
-    };
     let mut selection = selection::select(root, &options)?;
     // The coordinator renders whole-number budgets as JSON integers.
     if let Some(cap) = selection["costCapUsd"].as_f64()
@@ -80,8 +86,18 @@ fn preview(root: &Path, args: &[String]) -> Result<Preview> {
 
 pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
     match args.split_first() {
+        Some((action, [])) if action == "status" => {
+            vm_storage::status(&workflow_root(root)?, &inputs()?.vm_version)
+        }
+        Some((action, [])) if action == "check-storage" => vm_storage::check(&workflow_root(root)?),
+        Some((action, [vm])) if action == "check-target" => {
+            vm_storage::check_target(&inputs()?.vm_version, vm)
+        }
         Some((action, flags)) if action == "verify" => {
-            println!("{}", serde_json::to_string_pretty(&preview(root, flags)?)?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&preview(&workflow_root(root)?, flags)?)?
+            );
             Ok(())
         }
         Some((action, flags)) if action == "suite-map" => {
@@ -91,6 +107,8 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             );
             selection::print_suite_map(!flags.is_empty())
         }
-        _ => bail!("usage: mcu-dev vm verify --plan [selection options] | vm suite-map [--all]"),
+        _ => bail!(
+            "usage: mcu-dev vm status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]"
+        ),
     }
 }

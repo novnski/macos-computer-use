@@ -32,6 +32,7 @@ mod verify_plan;
 mod vm_plan;
 mod vm_report;
 mod vm_result_log;
+mod vm_storage;
 
 use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
@@ -59,7 +60,7 @@ mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev e2e rust-operator-state | rust-foreground-policy | vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
-mcu-dev vm verify --plan [selection options] | vm suite-map [--all]\n\
+mcu-dev vm status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\
 mcu-dev vm-report DIRECTORY\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
