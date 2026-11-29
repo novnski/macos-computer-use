@@ -1,11 +1,15 @@
 //! Native storage accounting and marking for guest artifact snapshots.
 pub mod policy;
+mod restore;
+mod snapshot;
 use anyhow::{Context, Result, bail, ensure};
+pub use restore::restore;
 use rustix::{
     fd::OwnedFd,
     fs::{self, AtFlags, FileType, Mode, OFlags, Stat},
     io::Errno,
 };
+pub use snapshot::{Verified, acknowledge, verify};
 use std::{
     ffi::{CStr, OsStr},
     fs::File,
@@ -119,7 +123,10 @@ pub fn mark_run(path: &Path) -> Result<()> {
     let path = absolute(path)?;
     std::fs::create_dir_all(&path)?;
     let (dir, _) = root(&path, "run", false)?.context("missing artifact run")?;
-    if exists_at(&dir, Path::new(MARKER))? {
+    atomic_file(&dir, MARKER, MARKER_BYTES, false)
+}
+fn atomic_file(dir: &OwnedFd, target: &str, bytes: &[u8], replace: bool) -> Result<()> {
+    if !replace && exists_at(dir, Path::new(target))? {
         return Ok(());
     }
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -130,7 +137,7 @@ pub fn mark_run(path: &Path) -> Result<()> {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         match fs::openat(
-            &dir,
+            dir,
             name.as_str(),
             OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
             Mode::from_raw_mode(0o666),
@@ -141,15 +148,48 @@ pub fn mark_run(path: &Path) -> Result<()> {
         }
     };
     let publish = (|| -> Result<()> {
-        File::from(fd).write_all(MARKER_BYTES)?;
-        match fs::linkat(&dir, name.as_str(), &dir, MARKER, AtFlags::empty()) {
-            Ok(()) | Err(Errno::EXIST) => Ok(()),
-            Err(e) => Err(e.into()),
+        let mut f = File::from(fd);
+        if replace {
+            match fs::statat(dir, target, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(st) => {
+                    ensure!(
+                        kind(&st) == FileType::RegularFile,
+                        "redirected artifact receipt"
+                    );
+                    fs::fchmod(&f, Mode::from_raw_mode(st.st_mode & 0o777))?;
+                }
+                Err(Errno::NOENT) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
+        f.write_all(bytes)?;
+        if replace {
+            fs::renameat(dir, name.as_str(), dir, target)?;
+        } else {
+            match fs::linkat(dir, name.as_str(), dir, target, AtFlags::empty()) {
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
     })();
-    let cleanup = fs::unlinkat(&dir, name.as_str(), AtFlags::empty());
-    publish?;
-    cleanup?;
+    if !replace || publish.is_err() {
+        let removed = fs::unlinkat(dir, name.as_str(), AtFlags::empty());
+        publish?;
+        removed?;
+    }
+    Ok(())
+}
+fn require_guest() -> Result<()> {
+    ensure!(
+        std::env::var("MACOS_COMPUTER_USE_E2E_VM").as_deref() == Ok("1") && {
+            let r = std::process::Command::new("/usr/sbin/sysctl")
+                .args(["-n", "kern.hv_vmm_present"])
+                .output()?;
+            r.status.success() && r.stdout.trim_ascii() == b"1"
+        },
+        "artifact export/restore/acknowledge is guest-only"
+    );
     Ok(())
 }
 

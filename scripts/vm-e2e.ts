@@ -263,7 +263,7 @@ async function run(selected: string[]) {
         );
         const acknowledgement = timedSync("artifact-acknowledgement", () =>
           guest(
-            `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
+            `cd ${guestRepo} && MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev artifacts acknowledge "$HOME/macos-computer-use/artifacts" "${shared}/out/${stamp}/artifacts.json"`,
             { timeoutMs: 120_000 },
           ),
         );

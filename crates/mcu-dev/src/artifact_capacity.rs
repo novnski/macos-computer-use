@@ -1,12 +1,36 @@
 use anyhow::{Result, bail};
 use mcu_artifacts::{mark_run, output_capacity, policy, run_metadata, session_capacity};
 use std::path::Path;
+#[derive(serde::Serialize)]
+struct Verification {
+    message: &'static str,
+    #[serde(flatten)]
+    receipt: mcu_artifacts::Verified,
+}
 pub(super) fn run(args: &[String]) -> Result<()> {
     match args {
         [a] if a == "policy" => println!("{}", serde_json::to_string(&policy::environment()?)?),
         [a, k] if a == "limit" => println!("{}", policy::limit(k)?),
         [a, p] if a == "mark" => mark_run(Path::new(p))?,
         [a, p] if a == "metadata" => println!("{}", run_metadata(Path::new(p))?),
+        [a, p] if matches!(a.as_str(), "verify" | "verify-readonly") => {
+            let receipt = mcu_artifacts::verify(Path::new(p), a == "verify")?;
+            println!(
+                "{}",
+                serde_json::to_string(&Verification {
+                    message: "artifact snapshot verified",
+                    receipt
+                })?
+            );
+        }
+        [a, p, d] if a == "restore" => {
+            mcu_artifacts::restore(Path::new(p), Path::new(d))?;
+            println!("artifact restore complete");
+        }
+        [a, s, p] if a == "acknowledge" => {
+            mcu_artifacts::acknowledge(Path::new(s), Path::new(p))?;
+            println!("artifact acknowledgement complete; pending marker cleared and synced");
+        }
         [a, p] if a == "preflight" => {
             let c = output_capacity(Path::new(p))?;
             println!(
@@ -19,7 +43,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             session_capacity(Path::new(p))?
         ),
         _ => bail!(
-            "usage: mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT"
+            "usage: mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST"
         ),
     }
     Ok(())
