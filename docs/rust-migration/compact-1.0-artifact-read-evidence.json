@@ -1,0 +1,385 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "d9e30de8ab269b9ce56d7d9941e9bbddcc9fd104",
+  "nativeOwner": "mcu-artifacts, dispatched by mcu-dev artifacts",
+  "actions": [
+    "verify RUN",
+    "verify-readonly RUN",
+    "restore MANIFEST NEW_DIR",
+    "acknowledge GUEST_SOURCE MANIFEST"
+  ],
+  "retiredSource": {
+    "path": "scripts/vm-artifact-nodes.ts",
+    "sha256": "0f4e2a905bb490fc40c648b96d74c00db529c3e47640e5fe670bb16485d9ce94",
+    "previousImplementationCommit": "313b7d90c539b8a328e5241ff477e06a78a11f75"
+  },
+  "frozenInputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "predecessor": "313b7d90c539b8a328e5241ff477e06a78a11f75",
+    "frozenArtifactSourceSha256": "78efb3ef45429a8e0e5e8d58c885a942965ecb9a1694bb10cc17e6115c5dcef7",
+    "frozenWorkflowSuiteSha256": "c6fbe4c446c35dbf09177bfe167bd8534507fa61d4cec079550dc38c501f6cf5",
+    "candidateWorkflowSuiteSha256": "a505bb97fbf811e3632274b294e94de2d77a9296c9fcb7239322931d6b38461f",
+    "archiveSha256": "6aa52de83035d9636266a14fc415d19d387b266e1a16f9639aa2f368f6b90977"
+  },
+  "hostPreparation": {
+    "steps": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "sourceDigest": "54dae113b10b3a89887bc74c3358eb13961a52828c8f5e6ad1bd93d455770a65",
+    "resultSha256": "31821b99d7c48ee263ff2d4e9095dcc8dc1117016c87be4bc5748cd087560c2a",
+    "preparedSha256": "4ddeede3c2ba3ee541b9e10e2c6fa3a1a743f8ed606c429bd2d4f5d3c46a3639"
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "exchange": "compact-artifact-read-pYOXkEV9",
+    "sourceDigest": "54dae113b10b3a89887bc74c3358eb13961a52828c8f5e6ad1bd93d455770a65",
+    "driverSha256": "d5d43cfa26e2bcd70399620c04c661e2f33729676f1bb36cb68d98b262bb8038",
+    "packageServerSha256": "01946ae466fa1ae2903567debc7466fced258174f19c97d218f2a222225abbbe",
+    "inputArchiveSha256": "6aa52de83035d9636266a14fc415d19d387b266e1a16f9639aa2f368f6b90977",
+    "caseScriptSha256": "55e046ce429dd1cedee7da3d35c0071507eae0259a96bb4f80ee7acd5405698d",
+    "verifiedExportSha256": "4fb2677ea87799acd5891e097549c9a2b76c0ee9bce6bffa8e264c8f1a153067",
+    "controlReceiptSha256": "d0571a89793cccdbe9e4c07ad9b3a1d3e499a887154b10fe538cfec57f049ab4"
+  },
+  "frozenWorkflowCapture": {
+    "commit": "c557d351cb3e74193d6affe0590915d68d884c79",
+    "exchange": "compact-artifact-read-MpWJF6sJ",
+    "sha256": "26f2178ee3d294ad876d025f4a359a85557dc0963277f4ce32133562122003f9",
+    "caseScriptSha256": "deb6660f3dc01d3b80626945080a89fec5e4e9ed5e8f20eac4d94c0de2c4c889",
+    "frozenSourceSha256": "78efb3ef45429a8e0e5e8d58c885a942965ecb9a1694bb10cc17e6115c5dcef7"
+  },
+  "pairedWorkflows": {
+    "vm-workflow": {
+      "frozen": {
+        "checks": 45,
+        "resultSha256": "51083c32989617d77d332b2750df0a2aaa1c274e87549ee3df992a0c3f0d7a3c",
+        "commit": "c557d351cb3e74193d6affe0590915d68d884c79"
+      },
+      "native": {
+        "checks": 45,
+        "resultSha256": "1fe95d6de2dfabdff2ea468ee552a5281e80980fa85ecc2adc31d2be2bb5fe44",
+        "commit": "d9e30de8ab269b9ce56d7d9941e9bbddcc9fd104"
+      }
+    },
+    "workflow-maintenance": {
+      "frozen": {
+        "checks": 26,
+        "resultSha256": "a06bd823e5c8d159585f595da5f9f3eb126fd9aee8df8aca8fe697641998f93d",
+        "commit": "c557d351cb3e74193d6affe0590915d68d884c79"
+      },
+      "native": {
+        "checks": 26,
+        "resultSha256": "f2c8f7c2b741635865dad09671d1ce20e76b2be06f3187418ec39871a68c44c2",
+        "commit": "d9e30de8ab269b9ce56d7d9941e9bbddcc9fd104"
+      }
+    }
+  },
+  "controls": {
+    "cross-v1": {
+      "version": 1,
+      "manifest": "fd12137713685ce172574de572a2f76ed708e645dac19ef6f1f80119d6100e40",
+      "receipt": "c097d2116df4c0115e49bf7499c0a6d3957f08f06b27083afcf947b1714d2968",
+      "restoreEntries": 7,
+      "crossAcknowledgements": 2,
+      "modesAndContents": {
+        ".": {
+          "type": 16384,
+          "mode": 448
+        },
+        "data": {
+          "type": 32768,
+          "mode": 489,
+          "mtimeUs": 1700000600122999,
+          "sha256": "22c27b021752596140145a93194d9cdf33b0b1b454f50fd1b430491eb3eb3cb9",
+          "size": 25600
+        },
+        "empty": {
+          "type": 32768,
+          "mode": 384,
+          "mtimeUs": 1700000600122999,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        "later": {
+          "type": 40960,
+          "mode": 448,
+          "target": "absent"
+        },
+        "repeat": {
+          "type": 32768,
+          "mode": 384,
+          "mtimeUs": 1700000600122999,
+          "sha256": "22c27b021752596140145a93194d9cdf33b0b1b454f50fd1b430491eb3eb3cb9",
+          "size": 25600
+        },
+        "sub": {
+          "type": 16384,
+          "mode": 488,
+          "mtimeUs": 1700000600122999
+        },
+        "sub/internal": {
+          "type": 40960,
+          "mode": 448,
+          "target": "../data"
+        }
+      }
+    },
+    "preserve-destination-v1": {
+      "refused": 2
+    },
+    "readonly-v1": {
+      "message": "artifact snapshot verified",
+      "version": 1,
+      "manifestSha256": "fd12137713685ce172574de572a2f76ed708e645dac19ef6f1f80119d6100e40",
+      "files": 3,
+      "payloadBytes": 28672,
+      "metadataBytes": 8320
+    },
+    "cross-v2": {
+      "version": 2,
+      "manifest": "dabf9ecc348a8e6a72973377b5662ece6ffc3137a1d60b6a14deb1583f99719c",
+      "receipt": "781b6d971f9f05a7d4fe1aadac4a82030686ae4dec2f726cbe4fadb4628ad19c",
+      "restoreEntries": 9,
+      "crossAcknowledgements": 2,
+      "modesAndContents": {
+        ".": {
+          "type": 16384,
+          "mode": 448
+        },
+        "closed.sock": {
+          "type": 49152,
+          "mode": 448,
+          "mtimeUs": 1795942088015000
+        },
+        "data": {
+          "type": 32768,
+          "mode": 489,
+          "mtimeUs": 1700000600122999,
+          "sha256": "22c27b021752596140145a93194d9cdf33b0b1b454f50fd1b430491eb3eb3cb9",
+          "size": 25600
+        },
+        "empty": {
+          "type": 32768,
+          "mode": 384,
+          "mtimeUs": 1700000600122999,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "size": 0
+        },
+        "fifo": {
+          "type": 4096,
+          "mode": 384,
+          "mtimeUs": 1795942088015000
+        },
+        "later": {
+          "type": 40960,
+          "mode": 448,
+          "target": "absent"
+        },
+        "repeat": {
+          "type": 32768,
+          "mode": 384,
+          "mtimeUs": 1700000600122999,
+          "sha256": "22c27b021752596140145a93194d9cdf33b0b1b454f50fd1b430491eb3eb3cb9",
+          "size": 25600
+        },
+        "sub": {
+          "type": 16384,
+          "mode": 488,
+          "mtimeUs": 1700000600122999
+        },
+        "sub/internal": {
+          "type": 40960,
+          "mode": 448,
+          "target": "../data"
+        }
+      }
+    },
+    "preserve-destination-v2": {
+      "refused": 2
+    },
+    "readonly-v2": {
+      "message": "artifact snapshot verified",
+      "version": 1,
+      "manifestSha256": "dabf9ecc348a8e6a72973377b5662ece6ffc3137a1d60b6a14deb1583f99719c",
+      "files": 3,
+      "payloadBytes": 28672,
+      "metadataBytes": 16640
+    },
+    "version": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "store": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "version-one-ipc": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "duplicate": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "unlisted-parent": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "metadata": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "path": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "invalid-digest": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "logical-references": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "outside-link": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "oversized-entry-count": {
+      "exits": [
+        1,
+        1
+      ]
+    },
+    "corrupt-object-preserves-marker": {
+      "frozen/verify": 1,
+      "frozen/restore": 1,
+      "frozen/acknowledge": 1,
+      "native/verify": 1,
+      "native/restore": 1,
+      "native/acknowledge": 1
+    },
+    "receipt-mismatch": {
+      "marker": "retained"
+    },
+    "concurrent-no-overwrite": {
+      "winners": 1,
+      "writers": 6
+    },
+    "socket-boundary": {
+      "acceptedBytes": 103,
+      "refusedBytes": 104
+    },
+    "time-and-links": {
+      "positiveMtimeNs": [
+        1700000000123456001,
+        1700000000123456001
+      ],
+      "negativeUsesCurrentTime": true,
+      "internalChainAndCycleRestored": true
+    },
+    "failed-materialization-cleanup": {
+      "exit": 1,
+      "visiblePartialTree": false,
+      "stagingLeft": false
+    },
+    "filesystem-link-equivalence": {
+      "caseAndUnicodeEquivalent": {
+        "frozen": true,
+        "native": true
+      }
+    },
+    "cancel-after-unlink-and-retry": {
+      "interruptedExit": 143,
+      "rearmedMode": "0640",
+      "retryExit": 0,
+      "originalBytesRestored": true
+    },
+    "read-only-receipt": {
+      "exits": [
+        1,
+        1
+      ],
+      "preservedMode": "0444",
+      "preservedBytes": true
+    },
+    "ignored-extensions": {
+      "readers": 2,
+      "optionalFieldsIgnored": true
+    },
+    "duplicate-object-verification": {
+      "logicalFiles": 32,
+      "uniqueObjects": 1,
+      "objectBytes": 4194304,
+      "timesMs": {
+        "frozen": [
+          241.686,
+          117.579,
+          125.427,
+          120.325
+        ],
+        "native": [
+          8.431,
+          8.02,
+          8.522,
+          8.846
+        ]
+      },
+      "medianMs": {
+        "frozen": 122.876,
+        "native": 8.476
+      }
+    },
+    "unknown-extension-keys": {
+      "frozen": 0,
+      "native": 0
+    },
+    "busy-receipt": {
+      "contendedOperationsRefused": 2,
+      "receiptPreserved": true,
+      "retry": 0
+    },
+    "guest-only": {
+      "guarded": 2
+    }
+  },
+  "sharedVolume": {
+    "manifestSha256": "3193d86f737021aad29571825ccff8bf0c8235010a075623d5bbc1ffb7125822",
+    "writes": 2,
+    "acknowledged": true
+  },
+  "scope": "The native client reads v1 and v2 snapshots, verifies regular objects by size and SHA-256, counts each logical reference, and gates recovery on the exact verified manifest. Restore recreates only the recorded file types, data, relative link text, supported timestamps and modes; a private tree is published without replacing an existing destination. Export remains TypeScript.",
+  "comparison": "The immutable original compiler-independent TypeScript consumer and the native CLI read the same exported object store in a macOS 27 guest. The two implementations produced byte-identical verification receipts before cross-acknowledging them. An independent lstat/hash/readlink observer checked file contents, inode types, modes, timestamps and link targets. Native controls ran without Bun, Node, npm or TypeScript on PATH.",
+  "timingMethod": "Four alternating end-to-end verify commands per implementation against 32 regular entries sharing one 4 MiB object. Receipts were removed before each measured invocation and the resulting bytes were identical. This measures a duplicate-heavy local snapshot, including process startup.",
+  "reproduce": [
+    "./scripts/mcu-cargo check --locked -p mcu-artifacts",
+    "./scripts/mcu-dev artifacts verify RUN",
+    "MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev artifacts restore MANIFEST NEW_DIRECTORY inside the configured guest",
+    "MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev artifacts acknowledge GUEST_SOURCE MANIFEST inside the configured guest",
+    "bun run vm verify --suite vm-workflow --suite workflow-maintenance",
+    "The private paired capture is in workspace/artifacts/mcu-compact-rust-migration/artifact-read. From the implementation checkout run pack.py then runner/run.sh with the built app. The retained guest exchanges contain the export manifests, input hashes and replay scripts."
+  ]
+}

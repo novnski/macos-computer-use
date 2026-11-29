@@ -78,15 +78,6 @@ async function realDirectory(path: string) {
   if (!(await lstat(path)).isDirectory() || (await realpath(path)) !== path)
     throw new Error(`redirected artifact directory: ${path}`);
 }
-async function present(path: string) {
-  return lstat(path).then(
-    () => true,
-    (error) => {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
-      throw error;
-    },
-  );
-}
 function syncGuestFiles() {
   const flush = Bun.spawnSync(["/bin/sync"], {
     stdout: "pipe",

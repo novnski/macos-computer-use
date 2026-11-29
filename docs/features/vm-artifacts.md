@@ -41,11 +41,13 @@ manifest, corrupt/missing object or failed verification keeps the next fresh blo
 pending marker is also flushed before suites begin. Cold-boot verification covers both
 creation/removal durability; a successful shell exit alone cannot authorize cleanup.
 
+Restore publishes the completed tree into a new destination. If another restore wins the same destination, its files are preserved and the competing command fails.
+
 To reconstruct a run inside the prepared guest, with its shared output mounted:
 
 ```sh
-MACOS_COMPUTER_USE_E2E_VM=1 bun scripts/vm-artifacts.ts restore \
-  '/Volumes/My Shared Files/out/<stamp>/artifacts.json' /tmp/restored-evidence
+MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev artifacts restore \
+  '/Volumes/My Shared Files/out/<stamp>/artifacts.json' /private/tmp/restored-evidence
 ```
 
 Restore requires a new destination, verifies every content hash before writing, and refuses
@@ -65,8 +67,8 @@ These are evidence snapshots, not application backups: extended attributes, ACLs
 and resource forks are not transported. Never restore fixtures on the host. To rescue an
 unexported invocation, use `export "$HOME/macos-computer-use/artifacts" <new-shared-run>`
 with the same guest-only environment. Then, on the host, run
-`bun scripts/vm-artifacts.ts verify <host-run-directory>`. Finally, in the guest, run
-`acknowledge "$HOME/macos-computer-use/artifacts" <shared-run>/artifacts.json` with the
+`./scripts/mcu-dev artifacts verify <host-run-directory>`. Finally, in the guest, run
+`./dist/mcu-dev artifacts acknowledge "$HOME/macos-computer-use/artifacts" <shared-run>/artifacts.json` with the
 same guest-only environment. Never acknowledge an unverified snapshot. Normal VM session
 commands perform all three steps automatically. A read-only capacity check is available as
 `./scripts/mcu-dev artifacts preflight <host-out-root>`. Archive evidence explicitly if a
