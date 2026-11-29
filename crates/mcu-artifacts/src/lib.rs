@@ -3,7 +3,7 @@ pub mod policy;
 use anyhow::{Context, Result, bail, ensure};
 use rustix::{
     fd::OwnedFd,
-    fs::{self, AtFlags, Dir, FileType, Mode, OFlags, Stat},
+    fs::{self, AtFlags, FileType, Mode, OFlags, Stat},
     io::Errno,
 };
 use std::{
@@ -34,14 +34,45 @@ fn child_path(p: &Path, n: &CStr) -> PathBuf {
     p.join(OsStr::from_bytes(n.to_bytes()))
 }
 fn names(fd: &OwnedFd, mut visit: impl FnMut(&CStr) -> Result<()>) -> Result<()> {
-    for e in Dir::read_from(fd)? {
-        let e = e?;
-        let name = e.file_name();
+    use std::{
+        io,
+        os::fd::{AsRawFd, IntoRawFd},
+        ptr::{self, NonNull},
+    };
+    struct Stream(NonNull<libc::DIR>);
+    impl Drop for Stream {
+        fn drop(&mut self) {
+            unsafe {
+                libc::closedir(self.0.as_ptr());
+            }
+        }
+    }
+    // An independent file description keeps each iterator's cursor private.
+    let cursor = fs::openat(fd, c".", DIRECTORY, Mode::empty())?;
+    let stream = NonNull::new(unsafe { libc::fdopendir(cursor.as_raw_fd()) })
+        .ok_or_else(io::Error::last_os_error)?;
+    let _ = cursor.into_raw_fd(); // closedir owns this descriptor on success.
+    let stream = Stream(stream);
+    loop {
+        // readdir returns null for EOF and for errors; errno distinguishes them.
+        unsafe {
+            *libc::__error() = 0;
+        }
+        let entry = unsafe { libc::readdir(stream.0.as_ptr()) };
+        if entry.is_null() {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() == Some(0) {
+                return Ok(());
+            }
+            return Err(error.into());
+        }
+        // Darwin's shared filesystems may pack dirents on four-byte boundaries.
+        // Project only the byte-aligned name; never form a reference to the struct.
+        let name = unsafe { CStr::from_ptr(ptr::addr_of!((*entry).d_name).cast()) };
         if !matches!(name.to_bytes(), b"." | b"..") {
             visit(name)?;
         }
     }
-    Ok(())
 }
 fn exists_at(dir: &OwnedFd, name: &Path) -> Result<bool> {
     match fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
