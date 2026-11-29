@@ -1,0 +1,18 @@
+[
+  "turn_ended",
+  "macos_list_apps",
+  "macos_start_app",
+  "macos_activate_app",
+  "macos_observe",
+  "macos_find",
+  "macos_screenshot",
+  "macos_zoom",
+  "macos_click",
+  "macos_type_text",
+  "macos_press_key",
+  "macos_scroll",
+  "macos_drag",
+  "macos_menu",
+  "macos_wait",
+  "macos_batch"
+]

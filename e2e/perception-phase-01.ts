@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { toolProfiles } from "./fixtures/public-tool-profiles.js";
+// The core profile's public tool names, in their publication order. macos_activate_app is the
+// only way to leave an app in front when the user's policy allows it (docs/features/tool-loop.md,
+// section 11n).
+import coreToolNames from "./fixtures/public-core-tool-names.json" with {
+  type: "json",
+};
 import { launchInBackground } from "./focus-guard.js";
 import { pairingEvidence } from "./perception-pairing.js";
 import { imageOf, until } from "./perception-support.js";
@@ -130,8 +135,7 @@ export async function phase1(suiteContext: {
     const { entry, tools } = await catalog(session, `after ${label}`);
     check(
       `${label} profile publishes exactly its tools`,
-      JSON.stringify(entry.names) ===
-        JSON.stringify([...toolProfiles[profile || "core"]].sort()),
+      JSON.stringify(entry.names) === JSON.stringify([...coreToolNames].sort()),
       entry.names,
     );
     // The default publishes short descriptions and everyday arguments only.
