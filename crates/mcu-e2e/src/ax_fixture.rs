@@ -390,11 +390,13 @@ pub(super) fn success(r: &Value) -> Result<Value> {
     Ok(serde_json::from_str(text(r)?)?)
 }
 pub(super) fn refusal(r: &Value, reason: &str) -> Result<String> {
-    let t = text(r)?;
+    // A successful read may contain app data. Never put its text into a failed assertion.
     ensure!(
-        r["isError"] == true && t.contains(reason),
-        "expected {reason}, got {t}"
+        r["isError"] == true,
+        "expected {reason}, got a non-error MCP response"
     );
+    let t = text(r)?;
+    ensure!(t.contains(reason), "refusal did not contain {reason}");
     Ok(t.to_owned())
 }
 pub(super) fn observation(r: &Value) -> Result<Value> {

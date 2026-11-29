@@ -50,11 +50,19 @@ impl Preferences {
         let out = Command::new("/usr/bin/defaults")
             .args(["delete", &self.name])
             .output()?;
-        ensure!(
-            out.status.success(),
-            "clear fixture preferences: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        if !out.status.success() {
+            // The setting may have already been removed. Confirm absence separately,
+            // so actual deletion failures still fail the suite.
+            let domains = Command::new("/usr/bin/defaults").arg("domains").output()?;
+            ensure!(
+                domains.status.success()
+                    && !String::from_utf8_lossy(&domains.stdout)
+                        .split(',')
+                        .any(|d| d.trim() == self.name),
+                "could not clear fixture preference domain {}",
+                self.name
+            );
+        }
         self.imported = false;
         Ok(())
     }
