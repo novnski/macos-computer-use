@@ -96,8 +96,25 @@ pub(super) fn worktrees(root: &Path) -> Result<Vec<PathBuf>> {
         .map(|p| PathBuf::from(OsStr::from_bytes(p)))
         .collect())
 }
+/// Whether `path` resolves to an entry, following links like `Path::try_exists`.
+/// A regular file in a parent position cannot hold the entry, so that also reads
+/// as absent. Every other failure is still reported.
+pub(super) fn present(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
 fn allocation(path: &Path) -> Result<u64> {
-    if !path.try_exists()? {
+    if !present(path)? {
         return Ok(0);
     }
     let m = fs::symlink_metadata(path)?;

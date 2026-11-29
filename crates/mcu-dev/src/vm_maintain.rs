@@ -2,9 +2,9 @@
 use super::{build_process, provenance, selection, vm_lease::Lease, vm_storage};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{Map, Value};
 use std::{
-    fs,
+    fs, io,
     os::{
         fd::AsRawFd,
         unix::{
@@ -78,6 +78,21 @@ struct CheckedPlan {
     plan: Plan,
     digest: String,
 }
+/// Serialized directly so every listed plan keeps the property order its digest covers.
+#[derive(Serialize)]
+struct FullPreview {
+    mode: &'static str,
+    #[serde(flatten)]
+    overview: Map<String, Value>,
+    retirement: Vec<CheckedPlan>,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Receipt<'a> {
+    outcome: &'static str,
+    retired: &'a Path,
+    approved_plan: &'a str,
+}
 fn git_text(root: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&vm_storage::git(root, args)?).into_owned())
 }
@@ -124,7 +139,9 @@ fn plan(registered: &[PathBuf], path: &Path) -> Result<CheckedPlan> {
     }
     for name in ["artifacts", "research", "eval/.venv-osworld", "eval/vendor"] {
         let p = path.join(name);
-        if p.try_exists()? && fs::symlink_metadata(p)?.is_symlink() {
+        // Nothing can be linked below a missing entry or a regular file.
+        let present = vm_storage::present(&p).with_context(|| format!("inspecting {name}"))?;
+        if present && fs::symlink_metadata(p)?.is_symlink() {
             blockers.push(format!("pinned evidence/environment link: {name}"));
         }
     }
@@ -210,11 +227,20 @@ fn retire(root: &Path, checked: &CheckedPlan, approval: Option<&str>) -> Result<
         "Git worktree retirement failed: {}",
         String::from_utf8_lossy(&out.stderr).trim()
     );
+    // Report success only after reading the removal back while both owners are still held.
+    ensure!(
+        matches!(fs::symlink_metadata(target), Err(e) if e.kind() == io::ErrorKind::NotFound)
+            && !vm_storage::worktrees(root)?.iter().any(|p| p == target),
+        "Git reported success but the worktree is still present or registered"
+    );
+    // One compact line in the original property order.
     println!(
         "{}",
-        serde_json::to_string_pretty(
-            &json!({"outcome":"passed","retired":target,"approvedPlan":checked.digest})
-        )?
+        serde_json::to_string(&Receipt {
+            outcome: "passed",
+            retired: target,
+            approved_plan: &checked.digest,
+        })?
     );
     Ok(())
 }
@@ -228,14 +254,19 @@ pub(super) fn run(root: &Path, version: &str, args: &[String]) -> Result<()> {
         }
         println!("{}", serde_json::to_string_pretty(&checked)?);
     } else {
-        let mut overview = vm_storage::overview(root, version, &paths)?;
-        let plans = paths
+        let Value::Object(overview) = vm_storage::overview(root, version, &paths)? else {
+            bail!("VM storage overview is not an object");
+        };
+        let retirement = paths
             .iter()
             .map(|p| plan(&paths, p))
             .collect::<Result<Vec<_>>>()?;
-        overview["mode"] = json!("preview-only");
-        overview["retirement"] = serde_json::to_value(plans)?;
-        println!("{}", serde_json::to_string_pretty(&overview)?);
+        let preview = FullPreview {
+            mode: "preview-only",
+            overview,
+            retirement,
+        };
+        println!("{}", serde_json::to_string_pretty(&preview)?);
     }
     Ok(())
 }

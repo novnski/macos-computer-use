@@ -1,13 +1,13 @@
 import { nativeWorkerBundle } from "./product-entrypoints.js";
 import { benchmarkPlan, runBenchmarkBatch } from "./workflow-benchmark.js";
 import {
-  nativeResult,
   sourceIdentity,
   verificationPlan,
   workflowRoot,
 } from "./workflow-plan.js";
 // Session gate: all host compilation finishes before a single headless guest starts.
 
+import { execFileSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -103,13 +103,14 @@ if (action === "help" || action === "--help") {
 } else if (action === "status") {
   console.log(JSON.stringify(await storageOverview(root), null, 2));
 } else if (action === "maintain") {
-  console.log(
-    JSON.stringify(
-      nativeResult("vm", root, ["maintain", ...process.argv.slice(3)]),
-      null,
-      2,
-    ),
+  // The driver owns these bytes, including the one-line retirement receipt.
+  const output = execFileSync(
+    resolve(import.meta.dir, "mcu-dev"),
+    ["vm", "--source-checkout", root, "maintain", ...process.argv.slice(3)],
+    { encoding: "utf8", maxBuffer: 32 * 2 ** 20 },
   );
+  JSON.parse(output);
+  process.stdout.write(output);
 } else if (action === "recover") {
   recoverVmLease();
   console.log("No live owner/VM; stale workflow lease removed.");

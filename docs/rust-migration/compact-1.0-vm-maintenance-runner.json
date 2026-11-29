@@ -1,0 +1,92 @@
+{
+  "scope": "Native vm maintain and interoperable workflow lease admission over disposable worktrees",
+  "frozenCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preRetirement": {
+    "commit": "342851b1653e37b7d4ec6705d9108c2546cb2d33",
+    "sourceDigest": "5b042552d129f2346695b2cacaba2794eceaa05563f22b523f81e0d2aa082f07",
+    "guest": "mcu-macos-27",
+    "rows": 30,
+    "errors": {},
+    "evidence": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/workers/W01/proof-run4-342851b1/evidence.json",
+    "evidenceSha256": "c5d1c229fba6b5e929c3cb97ea325d3fb4c0bb48ab62f05871512a4870773c9d",
+    "publicEntryPoints": [
+      "frozen",
+      "native",
+      "wrapper",
+      "coordinator"
+    ],
+    "requiredCases": [
+      "1 preview then ordinary edit makes approval stale",
+      "2 git-moved worktree, old path redirected",
+      "3 competing real lease and compiler lock",
+      "4 cancellation preserves branch, registration and files",
+      "5 successful removal keeps the branch and releases both locks"
+    ],
+    "successReceipts": {
+      "rule": "every public entry point prints exactly the frozen one-line receipt, newline included",
+      "expectedSha256": {
+        "approved-retirement/disposable only/frozen-approval": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+        "approved-retirement/clean wt/frozen-approval": "884c8f54e83b8348be9817095e9bb0011d38c599c3f091e1ba85620f88fdb811",
+        "approved-retirement/detached/frozen-approval": "2840def0da7dad8e2e3058d08af2b50778a2163074769cf49ed97cc3e0f7ed57",
+        "approved-retirement/disposable only/native-approval": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+        "approved-retirement-under-inherited-lease": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad"
+      },
+      "sha256ByEntryPoint": {
+        "approved-retirement/disposable only/frozen-approval": {
+          "frozen": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "checkpoint": "372113ba8ea78e4ba277a4de16f67b14c9745f80dc1def622ae8c73a7ce9494c",
+          "native": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "wrapper": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "coordinator": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad"
+        },
+        "approved-retirement/clean wt/frozen-approval": {
+          "frozen": "884c8f54e83b8348be9817095e9bb0011d38c599c3f091e1ba85620f88fdb811",
+          "checkpoint": "8cb86afd9ea73cb695b4373b03a8bae4f9325f88d2dca9a15921c9245c9fa604",
+          "native": "884c8f54e83b8348be9817095e9bb0011d38c599c3f091e1ba85620f88fdb811",
+          "wrapper": "884c8f54e83b8348be9817095e9bb0011d38c599c3f091e1ba85620f88fdb811",
+          "coordinator": "884c8f54e83b8348be9817095e9bb0011d38c599c3f091e1ba85620f88fdb811"
+        },
+        "approved-retirement/detached/frozen-approval": {
+          "frozen": "2840def0da7dad8e2e3058d08af2b50778a2163074769cf49ed97cc3e0f7ed57",
+          "checkpoint": "9637ffd8a8f623cb7f00f256ce75a6c6a1110c3f2f09e9b47795e9d1d10dfec1",
+          "native": "2840def0da7dad8e2e3058d08af2b50778a2163074769cf49ed97cc3e0f7ed57",
+          "wrapper": "2840def0da7dad8e2e3058d08af2b50778a2163074769cf49ed97cc3e0f7ed57",
+          "coordinator": "2840def0da7dad8e2e3058d08af2b50778a2163074769cf49ed97cc3e0f7ed57"
+        },
+        "approved-retirement/disposable only/native-approval": {
+          "frozen": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "checkpoint": "372113ba8ea78e4ba277a4de16f67b14c9745f80dc1def622ae8c73a7ce9494c",
+          "native": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "wrapper": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "coordinator": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad"
+        },
+        "approved-retirement-under-inherited-lease": {
+          "frozen": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "checkpoint": "372113ba8ea78e4ba277a4de16f67b14c9745f80dc1def622ae8c73a7ce9494c",
+          "native": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "wrapper": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad",
+          "coordinator": "c347e12b87085603c2a984b82e8b2a15516bedbec6c2862fcaf32517aaf8baad"
+        }
+      },
+      "example": "{\"outcome\":\"passed\",\"retired\":\"/Users/Shared/c.POaPy2/maintain-i0eckpsz/disposable only\",\"approvedPlan\":\"e5694505763a944a0563b206ce43f19338ad85231e77152f4f0e41838190babd\"}\n"
+    },
+    "harness": {
+      "pack.py": "0aee6d23853448523d62bf87af3f7e8b9b600db1a385955025a7d8cd736ab617",
+      "run.sh": "967dc2a51b7cf7dd1093d9ab10695740437a6b4b0111576bb3fffca06e10e00d",
+      "probe.py": "8afccadb2e2327520f2225501e2ac548fd0994f702a6edf4965678b4dfa16e54",
+      "terminal.sh": "1df3c23dd9bf66259757dd6f53fa3db2fd62d96195521839e9e194ae233975d4",
+      "evidence.py": "368844e39c057fe02980d85bea75f4bb66d3ee796a6d530a8be1e64f1e01c3d8",
+      "cases.sh": "7eabd20f68d5c424da2b0299913ce528857d06e64d543759872509c5949d0696"
+    }
+  },
+  "unexercisedDuringActiveRemoval": [
+    "worktree edited while a retirement is already running (covered only by the re-check under both owners and by Git's own non-forced removal)",
+    "target path swapped while a retirement is already running",
+    "lease taken over between admission and the Git operation",
+    "cancellation while Git is already deleting files (the Git-stage cancellation rows deliver the signal while the Git command is held before it deletes)"
+  ],
+  "postRetirement": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/W01-final/attestation.json",
+    "reproduction": "Use the commit-bound harness pack.py with --post-cutover, the native driver built at that exact commit, and run the recorded matrix on mcu-macos-27. Require matching compact receipt bytes at every public entry and clean Git/filesystem/lock readback."
+  }
+}
