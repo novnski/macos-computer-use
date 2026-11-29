@@ -14,7 +14,7 @@ pub(super) fn protected(lab: &mut Lab) -> Result<Value> {
         why.contains("system_security"),
         "missing protected-target classification"
     );
-    let capture = lab.tool("mcu_rust_screenshot", json!({"app":lab.bundle}))?;
+    let capture = lab.tool("mcu_rust_screenshot", json!({"app":lab.app.bundle}))?;
     let capture_why = refusal(&capture, "security_dialog_protected")?;
     ensure!(
         !capture["content"]
@@ -23,7 +23,7 @@ pub(super) fn protected(lab: &mut Lab) -> Result<Value> {
         "protected capture returned pixels"
     );
     ensure!(
-        lab.read()?["active"] == false,
+        lab.app.read()?["active"] == false,
         "protected fixture became active"
     );
     lab.focus_kept()?;
@@ -74,7 +74,7 @@ pub(super) fn blocklist(lab: &mut Lab) -> Result<Value> {
     lab.preferences()?.clear()?;
     let allowed = observation(&refresh(lab, Await::FirstAllow)?)?;
     ensure!(
-        allowed["app"]["pid"] == lab.pid
+        allowed["app"]["pid"] == lab.app.pid
             && allowed["app"]["active"] == false
             && !elements(&allowed)?.is_empty(),
         "live unblocking did not return the background fixture"
@@ -84,7 +84,7 @@ pub(super) fn blocklist(lab: &mut Lab) -> Result<Value> {
     lab.preferences()?.clear()?;
     let final_obs = observation(&refresh(lab, Await::FinalAllow)?)?;
     ensure!(
-        final_obs["app"]["pid"] == lab.pid && lab.read()?["active"] == false,
+        final_obs["app"]["pid"] == lab.app.pid && lab.app.read()?["active"] == false,
         "final read did not reach the same background fixture"
     );
     lab.focus_kept()?;

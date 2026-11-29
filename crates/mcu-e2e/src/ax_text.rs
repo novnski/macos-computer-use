@@ -64,8 +64,8 @@ pub(super) fn values(lab: &mut Lab) -> Result<Value> {
     let app = &obs["app"];
     ensure!(
         obs["contentPolicy"] == "scalar_values_secure_redacted"
-            && app["pid"] == lab.pid
-            && app["bundleId"] == lab.bundle
+            && app["pid"] == lab.app.pid
+            && app["bundleId"] == lab.app.bundle
             && app["active"] == false,
         "unexpected observation target or content policy"
     );
@@ -97,7 +97,7 @@ pub(super) fn values(lab: &mut Lab) -> Result<Value> {
             && secure.get("selectedTextRange").is_none(),
         "secure scalar metadata or redaction differs"
     );
-    unchanged_secure_background(&lab.read()?, ORIGINAL)?;
+    unchanged_secure_background(&lab.app.read()?, ORIGINAL)?;
     lab.focus_kept()?;
     Ok(json!({"observation":obs}))
 }
@@ -129,7 +129,7 @@ pub(super) fn select_text(lab: &mut Lab) -> Result<Value> {
     )?;
     let emoji = success(&select(lab, &selected, PLAIN, "🙂", Some(("A", "B🙂C")))?)?;
     range(&emoji, 1, 2)?;
-    unchanged_secure_background(&lab.read()?, UNICODE)?;
+    unchanged_secure_background(&lab.app.read()?, UNICODE)?;
     lab.focus_kept()?;
     Ok(
         json!({"observation":obs,"setResult":set,"selectedB":selected,"selectedEmoji":emoji,"secureRefusal":secure,"ambiguousRefusal":ambiguous,"replayText":replay}),
@@ -163,7 +163,7 @@ pub(super) fn insert_text(lab: &mut Lab) -> Result<Value> {
         "incorrect second insertion"
     );
     range(&second, 9, 0)?;
-    let state = lab.wait(
+    let state = lab.app.wait(
         5_000,
         |s| s["prefilled"] == SECOND,
         "fixture persisted both insertions",

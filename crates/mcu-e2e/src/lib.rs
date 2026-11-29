@@ -1,6 +1,8 @@
 //! Guest verification through real process and protocol boundaries.
 mod ax_actions;
+mod ax_app;
 mod ax_fixture;
+mod ax_notices;
 mod ax_policy;
 mod ax_preferences;
 mod ax_press;

@@ -8,7 +8,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
     let uuid = regex::Regex::new("^[0-9a-f-]{36}$")?;
     let observe = |lab: &mut Lab| lab.observe(120, 12);
     let tool = |lab: &mut Lab, d: &Value, e: &Value| lab.tool("mcu_rust_press", observe_ref(d, e)?);
-    let count = |lab: &Lab, n: i32| lab.wait(5000, |s| s["count"] == n, "fixture count");
+    let count = |lab: &Lab, n: i32| lab.app.wait(5000, |s| s["count"] == n, "fixture count");
     mark(lab, "observing_for_press")?;
     let obs = observe(lab)?;
     ensure!(
@@ -31,7 +31,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
         )?,
         "element_not_observed",
     )?;
-    ensure!(lab.read()?["count"] == 0, "invalid control dispatched");
+    ensure!(lab.app.read()?["count"] == 0, "invalid control dispatched");
     let first = success(&tool(lab, &obs, inc)?)?;
     ensure!(
         first["dispatched"] == true
@@ -55,7 +55,10 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
     );
     let replay = refusal(&tool(lab, &obs, inc)?, "stale_observation")?;
     std::thread::sleep(std::time::Duration::from_millis(200));
-    ensure!(lab.read()?["count"] == 1, "replay delivered a second press");
+    ensure!(
+        lab.app.read()?["count"] == 1,
+        "replay delivered a second press"
+    );
     let next = row(&first, "batch.increment")?;
     ensure!(
         id(next, "id")? == id(inc, "id")?,
@@ -77,7 +80,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
     mark(lab, "pressing_expired_observation")?;
     let expired = refusal(&tool(lab, &exp, button)?, "stale_observation")?;
     mark(lab, "expired_observation_refused")?;
-    ensure!(lab.read()?["count"] == 2, "expired press delivered");
+    ensure!(lab.app.read()?["count"] == 2, "expired press delivered");
     mark(lab, "observing_for_concurrent_press")?;
     let race = observe(lab)?;
     let button = row(&race, "batch.increment")?;
@@ -107,7 +110,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
     let state = count(lab, 3)?;
     refusal(&tool(lab, &race, button)?, "stale_observation")?;
     ensure!(
-        lab.read()?["count"] == 3
+        lab.app.read()?["count"] == 3
             && state["events"]
                 .as_array()
                 .context("missing events")?
@@ -134,7 +137,8 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
         "delayed panel did not settle in its time window: {wall} ms"
     );
     success(&tool(lab, &delayed, row(&delayed, "batch.close-panel")?)?)?;
-    lab.wait(5000, |s| s["panelOpen"] == false, "closing delayed panel")?;
+    lab.app
+        .wait(5000, |s| s["panelOpen"] == false, "closing delayed panel")?;
     mark(lab, "delayed_panel_successor_completed")?;
     let before = observe(lab)?;
     let open = row(&before, "batch.open-now")?;
@@ -148,7 +152,8 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
         "immediate panel lost its window or main control identity"
     );
     let close = row(&opened, "batch.close-panel")?;
-    lab.wait(5000, |s| s["panelOpen"] == true, "opening immediate panel")?;
+    lab.app
+        .wait(5000, |s| s["panelOpen"] == true, "opening immediate panel")?;
     let closed = success(&tool(lab, &opened, close)?)?;
     ensure!(
         closed["effect"]["kind"] == "changed"
@@ -157,7 +162,8 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
                 .any(|e| e["title"] == "Batch Panel"),
         "closed panel retained in successor"
     );
-    lab.wait(5000, |s| s["panelOpen"] == false, "closing immediate panel")?;
+    lab.app
+        .wait(5000, |s| s["panelOpen"] == false, "closing immediate panel")?;
     mark(lab, "multi_window_successor_completed")?;
     lab.focus_kept()?;
     Ok(

@@ -41,10 +41,11 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
         row(&inc, "batch.step-slider")?["value"] == "0.8125",
         "incorrect increment successor value"
     );
-    lab.wait(5000, |s| s["stepSlider"] == 0.8125, "fixture increment")?;
+    lab.app
+        .wait(5000, |s| s["stepSlider"] == 0.8125, "fixture increment")?;
     let replay = refusal(&lab.tool("mcu_rust_ax_action", args)?, "stale_observation")?;
     ensure!(
-        lab.read()?["stepSlider"] == 0.8125,
+        lab.app.read()?["stepSlider"] == 0.8125,
         "replayed increment altered fixture"
     );
     let mut args = observe_ref(&inc, row(&inc, "batch.step-slider")?)?;
@@ -57,7 +58,9 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
             && row(&dec, "batch.step-slider")?["value"] == "0.75",
         "incorrect decrement successor"
     );
-    let state = lab.wait(5000, |s| s["stepSlider"] == 0.75, "fixture decrement")?;
+    let state = lab
+        .app
+        .wait(5000, |s| s["stepSlider"] == 0.75, "fixture decrement")?;
     let events: Vec<_> = state["events"]
         .as_array()
         .context("missing fixture events")?

@@ -6,7 +6,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
     let normal = lab.observe(50, 32)?;
     let rows = elements(&normal)?;
     ensure!(
-        normal["app"]["pid"] == lab.pid && normal["app"]["active"] == false,
+        normal["app"]["pid"] == lab.app.pid && normal["app"]["active"] == false,
         "wrong app in cycle observation"
     );
     ensure!(
@@ -19,7 +19,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
             && normal["elapsedMs"].as_f64().is_some_and(|t| t < 3000.0),
         "cycle observation exceeded limits"
     );
-    lab.mode("slow")?;
+    lab.app.mode("slow")?;
     let start = Instant::now();
     let slow = lab.observe(50, 32)?;
     let slow_ms = start.elapsed().as_millis() as u64;
@@ -28,7 +28,7 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
         slow.get("appUnresponsive").is_none() && slow_ms < 5000,
         "slow readable element reported unresponsive or exceeded five seconds"
     );
-    lab.mode("partial")?;
+    lab.app.mode("partial")?;
     let start = Instant::now();
     let partial = lab.observe(50, 32)?;
     let partial_ms = start.elapsed().as_millis() as u64;
@@ -45,11 +45,11 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
             && partial_ms < 9000,
         "hung elements leaked or partial traversal exceeded nine seconds"
     );
-    lab.signal(libc::SIGSTOP)?;
+    lab.app.signal(libc::SIGSTOP)?;
     let start = Instant::now();
     let stopped = lab.observe_raw(50, 32);
     let stopped_ms = start.elapsed().as_millis() as u64;
-    lab.signal(libc::SIGCONT)?;
+    lab.app.signal(libc::SIGCONT)?;
     let error = refusal(&stopped?, "app_unresponsive")?;
     ensure!(
         stopped_ms < 18000,

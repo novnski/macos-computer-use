@@ -3,8 +3,12 @@ use anyhow::{Result, bail, ensure};
 use serde_json::Value;
 use std::path::Path;
 pub const TEXT_SUITES: &[&str] = &["rust-values", "rust-select-text", "rust-insert-text"];
+pub use crate::ax_notices::SUITES as NOTICE_SUITES;
 pub const POLICY_SUITES: &[&str] = &["rust-protected-target", "rust-blocklist"];
 pub const SUITES: &[&str] = &[
+    "rust-distractions",
+    "rust-lookalikes",
+    "rust-web-lookalikes",
     "rust-press",
     "rust-actions",
     "rust-read-budget",
@@ -135,6 +139,7 @@ pub fn run(root: &Path, suite: &str) -> Result<()> {
             crate::ax_policy::blocklist,
             crate::ax_policy::blocklist_trace,
         ),
+        name if NOTICE_SUITES.contains(&name) => crate::ax_notices::run(root, suite),
         _ => bail!("unknown AX suite {suite}"),
     }
 }

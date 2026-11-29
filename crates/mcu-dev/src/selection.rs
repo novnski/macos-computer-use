@@ -345,10 +345,11 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
             }
             let ax = match path.as_str() {
                 "crates/mcu-e2e/src/ax_policy.rs" => Some(mcu_e2e::ax_suites::POLICY_SUITES),
+                "crates/mcu-e2e/src/ax_notices.rs" => Some(mcu_e2e::ax_suites::NOTICE_SUITES),
                 "crates/mcu-e2e/src/ax_text.rs" => Some(mcu_e2e::ax_suites::TEXT_SUITES),
-                "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_suites.rs" => {
-                    Some(mcu_e2e::ax_suites::SUITES)
-                }
+                "crates/mcu-e2e/src/ax_fixture.rs"
+                | "crates/mcu-e2e/src/ax_app.rs"
+                | "crates/mcu-e2e/src/ax_suites.rs" => Some(mcu_e2e::ax_suites::SUITES),
                 _ => None,
             };
             if let Some(affected) = ax {

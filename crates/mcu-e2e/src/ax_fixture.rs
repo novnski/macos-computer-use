@@ -1,32 +1,21 @@
-//! Guest-only AppKit fixtures for native Accessibility probe suites.
-use crate::{ax_preferences::Preferences, guest, mcp::Mcp};
+//! Guest-only Accessibility probe sessions and MCP readback.
+pub(super) use crate::ax_app::Fixture;
+use crate::{
+    ax_app::{App, checked},
+    ax_preferences::Preferences,
+    guest,
+    mcp::Mcp,
+};
 use anyhow::{Context, Result, bail, ensure};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::{
-    fs, io,
-    os::unix::{ffi::OsStrExt, fs::DirBuilderExt},
+    fs,
+    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::Command,
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
-
-pub(super) const BATCH: &str = "dev.novnski.macos-computer-use.fixture.batch";
-const BUDGET: &str = "dev.novnski.macos-computer-use.fixture.rust-read-budget";
-fn checked(c: &mut Command) -> Result<String> {
-    let out = c
-        .output()
-        .with_context(|| format!("start {}", c.get_program().to_string_lossy()))?;
-    ensure!(
-        out.status.success(),
-        "{:?}: {}: {}",
-        c.get_program(),
-        out.status,
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
 fn front() -> Result<(String, u32)> {
     let asn = checked(Command::new("/usr/bin/lsappinfo").arg("front"))?;
     let normalized = Regex::new(r"(?i)^ASN:0x([0-9a-f]+)-([0-9a-f]+):$")?
@@ -48,42 +37,11 @@ fn front() -> Result<(String, u32)> {
 }
 pub(super) struct Lab {
     pub dir: PathBuf,
-    pub pid: i32,
-    pub bundle: &'static str,
+    pub app: App,
+    companion: Option<App>,
     peer: Option<Mcp>,
-    state: PathBuf,
-    binary: PathBuf,
     front: (String, u32),
-    stopped: bool,
     preferences: Option<Preferences>,
-}
-
-fn matches_pid(pid: i32, binary: &Path) -> bool {
-    if pid <= 1 {
-        return false;
-    }
-    let mut buf = [0u8; 4096];
-    // libproc identifies this exact per-run executable before any signal is sent.
-    let n = unsafe { libc::proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    n > 0
-        && buf
-            .get(..n as usize)
-            .is_some_and(|b| binary.as_os_str().as_bytes() == b.strip_suffix(&[0]).unwrap_or(b))
-}
-fn owned_pids(binary: &Path) -> Result<Vec<i32>> {
-    Ok(checked(Command::new("/bin/ps").args(["-axo", "pid="]))?
-        .split_whitespace()
-        .filter_map(|s| s.parse().ok())
-        .filter(|pid| matches_pid(*pid, binary))
-        .collect())
-}
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Fixture {
-    Batch,
-    ReadBudget,
-    NativeActions,
-    ProtectedTarget,
-    Finance,
 }
 impl Lab {
     fn launch(
@@ -93,75 +51,14 @@ impl Lab {
         task: &str,
         fixture: Fixture,
     ) -> Result<Self> {
-        let (name, exe, source, bundle) = match fixture {
-            Fixture::ProtectedTarget => (
-                "Protected Target Fixture",
-                "SecurityAgent",
-                "e2e/RustReadBudgetFixture.swift",
-                "dev.novnski.macos-computer-use.fixture.protected-fallback",
-            ),
-            Fixture::Finance => (
-                "Batch Fixture",
-                "batch-fixture",
-                "e2e/BatchFixture.swift",
-                "dev.novnski.macos-computer-use.category-finance",
-            ),
-            Fixture::ReadBudget => (
-                "Rust Read Budget Fixture",
-                "rust-read-budget-fixture",
-                "e2e/RustReadBudgetFixture.swift",
-                BUDGET,
-            ),
-            Fixture::Batch => (
-                "Batch Fixture",
-                "batch-fixture",
-                "e2e/BatchFixture.swift",
-                BATCH,
-            ),
-            Fixture::NativeActions => (
-                "Native Actions Fixture",
-                "native-actions-fixture",
-                "e2e/NativeActionsFixture.swift",
-                "dev.novnski.macos-computer-use.fixture.native-actions",
-            ),
-        };
-        let app = dir.join(format!("{name}.app"));
-        let mac = app.join("Contents/MacOS");
-        fs::create_dir_all(&mac)?;
-        let binary = mac.join(exe);
         let private = dir.join("private");
         fs::DirBuilder::new().mode(0o700).create(&private)?;
-        let mut compiler = Command::new("/usr/bin/xcrun");
-        compiler
-            .current_dir(root)
-            .args(["swiftc", "-swift-version", "5", "-framework", "AppKit"]);
-        if fixture == Fixture::NativeActions {
-            compiler.args(["-framework", "WebKit"]);
-        }
-        checked(compiler.arg(source).arg("-o").arg(&binary))?;
-        let plist_extra = match fixture {
-            Fixture::Batch => "<key>NSHighResolutionCapable</key><true/>",
-            Fixture::Finance => {
-                "<key>LSApplicationCategoryType</key><string>public.app-category.finance</string>"
-            }
-            _ => "",
+        let app = App::stage(root, &dir, fixture)?;
+        let companion = match fixture {
+            Fixture::DistractionTarget => Some(App::stage(root, &dir, Fixture::ForeignPopup)?),
+            Fixture::Lookalike => Some(App::stage(root, &dir, Fixture::AppleLookalike)?),
+            _ => None,
         };
-        fs::write(
-            app.join("Contents/Info.plist"),
-            format!(
-                r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>{bundle}</string><key>CFBundleName</key><string>{name}</string><key>CFBundleExecutable</key><string>{exe}</string><key>CFBundlePackageType</key><string>APPL</string>{plist_extra}</dict></plist>"#
-            ),
-        )?;
-        checked(
-            Command::new("/usr/bin/codesign")
-                .args(["--force", "--sign", "-", "--timestamp=none"])
-                .arg(&app),
-        )?;
-        checked(
-            Command::new("/usr/bin/codesign")
-                .args(["--verify", "--strict"])
-                .arg(&app),
-        )?;
         let client = format!("{suite}-e2e");
         let mut cmd = Command::new(root.join("dist/mcu-server"));
         cmd.current_dir(root)
@@ -178,52 +75,24 @@ impl Lab {
             cmd.env("MACOS_COMPUTER_USE_MIGRATION_OBSERVATION_TTL_MS", "750");
         }
         let preferences = if fixture == Fixture::Finance {
-            let prefs = Preferences::blocked_app(&private, bundle)?;
+            let prefs = Preferences::blocked_app(&private, app.bundle)?;
             cmd.env("MACOS_COMPUTER_USE_MIGRATION_SETTINGS_DOMAIN", &prefs.name);
             Some(prefs)
         } else {
             None
         };
-        let state = private.join("fixture.json");
         let mut lab = Self {
+            dir,
+            app,
+            companion,
             front: front()?,
             peer: None,
-            state,
-            pid: 0,
-            binary: binary.canonicalize()?,
-            bundle,
-            dir,
-            stopped: false,
             preferences,
         };
         lab.mark("launching_fixture", suite)?;
-        let mut launch = Command::new("/usr/bin/open");
-        launch
-            .args(["-g", "-n"])
-            .arg(&app)
-            .arg("--args")
-            .arg(&lab.state);
-        if fixture == Fixture::NativeActions {
-            launch.arg("main");
-        }
-        checked(&mut launch)?;
-        let s = lab.wait(
-            15_000,
-            |s| s["pid"].as_i64().is_some_and(|p| p > 1),
-            "fixture launch",
-        )?;
-        lab.pid = i32::try_from(s["pid"].as_i64().unwrap())?;
-        ensure!(
-            matches_pid(lab.pid, &lab.binary),
-            "fixture PID does not own the launched binary"
-        );
-        if fixture == Fixture::NativeActions {
-            lab.command("focus prefilled")?;
-            lab.wait(
-                5000,
-                |s| s["focus"] == "prefilled",
-                "prefilled text field focus",
-            )?;
+        lab.app.open()?;
+        if let Some(other) = &mut lab.companion {
+            other.open()?;
         }
         lab.mark("connecting_server", suite)?;
         let mut peer = Mcp::spawn(&mut cmd)?;
@@ -251,48 +120,10 @@ impl Lab {
             .as_mut()
             .context("missing fixture preference domain")
     }
-    pub fn read(&self) -> Result<Value> {
-        Ok(serde_json::from_slice(&fs::read(&self.state)?)?)
-    }
-    pub fn wait(&self, ms: u64, pred: impl Fn(&Value) -> bool, label: &str) -> Result<Value> {
-        let end = Instant::now() + Duration::from_millis(ms);
-        loop {
-            match self.read() {
-                Ok(v) if pred(&v) => return Ok(v),
-                Ok(_) => (),
-                Err(e)
-                    if e.downcast_ref::<io::Error>()
-                        .is_some_and(|e| e.kind() == io::ErrorKind::NotFound) => {}
-                Err(e) => return Err(e),
-            }
-            ensure!(Instant::now() < end, "timed out waiting for {label}");
-            thread::sleep(Duration::from_millis(25));
-        }
-    }
-    fn command(&self, value: &str) -> Result<()> {
-        use std::io::Write;
-        let path = self.state.with_extension("json.cmd");
-        // The fixture consumes the command as soon as the path appears.
-        let mut file =
-            tempfile::NamedTempFile::new_in(path.parent().context("missing fixture directory")?)?;
-        file.write_all(value.as_bytes())?;
-        file.persist(path)?;
-        Ok(())
-    }
-    pub fn mode(&self, value: &str) -> Result<()> {
-        self.command(&format!("{value}\n"))?;
-        self.wait(3000, |v| v["mode"] == value, value)?;
-        Ok(())
-    }
-    pub fn signal(&self, sig: i32) -> Result<()> {
-        ensure!(
-            matches_pid(self.pid, &self.binary),
-            "owned fixture exited before signal"
-        );
-        if unsafe { libc::kill(self.pid, sig) } != 0 {
-            bail!(io::Error::last_os_error());
-        }
-        Ok(())
+    pub fn companion(&self) -> Result<&App> {
+        self.companion
+            .as_ref()
+            .context("suite requires a second fixture")
     }
     pub fn focus_kept(&self) -> Result<()> {
         let after = front()?;
@@ -323,50 +154,18 @@ impl Lab {
     pub fn observe_raw(&mut self, limit: u32, depth: u32) -> Result<Value> {
         self.tool(
             "mcu_rust_observe",
-            json!({"app":self.bundle,"limit":limit,"max_depth":depth}),
+            json!({"app":self.app.bundle,"limit":limit,"max_depth":depth}),
         )
     }
     pub fn observe(&mut self, limit: u32, depth: u32) -> Result<Value> {
         observation(&self.observe_raw(limit, depth)?)
     }
-    fn stop_fixture(&mut self) -> Result<()> {
-        if self.stopped {
-            return Ok(());
-        }
-        let pids = if self.pid > 1 {
-            vec![self.pid]
-        } else {
-            owned_pids(&self.binary)?
-        };
-        for pid in pids {
-            if !matches_pid(pid, &self.binary) {
-                continue;
-            }
-            unsafe {
-                libc::kill(pid, libc::SIGCONT);
-                libc::kill(pid, libc::SIGTERM);
-            }
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while matches_pid(pid, &self.binary) && Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(25));
-            }
-            if matches_pid(pid, &self.binary) {
-                unsafe {
-                    libc::kill(pid, libc::SIGKILL);
-                }
-                let end = Instant::now() + Duration::from_secs(2);
-                while matches_pid(pid, &self.binary) {
-                    ensure!(Instant::now() < end, "fixture did not stop");
-                    thread::sleep(Duration::from_millis(25));
-                }
-            }
-        }
-        self.stopped = true;
-        Ok(())
-    }
     pub fn close(&mut self) -> Result<()> {
         let closed = self.peer.take().map(|mut p| p.close()).transpose();
-        self.stop_fixture()?;
+        let primary = self.app.stop();
+        let secondary = self.companion.as_mut().map(App::stop).transpose();
+        primary?;
+        secondary?;
         closed?;
         ensure!(
             fs::metadata(self.dir.join("private/server.stderr"))?.len() == 0,
@@ -375,12 +174,6 @@ impl Lab {
         Ok(())
     }
 }
-impl Drop for Lab {
-    fn drop(&mut self) {
-        let _ = self.stop_fixture();
-    }
-}
-
 pub(super) fn text(r: &Value) -> Result<&str> {
     r["content"]
         .as_array()
@@ -477,6 +270,27 @@ pub(super) fn run(
     scenario: impl FnOnce(&mut Lab) -> Result<Value>,
     trace_check: impl FnOnce(&[Value], &str, &mut Value) -> Result<()>,
 ) -> Result<()> {
+    run_with(root, suite, task, fixture, scenario, |lab, report| {
+        let raw = fs::read_to_string(lab.dir.join("private/trace.jsonl"))?;
+        let trace = raw
+            .lines()
+            .map(serde_json::from_str)
+            .collect::<Result<Vec<Value>, _>>()?;
+        report["traceEvents"] = json!(trace.len());
+        report["fixture"] = lab.app.read()?;
+        report["fixturePid"] = json!(lab.app.pid);
+        trace_check(&trace, &raw, report)
+    })
+}
+
+pub(super) fn run_with(
+    root: &Path,
+    suite: &str,
+    task: &str,
+    fixture: Fixture,
+    scenario: impl FnOnce(&mut Lab) -> Result<Value>,
+    finish: impl FnOnce(&Lab, &mut Value) -> Result<()>,
+) -> Result<()> {
     guest::require_vm(suite)?;
     let dir = guest::artifact_dir(root, suite)?;
     let result = (|| -> Result<Value> {
@@ -488,16 +302,8 @@ pub(super) fn run(
             (Err(e), _) | (_, Err(e)) => return Err(e),
             (Ok(v), Ok(())) => v,
         };
-        let raw = fs::read_to_string(dir.join("private/trace.jsonl"))?;
-        let trace = raw
-            .lines()
-            .map(serde_json::from_str)
-            .collect::<Result<Vec<Value>, _>>()?;
-        report["traceEvents"] = json!(trace.len());
-        report["fixture"] = lab.read()?;
-        report["fixturePid"] = json!(lab.pid);
         report["outcome"] = json!("passed");
-        trace_check(&trace, &raw, &mut report)?;
+        finish(&lab, &mut report)?;
         Ok(report)
     })();
     match result {
