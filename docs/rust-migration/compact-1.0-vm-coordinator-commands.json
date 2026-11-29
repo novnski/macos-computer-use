@@ -1,0 +1,16 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preRetirement": {
+    "commit": "c2db3a4a907abdd8e31f97544366805afcda0aba",
+    "driverSha256": "05a43a751988cc6cedfd5243980827f7b1a8cbec9db538114ab7fa5fc0511fa8",
+    "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-coordinator-pre-imrcwk64",
+    "manifestSha256": "4c1e3e8f0755cfbe601a3e26c8f1bb1eb7162d1920ea030d05a80374151d1756",
+    "result": "coordinator-proof/summary.json",
+    "verdict": "passed"
+  },
+  "retained": "The Bun-based outer session and marks supervision still use the existing command renderer. Native suite-command does not execute rendered commands.",
+  "exactPostCutover": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/coordinator-final/attestation.json",
+    "reproduce": "Run the exact clean candidate through integration/coordinator-proof/pack.py --with-suite-render and the guest-only cases.sh. Inspect independently the help, recover and renderer verdicts, preserved files and lease readback."
+  }
+}

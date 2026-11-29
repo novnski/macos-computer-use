@@ -93,6 +93,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             vm_storage::status(&workflow_root(root)?, &inputs()?.vm_version)
         }
         Some((action, [])) if action == "check-storage" => vm_storage::check(&workflow_root(root)?),
+        Some((action, [])) if action == "recover" => super::vm_recover::run(),
         Some((action, [vm])) if action == "check-target" => {
             vm_storage::check_target(&inputs()?.vm_version, vm)
         }
@@ -111,7 +112,7 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
             selection::print_suite_map(!flags.is_empty())
         }
         _ => bail!(
-            "usage: mcu-dev vm maintain [options] | status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]"
+            "usage: mcu-dev vm maintain [options] | status | recover | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]"
         ),
     }
 }

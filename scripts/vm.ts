@@ -23,7 +23,6 @@ import {
   acquireVmLease,
   assertOwnedStorage,
   managedVm,
-  recoverVmLease,
   storageOverview,
   vmInventory,
   vmState,
@@ -84,22 +83,14 @@ if (benchmark && suites.includes("--plan")) {
   );
   process.exit(0);
 }
-const help = `bun run vm status                    # readiness, owned storage, latest result
-bun run vm prepare [--prepared path]  # host checks/build or validate prior preparation
-bun run vm verify [--plan] [--base COMMIT] [--all] [--suite name] [--crate name] [--os version] [--prepared path]
-bun run vm maintain --plan [--worktree path]
-bun run vm maintain --retire path --approved-sha256 digest
-bun run vm status|check|recover
-bun run vm run 27 [suite...]           # check/build, refresh, E2E, stop
-bun run vm refresh 27                  # reinstall existing build, verify grants, stop
-bun run vm bench 27 --suite macarena [--suite osworld-port] --max-usd 5 --approved [--prepared path] [--plan]
-bun run vm baseline 27                 # ONE verified app/settings baseline, never a VM copy
-bun run vm stop 27
-bun run vm rescue-artifacts 27         # export/verify/acknowledge an interrupted session's evidence, stop
-macOS 27 is the only VM. No routine command creates, copies or downloads a VM. See docs/features/reusable-vm.md.`;
+function help() {
+  return execFileSync(resolve(import.meta.dir, "mcu-dev"), ["vm", "help"], {
+    encoding: "utf8",
+  }).trimEnd();
+}
 
 if (action === "help" || action === "--help") {
-  console.log(help);
+  console.log(help());
 } else if (action === "status") {
   console.log(JSON.stringify(await storageOverview(root), null, 2));
 } else if (action === "maintain") {
@@ -112,8 +103,12 @@ if (action === "help" || action === "--help") {
   JSON.parse(output);
   process.stdout.write(output);
 } else if (action === "recover") {
-  recoverVmLease();
-  console.log("No live owner/VM; stale workflow lease removed.");
+  process.exitCode =
+    Bun.spawnSync([resolve(import.meta.dir, "mcu-dev"), "vm", "recover"], {
+      stdin: "ignore",
+      stdout: "inherit",
+      stderr: "inherit",
+    }).exitCode ?? 1;
 } else if (action === "rescue-artifacts") {
   const report = await rescueArtifacts(version);
   console.log(
@@ -132,7 +127,7 @@ if (action === "help" || action === "--help") {
       "baseline",
     ].includes(action)
   )
-    throw new Error(help);
+    throw new Error(help());
   const vm = managedVm(version);
   if (action === "run")
     suites = suites.length ? uniqueSuites(suites) : ordinarySuites();

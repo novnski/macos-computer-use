@@ -25,14 +25,17 @@ mod product_build;
 mod provenance;
 mod resources;
 mod selection;
+mod suite_command;
 mod suite_timeout;
 mod support_build;
 mod upgrade_inputs;
 mod verify_native;
 mod verify_plan;
+mod vm_help;
 mod vm_lease;
 mod vm_maintain;
 mod vm_plan;
+mod vm_recover;
 mod vm_report;
 mod vm_result_log;
 mod vm_storage;
@@ -55,6 +58,7 @@ mcu-dev architecture [--check | --modules]\n\
 mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-staged-size\n\
 mcu-dev check | check-source | check-eval | format\n\
+mcu-dev suite-command render|seconds|registry [arguments]\n\
 mcu-dev suite-timeout SECONDS SUITE COMMAND | suite-limits | suite-descendants PID\n\
 mcu-dev stage-guest-helper | guest-helper ROLE SOURCE EVENTS\n\
 mcu-dev setup-preview --check\n\
@@ -65,7 +69,7 @@ mcu-dev e2e rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-opera
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
 mcu-dev vm maintain [--plan | --worktree PATH | --retire PATH --approved-sha256 DIGEST]\n\
-mcu-dev vm status | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\
+mcu-dev vm help | status | recover | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\
 mcu-dev vm-report DIRECTORY\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -88,6 +92,9 @@ fn run() -> Result<()> {
         return Ok(());
     };
     // Suite names and shell commands are positional, even when they look like driver flags.
+    if command == "suite-command" {
+        return suite_command::run(&args.collect::<Vec<_>>());
+    }
     if command == "suite-timeout" {
         std::process::exit(suite_timeout::run(&args.collect::<Vec<_>>())?);
     }
@@ -125,10 +132,17 @@ fn run() -> Result<()> {
             if rest.first().is_some_and(|s| {
                 matches!(
                     s.as_str(),
-                    "status" | "check-storage" | "check-target" | "maintain"
+                    "status" | "check-storage" | "check-target" | "maintain" | "recover"
                 )
             }) {
                 build_process::install_signals()?;
+            }
+            // Native-only subcommands are outside the frozen entry's contract.
+            let native_only = rest.first().is_some_and(|s| {
+                matches!(s.as_str(), "check-storage" | "check-target" | "suite-map")
+            });
+            if !native_only && let Some(handled) = vm_help::run(&rest) {
+                return handled;
             }
             let result = vm_plan::run(&root, &rest);
             if let Some(code) = build_process::cancellation() {

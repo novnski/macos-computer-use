@@ -1,11 +1,5 @@
 import { randomUUID } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 
@@ -93,17 +87,4 @@ export function acquireVmLease(label: string) {
   process.on("exit", () => {
     if (owner()?.token === record.token) rmSync(lock, { recursive: true });
   });
-}
-
-export function recoverVmLease() {
-  const held = owner();
-  if (!held && existsSync(lock))
-    throw new Error(
-      "Workflow owner is initializing or unreadable; inspect owner.json before recovering",
-    );
-  if (held && alive(held.pid))
-    throw new Error(`Owner PID ${held.pid} is alive`);
-  if (vmInventory().some((row) => row.State === "running"))
-    throw new Error("Stop running VMs before recovering a crashed workflow");
-  rmSync(lock, { recursive: true, force: true });
 }
