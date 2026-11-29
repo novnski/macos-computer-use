@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
-import { validateImage } from "../src/images.js";
+import { validateImage } from "./image-validate.js";
 import type {
   Content,
   Element,

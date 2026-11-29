@@ -63,13 +63,13 @@ import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { productLaunch } from "../scripts/product-entrypoints.js";
-import { validateImage } from "../src/images.js";
 import { queryWorker } from "../src/native.js";
 import {
   assertUserFocusKept,
   type BackgroundApp,
   frontmostApp,
 } from "./focus-guard.js";
+import { validateImage } from "./image-validate.js";
 import { phase1 } from "./perception-phase-01.js";
 import { phase2 } from "./perception-phase-02.js";
 import { phase3 } from "./perception-phase-03.js";

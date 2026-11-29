@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { Client } from "@modelcontextprotocol/client";
-import { validateImage } from "../src/images.js";
+import { validateImage } from "./image-validate.js";
 
 type Item = { type: string; text?: string; uri?: string };
 type Response = {

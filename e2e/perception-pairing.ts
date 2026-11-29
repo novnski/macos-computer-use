@@ -1,5 +1,5 @@
 // Public-product pairing checks against the AppKit fixture, run inside the VM suite.
-import { validateImage } from "../src/images.js";
+import { validateImage } from "./image-validate.js";
 import type { ImageMeta, Observation, Session } from "./perception-support.js";
 
 type FixtureState = {

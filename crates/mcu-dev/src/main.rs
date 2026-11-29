@@ -20,6 +20,7 @@ mod guest_helper;
 mod historical_inventory;
 mod host_checks;
 mod host_tools;
+mod image_held;
 mod install_local;
 mod interaction;
 mod inventory;
@@ -415,6 +416,11 @@ fn run() -> Result<()> {
         {
             mcu_e2e::telemetry::run_in(&root, std::path::Path::new(&rest[2]))
         }
+        "e2e" if rest.len() == 3 && rest[0] == "image-readback" => mcu_e2e::image_readback::run(
+            std::path::Path::new(&rest[1]),
+            std::path::Path::new(&rest[2]),
+        ),
+        "image-held" => image_held::run(&rest),
         "e2e" if rest == ["rust-observe"] => mcu_e2e::observe::run(&root),
         "e2e" if rest == ["cli-install-refusals"] => {
             mcu_e2e::interface::run_install_refusals(&root)
