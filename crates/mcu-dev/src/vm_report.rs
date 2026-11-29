@@ -3,7 +3,7 @@ use crate::vm_result_log::{Scan, collect, read_marker, space};
 use anyhow::{Context, Result, ensure};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::{Number, Value};
+use serde_json::{Value, value::RawValue};
 use std::{
     fs,
     io::{self, BufRead, Write},
@@ -137,12 +137,11 @@ fn number(s: Option<&str>) -> f64 {
     }
     s.parse().unwrap_or(f64::NAN)
 }
-fn as_json(n: f64) -> Option<Number> {
-    if n.fract() == 0.0 && n.abs() <= 9_007_199_254_740_991.0 {
-        Some(Number::from(n as i64))
-    } else {
-        Number::from_f64(n)
-    }
+// JSON.stringify uses decimal notation for integral Numbers below 1e21,
+// including rounded values beyond 2^53. Retain the same public spelling.
+fn as_json(n: f64) -> Option<Box<RawValue>> {
+    n.is_finite()
+        .then(|| RawValue::from_string(console_number(n)).expect("finite JS number"))
 }
 fn console_number(n: f64) -> String {
     if n == 0.0 {
@@ -173,8 +172,8 @@ struct Row<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     suite: Option<&'a str>,
     valid: bool,
-    exit: Option<Number>,
-    seconds: Option<Number>,
+    exit: Option<Box<RawValue>>,
+    seconds: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reported_outcome: Option<&'a str>,
     surface: &'static str,
@@ -192,7 +191,7 @@ struct Summary<'a> {
     scope: &'a IndexMap<String, Value>,
     complete: bool,
     foreground_policy_cleanup: &'a str,
-    artifact_export_exit: Option<Number>,
+    artifact_export_exit: Option<Box<RawValue>>,
     phases: &'a [IndexMap<String, Value>],
     artifact_host_verified: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
