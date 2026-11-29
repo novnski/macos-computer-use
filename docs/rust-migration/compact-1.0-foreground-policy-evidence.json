@@ -121,5 +121,25 @@
       "compare.py": "72ac27ad293869ccb5971a5cfc74bef87e83eb936633a4c8e748943efca1f625",
       "pack.py": "b865a7d71dc7c339c733830a3e08040b76b9ec49fd44106552720c6c170390bf"
     }
+  },
+  "afterSourceRetirement": {
+    "commit": "89f3affee5f615f83c498326147753d1974122ad",
+    "exchange": "compact-foreground-retired-vV0opV6C",
+    "sourceDigest": "ff03942c3fb916170800536f07f13d16db043d77adfec4c3274a34bec3ebd63b",
+    "packageArchiveSha256": "6e86aaa563f2ef77bfb57cefcb64c2275f64d333f1ff40b5253303e5a8f37722",
+    "bundleManifestSha256": "9289d68ffa17a2a861ae44bc7dfd7c8b02ac513d25c327dfa2e8447636c2ca52",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "driverSha256": "497116acda55c99bb30465131f5fa054cf9e5b399d76fafc524f2d9123e7b9fe",
+    "suiteResultSha256": "e6b304b871f05dfad028ef038bccacb1419fde666f46d56afef036b564a12d3e",
+    "plannerResultSha256": "b2c3433cb2aed696574129330ff8bb95efe7752824f53ee3fb1f812d771a4de3",
+    "plannerChecks": 37,
+    "hostPreparationSha256": "a1f9b9d4130a88c744add6047f76219b0132d933b3d2a76472e9c409561493bd",
+    "verifiedSnapshotSha256": "f2063056f86075a6746de2fcf6a1da0af0b1c4d960cf0b5934b133c3acf35be4",
+    "guestAcknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "commands": [
+      "./dist/mcu-dev e2e rust-foreground-policy",
+      "./dist/mcu-dev verify-plan --evidence artifacts/retirement/selection.json"
+    ],
+    "guestInputs": "Native package, native driver and server, and capture scripts. No frozen test or JS toolchain staged."
   }
 }
