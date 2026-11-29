@@ -27,7 +27,7 @@ exec)
   script=${5//$shared/$STUB_OUT}
   /usr/bin/env -i HOME="$STUB_GUEST_HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin /bin/zsh -lc "$script"
   code=$?
-  if [[ $code == 0 && "$STUB_CORRUPT_EXPORT" == 1 && "$script" == *'vm-artifacts.ts export'* ]]; then
+  if [[ $code == 0 && "$STUB_CORRUPT_EXPORT" == 1 && ( "$script" == *'dist/mcu-dev artifacts export'* || "$script" == *'vm-artifacts.ts export'* ) ]]; then
     # Exported objects are read-only; this fault injection stands in for later corruption.
     prefixes=("$STUB_OUT"/_artifact-objects/*(N))
     [[ -n "$prefixes[1]" && -d "$prefixes[1]" ]] || exit 97

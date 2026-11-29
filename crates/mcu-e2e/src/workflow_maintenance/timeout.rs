@@ -13,7 +13,6 @@ use std::{
 const RENDERED_NATIVE: &str = "./dist/mcu-dev suite-timeout 1200 'native' 'bun run e2e'";
 const RENDERED_QUOTED: &str =
     r#"A="$b" ./dist/mcu-dev suite-timeout 1200 'q' 'echo '\''it'\'''\''s'\'''"#;
-const RENDER_CALLS: &str = r#"console.log(JSON.stringify([boundedSuiteCommand("native", "bun run e2e"), boundedSuiteCommand("rust-capture-perf", "x"), boundedSuiteCommand("q", "echo 'it''s'", 'A="$b" ')]));"#;
 
 fn alive(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
@@ -30,27 +29,37 @@ fn ended(pid: i32) -> bool {
     !alive(pid)
 }
 
-// The guest command line is still rendered by the Bun coordinator module, so the
-// real module renders it here.
+// The three lines the frozen suite asked `boundedSuiteCommand` for: an ordinary suite,
+// an explicit one, and a command with quotes behind an outer-shell prefix. The staged
+// driver renders them, as it does for the guest.
+const RENDERINGS: [&[&str]; 3] = [
+    &["native", "bun run e2e"],
+    &["rust-capture-perf", "x"],
+    &["q", "echo 'it''s'", "A=\"$b\" "],
+];
+
 fn rendered(suite: &Suite) -> Result<Vec<String>> {
-    let module = serde_json::to_string(&text(&suite.project.join("scripts/vm-e2e-suites.ts"))?)?;
-    let script = [
-        "const { boundedSuiteCommand } = await import(",
-        &module,
-        ");\n",
-        RENDER_CALLS,
-    ]
-    .concat();
-    let result = capture(
-        Command::new(&suite.bun)
-            .arg("-e")
-            .arg(script)
-            .current_dir(&suite.project),
-        DEVELOPER,
-    )?;
-    ensure!(result.exit == 0, "boundedSuiteCommand: {}", result.text());
-    serde_json::from_str(result.stdout.trim())
-        .with_context(|| format!("unexpected rendering output: {}", result.text()))
+    let mut lines = Vec::new();
+    for arguments in RENDERINGS {
+        let result = capture(
+            Command::new(&suite.driver)
+                .args(["suite-command", "render"])
+                .args(arguments)
+                .current_dir(&suite.project),
+            DEVELOPER,
+        )?;
+        ensure!(
+            result.exit == 0,
+            "suite-command render {arguments:?}: {}",
+            result.text()
+        );
+        let line = result
+            .stdout
+            .strip_suffix('\n')
+            .with_context(|| format!("rendering {arguments:?} did not end its line"))?;
+        lines.push(line.to_owned());
+    }
+    Ok(lines)
 }
 
 pub(super) fn verify(suite: &mut Suite) -> Result<()> {

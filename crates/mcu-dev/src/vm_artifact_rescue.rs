@@ -25,8 +25,12 @@ type Fields = IndexMap<String, Value>;
 const SHARED: &str = "/Volumes/My Shared Files";
 const REPOSITORY: &str = r#""$HOME/macos-computer-use""#;
 /// The guest runs the tools the interrupted session staged; nothing is synced or rebuilt.
-const GUEST_TOOL: &str =
+/// A session from before the driver could answer for itself left this forwarder (or, older
+/// still, the script exporter behind the same name).
+const STAGED_FORWARDER: &str =
     r#"MACOS_COMPUTER_USE_E2E_VM=1 "$HOME/vm-tools/bun/bun" scripts/vm-artifacts.ts"#;
+/// What sessions themselves run in the guest.
+const GUEST_DRIVER: &str = "MACOS_COMPUTER_USE_E2E_VM=1 ./dist/mcu-dev artifacts";
 const GUEST_LIMIT: Duration = Duration::from_secs(120);
 
 /// The first interrupt received, or 0.
@@ -57,6 +61,31 @@ fn live() -> Result<()> {
     }
 }
 
+/// Which of the guest's own tools exports and acknowledges. It is chosen once, before
+/// anything is written, and never changed: a failed export or acknowledgement is not tried
+/// again with the other tool.
+#[derive(Clone, Copy)]
+enum GuestTool {
+    Driver,
+    StagedForwarder,
+}
+
+impl GuestTool {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Driver => "driver",
+            Self::StagedForwarder => "staged-forwarder",
+        }
+    }
+
+    fn command(self) -> &'static str {
+        match self {
+            Self::Driver => GUEST_DRIVER,
+            Self::StagedForwarder => STAGED_FORWARDER,
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(untagged)]
 enum Detail {
@@ -80,6 +109,8 @@ struct Report {
     outcome: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     marker_before: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    guest_tool: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     export: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -258,6 +289,21 @@ impl Rescue<'_> {
         ))
     }
 
+    /// Asks the guest, without changing it, which of its tools exports and acknowledges: its
+    /// driver when that answers for itself, otherwise the forwarder its session staged. Any
+    /// other answer fails the rescue before an export is started.
+    fn tool(&self) -> Result<GuestTool> {
+        let script = format!(
+            r#"cd {REPOSITORY} && if [ -x dist/mcu-dev ] && api=$(./dist/mcu-dev artifacts guest-api 2>/dev/null) && [ "$api" = '{api}' ]; then echo driver; elif [ -f scripts/vm-artifacts.ts ] && [ -x "$HOME/vm-tools/bun/bun" ]; then echo staged-forwarder; else echo none; fi"#,
+            api = super::artifact_capacity::GUEST_API
+        );
+        match self.guest(&script, GUEST_LIMIT)?.trim() {
+            "driver" => Ok(GuestTool::Driver),
+            "staged-forwarder" => Ok(GuestTool::StagedForwarder),
+            answer => bail!("guest artifact tools could not be identified: {answer}"),
+        }
+    }
+
     /// Everything up to the stop. Returns the outcome when no step failed.
     fn attempt(
         &self,
@@ -337,6 +383,13 @@ impl Rescue<'_> {
             return Ok("nothing_pending");
         }
 
+        let mut tool = GuestTool::StagedForwarder;
+        timed(steps, "guest-tools", || {
+            tool = self.tool()?;
+            Ok(Detail::Text(tool.name().into()))
+        })?;
+        report.guest_tool = Some(tool.name());
+        let command = tool.command();
         let run = format!("rescue-{}", self.stamp);
         let host_run = out.join(&run);
         report.export = Some(host_run.clone());
@@ -348,7 +401,7 @@ impl Rescue<'_> {
         };
         timed(steps, "export", || {
             let script = format!(
-                r#"{policy}cd {REPOSITORY} && {GUEST_TOOL} export {REPOSITORY}/artifacts "{SHARED}/out/{run}""#
+                r#"{policy}cd {REPOSITORY} && {command} export {REPOSITORY}/artifacts "{SHARED}/out/{run}""#
             );
             Ok(Detail::Text(
                 self.guest(&script, Duration::from_secs(30 * 60))?,
@@ -366,7 +419,7 @@ impl Rescue<'_> {
         notice();
         timed(steps, "acknowledge", || {
             let script = format!(
-                r#"cd {REPOSITORY} && {GUEST_TOOL} acknowledge {REPOSITORY}/artifacts "{SHARED}/out/{run}/artifacts.json""#
+                r#"cd {REPOSITORY} && {command} acknowledge {REPOSITORY}/artifacts "{SHARED}/out/{run}/artifacts.json""#
             );
             Ok(Detail::Text(self.guest(&script, GUEST_LIMIT)?))
         })?;
@@ -416,6 +469,7 @@ pub(super) fn run(version: &str, args: &[String]) -> Result<i32> {
         started_at: now(),
         outcome: "failed",
         marker_before: None,
+        guest_tool: None,
         export: None,
         verified: None,
         marker_after: None,

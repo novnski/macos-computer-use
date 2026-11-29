@@ -1,12 +1,19 @@
 //! Drive the real VM coordinator against a disposable Git checkout with real TypeScript and
 //! Swift compilation and controlled version probes. Nested VM operations are forbidden. The
-//! coordinator and the package commands it starts still run under Bun. The fixture step and
-//! every readback are native.
+//! fixture step and every readback are native.
+//!
+//! Two lanes make the same sixteen calls and must reach the same outcomes:
+//! - legacy: custom package entries behind `bun scripts/vm.ts`, version 2 receipts. The
+//!   coordinator and the package commands it starts run under Bun.
+//! - native: the standard package entries behind `scripts/mcu-dev vm`, version 3 receipts,
+//!   with neither Bun nor Node reachable.
+//!
+//! `MCU_WORKFLOW_PREPARED_LANES` selects `legacy`, `native` or both (the default).
 mod fixture;
 mod readback;
 
 use crate::guest;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -38,6 +45,12 @@ const RECORDS: [&str; 3] = [
 ];
 const TSCONFIG: &str = r#"{"compilerOptions":{"noEmit":true,"types":[]},"files":["probe.ts"]}"#;
 
+#[derive(Clone, Copy, PartialEq)]
+enum Lane {
+    Legacy,
+    Native,
+}
+
 struct Output {
     exit: i32,
     timed_out: bool,
@@ -45,6 +58,7 @@ struct Output {
     output: String,
 }
 struct Suite {
+    lane: Lane,
     project: PathBuf,
     root: PathBuf,
     sessions: PathBuf,
@@ -82,14 +96,35 @@ impl Suite {
     fn counters(&self) -> Result<String> {
         Ok(fs::read_to_string(self.root.join("checks.jsonl"))?)
     }
+    /// Where a lane's children look for programs. The native lane inherits nothing, so
+    /// neither Bun nor Node nor a package launcher can be reached.
+    fn path(&self) -> Vec<PathBuf> {
+        let mut path = vec![self.root.join("bin")];
+        if self.lane == Lane::Legacy {
+            path.push(self.root.join("node_modules/.bin"));
+            path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
+        } else {
+            path.extend(["/usr/bin", "/bin", "/usr/sbin", "/sbin"].map(PathBuf::from));
+        }
+        path
+    }
+    /// JavaScript tools a lane's children could start.
+    fn javascript(&self) -> Vec<PathBuf> {
+        let tools = ["bun", "bunx", "node", "npm", "npx", "tsc"];
+        let found = self.path().into_iter().flat_map(|directory| {
+            tools
+                .into_iter()
+                .map(move |tool| directory.join(tool))
+                .filter(|candidate| candidate.exists())
+        });
+        found.collect()
+    }
     /// Bound every child at the frozen suite's 120 seconds and stop its whole group on expiry.
     fn spawn(&self, command: &mut Command) -> Result<Output> {
         let (out, err) = (tempfile::tempfile()?, tempfile::tempfile()?);
-        let mut path = vec![self.root.join("bin"), self.root.join("node_modules/.bin")];
-        path.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
         let mut child = command
             .current_dir(&self.root)
-            .env("PATH", env::join_paths(path)?)
+            .env("PATH", env::join_paths(self.path())?)
             .env("MCU_WORKFLOW_TEST_ROOT", &self.root)
             .env("MCU_VM_LEASE", "")
             .stdin(Stdio::null())
@@ -121,9 +156,16 @@ impl Suite {
         })
     }
     fn cli(&mut self, args: &[&str], refusal: Option<&str>) -> Result<String> {
-        let mut command = Command::new(&self.bun);
-        command.arg(self.project.join("scripts/vm.ts")).args(args);
-        let run = self.spawn(&mut command)?;
+        // Legacy: the JavaScript coordinator. Native: the developer driver's public entry.
+        let mut command = match self.lane {
+            Lane::Legacy => Command::new(&self.bun),
+            Lane::Native => Command::new(self.project.join("scripts/mcu-dev")),
+        };
+        match self.lane {
+            Lane::Legacy => command.arg(self.project.join("scripts/vm.ts")),
+            Lane::Native => command.arg("vm"),
+        };
+        let run = self.spawn(command.args(args))?;
         self.evidence
             .push(json!({"args":args,"exit":run.exit,"output":run.output,"stdout":run.stdout}));
         ensure!(!run.timed_out, "vm {args:?} exceeded 120 seconds");
@@ -183,10 +225,11 @@ impl Suite {
             .context("preparation printed no receipt")?
             .to_owned();
         let before = self.counters()?;
-        ensure!(
-            before == "check\nrust-check\nbuild\ncatalog-check\n",
-            "package commands ran as {before:?}"
-        );
+        let expected = match self.lane {
+            Lane::Legacy => "check\nrust-check\nbuild\ncatalog-check\n",
+            Lane::Native => "check\nrust-check:fmt\nrust-check:clippy\nbuild\ncatalog-check\n",
+        };
+        ensure!(before == expected, "package commands ran as {before:?}");
         self.pass("counters:each-command-once-in-order");
         self.receipt = fs::read(&receipt)?;
         self.sealed(&session, &result, Path::new(&receipt))?;
@@ -246,16 +289,21 @@ impl Suite {
         let edited = self.root.join("edited.receipt.json");
         let name = edited.to_string_lossy().into_owned();
         let edit = ["prepare", "--prepared", &name];
+        // What binds the tools: one digest in version 2, typed data in version 3.
+        let tools = match self.lane {
+            Lane::Legacy => ("toolsDigest", json!("changed")),
+            Lane::Native => {
+                let mut tools = original["tools"].clone();
+                tools["rust"] = json!("changed");
+                ("tools", tools)
+            }
+        };
         for (field, value, reason) in [
             ("checkout", json!("/unrelated"), "another checkout"),
             ("version", json!(1), "invalid"),
             ("checks", json!(short), "invalid"),
             ("checks", json!([]), "invalid"),
-            (
-                "toolsDigest",
-                json!("changed"),
-                "Toolchain/configuration changed",
-            ),
+            (tools.0, tools.1, "Toolchain/configuration changed"),
         ] {
             let mut copy = original.clone();
             copy[field] = value;
@@ -287,13 +335,12 @@ impl Suite {
     }
 }
 
-pub fn run(root: &Path) -> Result<()> {
-    guest::require_vm("workflow-prepared")?;
-    let artifact = root.join("artifacts/workflow-prepared");
-    fs::create_dir_all(&artifact)?;
+/// One lane in its own checkout: its report section and whether it passed.
+fn lane(project: &Path, lane: Lane) -> Result<(Value, Result<()>)> {
     let checkout = tempfile::Builder::new().prefix("mcu-prepared-").tempdir()?;
     let mut suite = Suite {
-        project: root.to_owned(),
+        lane,
+        project: project.to_owned(),
         root: checkout.path().canonicalize()?,
         sessions: env::home_dir()
             .context("missing home directory")?
@@ -306,32 +353,86 @@ pub fn run(root: &Path) -> Result<()> {
     let result = suite.fixture().and_then(|()| suite.calls());
     let calls = suite.evidence.len();
     let accepted = suite.evidence.iter().filter(|c| c["exit"] == 0).count();
-    let outcome = if result.is_ok() { "passed" } else { "failed" };
-    let mut report = json!({
+    let mut section = json!({
         "ok": result.is_ok(),
-        "outcome": outcome,
+        "outcome": if result.is_ok() { "passed" } else { "failed" },
         "calls": calls,
         "accepted": accepted,
         "refused": calls - accepted,
         "controls": suite.controls,
         "umask": format!("{:03o}", readback::umask()),
-        "bun": {
-            "executable": suite.bun,
-            "runs": ["scripts/vm.ts", "package commands started by the coordinator"],
-        },
-        "evidence": suite.evidence,
     });
-    if let Err(error) = &result {
-        report["failure"] = json!(format!("{error:#}"));
+    match lane {
+        Lane::Legacy => {
+            section["bun"] = json!({
+                "executable": suite.bun,
+                "runs": ["scripts/vm.ts", "package commands started by the coordinator"],
+            });
+        }
+        Lane::Native => {
+            section["coordinator"] = json!("scripts/mcu-dev vm");
+            section["receiptVersion"] = json!(3);
+            section["javascriptOnPath"] = json!(suite.javascript());
+        }
     }
-    guest::publish(&artifact, &report)?;
-    println!(
-        "{}",
-        json!({"outcome":outcome,"calls":calls,"accepted":accepted,"artifact":artifact})
+    section["evidence"] = json!(suite.evidence);
+    if let Err(error) = &result {
+        section["failure"] = json!(format!("{error:#}"));
+    }
+    let closed = checkout
+        .close()
+        .context("removing the prepared-workflow checkout");
+    Ok((section, result.and(closed)))
+}
+
+pub fn run(root: &Path) -> Result<()> {
+    guest::require_vm("workflow-prepared")?;
+    let artifact = root.join("artifacts/workflow-prepared");
+    fs::create_dir_all(&artifact)?;
+    let selected =
+        env::var("MCU_WORKFLOW_PREPARED_LANES").unwrap_or_else(|_| "legacy,native".to_owned());
+    let mut lanes = Vec::new();
+    for name in selected.split(',') {
+        lanes.push(match name {
+            "legacy" => Lane::Legacy,
+            "native" => Lane::Native,
+            other => bail!("MCU_WORKFLOW_PREPARED_LANES names an unknown lane: {other:?}"),
+        });
+    }
+    ensure!(
+        lanes.len() <= 2 && lanes.first() != lanes.get(1),
+        "MCU_WORKFLOW_PREPARED_LANES names a lane twice"
     );
-    result.and(
-        checkout
-            .close()
-            .context("removing the prepared-workflow checkout"),
-    )
+    // The legacy lane keeps the report's original top-level fields, so its sixteen calls are
+    // counted once and the native lane's sixteen are counted apart, under `nativeV3`.
+    let (mut report, mut summary, mut failure) = (json!({}), json!({}), None);
+    for &current in &lanes {
+        let (section, result) = lane(root, current)?;
+        let brief = json!({"outcome":section["outcome"],"calls":section["calls"],"accepted":section["accepted"]});
+        if current == Lane::Legacy {
+            report.as_object_mut().into_iter().for_each(|fields| {
+                fields.extend(section.as_object().cloned().unwrap_or_default());
+            });
+            summary = brief;
+        } else {
+            report["nativeV3"] = section;
+            summary["nativeV3"] = brief;
+        }
+        if let Err(error) = result {
+            failure.get_or_insert(error);
+        }
+    }
+    let outcome = if failure.is_none() {
+        "passed"
+    } else {
+        "failed"
+    };
+    report["ok"] = json!(failure.is_none());
+    report["outcome"] = json!(outcome);
+    report["lanes"] = json!(selected.split(',').collect::<Vec<_>>());
+    guest::publish(&artifact, &report)?;
+    summary["outcome"] = json!(outcome);
+    summary["artifact"] = json!(artifact);
+    println!("{summary}");
+    failure.map_or(Ok(()), Err)
 }

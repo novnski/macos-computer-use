@@ -7,9 +7,16 @@ struct Verification {
     #[serde(flatten)]
     receipt: mcu_artifacts::Verified,
 }
+/// What `artifacts guest-api` prints: this driver exports and acknowledges by itself. A rescue
+/// compares the line byte for byte before it lets a guest's driver, rather than the tools an
+/// older session staged, do either. Drivers from before this command answer with their usage.
+pub(super) const GUEST_API: &str = r#"{"version":1,"export":true,"acknowledge":true}"#;
+
 pub(super) fn run(args: &[String]) -> Result<()> {
     match args {
         [a] if a == "policy" => println!("{}", serde_json::to_string(&policy::environment()?)?),
+        // Read-only and not tied to the guest: it opens no file and changes nothing.
+        [a] if a == "guest-api" => println!("{GUEST_API}"),
         [a, k] if a == "limit" => println!("{}", policy::limit(k)?),
         [a, p] if a == "mark" => mark_run(Path::new(p))?,
         [a, p] if a == "metadata" => println!("{}", run_metadata(Path::new(p))?),
@@ -64,7 +71,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             session_capacity(Path::new(p))?
         ),
         _ => bail!(
-            "usage: mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST"
+            "usage: mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST | guest-api"
         ),
     }
     Ok(())

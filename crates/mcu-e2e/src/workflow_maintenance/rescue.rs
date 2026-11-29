@@ -1,5 +1,8 @@
-//! `bun run vm rescue-artifacts` against a stub Tart whose `exec` runs the guest
-//! half locally. Each scenario owns its host and guest homes, so no evidence is shared.
+//! `scripts/mcu-dev vm rescue-artifacts` against a stub Tart whose `exec` runs the
+//! guest half locally. Each scenario owns its host and guest homes, so no evidence is
+//! shared. The seven frozen scenarios give the guest the staged driver, which exports
+//! and acknowledges by itself. A control after them gives it only what an older session
+//! left, the Bun forwarder, and is the one place this suite uses Bun.
 use super::{
     DEVELOPER, Output, Suite, capture, matches,
     tart_stub::{self, VM, calls, managed},
@@ -18,7 +21,40 @@ use std::{
 
 const EVIDENCE: [(&str, &str); 2] = [("a.log", "first\n"), ("nested/b.json", "{\"b\":2}\n")];
 
+/// What the guest has for export and acknowledgement. The driver's rescue asks the
+/// guest which one it holds and names its answer in the session report.
+#[derive(Clone, Copy)]
+enum Exporter {
+    /// `dist/mcu-dev`, as a current session stages it.
+    Driver,
+    /// `scripts/vm-artifacts.ts` beside `vm-tools/bun/bun`, as an older session left it.
+    Forwarder,
+}
+
+impl Exporter {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Driver => "driver",
+            Self::Forwarder => "staged-forwarder",
+        }
+    }
+
+    // The capability reply names "acknowledge" too. Count the actual exporter invocation.
+    fn acknowledges(self, script: &str) -> bool {
+        script.contains(&format!("{} acknowledge ", self.command()))
+    }
+
+    // The guest command the rescue runs with this tool, up to its verb.
+    fn command(self) -> &'static str {
+        match self {
+            Self::Driver => "./dist/mcu-dev artifacts",
+            Self::Forwarder => "scripts/vm-artifacts.ts",
+        }
+    }
+}
+
 struct Lab {
+    exporter: Exporter,
     host: PathBuf,
     out: PathBuf,
     artifacts: PathBuf,
@@ -29,7 +65,13 @@ struct Lab {
 }
 
 impl Lab {
-    fn new(suite: &Suite, bin: &Path, number: usize, pending: bool) -> Result<Self> {
+    fn new(
+        suite: &Suite,
+        bin: &Path,
+        number: usize,
+        pending: bool,
+        exporter: Exporter,
+    ) -> Result<Self> {
         let base = suite.sandbox.join(format!("rescue-{number}"));
         let host = base.join("host");
         let guest = base.join("guest");
@@ -37,11 +79,18 @@ impl Lab {
         let artifacts = repository.join("artifacts");
         let out = host.join("Library/Caches/mcu-vm").join(VM).join("out");
         fs::create_dir_all(&artifacts)?;
-        fs::create_dir_all(guest.join("vm-tools/bun"))?;
         fs::create_dir_all(&out)?;
-        // The guest half still starts the staged Bun forwarder for export and acknowledgement.
         symlink(suite.project.join("scripts"), repository.join("scripts"))?;
-        symlink(&suite.bun, guest.join("vm-tools/bun/bun"))?;
+        match exporter {
+            Exporter::Driver => {
+                fs::create_dir(repository.join("dist"))?;
+                symlink(&suite.driver, repository.join("dist/mcu-dev"))?;
+            }
+            Exporter::Forwarder => {
+                fs::create_dir_all(guest.join("vm-tools/bun"))?;
+                symlink(&suite.bun, guest.join("vm-tools/bun/bun"))?;
+            }
+        }
         for (path, content) in EVIDENCE {
             let file = artifacts.join(path);
             fs::create_dir_all(file.parent().context("evidence has no directory")?)?;
@@ -64,6 +113,7 @@ impl Lab {
             ("STUB_GUEST_HOME", guest.into_os_string()),
         ];
         Ok(Self {
+            exporter,
             host,
             out,
             artifacts,
@@ -74,6 +124,16 @@ impl Lab {
         })
     }
 
+    // The public rescue command, as a developer starts it.
+    fn command(suite: &Suite) -> Result<[String; 4]> {
+        Ok([
+            text(&suite.project.join(super::COORDINATOR))?,
+            "vm".to_owned(),
+            "rescue-artifacts".to_owned(),
+            "27".to_owned(),
+        ])
+    }
+
     fn rescue(&self, suite: &mut Suite, extra: &[(&'static str, &str)]) -> Result<Output> {
         let mut environment = self.environment.clone();
         environment.extend(
@@ -81,13 +141,18 @@ impl Lab {
                 .iter()
                 .map(|(key, value)| (*key, OsString::from(*value))),
         );
-        let args = [
-            text(&suite.bun)?,
-            text(&suite.project.join("scripts/vm.ts"))?,
-            "rescue-artifacts".to_owned(),
-            "27".to_owned(),
-        ];
-        suite.supervised(&args, &environment)
+        suite.supervised(&Self::command(suite)?, &environment)
+    }
+
+    // The session report names the tool the guest answered with.
+    fn used(&self, report: &Value) -> Result<()> {
+        ensure!(
+            report["guestTool"] == self.exporter.name(),
+            "the rescue used guest tool {}, this guest holds {}",
+            report["guestTool"],
+            self.exporter.name()
+        );
+        Ok(())
     }
 
     fn owned_by(&self, pid: u32, token: &str, label: &str) -> Result<()> {
@@ -156,10 +221,11 @@ fn failure(report: &Value) -> &str {
 }
 
 // A pending marker with evidence: export, verify, acknowledge, marker gone, VM stopped.
-fn pending_evidence(suite: &mut Suite, lab: &Lab) -> Result<()> {
-    let rescued = lab.rescue(suite, &[])?;
+// Returns what was observed, for the caller to record.
+fn pending_evidence(lab: &Lab, rescued: &Output) -> Result<Value> {
     ensure!(rescued.exit == 0, "rescue failed: {}", rescued.text());
     let report = lab.report()?;
+    lab.used(&report)?;
     ensure!(
         report["outcome"] == "passed"
             && report["markerBefore"] == "pending"
@@ -223,8 +289,11 @@ fn pending_evidence(suite: &mut Suite, lab: &Lab) -> Result<()> {
     );
     let scripts: Vec<String> = all.iter().map(|call| call.join(" ")).collect();
     let position = |needle: &str| scripts.iter().position(|script| script.contains(needle));
-    let exported = position("vm-artifacts.ts export");
-    let acknowledged = position("vm-artifacts.ts acknowledge");
+    let tool = lab.exporter.command();
+    let exported = position(&format!("{tool} export"));
+    let acknowledged = scripts
+        .iter()
+        .position(|script| lab.exporter.acknowledges(script));
     ensure!(
         exported.is_some_and(|index| index > 0) && acknowledged > exported,
         "export must precede acknowledgement: {exported:?}, {acknowledged:?}"
@@ -239,11 +308,12 @@ fn pending_evidence(suite: &mut Suite, lab: &Lab) -> Result<()> {
         lab.guest_state()? == "stopped",
         "the guest was left running"
     );
-    suite.readback(
-        "rescued-evidence",
-        json!({"export": run, "tartCalls": kinds, "entries": entries.len()}),
-    );
-    Ok(())
+    Ok(json!({
+        "export": run,
+        "tartCalls": kinds,
+        "entries": entries.len(),
+        "guestTool": lab.exporter.name(),
+    }))
 }
 
 fn stopped_and_retained(lab: &Lab, failed: &Output) -> Result<Value> {
@@ -281,6 +351,31 @@ fn coordinator_state() -> Result<Vec<String>> {
     Ok(names)
 }
 
+// A guest left by a session from before the driver answered for itself. It is outside
+// the frozen checks and needs Bun; without Bun on PATH it is reported as not run.
+fn older_guest(suite: &mut Suite, bin: &Path, number: usize) -> Result<Value> {
+    const NAME: &str = "older-guest-staged-forwarder";
+    let Ok(bun) = super::bun() else {
+        return Ok(json!({"name": NAME, "skipped": "Bun is not on PATH"}));
+    };
+    suite.bun = bun;
+    let version = capture(Command::new(&suite.bun).arg("--version"), DEVELOPER)?;
+    ensure!(version.exit == 0, "bun --version: {}", version.text());
+    let version = version.stdout.trim();
+    suite.readback("bun", json!({"path": suite.bun, "version": version}));
+    suite.bun_uses.push(json!({
+        "stagedAs": "guest $HOME/vm-tools/bun/bun in the older-guest control only",
+        "startedBy": "dist/mcu-dev vm rescue-artifacts, for scripts/vm-artifacts.ts export and acknowledge",
+        "source": "crates/mcu-dev/src/vm_artifact_rescue.rs",
+        "bun": suite.bun,
+        "version": version,
+    }));
+    let lab = Lab::new(suite, bin, number, true, Exporter::Forwarder)?;
+    let rescued = suite.unrecorded(&Lab::command(suite)?, &lab.environment)?;
+    let observed = pending_evidence(&lab, &rescued).context("older-guest control")?;
+    Ok(json!({"name": NAME, "outcome": "passed", "observed": observed}))
+}
+
 pub(super) fn verify(suite: &mut Suite) -> Result<()> {
     let bin = suite.sandbox.join("rescue-bin");
     fs::create_dir_all(&bin)?;
@@ -290,7 +385,7 @@ pub(super) fn verify(suite: &mut Suite) -> Result<()> {
     let mut number = 0;
     let mut lab = |suite: &Suite, pending: bool| {
         number += 1;
-        Lab::new(suite, &bin, number, pending)
+        Lab::new(suite, &bin, number, pending, Exporter::Driver)
     };
 
     // 1. A live owner holds the lease: refuse before any guest or VM command.
@@ -335,6 +430,7 @@ pub(super) fn verify(suite: &mut Suite) -> Result<()> {
         report["outcome"] == "failed" && report["markerRetained"] == true,
         "unexpected failed-export report: {report}"
     );
+    l.used(&report)?;
     ensure!(
         managed(&calls(&l.log)?).last() == Some(&"stop"),
         "the booted guest was not stopped last"
@@ -348,16 +444,20 @@ pub(super) fn verify(suite: &mut Suite) -> Result<()> {
         matches("corrupt artifact object", failure(&report))?,
         "corruption was not detected: {report}"
     );
+    l.used(&report)?;
     ensure!(
-        !calls(&l.log)?
-            .iter()
-            .any(|call| call.join(" ").contains("acknowledge")),
+        !calls(&l.log)?.iter().any(|call| {
+            let script = call.join(" ");
+            Exporter::Driver.acknowledges(&script) || Exporter::Forwarder.acknowledges(&script)
+        }),
         "an unverified export was acknowledged"
     );
 
     // 6. Pending evidence is exported, verified and acknowledged.
     let l = lab(suite, true)?;
-    pending_evidence(suite, &l)?;
+    let rescued = l.rescue(suite, &[])?;
+    let observed = pending_evidence(&l, &rescued)?;
+    suite.readback("rescued-evidence", observed);
 
     // 7. Nothing pending: nothing exported, nothing changed, VM stopped.
     let l = lab(suite, false)?;
@@ -375,6 +475,9 @@ pub(super) fn verify(suite: &mut Suite) -> Result<()> {
         );
     }
     ensure!(l.guest_state()? == "stopped", "the guest was left running");
+
+    let control = older_guest(suite, &bin, number + 1)?;
+    suite.controls.push(control);
 
     let after = coordinator_state()?;
     ensure!(

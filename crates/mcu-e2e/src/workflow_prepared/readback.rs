@@ -1,6 +1,6 @@
 //! Independent controls: compiler effects, the sealed receipt and each session, read from
 //! disk with system tools instead of the coordinator's own hasher or report.
-use super::{APP, PRODUCT, RECORDS, STEPS, Suite, TSCONFIG, macho, read_json};
+use super::{APP, Lane, PRODUCT, RECORDS, STEPS, Suite, TSCONFIG, macho, read_json};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 use std::{
@@ -185,8 +185,9 @@ impl Suite {
             .pointer("/source/digest")
             .and_then(Value::as_str)
             .unwrap_or_default();
+        let version = if self.lane == Lane::Legacy { 2 } else { 3 };
         ensure!(
-            sealed["version"] == 2
+            sealed["version"] == version
                 && sealed["checkout"]
                     .as_str()
                     .is_some_and(|c| Path::new(c) == self.root)
@@ -238,6 +239,70 @@ impl Suite {
             );
         }
         self.pass("receipt:products-match-disk");
+        if self.lane == Lane::Native {
+            self.native_identity(&sealed, &provenance)?;
+        }
         self.records(session)
+    }
+
+    /// A version 3 receipt names no JavaScript runtime, binds each compiler to the file that
+    /// runs and records the commands the standard package entries stand for.
+    fn native_identity(&mut self, sealed: &Value, provenance: &Value) -> Result<()> {
+        let tools = &sealed["tools"];
+        ensure!(
+            tools["toolchain"] == "native"
+                && sealed.get("toolsDigest").is_none()
+                && tools.get("bun").is_none()
+                && tools.get("node").is_none()
+                && provenance["toolchain"] == "native"
+                && provenance.get("bun").is_none(),
+            "the native receipt or its provenance names a JavaScript runtime: {sealed}"
+        );
+        let compilers = tools["compilers"].as_array().context("no compilers")?;
+        ensure!(
+            compilers
+                .iter()
+                .map(|c| &c["name"])
+                .eq(["typescript", "biome"]),
+            "unexpected compilers: {compilers:?}"
+        );
+        for compiler in compilers {
+            let path = Path::new(compiler["path"].as_str().context("compiler path")?);
+            ensure!(
+                path.starts_with(self.root.join("node_modules"))
+                    && macho(path)?
+                    && compiler["sha256"] == sha256(&fs::read(path)?)?,
+                "the receipt does not bind {} to the file that runs",
+                path.display()
+            );
+        }
+        self.pass("receipt:compilers-bound-to-files");
+        let fmt = json!(["./scripts/mcu-cargo", "fmt", "--all", "--", "--check"]);
+        let clippy = json!([
+            "./scripts/mcu-cargo",
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--locked",
+            "--",
+            "-D",
+            "warnings"
+        ]);
+        let commands = [
+            json!([["./scripts/mcu-dev", "check-source"]]),
+            json!([fmt, clippy]),
+            json!([["mcu-dev", "check-eval"]]),
+            json!([["./scripts/mcu-dev", "build"]]),
+            json!([["./scripts/mcu-dev", "check-catalog"]]),
+        ];
+        let checks = sealed["checks"]
+            .as_array()
+            .context("receipt has no checks")?;
+        ensure!(
+            checks.iter().map(|check| &check["command"]).eq(&commands),
+            "the receipt records other commands than the standard ones: {checks:?}"
+        );
+        self.pass("receipt:standard-commands");
+        Ok(())
     }
 }
