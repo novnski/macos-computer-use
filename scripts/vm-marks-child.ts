@@ -3,6 +3,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { constants } from "node:os";
 import { resolve } from "node:path";
+
 function descendants(pid: number): number[] {
   return JSON.parse(
     execFileSync(
