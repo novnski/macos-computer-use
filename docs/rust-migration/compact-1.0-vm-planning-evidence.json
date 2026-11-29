@@ -149,5 +149,133 @@
       "clean-proof.py": "c01cd87cd2907e0c6ae0b058429c26035215441fdc10e390d8827dc43d8b49e5"
     }
   },
-  "remaining": "Execution of VM sessions and the ordinary workflow suites still uses Bun."
+  "remaining": "Execution of VM sessions and the ordinary workflow suites still uses Bun.",
+  "afterSourceRetirement": {
+    "commit": "95f87840e93f52a218ce492678a4ca2e291fb8b6",
+    "sourceDigest": "1e1ef06d5d55653f407317e9496b2c50202b1112df7fb0b60d8102c471926d6f",
+    "hostPreparationSha256": "8bd48325a5924aa805666398c9b719edbb89c0104abb39558ff5376e7d09ab63",
+    "inputArchiveSha256": "bd8542f7f01b534791a9a56b187fa8ab9dd7c2b334a706f20770709e953d601d",
+    "guest": {
+      "vm": "mcu-macos-27",
+      "exchange": "compact-vm-planning-retired-4xfTCsr5",
+      "driverSha256": "8cad726693cde0b7be6520f98467348cbce1db64dc5522f38a40bf6dce009ef3",
+      "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+      "bundleManifestSha256": "ec3df4bf56ee1c2628a1ee6ec9e3856037ee43d09aec401268df256bbec4f20c",
+      "caseScriptSha256": "922249a54b36e2b4ce558d3e0bd51aac4fd175f0e98f3d17d3f87545e54fd488",
+      "verifiedSnapshotSha256": "9bddeb6cf1e031909c00ff1d60059c52ac7a2253ff69a17da48d35f0f9074181",
+      "acknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+      "controlSha256": "cec0c0f00c8c479ff2c186868ebfb47eb470ecad7f5a57dab43cb5c8a3f09e86"
+    },
+    "cleanCheckout": {
+      "commit": "95f87840e93f52a218ce492678a4ca2e291fb8b6",
+      "jsToolchainInPath": false,
+      "nodeModulesInstalled": false,
+      "previewSha256": "3e9239a31ea366d66f684e7e35f5a7146db663ee19b4fd78a3b6e0a73c783bb3",
+      "sourceDigest": "1e1ef06d5d55653f407317e9496b2c50202b1112df7fb0b60d8102c471926d6f",
+      "sourceFiles": 1925,
+      "guestInputs": [
+        "src",
+        "native",
+        "crates",
+        "contracts",
+        "e2e",
+        "scripts",
+        "assets",
+        "skills",
+        "eval",
+        "dist",
+        "node_modules",
+        "packaging",
+        "Cargo.toml",
+        "Cargo.lock",
+        "package.json",
+        "bun.lock",
+        "tsconfig.json",
+        "biome.json",
+        "rust-toolchain.toml",
+        ".mbx.toml",
+        "README.md",
+        ".gitignore",
+        ".githooks"
+      ],
+      "ordinaryRows": 101,
+      "ordinarySha256": "5aad034ef81a37655e941c253b0adbfc656d7e60b505c0853e21c8faac807acb",
+      "allRows": 149,
+      "allSha256": "acec400d90e6d7744bfc2c06f71b628d76c62a0bf110fcf77662aa251d3c1a69",
+      "noExecution": true,
+      "hostFixtureOverrideRefused": true
+    },
+    "controls": [
+      "clean",
+      "qualified-os",
+      "ordinary",
+      "alias",
+      "alias-with-canonical",
+      "approved-performance",
+      "fractional-budget",
+      "numeric-os",
+      "relative-receipt",
+      "tagged-base",
+      "unknown-suite",
+      "unsupported-target",
+      "performance-without-approval",
+      "duplicate-receipt",
+      "unknown-argument",
+      "dirty-mode-and-link",
+      "suite-maps",
+      "read-only-boundary",
+      "warm-checkout-preview"
+    ],
+    "workflows": {
+      "workflow-maintenance": {
+        "checksPerVariant": 26,
+        "resultHashes": {
+          "previous": "7e9e06cd89214c17930259fdcb261fa49997104cff1b39032822a4af3a13f710",
+          "native": "a111efa3b6083afc4d7f43a7413b8ebaaff1ca7e070b8688811f1545b9d29d25"
+        }
+      },
+      "workflow-prepared": {
+        "checksPerVariant": 16,
+        "resultHashes": {
+          "previous": "b03dafa1ecc376da0491b2597b90ad25a4237fc3fe164117465929c9f62a981d",
+          "native": "bfaabb94e49943fadba02a8157f8fdc8c26ef635a1c79ca119871989435b7a81"
+        }
+      }
+    },
+    "confirmedBudgetRendering": "Whole and fractional budget examples printed byte-identically across the frozen, previous, compatibility and native previews.",
+    "timing": {
+      "readOnlyPreviewSha256": "7ff937b1a4e248f2f1b779c6a1e05cfb40e671e0fdcbfe1f0d9bed8d7ed9bdee",
+      "sourceFiles": 955,
+      "unmeasuredWarmupPairs": 1,
+      "wallMs": {
+        "previous": [
+          142.812,
+          139.163,
+          142.74,
+          139.795,
+          143.258
+        ],
+        "native": [
+          96.169,
+          100.982,
+          96.477,
+          95.082,
+          92.979
+        ]
+      },
+      "medianMs": {
+        "previous": 142.74,
+        "native": 96.169
+      }
+    },
+    "timingScope": "Five alternating warm wall-clock measurements per command across the staged project in the same guest. Both produced the same preview SHA-256.",
+    "harnessSha256": {
+      "runner/run.sh": "cfbe0a45c5200b765824f7a6bbdbf03ed7e2327af48af6a180c0063f20423296",
+      "runner/terminal.sh": "8aa9d24d7584e542b80fbc0de9b96e4fdfc2465a8c9039c85878d03455427606",
+      "cases.sh": "922249a54b36e2b4ce558d3e0bd51aac4fd175f0e98f3d17d3f87545e54fd488",
+      "probe.py": "4790e4ae6ea0ac6007f240f3063b94e176a4a181f7acdfe55a017d2921e033b7",
+      "pack.py": "ac79e5b777aa6487f0f353367ee0e8c68aeeba993d262d1b2a68c4b7536204d6",
+      "clean-proof.py": "c01cd87cd2907e0c6ae0b058429c26035215441fdc10e390d8827dc43d8b49e5"
+    }
+  }
 }
