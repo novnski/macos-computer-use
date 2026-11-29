@@ -160,16 +160,7 @@ fn signed_outputs(
             "Manifest source digest differs from build source"
         );
     }
-    let declared = manifest["products"]
-        .as_array()
-        .context("missing native products")?;
-    let resources = manifest["resources"]
-        .as_array()
-        .context("missing sealed resources")?;
-    ensure!(
-        declared.len() == PRODUCTS.len(),
-        "unexpected number of native products"
-    );
+    let declared = inventory::verify_manifest_products(&manifest)?;
     let mut files = inventory::files(&app)?;
     verify_generation(root, log, old, &files)?;
     let rows = files.as_array_mut().context("invalid bundle file list")?;
@@ -193,21 +184,8 @@ fn signed_outputs(
             .iter()
             .find(|p| p["path"] == path)
             .with_context(|| format!("missing native product {path}"))?;
-        let resource = resources
-            .iter()
-            .find(|p| p["path"] == path)
-            .with_context(|| format!("missing sealed native product {path}"))?;
-        let matches = if product.role == "main-executable" {
-            resource["sealedByBundle"] == true
-                && declaration["sealedByBundle"] == true
-                && declaration.get("sha256").is_none()
-        } else {
-            resource["sha256"] == f["sha256"]
-                && declaration["sha256"] == f["sha256"]
-                && declaration["sealedByBundle"] != true
-        };
         ensure!(
-            resource["role"] == product.role && matches,
+            product.role == "main-executable" || declaration["sha256"] == f["sha256"],
             "Native product differs from bundle inventory: {path}"
         );
         let architectures = slices(&app.join(path))?;
@@ -353,14 +331,11 @@ fn product_phase(root: &Path, command: &mut Command, dir: &Path) -> Result<i32> 
 
 pub fn run(root: &Path) -> Result<i32> {
     let product = root.join("scripts/mcu-dev");
-    let support = root.join("scripts/build-e2e-support.ts");
-    for path in [&product, &support] {
-        ensure!(
-            path.try_exists()?,
-            "Production build support is missing: {}",
-            path.display()
-        );
-    }
+    ensure!(
+        product.is_file(),
+        "Production build support is missing: {}",
+        product.display()
+    );
     build_process::install_signals()?;
     let mut command = Command::new(&product);
     command
@@ -374,16 +349,5 @@ pub fn run(root: &Path) -> Result<i32> {
     if code != 0 {
         return Ok(code);
     }
-    let bun = env::var_os("npm_execpath")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute() && p.file_name().is_some_and(|n| n == "bun"))
-        .unwrap_or_else(|| PathBuf::from("bun"));
-    build_process::run(
-        Command::new(bun)
-            .current_dir(root)
-            .arg(support)
-            .arg("--source-checkout")
-            .arg(root),
-    )
-    .context("running E2E support preparation")
+    crate::support_build::run(root, None)
 }

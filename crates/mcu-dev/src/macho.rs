@@ -119,6 +119,11 @@ impl Signer {
         Ok(())
     }
 
+    pub(super) fn sign_incomplete_fixture(mut self, path: &Path) -> Result<()> {
+        self.timestamp = false;
+        self.sign(path, Some("dev.novnski.macos-computer-use.worker"), None)
+    }
+
     pub fn sign(&self, path: &Path, id: Option<&str>, entitlements: Option<&Path>) -> Result<()> {
         let mut command = Command::new("/usr/bin/codesign");
         command.args([

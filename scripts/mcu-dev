@@ -2,9 +2,10 @@
 # Bootstrap the native developer tool. The macOS VM receives this host-built executable.
 set -eu
 project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-if [ "$#" = 1 ] && [ "$1" = build ]; then
-    set -- build --source-checkout "$project"
-fi
+case "$#:${1:-}:${2:-}" in
+    1:build:|1:build-support:|3:build-support:--prepare-previous)
+        set -- "$@" --source-checkout "$project" ;;
+esac
 if [ "${MACOS_COMPUTER_USE_E2E_VM:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" = 1 ]; then
     exec "$project/dist/mcu-dev" "$@"
 fi

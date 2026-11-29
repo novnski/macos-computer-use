@@ -61,8 +61,7 @@ identity exists. Otherwise set `MACOS_COMPUTER_USE_SIGNING_IDENTITY` to a value 
 built for development, but the installer refuses it because its permission
 identity changes with the binary.
 
-`bun run build` produces `build/macOS Computer Use Worker.app` and separate E2E
-support artifacts. `install:local` uses the app's native transactional installer,
+`./scripts/mcu-dev build` produces `build/macOS Computer Use Worker.app` and the eight native E2E support executables. Run `./scripts/mcu-dev build-support` to refresh the fixtures for an existing app. `install:local` uses the app's native transactional installer,
 which refuses a busy owner, preserves the
 signing identity and retains one predecessor for rollback. It creates the native
 `~/.local/bin/mcu` link; add `~/.local/bin` to your shell's PATH if needed.

@@ -134,7 +134,61 @@ fn safe_path(path: &str) -> bool {
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+pub(super) fn verify_manifest_products(m: &Value) -> Result<&[Value]> {
+    ensure!(
+        m["runtime"] == "rust" && m["buildId"].as_str().is_some_and(|s| !s.is_empty()),
+        "invalid Rust product manifest"
+    );
+    let declared = m["products"]
+        .as_array()
+        .context("missing native products")?;
+    let resources = m["resources"]
+        .as_array()
+        .context("missing sealed resources")?;
+    ensure!(
+        declared.len() == PRODUCTS.len(),
+        "unexpected number of native products"
+    );
+    for product in PRODUCTS {
+        let path = product.path;
+        let d = declared
+            .iter()
+            .find(|p| p["path"] == path)
+            .with_context(|| format!("missing native product {path}"))?;
+        let r = resources
+            .iter()
+            .find(|p| p["path"] == path)
+            .with_context(|| format!("missing sealed native product {path}"))?;
+        let matches = if path == MAIN {
+            r["sealedByBundle"] == true && d["sealedByBundle"] == true && d.get("sha256").is_none()
+        } else {
+            r["sha256"].as_str().is_some_and(|s| !s.is_empty())
+                && r["sha256"] == d["sha256"]
+                && d["sealedByBundle"] != true
+        };
+        ensure!(
+            matches && r["role"] == product.role,
+            "Native product differs from bundle inventory: {path}"
+        );
+    }
+    Ok(declared)
+}
+
 pub fn verify(app: &Path, expected: &Value, sealed: bool) -> Result<()> {
+    let problems = problems(app, expected, sealed, false)?;
+    ensure!(problems.is_empty(), "{}", problems.join("\n"));
+    Ok(())
+}
+
+pub(super) fn predecessor_problems(app: &Path, expected: &Value) -> Result<Vec<String>> {
+    let historical = expected.as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|r| r["path"] == crate::historical_inventory::HOST)
+    });
+    problems(app, expected, true, historical)
+}
+
+fn problems(app: &Path, expected: &Value, sealed: bool, historical: bool) -> Result<Vec<String>> {
     let resources = expected
         .as_array()
         .context("manifest has no resources inventory")?;
@@ -155,11 +209,21 @@ pub fn verify(app: &Path, expected: &Value, sealed: bool) -> Result<()> {
             problems.push(format!("unsupported kind {} for {path}", entry["kind"]));
         }
         let declared_role = entry["role"].as_str();
-        if role(path).is_none() || role(path) != declared_role {
+        let expected_role = if historical {
+            crate::historical_inventory::role(path).or_else(|| role(path))
+        } else {
+            role(path)
+        };
+        if expected_role.is_none() || expected_role != declared_role {
             problems.push(format!("wrong role {} for {path}", entry["role"]));
         }
         let mode = entry["mode"].as_u64();
-        if mode != Some(u64::from(role_mode(declared_role))) {
+        let expected_mode = if historical && declared_role == Some("browser-host") {
+            0o755
+        } else {
+            role_mode(declared_role)
+        };
+        if mode != Some(u64::from(expected_mode)) {
             problems.push(format!("declared mode is wrong for {path}"));
         }
         let by_bundle = entry["sealedByBundle"].as_bool() == Some(true);
@@ -211,8 +275,10 @@ pub fn verify(app: &Path, expected: &Value, sealed: bool) -> Result<()> {
             problems.push(format!("missing required {path}"));
         }
     }
-    ensure!(problems.is_empty(), "{}", problems.join("\n"));
-    Ok(())
+    if historical {
+        crate::historical_inventory::check(app, &declared, &mut problems)?;
+    }
+    Ok(problems)
 }
 
 pub fn files(app: &Path) -> Result<Value> {

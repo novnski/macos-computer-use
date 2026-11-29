@@ -6,6 +6,7 @@ mod check_sources;
 mod clipboard_fixture;
 mod contract;
 mod guest_distribution;
+mod historical_inventory;
 mod interaction;
 mod inventory;
 mod macho;
@@ -15,6 +16,8 @@ mod product_build;
 mod provenance;
 mod resources;
 mod selection;
+mod support_build;
+mod upgrade_inputs;
 mod verify_native;
 mod verify_plan;
 
@@ -22,6 +25,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
+mcu-dev build-support [--prepare-previous REF]\n\
 mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
 mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
@@ -68,7 +72,28 @@ fn run() -> Result<()> {
             Ok(())
         }
         "build" if rest.is_empty() => {
-            let code = product_build::run(&root)?;
+            let result = product_build::run(&root);
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            let code = result?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        "build-support" => {
+            let previous = match rest.as_slice() {
+                [] => None,
+                [flag, r] if flag == "--prepare-previous" => Some(r.as_str()),
+                _ => bail!("usage: mcu-dev build-support [--prepare-previous REF]"),
+            };
+            build_process::install_signals()?;
+            let result = support_build::run(&root, previous);
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            let code = result?;
             if code != 0 {
                 std::process::exit(code);
             }
