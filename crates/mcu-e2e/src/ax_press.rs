@@ -85,10 +85,15 @@ pub(super) fn run(lab: &mut Lab) -> Result<Value> {
     let replies = lab.peer()?.concurrent_tools("mcu_rust_press", args)?;
     let mut outcomes = Vec::new();
     for reply in &replies {
-        outcomes.push(json!({"isError":reply["isError"],"text":text(reply)?}));
+        let mut outcome = json!({"text":text(reply)?});
+        if let Some(flag) = reply.get("isError") {
+            ensure!(flag.is_boolean(), "invalid concurrent tool error flag");
+            outcome["isError"] = flag.clone();
+        }
+        outcomes.push(outcome);
     }
     ensure!(
-        outcomes.iter().filter(|r| r["isError"] == false).count() == 1
+        outcomes.iter().filter(|r| r["isError"] != true).count() == 1
             && outcomes
                 .iter()
                 .filter(|r| r["isError"] == true

@@ -182,28 +182,7 @@ impl Lab {
         lab.mark("connecting_server", suite)?;
         let mut peer = Mcp::spawn(&mut cmd)?;
         peer.set_request_timeout(Duration::from_secs(30))?;
-        let hello=peer.request("initialize",json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":client,"version":"1"}}))?;
-        ensure!(
-            hello
-                .pointer("/result/capabilities/tools")
-                .is_some_and(Value::is_object),
-            "missing negotiated tools"
-        );
-        ensure!(
-            matches!(
-                hello
-                    .pointer("/result/protocolVersion")
-                    .and_then(Value::as_str),
-                Some("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05" | "2024-10-07")
-            ) && hello
-                .pointer("/result/serverInfo/name")
-                .is_some_and(Value::is_string)
-                && hello
-                    .pointer("/result/serverInfo/version")
-                    .is_some_and(Value::is_string),
-            "invalid probe handshake"
-        );
-        peer.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+        peer.initialize(&client)?;
         lab.peer = Some(peer);
         lab.mark("server_connected", suite)?;
         Ok(lab)
@@ -364,10 +343,13 @@ pub(super) fn refusal(r: &Value, reason: &str) -> Result<String> {
     Ok(t.to_owned())
 }
 pub(super) fn observation(r: &Value) -> Result<Value> {
+    if r["isError"] == true {
+        let message = text(r)?.chars().take(200).collect::<String>();
+        bail!("observation refused: {message}");
+    }
     ensure!(
         r["isError"] == false && r.pointer("/structuredContent/ok") == Some(&Value::Bool(true)),
-        "observation refused: {}",
-        text(r)?
+        "observe returned no successful structured data"
     );
     let mut d = r
         .pointer("/structuredContent/data")
@@ -440,8 +422,11 @@ pub fn run(
         let mut lab = Lab::launch(root, dir.clone(), suite, task)?;
         let report = scenario(&mut lab);
         let closed = lab.close();
-        let mut report = report?;
-        closed?;
+        let mut report = match (report, closed) {
+            (Err(e), Err(c)) => bail!("{e:#}; fixture cleanup also failed: {c:#}"),
+            (Err(e), _) | (_, Err(e)) => return Err(e),
+            (Ok(v), Ok(())) => v,
+        };
         let trace = lab.trace()?;
         trace_check(&trace, &report)?;
         report["traceEvents"] = json!(trace.len());
