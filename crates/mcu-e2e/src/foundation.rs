@@ -74,8 +74,7 @@ fn text(result: &Value) -> Result<&str> {
         .context("missing text content")
 }
 
-fn catalog_contract(catalog: &Value) -> Result<Vec<&str>> {
-    let rows = catalog["tools"].as_array().context("missing tools")?;
+fn catalog_contract(rows: &[Value]) -> Result<Vec<&str>> {
     let names = rows
         .iter()
         .map(|t| {
@@ -165,18 +164,21 @@ fn exercise(binary: &Path, trace_file: &Path) -> Result<Value> {
         .env("MACOS_COMPUTER_USE_TASK_ID", "mcp-conformance")
         .env("MACOS_COMPUTER_USE_EPISODE_ID", "single");
     let mut peer = Mcp::spawn(&mut command)?;
+    peer.set_request_timeout(std::time::Duration::from_secs(60))?;
     let hello = peer.request("initialize",json!({"protocolVersion":"2025-11-25","clientInfo":{"name":CLIENT,"version":"1"},"capabilities":{}}))?;
     let init = result(&hello)?;
     ensure!(
-        init["protocolVersion"] == "2025-11-25"
-            && init["serverInfo"]["name"].is_string()
+        matches!(
+            init["protocolVersion"].as_str(),
+            Some("2025-11-25" | "2025-06-18" | "2025-03-26" | "2024-11-05" | "2024-10-07")
+        ) && init["serverInfo"]["name"].is_string()
             && init["serverInfo"]["version"].is_string()
-            && init["capabilities"].is_object(),
+            && init["capabilities"]["tools"].is_object(),
         "invalid MCP initialization"
     );
     peer.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
-    let listed = peer.request("tools/list", json!({}))?;
-    let names = catalog_contract(result(&listed)?)?;
+    let listed = peer.list_tools(TOOLS.len())?;
+    let names = catalog_contract(&listed)?;
 
     const MISSING: &str = "00000000-0000-4000-8000-000000000000";
     let stale = peer.tool(

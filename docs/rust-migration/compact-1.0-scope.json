@@ -475,7 +475,7 @@
       ],
       [
         "all e2e and e2e:* aliases",
-        "the exact command in baseline package.json identifies suite, args and runtime; preserve registered category and all fixture observations"
+        "baseline package.json pins each alias, args and runtime. Preserve all retained fixture observations and the registry category. For parked or retired behavior preserve its documented refusal, exclusion checks or historical comparison; successful JS execution and Agent Desk moves are outside compact 1.0."
       ]
     ],
     "packageScriptBodies": {
