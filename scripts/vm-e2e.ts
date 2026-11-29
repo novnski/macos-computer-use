@@ -15,6 +15,7 @@ import {
 } from "./vm-artifacts.js";
 import { fresh } from "./vm-e2e-fresh.js";
 import {
+  captureReadinessResult,
   command,
   configuredDisplay,
   guest,
@@ -25,6 +26,7 @@ import {
   root,
   shared,
   stagedPerformanceEnvironment,
+  standaloneHelperDriver,
   start,
   status,
   sync,
@@ -403,19 +405,18 @@ async function run(selected: string[]) {
 }
 
 /** Triggers Terminal's capture alert and approves it, then reports what was pressed. */
-async function approveConsent() {
+async function approveConsent(driver = "./dist/mcu-dev") {
   const stamp = `approve-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   const logs = `"${shared}/out/${stamp}"`;
   const dir = await terminal(
     stamp,
     [
-      `cd ${guestRepo}`,
-      `approve=$(./dist/mcu-dev guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl)`,
-      `"$approve" provoke > ${logs}/approvals.log 2>&1`,
+      `{ cd ${guestRepo} && approve=$('${driver}' guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) && "$approve" provoke; } > ${logs}/approvals.log 2>&1`,
+      `print -r -- "$?" > ${logs}/capture-readiness.exit`,
     ],
     300_000,
   );
-  return (await Bun.file(resolve(dir, "approvals.log")).text()).trim();
+  return captureReadinessResult(dir);
 }
 
 /**
@@ -503,8 +504,8 @@ if (command === "stop") tart(["stop", vm], { allowFailure: true });
 else if (command === "prepare") {
   await prepare();
 } else if (command === "approve") {
-  await start(false);
-  console.log(await timed("capture-readiness", approveConsent));
+  const driver = await standaloneHelperDriver();
+  console.log(await timed("capture-readiness", () => approveConsent(driver)));
 } else if (command === "run" || command === "session") {
   // Validate selections before boot or any guest mutation.
   for (const name of rest)

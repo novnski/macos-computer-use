@@ -47,7 +47,7 @@ mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-staged-size\n\
 mcu-dev check | check-source | check-eval | format\n\
 mcu-dev suite-timeout SECONDS SUITE COMMAND | suite-limits | suite-descendants PID\n\
-mcu-dev guest-helper ROLE SOURCE EVENTS\n\
+mcu-dev stage-guest-helper | guest-helper ROLE SOURCE EVENTS\n\
 mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
@@ -283,6 +283,7 @@ fn run() -> Result<()> {
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {
             verify_native::run(&root, std::path::Path::new(&rest[1]))
         }
+        "stage-guest-helper" if rest.is_empty() => guest_distribution::stage_helper(&root),
         "guest-distribution" if rest.len() == 2 && rest[0] == "--session" => {
             guest_distribution::run(&root, std::path::Path::new(&rest[1]))
         }

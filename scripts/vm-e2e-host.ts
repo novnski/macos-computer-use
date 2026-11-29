@@ -255,6 +255,28 @@ function stageElectronArchive() {
 }
 
 export let stagedPerformanceEnvironment: Record<string, string> = {};
+export async function captureReadinessResult(dir: string) {
+  const log = (await Bun.file(resolve(dir, "approvals.log")).text()).trim();
+  if (
+    (await Bun.file(resolve(dir, "capture-readiness.exit")).text()).trim() !==
+    "0"
+  )
+    throw new Error(`Guest capture readiness failed: ${log.slice(-2000)}`);
+  return log;
+}
+
+export async function standaloneHelperDriver() {
+  execFileSync(resolve(root, "scripts/mcu-dev"), ["--help"], {
+    stdio: "ignore",
+  });
+  await start(false);
+  return execFileSync(
+    resolve(root, "target/debug/mcu-dev"),
+    ["stage-guest-helper", "--source-checkout", root],
+    { encoding: "utf8" },
+  ).trim();
+}
+
 /** Copies this checkout and the shared tools into the guest. */
 export async function sync() {
   const started = Date.now();

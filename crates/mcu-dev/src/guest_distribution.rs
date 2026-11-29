@@ -4,7 +4,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{self, Read, Write},
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
     process::{Command, Output, Stdio},
     time::Instant,
 };
@@ -31,7 +31,7 @@ fn guest(seconds: &str) -> Command {
     command
 }
 
-pub(super) fn leased_session(session: &Path) -> Result<()> {
+fn leased_state() -> Result<PathBuf> {
     let state = env::home_dir()
         .context("missing home directory")?
         .join("Library/Caches/mcu-vm");
@@ -53,6 +53,10 @@ pub(super) fn leased_session(session: &Path) -> Result<()> {
                 .success(),
         "current live VM workflow lease required"
     );
+    Ok(state)
+}
+pub(super) fn leased_session(session: &Path) -> Result<()> {
+    let state = leased_state()?;
     ensure!(
         fs::symlink_metadata(session)?.is_dir()
             && session.canonicalize()?.parent()
@@ -175,13 +179,7 @@ fn inputs(root: &Path, session: &Path, report: &mut Value) -> Result<BTreeMap<St
     Ok(files)
 }
 
-fn exercise(
-    root: &Path,
-    session: &Path,
-    staged: &str,
-    files: &BTreeMap<String, String>,
-    report: &mut Value,
-) -> Result<()> {
+fn transfer(root: &Path, sources: &[PathBuf], destination: &str) -> Result<()> {
     let shell = root.join("scripts/tart-rsync.sh");
     let transport = format!(
         "/bin/sh '{}'",
@@ -200,9 +198,57 @@ fn exercise(
                 "-e",
                 &transport,
             ])
-            .arg(root.join("build").join(APP))
-            .arg(root.join(VERIFIER))
-            .arg(format!("{VM}:{staged}/")),
+            .args(sources)
+            .arg(format!("{VM}:{destination}")),
+    )?;
+    Ok(())
+}
+
+/// Standalone VM commands need a matching driver even before a full checkout sync.
+pub(super) fn stage_helper(root: &Path) -> Result<()> {
+    leased_state()?;
+    let bytes = checked(guest("15").args(["/bin/sh", "-c", r#"printf '%s' "$HOME""#]))?.stdout;
+    let home = std::str::from_utf8(&bytes)?;
+    let user = home
+        .strip_prefix("/Users/")
+        .context("unexpected guest home")?;
+    ensure!(
+        !matches!(user, "" | "." | "..")
+            && user
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c)),
+        "unexpected guest home"
+    );
+    let tools = format!("{home}/vm-tools");
+    let target = format!("{tools}/mcu-dev");
+    checked(guest("15").args(["/bin/mkdir", "-p", &tools]))?;
+    let exe = env::current_exe()?;
+    let digest = sha256(&fs::read(&exe)?);
+    transfer(root, &[exe], &target)?;
+    let checked_hash =
+        checked(guest("30").args(["/usr/bin/openssl", "dgst", "-sha256", "-r", &target]))?.stdout;
+    ensure!(
+        std::str::from_utf8(&checked_hash)?
+            .split_whitespace()
+            .next()
+            == Some(digest.as_str()),
+        "staged guest helper driver digest mismatch"
+    );
+    println!("{target}");
+    Ok(())
+}
+
+fn exercise(
+    root: &Path,
+    session: &Path,
+    staged: &str,
+    files: &BTreeMap<String, String>,
+    report: &mut Value,
+) -> Result<()> {
+    transfer(
+        root,
+        &[root.join("build").join(APP), root.join(VERIFIER)],
+        &format!("{staged}/"),
     )?;
     let mut hash = guest("30");
     hash.args(["/usr/bin/openssl", "dgst", "-sha256", "-r"]);
