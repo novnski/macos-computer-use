@@ -1,65 +1,15 @@
 use crate::util::{self, Result};
 use std::{
     ffi::OsStr,
-    fs, io,
-    os::unix::{ffi::OsStrExt, fs::MetadataExt},
+    io,
+    os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
 pub const GIB: u64 = 1 << 30;
 pub const LIMIT: u64 = 32 * GIB;
 pub const CACHE_LIMIT: u64 = 8 * GIB;
 
-pub fn size(root: &Path) -> Result<u64> {
-    let initial = match fs::symlink_metadata(root) {
-        Ok(m) => m,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-        Err(e) => return Err(e.into()),
-    };
-    util::require(
-        !initial.is_symlink(),
-        format!("Refusing symlink storage: {}", root.display()),
-    )?;
-    let mut bytes = 0u64;
-    let mut pending = vec![root.to_owned()];
-    while let Some(dir) = pending.pop() {
-        let children = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if dir != root && e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.into()),
-        };
-        for entry in children {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            };
-            let path = entry.path();
-            let m = match fs::symlink_metadata(&path) {
-                Ok(m) => m,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e.into()),
-            };
-            if m.is_symlink() {
-                continue;
-            }
-            bytes = bytes
-                .checked_add(m.size().max(m.blocks() * 512))
-                .ok_or("storage size overflow")?;
-            if m.is_dir() {
-                pending.push(path);
-            }
-        }
-    }
-    // An initially present root disappearing must not turn into a smaller successful sample.
-    let final_root = fs::symlink_metadata(root)?;
-    util::require(
-        !final_root.is_symlink()
-            && initial.dev() == final_root.dev()
-            && initial.ino() == final_root.ino(),
-        "storage root changed during accounting",
-    )?;
-    Ok(bytes)
-}
+pub(crate) use crate::fswalk::size;
 
 // Darwin arm64 statvfs, as declared by the platform SDK's sys/statvfs.h.
 fn disk(path: &Path) -> Result<(u64, u64)> {

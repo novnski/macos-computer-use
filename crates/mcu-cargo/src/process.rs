@@ -175,7 +175,7 @@ pub fn helper(command: &mut Command) -> Result<Vec<u8>> {
     let tmp = util::Scratch::new(&std::env::temp_dir())?;
     let stdout = tmp.0.join("out");
     let stderr = tmp.0.join("err");
-    // timeout stays in this group so the guard's cancellation covers its actual tool too.
+    // Bound backend probes even on macOS versions without a timeout executable.
     let mut group = Group {
         child: command
             .process_group(0)
@@ -185,10 +185,11 @@ pub fn helper(command: &mut Command) -> Result<Vec<u8>> {
         active: true,
     };
     group.register();
+    let deadline = Instant::now() + Duration::from_secs(120);
     let status = loop {
-        if cancelled().is_some() {
+        if cancelled().is_some() || Instant::now() >= deadline {
             group.stop()?;
-            return Err("backend command cancelled".into());
+            return Err("backend command cancelled or timed out".into());
         }
         if let Some(s) = group.child.try_wait()? {
             break s;

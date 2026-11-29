@@ -128,7 +128,7 @@ impl Policy {
         let installed_fork = !hook
             && cargo.try_exists()?
             && util::line(crate::process::helper(
-                util::bounded(&cargo).arg("--version").current_dir(&root),
+                Command::new(&cargo).arg("--version").current_dir(&root),
             )?)?
             .contains("huacnlee/cargo");
         let fork = installed_fork && mode == "auto";
@@ -141,7 +141,7 @@ impl Policy {
             .collect();
         if installed_fork && !fork {
             cargo = PathBuf::from(util::line(crate::process::helper(
-                util::bounded("rustup")
+                Command::new("rustup")
                     .args(["which", "cargo"])
                     .current_dir(&root),
             )?)?);
@@ -209,7 +209,7 @@ impl Policy {
             environment: vars.into_iter().collect(),
         };
         if fork {
-            let data = crate::process::helper(p.configure(util::bounded(&p.cargo).args([
+            let data = crate::process::helper(p.configure(Command::new(&p.cargo).args([
                 "metadata",
                 "--no-deps",
                 "--format-version",
@@ -236,7 +236,7 @@ impl Policy {
     }
     fn stats(&self, mbx: &Path) -> Result<u64> {
         let data = crate::process::helper(
-            self.configure(util::bounded(mbx).args(["cache", "stats", "--json"])),
+            self.configure(Command::new(mbx).args(["cache", "stats", "--json"])),
         )?;
         let store = util::field(&data, "store", "string")?;
         util::require(
@@ -253,14 +253,14 @@ impl Policy {
             );
         };
         let version = util::line(crate::process::helper(
-            self.configure(util::bounded(mbx).arg("--version")),
+            self.configure(Command::new(mbx).arg("--version")),
         )?)?;
         util::require(
             version == "mbx 1.26.0",
             format!("Unverified cache version: {version}; use MCU_BUILD_CACHE=0"),
         )?;
         if self.stats(mbx)? > CACHE_LIMIT || force {
-            let data = crate::process::helper(self.configure(util::bounded(mbx).args([
+            let data = crate::process::helper(self.configure(Command::new(mbx).args([
                 "gc",
                 "--max-size",
                 "8GiB",

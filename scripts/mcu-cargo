@@ -49,16 +49,23 @@ if ! ready; then
     # bounded file size. Leave the volume's normal free-space floor intact.
     capacity=$(/bin/df -Pk "$cache") || exit 2
     printf "%s\n" "$capacity" | /usr/bin/awk 'NR==2 {floor=$2/10; if(floor>52428800)floor=52428800; if($4<floor+65536)exit 75} END{if(NR<2)exit 2}'
-    (cd "$scratch"; ulimit -f 65536; MCU_CARGO_INPUTS="$actual" /usr/bin/timeout -f -k 5 120 rustc --edition=2024 -C opt-level=1 -C strip=symbols crates/mcu-cargo/src/main.rs -o "$scratch/guard")
+    (cd "$scratch"; ulimit -f 65536; ulimit -t 120; MCU_CARGO_INPUTS="$actual" rustc --edition=2024 -C opt-level=1 -C strip=symbols crates/mcu-cargo/src/main.rs -o "$scratch/guard")
     live=$(cd "$root" && /usr/bin/openssl dgst -sha256 -r rust-toolchain.toml scripts/mcu-cargo crates/mcu-cargo/src/*.rs)
     [ "$("$scratch/guard" --identity)" = "$live" ] || { echo "Cargo guard inputs changed during bootstrap" >&2; exit 2; }
     mv -f "$scratch/guard" "$binary"
 BOOTSTRAP
     ) &
     job=$!
+    # The compiler and linker inherit the bootstrap job's process group. This
+    # independent watchdog works on the target guest as well as the host.
+    (sleep 240; kill -TERM -- "-$job" 2>/dev/null || exit 0; sleep 5; kill -KILL -- "-$job" 2>/dev/null || :) &
+    timer=$!
     if [ "$interrupted" -ne 0 ]; then stop_bootstrap "$interrupted"; fi
     code=0; wait "$job" || code=$?
-    if [ "$interrupted" -ne 0 ]; then wait "$job" 2>/dev/null || :; exit $((128+interrupted)); fi
+    if [ "$interrupted" -ne 0 ]; then wait "$job" 2>/dev/null || :; fi
+    kill -TERM -- "-$timer" 2>/dev/null || :
+    wait "$timer" 2>/dev/null || :
+    if [ "$interrupted" -ne 0 ]; then exit $((128+interrupted)); fi
     [ "$code" -eq 0 ] || exit "$code"
     set +m
     trap - HUP INT TERM

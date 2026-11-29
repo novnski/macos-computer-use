@@ -1,5 +1,6 @@
 // Cargo admission and accounting shared by the standalone bootstrap and the guest developer driver.
 mod backend;
+mod fswalk;
 mod process;
 mod storage;
 mod util;
@@ -58,6 +59,7 @@ pub fn fingerprint() -> Result<String> {
         include_bytes!("lib.rs"),
         include_bytes!("backend.rs"),
         include_bytes!("storage.rs"),
+        include_bytes!("fswalk.rs"),
         include_bytes!("process.rs"),
         include_bytes!("util.rs"),
     ];

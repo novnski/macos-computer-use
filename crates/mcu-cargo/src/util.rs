@@ -35,11 +35,6 @@ pub(crate) fn capture(command: &mut Command) -> Result<Vec<u8>> {
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>> {
     capture(Command::new("git").current_dir(root).args(args))
 }
-pub(crate) fn bounded(program: impl AsRef<OsStr>) -> Command {
-    let mut c = Command::new("/usr/bin/timeout");
-    c.args(["-f", "-k", "5", "120"]).arg(program);
-    c
-}
 pub(crate) fn line(bytes: Vec<u8>) -> Result<String> {
     Ok(String::from_utf8(bytes)?.trim_end_matches('\n').to_owned())
 }
@@ -53,7 +48,7 @@ pub(crate) fn which(name: &str) -> Option<PathBuf> {
 }
 // Reuse the system's native JSON decoder for backend-specific metadata.
 pub(crate) fn field(json: &[u8], key: &str, ty: &str) -> Result<String> {
-    let mut child = bounded("/usr/bin/plutil")
+    let mut child = Command::new("/usr/bin/plutil")
         .args(["-extract", key, "raw", "-expect", ty, "-o", "-", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
