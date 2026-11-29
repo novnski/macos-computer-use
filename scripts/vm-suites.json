@@ -32,7 +32,7 @@
     ["build-accounting", "./dist/mcu-dev e2e build-accounting"],
     ["marks-electron", "bun e2e/marks-electron.ts", "parked"],
     ["workflow-maintenance", "bun e2e/workflow-maintenance.ts"],
-    ["workflow-prepared", "bun e2e/workflow-prepared.ts"],
+    ["workflow-prepared", "./dist/mcu-dev e2e workflow-prepared"],
     ["workflow-benchmark", "bun e2e/workflow-benchmark.ts", "parked"],
     ["rust-build-cache", "python3 e2e/rust-build-cache.py", "explicit"],
     ["vm-workflow", "bun e2e/vm-workflow.ts"],
@@ -250,6 +250,7 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "workflow-prepared",
       "rust-operator-state",
       "rust-foreground-policy",
       "vm-workflow",

@@ -1,0 +1,171 @@
+{
+  "scope": "Ordinary workflow-prepared runner and its independent preparation controls",
+  "frozen": {
+    "commit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "path": "e2e/workflow-prepared.ts",
+    "blob": "d7a57747aef4ee66cd397c64d174e426c92621d8",
+    "sha256": "1eed22cf36ec10c7a72d2df8bfec49ccf9aee26d12c6ea69c1400c2bbf9a0dd5"
+  },
+  "maintained": {
+    "commit": "9133c9775769c01a45307f25878d4fcb568777ad",
+    "path": "e2e/workflow-prepared.ts",
+    "blob": "7065763953c76b8ed257cdb3b44e881ea30b6458",
+    "sha256": "cad90e13a04205f9bccd926561e1c54e92809a728272c5eedc2a03cc4f95703e"
+  },
+  "workerCommit": "861519679b2ee156f953b1488bcb6681f4f0579a",
+  "preRetirement": {
+    "commit": "1a6b2c3271fcb6b12dfb66238d256b5adead20b3",
+    "sourceDigest": "bf13cdb67cff8cb22cd2b615454f0e0308189263f116878189c0a770ecf4c97c",
+    "driverSha256": "8c4ccde0b7f161749b288d9e5d53cc1650328692345b350138aea0d6ae8217fb",
+    "guest": "mcu-macos-27",
+    "runs": {
+      "frozen-022": {
+        "command": "bun e2e/workflow-prepared.ts",
+        "umask": "022",
+        "exit": "0",
+        "ok": true,
+        "calls": 16,
+        "accepted": 4,
+        "refused": 12,
+        "receiptSha256": "8a8efa45a74a479c7b3355bb9d95b2b99ab4840233e2f2365584548a4d9f04ad",
+        "receiptMode": "0o600",
+        "sameCallsAsFrozen": true
+      },
+      "reference-022": {
+        "command": "bun e2e/workflow-prepared.ts",
+        "umask": "022",
+        "exit": "0",
+        "ok": true,
+        "calls": 16,
+        "accepted": 4,
+        "refused": 12,
+        "receiptSha256": "4b0724e7948d3953d2da7867d15c142cbd36b33c64b89e3e407622f0751fc655",
+        "receiptMode": "0o600",
+        "sameCallsAsFrozen": true
+      },
+      "reference-077": {
+        "command": "bun e2e/workflow-prepared.ts",
+        "umask": "077",
+        "exit": "0",
+        "ok": true,
+        "calls": 16,
+        "accepted": 4,
+        "refused": 12,
+        "receiptSha256": "82ef96db24e2da6049e0ec9b95ffa69c15d7994aca605b964ba667406e9f675f",
+        "receiptMode": "0o600",
+        "sameCallsAsFrozen": true
+      },
+      "native-022": {
+        "command": "./dist/mcu-dev e2e workflow-prepared",
+        "umask": "022",
+        "exit": "0",
+        "ok": true,
+        "calls": 16,
+        "accepted": 4,
+        "refused": 12,
+        "receiptSha256": "8fb7ffd9aa132f2f883fe48682b6790d377c80ded57187eab8c942956d7906dc",
+        "receiptMode": "0o600",
+        "controls": {
+          "compiler:swift-product-runs": 1,
+          "compiler:typescript-accepts-and-rejects": 1,
+          "counters:each-command-once-in-order": 1,
+          "receipt:build-digest": 1,
+          "receipt:ordered-checks-and-log-hashes": 1,
+          "receipt:private-regular-file": 1,
+          "receipt:products-match-disk": 1,
+          "receipt:unchanged": 12,
+          "refusal:no-steps-nothing-published": 10,
+          "reuse:no-steps-same-provenance": 2,
+          "session:none-created": 3,
+          "session:record-modes": 3
+        },
+        "bun": {
+          "executable": "/Users/Shared/c.96Wufa/lane-W03/tools/bun",
+          "runs": [
+            "scripts/vm.ts",
+            "package commands started by the coordinator"
+          ]
+        },
+        "sameCallsAsFrozen": true
+      },
+      "native-077": {
+        "command": "./dist/mcu-dev e2e workflow-prepared",
+        "umask": "077",
+        "exit": "0",
+        "ok": true,
+        "calls": 16,
+        "accepted": 4,
+        "refused": 12,
+        "receiptSha256": "a1b2a40648ebc517e5d5a3a5bfb6b1e86b1beab92d718a4497a97f600a235af2",
+        "receiptMode": "0o600",
+        "controls": {
+          "compiler:swift-product-runs": 1,
+          "compiler:typescript-accepts-and-rejects": 1,
+          "counters:each-command-once-in-order": 1,
+          "receipt:build-digest": 1,
+          "receipt:ordered-checks-and-log-hashes": 1,
+          "receipt:private-regular-file": 1,
+          "receipt:products-match-disk": 1,
+          "receipt:unchanged": 12,
+          "refusal:no-steps-nothing-published": 10,
+          "reuse:no-steps-same-provenance": 2,
+          "session:none-created": 3,
+          "session:record-modes": 3
+        },
+        "bun": {
+          "executable": "/Users/Shared/c.96Wufa/lane-W03/tools/bun",
+          "runs": [
+            "scripts/vm.ts",
+            "package commands started by the coordinator"
+          ]
+        },
+        "sameCallsAsFrozen": true
+      }
+    },
+    "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-workflows-pre-wERcrB4o",
+    "exportManifestSha256": "4e9ec35499ba3b7d47dcb7ab4d082f93d04eca3f33eafa73d72b3aa0b8a23879",
+    "comparisonEntry": "W03/paired/comparison.json",
+    "comparisonSha256": "f5b1b70907f7d4dc73e061e93af0aee78d92f0e6c724d6cf7a98dfb9d6044fe9",
+    "laneVerdict": {
+      "lane": "W03",
+      "suite": "workflow-prepared",
+      "outcome": "passed",
+      "exit": 0,
+      "seconds": 45,
+      "boundSeconds": 1200,
+      "driverSha256": "8c4ccde0b7f161749b288d9e5d53cc1650328692345b350138aea0d6ae8217fb",
+      "comparisonLog": "present"
+    },
+    "comparisonProblems": []
+  },
+  "postRetirement": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/W03-final/attestation.json",
+    "required": "Verify exact integrated commit, driver hash, registered ordinary command and its five guest comparisons."
+  },
+  "reproduction": {
+    "proofKit": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/workers/W03",
+    "kitHashes": {
+      "pack.py": "c77f91a217f48c1db52d279123dfe7ad51758d63cee04f7ddab1f4eefa10d32a",
+      "cases.sh": "874bfb7bb04701f2d6d02eda75448c153d07c2d9928c37bb07310d37653762f2",
+      "compare.py": "dc0644504cc9d863796937b601e1e38654bffacb30293994569656149e24aa60",
+      "expected-readbacks.json": "04015a0c846a00cbbd510038abc92a80dceadfaac306084e14ad1d13656b147c"
+    },
+    "steps": [
+      "Build mcu-dev and stage the support executable from a clean candidate checkout. Use the native VM suite map to verify workflow-prepared is ordinary and selects ./dist/mcu-dev e2e workflow-prepared.",
+      "Run the proof kit pack.py from that checkout with its native TypeScript compiler dependency present. In a private macOS 27 guest workspace stage the resulting guest-inputs.tgz, dist/mcu-dev, tools/bun and the case script, with the supported shared Node toolchain.",
+      "Execute cases.sh PRIVATE EXCHANGE in mcu-macos-27. Independently verify the exported artifacts and read paired/comparison.json, each result, and all recorded refused and accepted calls."
+    ]
+  },
+  "retainedDependencies": [
+    "Bun runs the coordinator scripts/vm.ts and its package operations.",
+    "The guest uses its real Swift and TypeScript compilers."
+  ],
+  "matrix": {
+    "ordinary": 101,
+    "nativeRegistryCommands": 17,
+    "directBunCommands": 84,
+    "obligationsStillRequiringBun": 85,
+    "trackedTypeScriptFiles": 814,
+    "trackedJavaScriptFiles": 3
+  }
+}

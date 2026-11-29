@@ -1,0 +1,27 @@
+# Verified runner ports
+
+Run `./dist/mcu-dev e2e <obligation>` in the prepared guest. The distribution verifier uses the command in its row.
+
+| Obligation | Acceptance |
+| --- | --- |
+| workflow-prepared | [Paired preparation evidence](compact-1.0-workflow-prepared-runner.json). The frozen, maintained and native suites exercised the same 16 calls, including 12 refusals. The native runner also verified compiler output, receipt permissions and hashes under two umasks. Its preparation commands still require Bun. |
+| native-distribution | `./dist/mcu-dev verify-native --evidence artifacts/native-distribution/result.json`. Native at the fixed baseline. The final candidate must still pass. |
+| rust-foundation | [Paired evidence](compact-1.0-foundation-evidence.json). The original and native runners matched all 26 private probe tool names and the complete tool result on the same binary. The native runner also passed on the new binary with Node, Bun, npm and tsc unavailable. Guest controls covered paging, a trailing tool, a missing tools capability and an invalid error envelope. |
+| retained-contracts | Accepts `--only SUITE`. [Eight paired guest comparisons](compact-1.0-retained-contracts-evidence.json). The full mapping and each selector match the original report, with missing, pending, mixed, invalid-selector and legacy-runtime outcomes preserved. This suite proves mapping integrity; the mapped production suites still require independent final results. |
+| build-accounting | [Paired guest evidence](compact-1.0-build-accounting-evidence.json). Both runners completed 20 real Git-backed storage samples during concurrent writes, recorded the same first failure on unavailable storage, and reported zero completed samples on timeout. The native writer confirmed 5,376 filesystem writes in the successful case. The guard was Python at this checkpoint. The native guard passed the same ordinary suite and its explicit cache suite in the later build evidence. |
+| rust-press | [Press evidence](compact-1.0-ax-probes-evidence.json). Independent fixture and traces verified a serial chain, single-use refusal, expiry, a concurrent winner, and immediate and delayed panels. |
+| rust-actions | [Action evidence](compact-1.0-ax-probes-evidence.json). The fixture recorded exactly one increment and one decrement. Stale input had no effect. |
+| rust-read-budget | [Traversal evidence](compact-1.0-ax-probes-evidence.json). The frozen cyclic, slow, partially unresponsive and stopped-app cases passed with their original time bounds and focus checks. |
+| rust-values | [Scalar-value receipts](compact-1.0-ax-text-evidence.json). The compact and structured observations preserved secure-field redaction. The independent AppKit fixture reported its original plain value, an unchanged secure field and background focus. |
+| rust-insert-text | [Insertion receipts](compact-1.0-ax-text-evidence.json). The fixture recorded both edits. The runners checked UTF-16 caret movement, secure and stale refusals, and content-free insert telemetry. |
+| rust-operator-state | [Three-session guest receipts](compact-1.0-operator-state-evidence.json). Both runners matched six session milestones, three fixture presses and seven refusals. |
+| rust-foreground-policy | [Paired app and MCP receipts](compact-1.0-foreground-policy-evidence.json). Both hosts enforced the selected foreground policy and persisted it across restart. |
+| rust-protected-target | [Protected-target evidence](compact-1.0-ax-policy-evidence.json). Both runners verified the executable-name fallback, refusal of observation and capture, absence of image blocks, metadata-only traces and unchanged background focus. |
+| rust-blocklist | [Live policy evidence](compact-1.0-ax-policy-evidence.json). One server and fixture PID survived the explicit-app and category block/unblock transitions. Both implementations verified the cache readbacks and cleared all settings in their isolated preference domains after success and failed startup. |
+| rust-distractions | [Foreign popup receipts](compact-1.0-ax-notices-evidence.json). A second background app exposed a new and then persistent popup. Both runners verified its window identity, omitted its private text and observed exactly two actions in the target. |
+| rust-lookalikes | [In-app notice receipts](compact-1.0-ax-notices-evidence.json). Two independently identified fixtures verified button references, redaction and exclusion of the Apple-prefixed control. |
+| rust-web-lookalikes | [Web overlay receipts](compact-1.0-ax-notices-evidence.json). The native fixture exposed an AXWebArea and one matching AXGroup with a valid button reference. The private input value stayed out of the notice. |
+
+The parked `rust-select-text` developer command also has a [native runner and paired receipts](compact-1.0-ax-text-evidence.json). Both implementations selected the intended ranges in repeated Unicode text, matched the ambiguous-text and replay refusals and passed independent fixture readback. Its named selector remains available. Both automatic AX selection and the crate selector preserve the ordinary registry boundary.
+
+The original TypeScript and Python suite implementations remain available at the frozen Git revision for retirement acceptance. For a change to the shared MCP transport, include the explicit native-interaction-loop consumer as well as the mcu-e2e crate checks. After removing the three AX runners, that consumer passed all 21 public MCP trials on the retired-source commit. Its receipts are in the AX evidence file.
