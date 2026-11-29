@@ -1,0 +1,554 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "catalogs": {
+    "default": {
+      "orderedNames": [
+        "turn_ended",
+        "macos_list_apps",
+        "macos_observe",
+        "macos_find",
+        "macos_zoom",
+        "macos_wait",
+        "macos_start_app",
+        "macos_activate_app",
+        "macos_click",
+        "macos_type_text",
+        "macos_press_key",
+        "macos_scroll",
+        "macos_menu",
+        "macos_drag",
+        "macos_screenshot",
+        "macos_batch"
+      ],
+      "documentSha256": "c49afc40ce62db1e72bc7904c6fd6c15889ec6f0c2d091e5ea4b1a5d38a7f617"
+    },
+    "core": {
+      "orderedNames": [
+        "turn_ended",
+        "macos_list_apps",
+        "macos_observe",
+        "macos_find",
+        "macos_zoom",
+        "macos_wait",
+        "macos_start_app",
+        "macos_activate_app",
+        "macos_click",
+        "macos_type_text",
+        "macos_press_key",
+        "macos_scroll",
+        "macos_menu",
+        "macos_drag",
+        "macos_screenshot",
+        "macos_batch"
+      ],
+      "documentSha256": "c49afc40ce62db1e72bc7904c6fd6c15889ec6f0c2d091e5ea4b1a5d38a7f617"
+    },
+    "full": {
+      "orderedNames": [
+        "turn_ended",
+        "macos_feedback",
+        "macos_permissions",
+        "macos_activity",
+        "macos_list_apps",
+        "macos_menu_extras",
+        "macos_notifications",
+        "macos_dock",
+        "macos_consent",
+        "macos_observe",
+        "macos_read_text",
+        "macos_find",
+        "macos_zoom",
+        "macos_blockers",
+        "macos_wait",
+        "macos_shortcuts",
+        "macos_script",
+        "macos_start_app",
+        "macos_activate_app",
+        "macos_click",
+        "macos_set_value",
+        "macos_type_text",
+        "macos_press_key",
+        "macos_secondary_action",
+        "macos_select_text",
+        "macos_scroll",
+        "macos_scroll_to",
+        "macos_menu",
+        "macos_drag",
+        "macos_move",
+        "macos_context_menu",
+        "macos_quit_app",
+        "macos_screenshot",
+        "macos_layout",
+        "macos_window",
+        "macos_record",
+        "macos_batch",
+        "macos_workflow",
+        "macos_teach"
+      ],
+      "documentSha256": "72fa3991ff7e0e3b411af581ef40bf3579a6dfee0f0b0afa39ab940ab45f7c3f"
+    }
+  },
+  "catalogInvocation": "mcu-server --catalog --client tool-budget with clean environment; omit MACOS_COMPUTER_USE_TOOL_PROFILE for default, set it to core or full otherwise",
+  "contractOracle": "e2e/fixtures/public-catalog/manifest.json plus release amendments in crates/mcu-dev/src/check_catalog.rs at baseline",
+  "productGroups": [
+    {
+      "area": "session and operator feedback",
+      "tools": [
+        "turn_ended",
+        "macos_feedback",
+        "macos_activity"
+      ],
+      "nativeOwner": "mcu-server/mcu-engine/mcu-app",
+      "acceptance": [
+        "rust-production",
+        "rust-operator-ui"
+      ]
+    },
+    {
+      "area": "permissions and consent",
+      "tools": [
+        "macos_permissions",
+        "macos_consent"
+      ],
+      "nativeOwner": "mcu-engine/mcu-app",
+      "acceptance": [
+        "permissions",
+        "consent"
+      ]
+    },
+    {
+      "area": "app inventory and lifecycle",
+      "tools": [
+        "macos_list_apps",
+        "macos_start_app",
+        "macos_activate_app",
+        "macos_quit_app"
+      ],
+      "nativeOwner": "mcu-engine",
+      "acceptance": [
+        "rust-system-lifecycle",
+        "rust-start-window-wait",
+        "rust-retained-contracts"
+      ]
+    },
+    {
+      "area": "system surfaces",
+      "tools": [
+        "macos_menu_extras",
+        "macos_notifications",
+        "macos_dock",
+        "macos_layout",
+        "macos_window"
+      ],
+      "nativeOwner": "mcu-engine",
+      "acceptance": [
+        "rust-system-lifecycle",
+        "rust-desktop-surfaces"
+      ]
+    },
+    {
+      "area": "observation, search and capture",
+      "tools": [
+        "macos_observe",
+        "macos_find",
+        "macos_read_text",
+        "macos_screenshot",
+        "macos_zoom"
+      ],
+      "nativeOwner": "mcu-engine/mcu-image",
+      "acceptance": [
+        "rust-observe",
+        "rust-search-projection",
+        "rust-capture",
+        "rust-display-capture"
+      ]
+    },
+    {
+      "area": "blocker detection and waits",
+      "tools": [
+        "macos_blockers",
+        "macos_wait"
+      ],
+      "nativeOwner": "mcu-engine",
+      "acceptance": [
+        "rust-blockers",
+        "waits"
+      ]
+    },
+    {
+      "area": "pointer, key and text input",
+      "tools": [
+        "macos_click",
+        "macos_type_text",
+        "macos_press_key",
+        "macos_drag",
+        "macos_move",
+        "macos_scroll",
+        "macos_scroll_to"
+      ],
+      "nativeOwner": "mcu-engine/mcu-substitution-guard",
+      "acceptance": [
+        "native-actions",
+        "rust-type-text-d3",
+        "rust-key-routing",
+        "rust-drag-routing",
+        "rust-scroll-routing"
+      ]
+    },
+    {
+      "area": "element edits and menus",
+      "tools": [
+        "macos_set_value",
+        "macos_select_text",
+        "macos_secondary_action",
+        "macos_context_menu",
+        "macos_menu"
+      ],
+      "nativeOwner": "mcu-engine",
+      "acceptance": [
+        "ax-actions",
+        "rust-values",
+        "rust-menus"
+      ]
+    },
+    {
+      "area": "structured automation",
+      "tools": [
+        "macos_shortcuts",
+        "macos_script"
+      ],
+      "nativeOwner": "mcu-engine/mcu-scripts",
+      "acceptance": [
+        "rust-structured-actions",
+        "native-distribution"
+      ]
+    },
+    {
+      "area": "recording",
+      "tools": [
+        "macos_record"
+      ],
+      "nativeOwner": "mcu-engine",
+      "acceptance": [
+        "rust-recording",
+        "rust-production"
+      ]
+    },
+    {
+      "area": "compound actions and workflows",
+      "tools": [
+        "macos_batch",
+        "macos_workflow",
+        "macos_teach"
+      ],
+      "nativeOwner": "mcu-engine/mcu-app",
+      "acceptance": [
+        "batch",
+        "rust-saved-workflows",
+        "teach"
+      ]
+    }
+  ],
+  "baselineInterfaces": {
+    "cli": {
+      "owner": "mcu-cli",
+      "commands": [
+        "permissions",
+        "apps",
+        "observe",
+        "screenshot",
+        "click",
+        "type",
+        "set",
+        "key",
+        "scroll",
+        "wait",
+        "menu",
+        "layout",
+        "doctor",
+        "diagnostics",
+        "install-client",
+        "install-skill",
+        "install",
+        "repair",
+        "rollback",
+        "uninstall",
+        "stop",
+        "setup",
+        "status",
+        "restart",
+        "version",
+        "mcp",
+        "gateway",
+        "worker-stdio",
+        "worker-daemon"
+      ],
+      "contract": [
+        "crates/mcu-cli/src/main.rs",
+        "crates/mcu-cli/src/direct.rs",
+        "README.md"
+      ],
+      "acceptance": [
+        "rust-retained-contracts",
+        "rust-cli-session-enrollment",
+        "rust-distribution-installers",
+        "rust-distribution-upgrade",
+        "rust-distribution-package"
+      ]
+    },
+    "gateway": {
+      "owner": "mcu-gateway/mcu-server",
+      "contract": "crates/mcu-gateway/src plus README.md at baseline: direct stdio, per-session routing, reconnect, status and stop",
+      "acceptance": [
+        "gateway",
+        "rust-engine-loss",
+        "rust-engine-ipc"
+      ]
+    },
+    "operator": {
+      "owner": "mcu-app/mcu-engine",
+      "contract": "README.md Settings; menu, setup, permissions/readback, activity, cursors, notifications, pause, stop, resume, quit",
+      "acceptance": [
+        "rust-operator-ui",
+        "interface",
+        "rust-operator-state",
+        "permissions"
+      ]
+    },
+    "storageAndWire": [
+      [
+        "MCP envelopes, tool schemas, IPC framing, refusals and cancellation",
+        "mcu-protocol/mcu-server/mcu-gateway",
+        "protocol, rust-engine-ipc, rust-publication-authority"
+      ],
+      [
+        "Saved workflow @1 documents, aliases, replay and teaching session state",
+        "mcu-engine",
+        "rust-saved-workflows; compact workflow and teach contracts; independent closure/readback"
+      ],
+      [
+        "CFPreferences, foreground policy, activity JSON and opaque legacy fields",
+        "mcu-app/mcu-engine",
+        "rust-operator-ui, rust-foreground-policy and the six settings storage comparisons in docs/architecture/ownership-verification.json"
+      ],
+      [
+        "Substitution preference journal and exact restore",
+        "mcu-substitution-guard",
+        "rust-type-text-d3"
+      ],
+      [
+        "Image/file results, private capture storage and projection negotiation",
+        "mcu-image/mcu-engine/mcu-server",
+        "rust-capture, rust-display-capture, rust-search-projection; retain production feature flags and their private controls"
+      ],
+      [
+        "Trace JSONL, diagnostic manifests, process and session ownership receipts",
+        "mcu-telemetry/mcu-engine/mcu-cli",
+        "rust-telemetry, rust-engine-lifecycle, rust-engine-ipc"
+      ],
+      [
+        "Client configuration, installer generations, signed resource inventory and user data",
+        "mcu-cli/mcu-dev",
+        "rust-distribution, rust-distribution-installers, rust-distribution-package, rust-distribution-upgrade"
+      ],
+      [
+        "VM preparation, source, suite reports, CAS objects and performance receipts",
+        "mcu-dev",
+        "workflow-prepared, workflow-maintenance, vm-workflow and the fixed release-gate thresholds"
+      ],
+      [
+        "Evaluation task inputs, episode results, traces and spend ledger",
+        "assigned Rust evaluation runner",
+        "offline/mock equivalents of docs/features/evaluation-{contracts,results,spend-ledger}.md; no paid run in this goal"
+      ]
+    ]
+  },
+  "developerCommands": {
+    "source": "package.json scripts at baseline; each key retains its observable operation via a documented native replacement",
+    "names": [
+      "vm",
+      "build",
+      "build:app",
+      "build:rust",
+      "build:status",
+      "build:gc",
+      "generate:set-value-contract",
+      "check:set-value-contract",
+      "check",
+      "check:rust",
+      "check:staged-size",
+      "format",
+      "e2e",
+      "start",
+      "install:local",
+      "e2e:native",
+      "e2e:lifecycle",
+      "e2e:agent-desk",
+      "e2e:waits",
+      "e2e:worker-health",
+      "e2e:batch",
+      "e2e:system-ui",
+      "e2e:ocr",
+      "e2e:blockers",
+      "e2e:permissions",
+      "e2e:activity",
+      "e2e:topology",
+      "e2e:lease-video",
+      "e2e:universal",
+      "e2e:cli",
+      "e2e:installers",
+      "e2e:doctor",
+      "release",
+      "e2e:perception",
+      "e2e:native-actions",
+      "e2e:consent",
+      "e2e:interface",
+      "e2e:workflows",
+      "e2e:teach",
+      "e2e:capture-privacy",
+      "e2e:protocol",
+      "e2e:structured-actions",
+      "e2e:marks",
+      "e2e:gateway-rust",
+      "e2e:rust-app",
+      "e2e:rust-foundation",
+      "e2e:rust-observe",
+      "e2e:rust-capture",
+      "e2e:rust-blockers",
+      "e2e:rust-distractions",
+      "e2e:rust-lookalikes",
+      "e2e:rust-web-lookalikes",
+      "e2e:rust-press",
+      "e2e:rust-values",
+      "e2e:rust-actions",
+      "e2e:rust-set-value",
+      "e2e:rust-select-text",
+      "e2e:rust-insert-text",
+      "e2e:rust-read-budget",
+      "e2e:rust-protected-target",
+      "e2e:rust-blocklist",
+      "check:source",
+      "check:catalog"
+    ],
+    "nativeOwners": {
+      "e2e aliases": "assigned Rust E2E runner; preserve ordinary cases, aliases and registry classifications",
+      "install:local and start": "mcu-cli native installer and MCP launcher",
+      "vm, build*, release, generate*, check*, format": "mcu-dev with guarded Cargo and system tools; release exercised locally only"
+    },
+    "acceptance": "Invoke each retained operation from a clean checkout without a JS toolchain; validate actual output or refusal, package contents, VM lifecycle and final receipts. Preserve safety, prerequisites and existing cost rules.",
+    "acceptanceGroups": [
+      [
+        "build, build:app, build:rust",
+        "clean native build, signed inventory, independent catalog and distribution checks; checkout paths with spaces"
+      ],
+      [
+        "build:status, build:gc",
+        "build-accounting verifies reported disk usage and guarded cleanup boundaries"
+      ],
+      [
+        "generate:set-value-contract, check:set-value-contract",
+        "regenerate then check; a changed template/output must fail the read-only check"
+      ],
+      [
+        "check, check:source, check:rust, format",
+        "real source and generated-contract failures propagate; native format/lint and clean format round trip"
+      ],
+      [
+        "check:staged-size",
+        "real Git index: additions, modifications, renames, staged/unstaged differences, byte limit, exact exemptions, binary and symlink handling"
+      ],
+      [
+        "check:catalog",
+        "three baseline profile digests and independent schema/publication checks"
+      ],
+      [
+        "install:local, start",
+        "real CLI install/upgrade/rollback/refusal and direct MCP initialize/list/call in the guest"
+      ],
+      [
+        "release",
+        "local package verification via rust-distribution-package, no publication or notarization"
+      ],
+      [
+        "vm",
+        "verify-plan, vm-workflow, workflow-prepared, workflow-maintenance; verify selection, lease, provenance, artifacts and shutdown"
+      ],
+      [
+        "all e2e and e2e:* aliases",
+        "the exact command in baseline package.json identifies suite, args and runtime; preserve registered category and all fixture observations"
+      ]
+    ],
+    "packageScriptBodies": {
+      "gitBlob": "0b3777de7546ecc9f049475d3b9e47262ec118c25f8dcb74a8fb1dc7c89067e5",
+      "path": "package.json#/scripts",
+      "algorithm": "sha256 of file bytes"
+    },
+    "internalNativeCli": {
+      "owner": "mcu-dev",
+      "pinnedSource": "crates/mcu-dev/src/main.rs",
+      "acceptance": "preserve every command and flag handled by run() at this revision; exercise its public consumer or standalone fixture, including compile-only and staged builds, source identity, planning and the native guest verifiers"
+    },
+    "vmEntryPoints": {
+      "pinnedSource": "scripts/vm.ts",
+      "owner": "assigned native VM coordinator",
+      "acceptance": "preserve existing status, prepare/reuse, verification, maintenance, recovery, guest, benchmark and artifact operations; command semantics and real cases pinned by the full file plus its baseline imports"
+    }
+  },
+  "eval": {
+    "owner": "assigned Rust evaluation runner",
+    "source": [
+      "eval/runner.ts",
+      "eval/iteration.ts",
+      "eval/adapter.ts",
+      "eval/report.ts",
+      "eval/agent-smoke.ts",
+      "docs/features/evaluation-runner.md"
+    ],
+    "commands": [
+      "keygen",
+      "preflight",
+      "run",
+      "tasks",
+      "spend",
+      "lab up/down/sync/reset/baseline/status",
+      "setup-osworld",
+      "osworld-support",
+      "mock",
+      "iteration plan/commands/status/events/analyze",
+      "report",
+      "agent-smoke"
+    ],
+    "acceptance": "offline planning, mock episode and report/ledger comparison against pinned baseline input and field contracts; no external spending or key creation during verification"
+  },
+  "scopeDecisions": {
+    "retired": [
+      "JavaScript execution and reset, JXA",
+      "Chromium extension, its browser host and browser scripting routes"
+    ],
+    "releaseExcluded": [
+      "Agent Desk moves; retain exclusion and guard assertions",
+      "platforms outside arm64 macOS 27",
+      "paid model campaigns, notarization and publication"
+    ],
+    "references": [
+      "README.md",
+      "docs/CUT-LIST-DRAFT.md",
+      "docs/SIMPLICITY-FIRST-RELEASE-GATES.md",
+      "docs/rust-migration/remaining-2026-11-09.md"
+    ],
+    "rule": "The actual baseline tool catalogs and ordinary selector prevail over draft cut-list suggestions."
+  },
+  "performance": {
+    "owner": "mcu-dev and native performance fixtures",
+    "baselineContract": "docs/SIMPLICITY-FIRST-RELEASE-GATES.md#phase-6-measure-performance-and-task-cost",
+    "localChecks": [
+      "incremental product rebuild following an actual crate edit",
+      "direct MCP readiness",
+      "warm gateway overhead",
+      "telemetry producer overhead",
+      "process count, dependencies, idle wakeups/display link and physical footprint",
+      "applicable baseline/candidate local action and capture performance checks"
+    ],
+    "acceptance": "Apply the version-pinned thresholds and measurement boundaries to the signed final candidate. Record the original failures. No paid comparisons in this goal."
+  }
+}
