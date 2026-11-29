@@ -1,0 +1,217 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "96cb9c30395b788dedd1e3a565e53cffeac951de",
+  "obligation": "normal full build including eight E2E support executables and upgrade input selection",
+  "entryPoint": "./scripts/mcu-dev build",
+  "supportOnly": "./scripts/mcu-dev build-support [--prepare-previous REF]",
+  "frozenControlSources": {
+    "product-entrypoints.ts": "f2ca6a57f4fc943930f6a1de286dc8213d244de74cccd9648681d64d149bf81f",
+    "build-e2e-support.ts": "ad6f1afbcd7a20436fed9bffdf3fb82b1f37779d089db509fbbe6e2c9d7fd042",
+    "build-upgrade-inputs.ts": "8ef2ec1eefbc61ba713f6a42c52f5dc4a1da6734207f8c052b3b2868b1ec725c"
+  },
+  "comparison": "All JSON fields, source labels, byte counts, file modes, paths, and SHA-256 values of all eight support executables matched the frozen support runner on the same signed product. Within each run the two published manifest copies were byte-identical.",
+  "files": [
+    {
+      "bytes": 11041432,
+      "path": "dist/mcu-dev",
+      "sha256": "8aa0443697e5f4f7f3842baaefbf5888ca5c7008977128143f27bdf3d80ad67c",
+      "source": "guarded-rust-build:mcu-dev"
+    },
+    {
+      "bytes": 13966240,
+      "path": "dist/mcu-server",
+      "sha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+      "source": "signed-bundle:mcu-server"
+    },
+    {
+      "bytes": 2881200,
+      "path": "dist/mcu-gateway",
+      "sha256": "157cbe7a0e4efd83e40105138b275e064cce63193d1382307fb1cd3e0281f66e",
+      "source": "signed-bundle:mcu-gateway"
+    },
+    {
+      "bytes": 547328,
+      "path": "dist/mcu-substitution-guard",
+      "sha256": "b8148688a71c6465320b7836648603f781f94b9c452313adbcd6c6f418a9ee75",
+      "source": "signed-bundle:mcu-substitution-guard"
+    },
+    {
+      "bytes": 638520,
+      "path": "build/rust-telemetry-probe",
+      "sha256": "b51e0ebce206da64f4331ea72921f647608a814f81f9660e77ec01a47ee8d066",
+      "source": "guarded-rust-build:examples/telemetry-probe"
+    },
+    {
+      "bytes": 3097752,
+      "path": "dist/rm044-transport-fixture",
+      "sha256": "8c4d02400337d1e97469b72d4bb823073099f98f35a9a16c7c3c7fc08675bffb",
+      "source": "guarded-rust-build:examples/rm044_transport_fixture"
+    },
+    {
+      "bytes": 367800,
+      "path": "dist/mcu-owner-protocol-fixture",
+      "sha256": "f45cf44227d7f83d9bc503bbae7d628b75c325040d52334bacb9f44710c67db6",
+      "source": "guarded-rust-build:examples/owner_protocol_fixture"
+    },
+    {
+      "bytes": 118480,
+      "path": "dist/clipboard-bridge",
+      "sha256": "240dec42e7317503b18b0f4429a20f8f4a47f90c6f8dadb251bacc4d84904a7f",
+      "source": "swift:native/Clipboard.swift"
+    }
+  ],
+  "controlReceiptSha256": "aa2ac42106bc168bee71e51311c97f959ac78da34a178892f03ccc502bea373b",
+  "nativeReceiptSha256": "8f82c99a9610bfcb06b2ea256c06c2bcab8b3f12dd4d1addebaff8046942f270",
+  "cleanCheckout": {
+    "commit": "96cb9c30395b788dedd1e3a565e53cffeac951de",
+    "nodeModulesPresentBeforeBuild": false,
+    "existingOutputsBeforeBuild": false,
+    "absentFromPath": [
+      "node",
+      "bun",
+      "npm",
+      "tsc"
+    ],
+    "packageSignature": "adhoc private development build",
+    "signedMachOProductCount": 6,
+    "arm64SupportExecutables": 8,
+    "supportReceiptSha256": "69e4b145bd51e83f64ed951dc7f04c457618e9440d10422a680fa5bf98d2cef2",
+    "manifestSha256": "107a1f0783c4d957faa88ed4aa1b91fbe913f27d9d69e2922bbb7cc015908943",
+    "upgradeInputs": {
+      "commit": "1441c4bde7561a6a881bd616e067177ec6c23b2e",
+      "prepared": false,
+      "ref": "origin/main",
+      "selectedBy": "merge-base",
+      "skipped": "adhoc-candidate"
+    }
+  },
+  "crossCheckout": {
+    "selectedCommit": "4dede4a5035f4849b09cc4a1aabde95485c2929b",
+    "arm64Artifacts": 8,
+    "supportReceiptSha256": "4a49d30c97ead57cd651f2463f84a67c71693078111f8826b733e3f9791a1990",
+    "staging": "invoking native driver staged sources from an earlier checkout whose own driver predates the staging subcommands"
+  },
+  "pairedSelectionAndRefusals": {
+    "explicit-same": {
+      "commit": "96cb9c30395b788dedd1e3a565e53cffeac951de",
+      "prepared": false,
+      "ref": "HEAD",
+      "selectedBy": "argument",
+      "skipped": "candidate-is-predecessor"
+    },
+    "explicit-other": {
+      "commit": "1feb80074eeee96e00b7f85db5a5aa0aa4aae09c",
+      "prepared": false,
+      "ref": "HEAD^",
+      "selectedBy": "argument",
+      "skipped": "adhoc-candidate"
+    },
+    "default-merge": {
+      "commit": "1441c4bde7561a6a881bd616e067177ec6c23b2e",
+      "prepared": false,
+      "ref": "origin/main",
+      "selectedBy": "merge-base",
+      "skipped": "adhoc-candidate"
+    },
+    "newest-release": {
+      "commit": "1feb80074eeee96e00b7f85db5a5aa0aa4aae09c",
+      "prepared": false,
+      "ref": "v99999.0-archived-support-test",
+      "selectedBy": "tag",
+      "skipped": "adhoc-candidate"
+    },
+    "first-parent": {
+      "commit": "1feb80074eeee96e00b7f85db5a5aa0aa4aae09c",
+      "prepared": false,
+      "ref": "HEAD^1",
+      "selectedBy": "first-parent",
+      "skipped": "adhoc-candidate"
+    },
+    "invalidExplicitRef": {
+      "exit": 1,
+      "priorReceiptsPreserved": true
+    },
+    "concurrentSupport": {
+      "exit": 1,
+      "priorReceiptsPreserved": true
+    },
+    "bothReceiptsCorrupted": {
+      "refused": [
+        "target",
+        "version",
+        "source"
+      ],
+      "exit": 1
+    },
+    "compilerRefusalAndRecovery": {
+      "failureExit": 2,
+      "staleReceiptsAbsent": true,
+      "rebuildPassed": true
+    }
+  },
+  "predecessorArchive": {
+    "commit": "f50ea3b685f4c8b1f9dd70125321aeb333717128",
+    "files": 22,
+    "receipt": "rust-build-2026-11-10T00-26-16-435Z.json",
+    "receiptSha256": "c12bfc77ad5c83e9db412bcbfd161fa168da5ea10eb66743d1505895737a5992",
+    "manifestSha256": "90544eb59c5216848b6be8f588256bc58c69eaf7a2daf8a8f6319329848c015a",
+    "fileInventorySha256": "cc1f61e8c3492508091deb4c83a818b75e94a284d40512acfaabf54209997b83",
+    "cdhash": "9ba61a7ee13eb7fb19ed33195b9e09cc9dc94878",
+    "rejected": [
+      "different Git commit",
+      "altered file receipt",
+      "altered product receipt"
+    ],
+    "readbackOnly": true
+  },
+  "guardOnlySourceComparison": {
+    "commit": "4dede4a5035f4849b09cc4a1aabde95485c2929b",
+    "guardOnlyDiff": "7dd50d24820d0964a67c69a646c6afb88b205bf39508356ed290830cbfdf8498",
+    "extraFileDiff": "7dd50d24820d0964a67c69a646c6afb88b205bf39508356ed290830cbfdf8498",
+    "guardOnlySourceDigest": "a36556a9a94feec0e7a0d4012b31f12d99fa45d194ecdf33e85e0d70db7b0bae",
+    "extraFileSourceDigest": "61f5b688d52734de27e26447322c7c3dc4064f27db9e34142e67f4bde8214c88",
+    "restored": true
+  },
+  "privateDistribution": {
+    "guest": "mcu-macos-27",
+    "outcome": "passed",
+    "hostReceiptSha256": "c70dcd2d4ea78646573ed01df73b667bedc8ffb47fa6081b40234d34e5d72dbf",
+    "guestReceiptSha256": "c2ec76563e530535233228489abfc992fb945851989753c32326472234413ae8",
+    "sessionReceiptSha256": "2a3d427714e39c4110416049ec0742f9874349a3d5fd453f33068f1c42945b64",
+    "verifiedInputFiles": 15,
+    "guestInputHashMs": 26351,
+    "cleanup": true,
+    "stopped": true
+  },
+  "priorAttempt": {
+    "commit": "1feb80074eeee96e00b7f85db5a5aa0aa4aae09c",
+    "outcome": "failed before guest assertions",
+    "stage": "30-second Perl shasum of transferred inputs",
+    "receiptSha256": "2abbd27e14e3e6519334398e15ce89e123d37ed479a831fc169a6a2a80b92266",
+    "change": "Used compiled system OpenSSL with the same 30-second bound and exact path/SHA-256 checks."
+  },
+  "reproduction": [
+    "Run ./scripts/mcu-dev build from a clean checkout with SDKROOT set, a Rust toolchain and Xcode. Use MACOS_COMPUTER_USE_SIGNING_IDENTITY=- for private development and remove JS tools from PATH. Verify the app with codesign --verify --deep --strict. Compare each file in build/e2e-support-manifest.json to its recorded size and SHA-256.",
+    "Select previous inputs with ./scripts/mcu-dev build-support --prepare-previous REF. For a release preceding the Rust packager, check its original signed package with ./scripts/mcu-dev verify-predecessor-archive REF APP RECEIPT.",
+    "Run bun run vm prepare, then bun run vm verify --prepared RECEIPT --suite native-distribution on the existing guest."
+  ],
+  "remaining": "Certificate-backed signing and preparation of a fresh previous/incomplete pair, live install, upgrade, rollback and all 101 final ordinary cases remain open. Existing archived signatures were checked without installing or executing the historical software.",
+  "retainedPlatformFixture": {
+    "path": "dist/clipboard-bridge",
+    "compiledFrom": [
+      "native/ClipboardCore.swift",
+      "native/Clipboard.swift"
+    ],
+    "owner": "crates/mcu-dev/src/clipboard_fixture.rs",
+    "activeCallers": [
+      "e2e/paste.ts",
+      "e2e/lease-video.ts"
+    ],
+    "purpose": "Independent guest pasteboard readback. Outside the shipped app."
+  },
+  "legacySourceConsumers": [
+    "scripts/build.ts still names the frozen support script for historical capture-performance workflows",
+    "scripts/workflow-provenance.ts still imports the predecessor path list from scripts/build-upgrade-inputs.ts"
+  ],
+  "cleanBuildObservation": "The clean Rust compile warned about rust-objcopy loading libLLVM for intermediate binaries. Packaging applied the separate system strip step and verification passed for all final files."
+}
