@@ -258,6 +258,7 @@
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
       "rust-distribution-installers",
+      "cli-diagnostics",
       "rust-scroll-routing",
       "workflow-maintenance",
       "rust-engine-lifecycle",

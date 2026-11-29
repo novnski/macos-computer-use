@@ -63,17 +63,23 @@ const STANDARD: [(&str, &str); 5] = [
     ("check:catalog", "./scripts/mcu-dev check-catalog"),
 ];
 /// The commands behind the five checks, in receipt order, each as argument lists that run one
-/// after another. `None` unless every package entry is exactly the standard one: only then is
-/// starting these commands directly the same as running the package entry.
+/// after another. `None` unless every package entry is exactly the standard one and none has a
+/// `pre` or `post` lifecycle entry (even an empty one): only then is starting these commands
+/// directly the same as running the package entry.
 pub(super) fn standard_commands(root: &Path) -> Result<Option<Vec<Vec<Vec<String>>>>> {
     let package = match fs::read(root.join("package.json")) {
         Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or_default(),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    let standard = STANDARD
-        .iter()
-        .all(|(entry, line)| entry.is_empty() || package["scripts"][entry] == *line);
+    let scripts = &package["scripts"];
+    let standard = STANDARD.iter().all(|(entry, line)| {
+        entry.is_empty()
+            || (scripts[entry] == *line
+                && ["pre", "post"]
+                    .iter()
+                    .all(|hook| scripts.get(format!("{hook}{entry}")).is_none()))
+    });
     Ok(standard.then(|| {
         let words = |command: &str| command.split(' ').map(str::to_owned).collect();
         STANDARD

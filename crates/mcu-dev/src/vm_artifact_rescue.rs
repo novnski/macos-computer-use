@@ -523,7 +523,11 @@ pub(super) fn run(version: &str, args: &[String]) -> Result<i32> {
             .get_or_insert("Guest still running after stop".into());
         report.outcome = "failed";
     }
-    if report.marker_before.as_deref() == Some("pending") && report.outcome != "passed" {
+    // Retained unless read back as clear; a lost acknowledgement reply proves nothing.
+    if report.marker_before.as_deref() == Some("pending")
+        && report.outcome != "passed"
+        && report.marker_after.as_deref() != Some("clear")
+    {
         report.marker_retained = Some(true);
     }
     report.steps = steps;

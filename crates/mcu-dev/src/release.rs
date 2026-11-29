@@ -12,7 +12,8 @@ mod tools;
 
 use std::{
     env, fs,
-    path::{Path, PathBuf},
+    os::unix::fs::MetadataExt,
+    path::{Component, Path, PathBuf},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -85,6 +86,46 @@ fn json_file(path: &Path, value: &impl Serialize) -> Result<()> {
     fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))
 }
 
+/// Every directory that `create_dir_all(path)` walks through, last the one it makes: each existing
+/// component resolved through its links, a missing one taken by name, and `..` stepping back from
+/// what was resolved, as the kernel does. A link that cannot be resolved is refused.
+fn physical(path: &Path) -> Result<Vec<PathBuf>> {
+    let mut resolved = PathBuf::from("/");
+    let mut steps = Vec::new();
+    for component in env::current_dir()?.join(path).components() {
+        match component {
+            Component::Normal(name) => {
+                let next = resolved.join(name);
+                resolved = if fs::symlink_metadata(&next).is_ok() {
+                    fs::canonicalize(&next)
+                        .with_context(|| format!("cannot resolve {}", next.display()))?
+                } else {
+                    next
+                };
+                steps.push(resolved.clone());
+            }
+            Component::ParentDir => {
+                resolved.pop();
+            }
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    steps.push(resolved);
+    Ok(steps)
+}
+
+/// Whether resolved `inner` is resolved `outer` or below it: by name, or by the identity of an
+/// existing directory, so another spelling of the same directory is caught too.
+fn within(inner: &Path, outer: &Path) -> bool {
+    inner.starts_with(outer)
+        || fs::metadata(outer).is_ok_and(|outer| {
+            inner
+                .ancestors()
+                .filter_map(|directory| fs::metadata(directory).ok())
+                .any(|directory| directory.dev() == outer.dev() && directory.ino() == outer.ino())
+        })
+}
+
 /// Copies the candidate and holds the copy to the manifest it carries. The candidate itself is
 /// never changed. Returns the manifest.
 fn staged_bundle(plan: &Plan) -> Result<Value> {
@@ -129,7 +170,8 @@ fn package(plan: &Plan, stages: &mut Vec<Stage>, mounted: &mut Option<PathBuf>) 
 }
 
 /// Refuses in the order `scripts/release-rust.ts` does, with its words, and like it creates the
-/// output directories before the last two refusals.
+/// output directories before the last two refusals. One refusal is added before anything is
+/// created: an output or artifact directory that overlaps the candidate.
 fn plan(root: &Path, args: &[String]) -> Result<Plan> {
     for arg in args.iter().filter(|arg| arg.starts_with("--")) {
         ensure!(OPTIONS.contains(&arg.as_str()), "Unknown option {arg}");
@@ -160,6 +202,28 @@ fn plan(root: &Path, args: &[String]) -> Result<Plan> {
     // An explicit --out must not mix this generation into an earlier one.
     let occupied = fs::read_dir(&out).is_ok_and(|mut entries| entries.next().is_some());
     ensure!(!occupied, "Release output is not empty: {}", out.display());
+    // Creating either directory, or copying the candidate, inside the candidate would change the
+    // signed input. Refused before anything is created, whatever the other options say.
+    let named = args.iter().position(|arg| arg == "--candidate");
+    if let Some(path) = named.and_then(|index| args.get(index + 1)) {
+        let candidate = env::current_dir()?.join(path);
+        let source = physical(&candidate)?.pop().unwrap_or_default();
+        for (what, target) in [
+            ("Release output", &out),
+            ("Release artifact directory", &artifact),
+        ] {
+            // A missing directory on the way, such as `CANDIDATE/missing/../../elsewhere`, would
+            // be created inside the candidate even though the target is outside it.
+            let steps = physical(target)?;
+            let written = steps.last().cloned().unwrap_or_default();
+            ensure!(
+                !steps.iter().any(|step| within(step, &source)) && !within(&source, &written),
+                "{what} overlaps the candidate: {} and {}",
+                target.display(),
+                candidate.display()
+            );
+        }
+    }
     fs::create_dir_all(&out)?;
     fs::create_dir_all(&artifact)?;
     let Some(candidate) = value("--candidate")?.filter(|_| has("--skip-build")) else {

@@ -7,7 +7,7 @@
 //! checkout keeps the package commands behind `bun run` and the version 2 receipt.
 mod children;
 
-use super::{build_process, preparation_inputs, provenance, vm_lease::Lease};
+use super::{build_process, preparation, preparation_inputs, provenance, vm_lease::Lease};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json, value::RawValue};
@@ -251,9 +251,13 @@ pub(super) fn run(root: &Path, version: &str, action: &str, args: &[String]) -> 
         (None, Some(_)) => None,
         // Custom package commands run behind Bun, and the version 2 receipt binds its version.
         (None, None) => Some(children::coordinator_bun()?),
-        // A version 2 receipt can only be verified with Bun. A version 3 receipt needs none,
-        // so its absence is not an error here: the receipt command refuses if it must.
-        (Some(_), _) => children::coordinator_bun().ok(),
+        // Only a version 2 receipt binds Bun's version, so only it starts Bun. Bun's absence is
+        // not an error here: the receipt command refuses that receipt itself.
+        (Some(receipt), _) if preparation::reuse_needs_bun(receipt) => {
+            children::coordinator_bun().ok()
+        }
+        // Version 3, or a receipt the receipt command refuses: no JavaScript runtime is started.
+        (Some(_), _) => None,
     };
     let sessions = env::home_dir()
         .context("missing home directory")?

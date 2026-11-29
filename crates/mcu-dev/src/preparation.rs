@@ -344,6 +344,15 @@ fn seal(root: &Path, dir: &Path, source: &str, bun: Option<&str>, data: &Value) 
         path: dir.join(RECEIPT),
     })
 }
+/// Whether reusing the receipt at `path` needs the coordinator's Bun: only a version 2 receipt
+/// binds its version. A version 3 receipt, or anything `reuse` will refuse as unreadable,
+/// malformed or of an unknown version, needs no JavaScript runtime.
+pub(super) fn reuse_needs_bun(path: &Path) -> bool {
+    regular_bytes(path, Some(64 * 1024))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Prepared>(&bytes).ok())
+        .is_some_and(|r| r.version == 2 && matches!(r.inputs, Bound::Legacy(_)))
+}
 fn reuse(
     root: &Path,
     dir: &Path,

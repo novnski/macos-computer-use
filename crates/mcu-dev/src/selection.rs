@@ -246,6 +246,32 @@ pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
     Ok(crates)
 }
 
+/// The two public suites served by `crates/mcu-e2e/src/interface`: its root and shared
+/// process helpers serve both, `refusals.rs` runs inside `cli-diagnostics`, and the installer
+/// files and their frozen entry select only the installer suite. A new file there selects both.
+fn interface_suites(path: &str) -> Option<&'static [&'static str]> {
+    const BOTH: &[&str] = &["rust-distribution-installers", "cli-diagnostics"];
+    match path {
+        "crates/mcu-e2e/src/interface/refusals.rs" => Some(&["cli-diagnostics"]),
+        "crates/mcu-e2e/src/interface/installers.rs" | "e2e/rust-distribution-installers.ts" => {
+            Some(&["rust-distribution-installers"])
+        }
+        path if path.starts_with("crates/mcu-e2e/src/interface/installers/") => {
+            Some(&["rust-distribution-installers"])
+        }
+        "crates/mcu-e2e/src/interface.rs" => Some(BOTH),
+        path if path.starts_with("crates/mcu-e2e/src/interface/") => Some(BOTH),
+        _ => None,
+    }
+}
+
+/// The suites whose guest coverage exercises this path, when it is an isolated implementation.
+fn implementation_suites(path: &str) -> Option<Vec<&'static str>> {
+    interface_suites(path)
+        .map(<[_]>::to_vec)
+        .or_else(|| implementation_suite(path).map(|name| vec![name]))
+}
+
 // Only map isolated implementations to their real guest coverage. Shared engine,
 // build and runner inputs fall through to the full ordinary matrix.
 fn implementation_suite(path: &str) -> Option<&'static str> {
@@ -273,12 +299,6 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         | "e2e/workflow-maintenance-rescue.ts" => Some("workflow-maintenance"),
         path if path.starts_with("crates/mcu-e2e/src/workflow_maintenance/") => {
             Some("workflow-maintenance")
-        }
-        "crates/mcu-e2e/src/interface.rs" | "e2e/rust-distribution-installers.ts" => {
-            Some("rust-distribution-installers")
-        }
-        path if path.starts_with("crates/mcu-e2e/src/interface/") => {
-            Some("rust-distribution-installers")
         }
         "crates/mcu-e2e/src/scroll_routing.rs" | "e2e/rust-scroll-routing.ts" => {
             Some("rust-scroll-routing")
@@ -453,10 +473,12 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 }
                 continue;
             }
-            if let Some(name) = implementation_suite(path)
-                && ordinary.iter().any(|s| s == name)
+            if let Some(names) = implementation_suites(path)
+                && names.iter().all(|name| ordinary.iter().any(|s| s == name))
             {
-                add_suite(&mut suites, name);
+                for name in names {
+                    add_suite(&mut suites, name);
+                }
             } else if let Some(owners) = entrypoints.get(path) {
                 for owner in owners {
                     add_suite(&mut suites, owner);
