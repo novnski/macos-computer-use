@@ -6,6 +6,7 @@ mod check_catalog;
 mod check_sources;
 mod clipboard_fixture;
 mod contract;
+mod eval_report;
 mod guest_distribution;
 mod guest_helper;
 mod historical_inventory;
@@ -44,6 +45,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
+mcu-dev eval-report --round NAME --out DIR [--previous REPORT] RUN_DIR...\n\
 mcu-dev build-support [--prepare-previous REF]\n\
 mcu-dev install-local --source-checkout ROOT --caller-cf-user-text-encoding absent|set VALUE [installer arguments]\n\
 mcu-dev cargo --source-checkout ROOT -- [Cargo command]\n\
@@ -110,6 +112,18 @@ fn run() -> Result<()> {
             std::process::exit(code);
         }
         return result;
+    }
+    if command == "eval-report" {
+        let raw: Vec<_> = args.collect();
+        let (root, report_args) = match raw.as_slice() {
+            [flag, path, tail @ ..] if flag == "--source-checkout" => (PathBuf::from(path), tail),
+            other => (env::current_dir()?, other),
+        };
+        let code = eval_report::run(&root.canonicalize()?, report_args)?;
+        if code != 0 {
+            std::process::exit(code);
+        }
+        return Ok(());
     }
     let mut root = None;
     let mut rest = Vec::new();

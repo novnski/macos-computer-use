@@ -2,7 +2,7 @@
 
 `eval/iteration.ts` prepares and checkpoints the benchmark loop without operating a VM,
 starting a worker, calling a model, loading a credential or executing a command. It consumes
-the `report.json` written by `eval/report.ts`. The existing operator scripts remain the
+the `report.json` written by `./scripts/mcu-dev eval-report`. The existing operator scripts remain the
 live execution boundary described in AGENTS.md. No merge or push decision is automated.
 
 This implements the preparation, analysis and resume tooling for RM-085. It does **not**

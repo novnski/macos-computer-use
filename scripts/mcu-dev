@@ -11,6 +11,10 @@ if [ "${1:-}" = install-local ]; then
         set -- install-local --source-checkout "$project" --caller-cf-user-text-encoding absent '' ${1+"$@"}
     fi
 fi
+if [ "${1:-}" = eval-report ]; then
+    shift
+    set -- eval-report --source-checkout "$project" "$@"
+fi
 case "$#:${1:-}:${2:-}" in
     1:build:|1:build-support:|3:build-support:--prepare-previous)
         set -- "$@" --source-checkout "$project" ;;

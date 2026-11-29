@@ -1,0 +1,32 @@
+{
+  "scope": "Offline evaluation round reporting",
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preRetirement": {
+    "commit": "664dd9fc99894df8d7497202efd77a68354f38a1",
+    "source": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/dev-tools-pre/captured-build.json",
+    "archiveRealCases": 7,
+    "controlledCases": 71,
+    "verifiedLane": {
+      "lane": "W06",
+      "kit": "W06",
+      "gate": "report",
+      "outcome": "passed",
+      "reason": "",
+      "exit": "0",
+      "seconds": 24,
+      "boundSeconds": 300,
+      "configuredBoundSeconds": 300,
+      "driverSha256": "8351371b18ad4696c086dc327623bb2c9db1306b26088c16b91e42fcf3ed0f62"
+    },
+    "evidenceEntry": "W06/verdict.json",
+    "verdictSha256": "745c0a0ae1892c9c2ff20d66f60c0d2b600077a78bb38b28ca87d3179b344545",
+    "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-dev-tools-pre-9rzIZRHY",
+    "exportManifestSha256": "821e4f90e4d18b426dfbfd810a3ef00250d91306fe7fd806f1719c4cdd15c765",
+    "comparison": "Markdown, JSON, argument handling and status; the per-run generation timestamp is normalized. The independent design-render lane remains pending."
+  },
+  "postRetirement": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/eval-final/attestation.json",
+    "reproduction": "Stage the baseline from c65e63ee and the exact candidate driver. Run the W06 recorded archive, controlled cases and native-only comparison in mcu-macos-27. Verify both output files and the public launcher from outside the checkout."
+  },
+  "remaining": "Other evaluation paths continue to use Bun and eval/lib/tasks.ts."
+}
