@@ -18,6 +18,7 @@ mod inventory;
 mod macho;
 mod module_graph;
 mod package;
+mod performance_staging;
 mod predecessor_archive;
 mod predecessor_source;
 mod preparation;
@@ -39,6 +40,7 @@ mod vm_plan;
 mod vm_recover;
 mod vm_report;
 mod vm_result_log;
+mod vm_stop;
 mod vm_storage;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -71,7 +73,8 @@ mcu-dev e2e rust-scroll-routing | rust-observe | rust-engine-lifecycle | rust-dr
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
 mcu-dev vm maintain [--plan | --worktree PATH | --retire PATH --approved-sha256 DIGEST]\n\
-mcu-dev vm help | status | recover | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\
+mcu-dev performance-stage --guest-root PATH [--include-performance] | --cleanup DIRECTORY\n\
+mcu-dev vm help | status | stop | recover | check-storage | check-target VM | verify --plan [selection options] | suite-map [--all]\n\
 mcu-dev vm-report DIRECTORY\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -411,6 +414,7 @@ fn run() -> Result<()> {
             guest_distribution::run(&root, std::path::Path::new(&rest[1]))
         }
         "check-sources" if rest.is_empty() => check_sources::run(&root),
+        "performance-stage" => performance_staging::run(&root, &rest),
         "verify-plan" if rest.len() == 2 && rest[0] == "--evidence" => {
             verify_plan::run(&root, std::path::Path::new(&rest[1]))
         }

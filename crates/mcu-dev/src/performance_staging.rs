@@ -310,11 +310,12 @@ pub fn run(root: &Path, args: &[String]) -> Result<()> {
         (
             "baseline",
             pairs(&[
-                ("root", string(&staged.baseline.root)),
+                ("manifest", staged.baseline.document.clone()),
                 ("manifestDigest", digest_json(&staged.baseline.manifest)),
                 ("app", string(&staged.baseline.app)),
                 ("main", digest_json(&staged.baseline.main)),
                 ("inventorySha256", string(&staged.baseline.inventory_sha256)),
+                ("root", string(&staged.baseline.root)),
             ]),
         ),
         (

@@ -1,0 +1,35 @@
+{
+  "scope": "Native public VM stop orchestration and offline performance-input staging",
+  "frozenBaseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "pre": [
+    {
+      "name": "vm-stop-pre-r2",
+      "commit": "ec3a2927c7e64dc6fd57d2011cfa1dd13c35e9b2",
+      "tree": "5008086c6a806e8a5c5cfbccc33c5c5ac9e1f776",
+      "driverSha256": "c85038c4ccf11e8b792788dd3189bfeb96198ab718d46a8f2967e11e8e4ee817",
+      "checks": 106,
+      "verifiedReceipt": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts/vm-stop-pre-r2/attestation.json",
+      "receiptSha256": "7c30be833d1b9ba9799dbc10cecce8b781633ac94a1332dfe8ab566c7bb34f2f",
+      "exchange": "compact-vm-stop-pre-r2-8VXRzY9D"
+    },
+    {
+      "name": "perf-staging-pre",
+      "commit": "ec3a2927c7e64dc6fd57d2011cfa1dd13c35e9b2",
+      "tree": "5008086c6a806e8a5c5cfbccc33c5c5ac9e1f776",
+      "driverSha256": "c85038c4ccf11e8b792788dd3189bfeb96198ab718d46a8f2967e11e8e4ee817",
+      "checks": 52,
+      "verifiedReceipt": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts/perf-staging-pre/attestation.json",
+      "receiptSha256": "cd0dc9d5a68435ab04fc59c21820b784776470bcf0bc7ad7fb1bed6080c82144",
+      "exchange": "compact-perf-staging-pre-3Mi975l7"
+    }
+  ],
+  "actualPublicPostReceipts": [
+    "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts/vm-stop-post/attestation.json",
+    "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620/receipts/perf-staging-post/attestation.json"
+  ],
+  "reproduction": "Use the versioned vm stop and performance-stage entry points in the existing macOS 27 guest. The W05/W07 kits in this run contain the frozen comparison trees, recording fixtures and public caller checks. Run the same ordinary CLI paths from the exact candidate before accepting the cutover.",
+  "differences": [
+    "The native VM stop subprocess removes the API-key variable and exposes its managed lease to its own child. The maintained Bun implementation forwarded the synthetic marker and omitted that child lease. The session gate remains unchanged.",
+    "Performance staging preserves the original verified manifest, staged file contents, plan and cleanup API. Certificate-backed performance measurement and installed-worker verification remain open."
+  ]
+}

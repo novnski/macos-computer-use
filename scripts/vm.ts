@@ -109,6 +109,21 @@ if (action === "help" || action === "--help") {
       stdout: "inherit",
       stderr: "inherit",
     }).exitCode ?? 1;
+} else if (action === "stop") {
+  // The driver owns the stop session: target, lease, stop, final inventory and result.
+  const child = Bun.spawn(
+    [
+      resolve(import.meta.dir, "mcu-dev"),
+      "vm",
+      "stop",
+      ...process.argv.slice(3),
+    ],
+    { stdin: "ignore", stdout: "inherit", stderr: "inherit" },
+  );
+  // An interrupt still ends the stop in progress and leaves the session recorded.
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.on(signal, () => child.kill(signal));
+  process.exitCode = await child.exited;
 } else if (action === "rescue-artifacts") {
   const report = await rescueArtifacts(version);
   console.log(
@@ -117,15 +132,9 @@ if (action === "help" || action === "--help") {
   process.exitCode = report.outcome === "failed" ? 1 : 0;
 } else {
   if (
-    ![
-      "run",
-      "refresh",
-      "stop",
-      "check",
-      "prepare",
-      "bench",
-      "baseline",
-    ].includes(action)
+    !["run", "refresh", "check", "prepare", "bench", "baseline"].includes(
+      action,
+    )
   )
     throw new Error(help());
   const vm = managedVm(version);
@@ -144,11 +153,9 @@ if (action === "help" || action === "--help") {
       if (!Object.hasOwn(allSuites, suite))
         throw new Error(`Unknown suite ${suite}`);
   acquireVmLease(`${action} ${vm} ${suites.join(" ")}`);
-  // Refuse before creating more session/build logs. Stop remains available at capacity.
-  if (action !== "stop") {
-    await checkSessionCapacity(resolve(vmState, "sessions"));
-    assertOwnedStorage(root);
-  }
+  // Refuse before creating more session/build logs.
+  await checkSessionCapacity(resolve(vmState, "sessions"));
+  assertOwnedStorage(root);
   const focusedDistribution =
     action === "run" &&
     suites.length === 1 &&

@@ -116,6 +116,7 @@ fn codesign_verify(app: &str) -> Result<()> {
 
 pub(super) struct Baseline {
     pub(super) root: String,
+    pub(super) document: Json,
     pub(super) manifest: Digest,
     pub(super) app: String,
     pub(super) main: Digest,
@@ -232,6 +233,7 @@ pub(super) fn verify_frozen_baseline(directory: &str) -> Result<Baseline> {
     codesign_verify(&app)?;
     Ok(Baseline {
         manifest: digest(&manifest_path)?,
+        document: manifest,
         main: digest(&format!("{app}/{WORKER_MAIN}"))?,
         root,
         app,

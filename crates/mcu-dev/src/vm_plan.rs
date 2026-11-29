@@ -89,6 +89,13 @@ pub(super) fn run(root: &Path, args: &[String]) -> Result<()> {
         Some((action, flags)) if action == "maintain" => {
             super::vm_maintain::run(&workflow_root(root)?, &inputs()?.vm_version, flags)
         }
+        Some((action, flags)) if action == "stop" => {
+            let code = super::vm_stop::run(&workflow_root(root)?, &inputs()?.vm_version, flags)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
         Some((action, [])) if action == "status" => {
             vm_storage::status(&workflow_root(root)?, &inputs()?.vm_version)
         }
