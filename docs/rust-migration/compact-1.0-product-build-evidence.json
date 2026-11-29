@@ -1,0 +1,131 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "34f8b446a309ec42f5de7682cf8568b523b25e23",
+  "obligation": "product stage of the full developer build",
+  "nativeCommand": "./scripts/mcu-dev build [--source-checkout PATH]",
+  "packageAlias": "bun run build",
+  "remainingStage": "scripts/build-e2e-support.ts still needs Bun to prepare fixtures and historical upgrade inputs.",
+  "comparison": "Ran the immutable baseline build script and the Rust entry point on the same clean source. For each actual build the original product-inventory and source readers exactly matched all file records; codesign and lipo verified the bundle and every executable. Session receipt fields, commanded checkout, source observations, paths, roles, modes, and architectures matched across builds.",
+  "controlSourceSha256": "2f857fae55c072ed3343edb2c663693e48164261e20ac8697e2ef677df16bc81",
+  "control": {
+    "commit": "34f8b446a309ec42f5de7682cf8568b523b25e23",
+    "files": 14,
+    "macho": 6,
+    "architectures": [
+      "arm64"
+    ],
+    "verifiedFields": [
+      "app",
+      "architectures",
+      "buildId",
+      "candidateMainSha256",
+      "candidateManifestSha256",
+      "command",
+      "cwd",
+      "exitCode",
+      "files",
+      "log",
+      "macho",
+      "profile",
+      "scope",
+      "source",
+      "sourceAfter",
+      "sourceState",
+      "version",
+      "wallMs"
+    ],
+    "receiptSha256": "60be12a48631bfa846e9cdb1692b1b86a75f472a9d2cfb98b0ca2aa8030cf1a0",
+    "manifestSha256": "1e01efcb4986a8e9e1741d886eb70626f969344d58ba6b08a3df02148806cfb1",
+    "productLogSha256": "405c3478f5fcf061bc9aa21d4b7031eab6609f38a580ffc56204f0a4e315fbf2",
+    "sourceSha256": "0ee4b7146b55f219ae28762cde3bee61c199f191e77ececdbc9bc5df8a2a578b",
+    "phaseWallMs": 8545.570083999999
+  },
+  "candidate": {
+    "commit": "34f8b446a309ec42f5de7682cf8568b523b25e23",
+    "files": 14,
+    "macho": 6,
+    "architectures": [
+      "arm64"
+    ],
+    "verifiedFields": [
+      "app",
+      "architectures",
+      "buildId",
+      "candidateMainSha256",
+      "candidateManifestSha256",
+      "command",
+      "cwd",
+      "exitCode",
+      "files",
+      "log",
+      "macho",
+      "profile",
+      "scope",
+      "source",
+      "sourceAfter",
+      "sourceState",
+      "version",
+      "wallMs"
+    ],
+    "receiptSha256": "1b5281ead5e4742dc5b25b5ed2fc1895531640f8e0adfdaddf6b7ddf10b4faae",
+    "manifestSha256": "50f30f6230f16f23e12b37db9f9509dfeb5c32bab2203ebc20b4274d5dc1a5b5",
+    "productLogSha256": "a6865517e247289a6100be8d94d8eb2f7283ef22eeee72d28b320addeeffe6a0",
+    "sourceSha256": "0ee4b7146b55f219ae28762cde3bee61c199f191e77ececdbc9bc5df8a2a578b",
+    "phaseWallMs": 8608.191541
+  },
+  "checkoutCases": {
+    "cleanWithoutJs": {
+      "productExit": 0,
+      "commandExit": 1,
+      "nextPhase": "E2E support preparation requires Bun",
+      "files": 14,
+      "macho": 6,
+      "phaseSha256": "87c5a0e8051b2dda6686e878d3080921d87af36d1ffa44d6f3ab564bbdbea0be"
+    },
+    "existingLogPreserved": true,
+    "invalidDirectoriesRefused": [
+      "outside sessions",
+      "symlink"
+    ],
+    "productFailure": {
+      "exit": 1,
+      "phaseSha256": "99ce20a64e6d2fe02f9c2eebf55ce94ad09aa116d6db98032c07791f9b4346f4"
+    },
+    "occupiedReceiptPreserved": true,
+    "cancelledQueuedBuild": {
+      "exit": 143,
+      "remainingGroupMembers": 0,
+      "phaseSha256": "42c5d31bfc56ce8dafd56f9d5fca986912a9c23ca180baf9e07e237551b1d5fd"
+    },
+    "commit": "34f8b446a309ec42f5de7682cf8568b523b25e23"
+  },
+  "generationCases": {
+    "earlierSelectedBuilder": {
+      "candidateSource": "2277edd57cd65422836236da60f49c4e216313a1",
+      "phaseSha256": "ca8b976bb12a985044d3d4c1f9406d375422135be8a7c7e2a811d21df4cd1b6a",
+      "signedFiles": 14
+    },
+    "runningCompilerHangup": {
+      "exit": 129,
+      "cargoGuardLockReleased": true,
+      "compilerGroupMembersRemaining": 0,
+      "phaseSha256": "a63aa11b7629c971d7e2250b324bd7c3471519fb6d7875252047186447df015b"
+    },
+    "concurrentReplacement": {
+      "commandExit": 1,
+      "timedChildExit": 0,
+      "timedManifestSha256": "7e967223b4179be45e8594e5e0d7a3ea33fd2d3da467b23940b46846a86f4c58",
+      "alternateManifestSha256": "aa3b7c47368902d3972b0e725c8e624524fe2b19583073f3bd6c813f5dc55e39",
+      "phaseSha256": "59bbbc8247a7ec068b7893d055d6356f10ceb3a69e2ddc0a97edf5bfdca95b2a",
+      "refusal": "published bundle differs from the timed child"
+    }
+  },
+  "reproduce": [
+    "From a clean checkout with the normal development toolchain, use bun run vm prepare. Inspect build-rust-app-phase.json and build-rust-app.log in the printed session directory.",
+    "For an ad-hoc development build, set MACOS_COMPUTER_USE_SIGNING_IDENTITY=-. With the JS tools unavailable, the product receipt must pass and the full command must subsequently report the missing Bun dependency for E2E support.",
+    "Compare scripts/build.ts extracted from baselineCommit and the native build. Validate all files with packageFiles(), all six architectures with xcrun lipo -archs, the bundle with codesign --verify --deep --strict, and the phase/log digests with shasum -a 256."
+  ],
+  "verificationScope": "Host build and private package only; final certificate-backed install, upgrade, rollback and live guest acceptance are outstanding.",
+  "historicalCompatibility": "Older selected packagers can only be attributed by their single new generation receipt. Their filenames have millisecond resolution, so overlapping historical builds in one checkout cannot provide final release evidence. The current packager supplies its own signed file inventory hash.",
+  "cleanBuildWarning": "The Rust toolchain warned that rust-objcopy could not load libLLVM when stripping intermediates. The native packaging step separately ran /usr/bin/strip and each final Mach-O passed signature and inventory verification."
+}
