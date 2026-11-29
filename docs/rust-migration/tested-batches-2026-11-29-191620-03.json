@@ -1,0 +1,122 @@
+{
+  "source": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+  "batches": [
+    {
+      "source": "92139c5d8a483fe424da2460a25b8ceb4a504db2",
+      "parent": "364a84e9375f1a8245634729a53de5d0e5434005",
+      "summary": "Run the complete parked benchmark iteration suite in Rust. Preserve 21 scenarios, 78 frozen predicates and separate controller checks; remove six exclusively owned TypeScript runner and oracle files after paired native/frozen comparison and altered-controller controls.",
+      "record": "receipts/landings/92139c5d8a483fe424da2460a25b8ceb4a504db2.json",
+      "postResults": [
+        [
+          "w06-benchmark-suite-post",
+          276,
+          "d73eb48c0d8324f70aaa990cad02d859f2db5def9744477be38578fbabf56f6e",
+          "6d18344adc907ffbb147103a0d8079b110f0fab16cf2323cec27348019ed8bcd"
+        ],
+        [
+          "w06-benchmark-suite-post-reasons",
+          13,
+          "d73eb48c0d8324f70aaa990cad02d859f2db5def9744477be38578fbabf56f6e",
+          "e743cccaea0c6adbe30a2291d9ccb524a6981594d9cfbafe562421a806b05f12"
+        ]
+      ],
+      "trackedJsTs": 700
+    },
+    {
+      "source": "5c61873712584c51d043f00b12883a40dd8f238f",
+      "parent": "92139c5d8a483fe424da2460a25b8ceb4a504db2",
+      "summary": "Recover artifacts through the staged native driver, retaining older guest support. The ordinary maintenance suite passes all 26 frozen obligations with zero Bun starts and separately verifies an older forwarder when Bun is available. The preparation suite retains the v2 lane and adds native v3 coverage.",
+      "record": "receipts/landings/5c61873712584c51d043f00b12883a40dd8f238f.json",
+      "postResults": [
+        [
+          "vm-rescue-certified-post",
+          237,
+          "f403636d605e1cdadf1d91222c1013e3a8f5d59c11af848bc47188370331f171",
+          "947e8cd62cf940c092f304a99b480ce77bf039e9f79d91859cbed42d4e507d7c"
+        ],
+        [
+          "workflow-maintenance-certified",
+          13,
+          "f403636d605e1cdadf1d91222c1013e3a8f5d59c11af848bc47188370331f171",
+          "3c8ed539f76f871f1913e361f641f51d1de1628e7107cdfa8668dac495914608"
+        ],
+        [
+          "w03-prepared-certified-post-r2",
+          133,
+          "f403636d605e1cdadf1d91222c1013e3a8f5d59c11af848bc47188370331f171",
+          "17803009c4071716fc9aa53f6ef05686482f9323a77829d09ebdb690231ae5e8"
+        ]
+      ],
+      "trackedJsTs": 699
+    },
+    {
+      "source": "bda876dcb62d9e15bcfa883fa879760762592195",
+      "parent": "5c61873712584c51d043f00b12883a40dd8f238f",
+      "summary": "The existing CLI diagnostics caller delegates three installer refusals to the native phase. Their frozen predicates, failure propagation and ordinary classification were preserved. The 17 other checks are still served by the original entry.",
+      "record": "receipts/landings/bda876dcb62d9e15bcfa883fa879760762592195.json",
+      "postResults": [
+        [
+          "w09-refusals-certified",
+          23,
+          "52642951ee7ac25fe9eb7aa153823778e407e699b2c8ddea2f2a2315ba3a75e3",
+          "c7cb439065bfd0f13a13b7686aa9e769e77c7a594cd5d124fdd5797ed4f6a4db"
+        ]
+      ],
+      "trackedJsTs": 699
+    },
+    {
+      "source": "d29320d4017713cd495a3c9aab9a0ad4fd7c11e9",
+      "parent": "bda876dcb62d9e15bcfa883fa879760762592195",
+      "summary": "Source checkpoint only. Preserve the exact guest-tested foreground waits subset (seven of 27 behaviors). The unchanged full waits registry entry remains on Bun. Exact-head compilation and the 81-check package surface passed; the earlier foreground test ran on the same source blobs in a comparison driver.",
+      "record": "receipts/landings/d29320d4017713cd495a3c9aab9a0ad4fd7c11e9.json",
+      "postResults": [
+        [
+          "final-package-surface",
+          81,
+          "500b40c07d49e9913d55d194a59886f510a42b8a731f9a7c8327b43e5e8bf699",
+          "af1fe3e2cc9887327e460058484b139c87ce45feed6ae379df49b2473cecc52a"
+        ]
+      ],
+      "trackedJsTs": 699
+    },
+    {
+      "source": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+      "parent": "d29320d4017713cd495a3c9aab9a0ad4fd7c11e9",
+      "summary": "End-review corrections: native preparation preserves package lifecycle hooks and probes Bun only for v2; physical output containment protects package inputs; automatic and crate plans cover both interface consumers; confirmed clear rescue markers are reported accurately after stop failures.",
+      "record": "receipts/landings/f727dc0b72146e0c69053aefcc6f28c55c771d90.json",
+      "postResults": [
+        [
+          "w12-overlap-pre-r2",
+          93,
+          "342ab3edc61ea4e5166a68a00cf6afd6f2a9a1d470d8aa35b5209bd234ae7fb4",
+          "a99a32f0c8205bd8b831940c755c0bbde09c9312683226f6a154287e8a5c898f"
+        ],
+        [
+          "w09-review-selection-final",
+          12,
+          "342ab3edc61ea4e5166a68a00cf6afd6f2a9a1d470d8aa35b5209bd234ae7fb4",
+          "94a4e355173e6d84707aa8d73f8fb2f06c612e6a8babd26b656183e8afe507fb"
+        ],
+        [
+          "w03-final-v3-hooks",
+          14,
+          "342ab3edc61ea4e5166a68a00cf6afd6f2a9a1d470d8aa35b5209bd234ae7fb4",
+          "3437b6fc43d11cd94276432247f17ab9a9efc3abd363fd4ea92b69e5732492a5"
+        ],
+        [
+          "vm-rescue-review-fix-final",
+          88,
+          "342ab3edc61ea4e5166a68a00cf6afd6f2a9a1d470d8aa35b5209bd234ae7fb4",
+          "43e0d18108f752e2f7e783a1c380158ba660d8c0b42bd3f226a24bc2f6486e1a"
+        ],
+        [
+          "final-maintenance-qualification",
+          13,
+          "342ab3edc61ea4e5166a68a00cf6afd6f2a9a1d470d8aa35b5209bd234ae7fb4",
+          "f7d1b9585bab46dbc8be4a6bc0342e15be2fd34b6917bd0454d6b04aea613e89"
+        ]
+      ],
+      "trackedJsTs": 699
+    }
+  ]
+}

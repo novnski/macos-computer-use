@@ -1,0 +1,137 @@
+{
+  "source": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+  "batches": [
+    {
+      "source": "0268f613a6db76f4aca8e76d3136601146adaa32",
+      "parent": "924eed525ae40b3a3940dcfb7afc16a08fdb4f2a",
+      "summary": "Public native VM stop and offline performance input staging with the same validated manifest and cleanup contract.",
+      "record": "receipts/landings/0268f613a6db76f4aca8e76d3136601146adaa32.json",
+      "postResults": [
+        [
+          "vm-stop-post",
+          64,
+          "b89ccc3ce52977c9025885b479be9a32184034fcf4400d5aac15b99c72d2c184",
+          "9ebe91fc14a3e9e03d4211b232b0f00d00d90f99389ad63548c318b21e741c80"
+        ],
+        [
+          "perf-staging-post-r2",
+          52,
+          "b89ccc3ce52977c9025885b479be9a32184034fcf4400d5aac15b99c72d2c184",
+          "c4a2e6250009dbc8d3696f9e3138018b70d4e4b289afe10de0721c2989742ba7"
+        ]
+      ],
+      "trackedJsTs": 807
+    },
+    {
+      "source": "0f52127321e4045b1a04484d412d6a7dc09fb46c",
+      "parent": "0268f613a6db76f4aca8e76d3136601146adaa32",
+      "summary": "Retire 23 legacy client implementation sources and 28 archived test sources, retaining all frozen executable caller graphs/catalogs and suite classifications.",
+      "record": "receipts/landings/0f52127321e4045b1a04484d412d6a7dc09fb46c.json",
+      "postResults": [
+        [
+          "src-cohort-51-graph-post",
+          225,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "eb576d52ddf2568b9721041bf90fbd42c3cf253de77ace775e6caea4cee3aac4"
+        ],
+        [
+          "orphan-e2e-post",
+          10,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "6a60cabad7ddde0b112e70a4c4dfaf765779b813e238d2ef2df7560e9f565c85"
+        ],
+        [
+          "package-surface-retirement-51",
+          81,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "6ae61618b42cbf271e607c5063ba24ee5a6a1e1145db63fd5fbf8d4a9529adfe"
+        ]
+      ],
+      "trackedJsTs": 756
+    },
+    {
+      "source": "12c4235db3d8bfa86fd92fdc458bf6ad66917c82",
+      "parent": "0f52127321e4045b1a04484d412d6a7dc09fb46c",
+      "summary": "Retire 79 archival legacy worker sources plus the unused extension icon script. Preserve the 12 public preview/clipboard compiler inputs and original manual assertions. UI gaps and final signing are open.",
+      "record": "receipts/landings/12c4235db3d8bfa86fd92fdc458bf6ad66917c82.json",
+      "postResults": [
+        [
+          "w14-native-retire-post",
+          5,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "a5d8562ec185e000c02bc88a94e1dcafb67941a305645be553e99f2246d2d130"
+        ],
+        [
+          "package-surface-swift-retire",
+          81,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "e28d2113b0a4a6ddd7ed6a35959f85c2adbfdaa27a00ef37ddd25598fe1c5c7e"
+        ]
+      ],
+      "trackedJsTs": 756
+    },
+    {
+      "source": "465d0ee412cfda7634f1267fc66f8e79addbdff7",
+      "parent": "12c4235db3d8bfa86fd92fdc458bf6ad66917c82",
+      "summary": "Retire ten archived browser scripting test files and 29 exclusively referenced legacy source modules. All 120 retained entries resolve and have identical bundle digests.",
+      "record": "receipts/landings/465d0ee412cfda7634f1267fc66f8e79addbdff7.json",
+      "postResults": [
+        [
+          "orphan-e2e-retire-39-post",
+          11,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "8c7e9589153daacad825940b359701170940725af12d7c8c3817af02aaa17205"
+        ],
+        [
+          "src-route1-39-graph-post",
+          201,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "b2b201f5d5c397a0f8682b2a66de46ad28b0b86943985e3eee86ec7afa932285"
+        ],
+        [
+          "package-surface-retirement-39",
+          81,
+          "c38896e2bc45d4d98a94f656e469622b7eb7791abc459b75952082c61c38d18e",
+          "a260a6b891251ac3de631328a8ce21bf746a860bbcf4b3bba26c25cad51f4d32"
+        ]
+      ],
+      "trackedJsTs": 717
+    },
+    {
+      "source": "332adcfff5b707dd6e6840e65697a0eaf8caad8a",
+      "parent": "465d0ee412cfda7634f1267fc66f8e79addbdff7",
+      "summary": "Native prepare/check sessions and whole installer ordinary/retained runner. Public routes, independent 16-call matrix, 49 installer calls and class invariants verified in the guest.",
+      "record": "receipts/landings/332adcfff5b707dd6e6840e65697a0eaf8caad8a.json",
+      "postResults": [
+        [
+          "vm-prepare-post",
+          70,
+          "15dd3b6e450d84be6a5f96a1643b515f766e06440db4520bcde0879788c6d9d0",
+          "69fde4051182dfc0d72ae6a11c7659e80478b00dbb4884ad8d321659b75d4c38"
+        ],
+        [
+          "w09-installers-post",
+          27,
+          "15dd3b6e450d84be6a5f96a1643b515f766e06440db4520bcde0879788c6d9d0",
+          "18a7f37f8e70ca6b9e39e0c922b0e1cbddc221a33af05689030d6fc50372b367"
+        ]
+      ],
+      "trackedJsTs": 716
+    },
+    {
+      "source": "bd3193af12960272bc61459e36946ae2679eb494",
+      "parent": "332adcfff5b707dd6e6840e65697a0eaf8caad8a",
+      "summary": "Prepare and reuse a standard clean checkout without Bun or Node. Version 3 binds the native compilers and exact check logs. Existing custom-script version 2 behavior was exercised independently.",
+      "record": "receipts/landings/bd3193af12960272bc61459e36946ae2679eb494.json",
+      "postResults": [
+        [
+          "vm-prepare-no-bun-post",
+          90,
+          "ee0c1cbb8d457f9a46c355bd799f04a4c35b7d03889dd18dc8c05e173afaee55",
+          "dd051af3022bb2e709d567b21c28a78111dc2481b11c8255b9233bc02c3e8aaa"
+        ]
+      ],
+      "trackedJsTs": 716
+    }
+  ]
+}

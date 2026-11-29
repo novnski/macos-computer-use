@@ -1,0 +1,119 @@
+{
+  "source": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+  "batches": [
+    {
+      "source": "5f8979d19d3caf0e03b6b35789990cebf166affa",
+      "parent": "bd3193af12960272bc61459e36946ae2679eb494",
+      "summary": "Public VM artifact rescue runs through the native host coordinator. Twenty-seven isolated states cover release of the lease, interruption before acknowledgement, marker preservation and verified older guest exports.",
+      "record": "receipts/landings/5f8979d19d3caf0e03b6b35789990cebf166affa.json",
+      "postResults": [
+        [
+          "vm-rescue-post",
+          136,
+          "9429c2e2103a88d529610861d4e1407ce16c8534f3f21ea2048d6433b7ad4445",
+          "d1d0f9c52ec1fd864405f86b882eee999146d3fa83eb4c86aa6648728e9224de"
+        ]
+      ],
+      "trackedJsTs": 716
+    },
+    {
+      "source": "522089cb3e23956414d9e4075a40142562562aa3",
+      "parent": "5f8979d19d3caf0e03b6b35789990cebf166affa",
+      "summary": "Native offline evaluation iteration replaces eval/iteration.ts; the parked suite runs its preserved independent assertions through the public launcher. 191 paired calls, 184 byte-identical outputs and seven runtime diagnostic wording differences with matching status and files.",
+      "record": "receipts/landings/522089cb3e23956414d9e4075a40142562562aa3.json",
+      "postResults": [
+        [
+          "w06-eval-iteration-post",
+          276,
+          "e34e1371e5388962e0d5f762d5969f556e3d806000a90beed0d4f30a46d8ba24",
+          "b5aeccfa00bc2c67c12df2d3c6aab3b2cffbf7182a252cc1c2196daa8f5a8372"
+        ]
+      ],
+      "trackedJsTs": 715
+    },
+    {
+      "source": "f4b76148c1334d375d917124fe06fc3951dd77da",
+      "parent": "522089cb3e23956414d9e4075a40142562562aa3",
+      "summary": "Retire five unreachable browser-only helpers, two obsolete VM scripts and the single-purpose legacy data marker module. The benchmark gate retains the frozen value; caller closure, native command readbacks and product package were verified.",
+      "record": "receipts/landings/f4b76148c1334d375d917124fe06fc3951dd77da.json",
+      "postResults": [
+        [
+          "orphan-e2e-retire-tools-post",
+          11,
+          "e34e1371e5388962e0d5f762d5969f556e3d806000a90beed0d4f30a46d8ba24",
+          "99bda02f3ced293e5d1439765f8dab0b188c16e2e2f9ec99665d11125835d68b"
+        ],
+        [
+          "package-surface-retirement-tools",
+          81,
+          "e34e1371e5388962e0d5f762d5969f556e3d806000a90beed0d4f30a46d8ba24",
+          "7ab34fc5adb7ad7329770acde41a7f65ec1d651ab7a6e7bbea21f627923db11a"
+        ],
+        [
+          "untrusted-flag-literal-post",
+          40,
+          "e34e1371e5388962e0d5f762d5969f556e3d806000a90beed0d4f30a46d8ba24",
+          "f5461a75de6c2b9bd1a7d0ed85dfbd9a5f7c653f01923deb0cc27d026ae28db1"
+        ],
+        [
+          "w14-vm-scripts-post",
+          9,
+          "e34e1371e5388962e0d5f762d5969f556e3d806000a90beed0d4f30a46d8ba24",
+          "81bf7f117c5d1060e17dd6f4daf647343bc19a1ac02cef72965f69dd6bdb2a29"
+        ]
+      ],
+      "trackedJsTs": 707
+    },
+    {
+      "source": "a3e60e0a5a936cce1202573f904d88852325a8fa",
+      "parent": "f4b76148c1334d375d917124fe06fc3951dd77da",
+      "summary": "The telemetry suite delegates its offline probe section to Rust. All 95 frozen pre-correlation predicates were mapped; interruption and correlation failure leave no passing whole-suite result. The unexercised product chain stays registered and unchanged.",
+      "record": "receipts/landings/a3e60e0a5a936cce1202573f904d88852325a8fa.json",
+      "postResults": [
+        [
+          "w04-telemetry-final-post",
+          64,
+          "ebb6151dae718168dea91afc2f975984b18a10a66493cc922f098975943fe993",
+          "af159ef48d3e0b98e15ef0d73c6baf6fe90c7de1c86bb57256e87c52883c2d74"
+        ]
+      ],
+      "trackedJsTs": 706
+    },
+    {
+      "source": "3038157b4ca916fc0e4ab6bcddda100f51ae453a",
+      "parent": "a3e60e0a5a936cce1202573f904d88852325a8fa",
+      "summary": "Native read-only benchmark plan generation through the public coordinator. Four entrypoints exercised 43 byte-identical plans and 56 gated refusals, plus three observed large radix cases; no VM, lease, model or real benchmark started.",
+      "record": "receipts/landings/3038157b4ca916fc0e4ab6bcddda100f51ae453a.json",
+      "postResults": [
+        [
+          "vm-bench-plan-post",
+          397,
+          "3ab1f3f7a6264c3d7eb67fa04e8fbf0a78bc7de3f4de64ed8d8632e5697fe7b2",
+          "cf868240feb0f7fa6a5c9a16eebd42bf244a934e0452f77c7198bf17900a130a"
+        ]
+      ],
+      "trackedJsTs": 706
+    },
+    {
+      "source": "364a84e9375f1a8245634729a53de5d0e5434005",
+      "parent": "3038157b4ca916fc0e4ab6bcddda100f51ae453a",
+      "summary": "Route --test-package through the native packager, retaining production release and notarization on their existing paths. Verify real DMG/npm payloads and the public wrapper with a separate ordering fixture; both controllers preserve the 077 refusal and package successfully at 022. Distribution suite now calls native package identity.",
+      "record": "receipts/landings/364a84e9375f1a8245634729a53de5d0e5434005.json",
+      "postResults": [
+        [
+          "package-identity-final-post-r2",
+          44,
+          "caaf14257389e08094c414d71e055e59213394ab2828bb0c25523e21789722de",
+          "743b324e58db57c7f4061d38300c568cde2249d764041695361a826347f7aa99"
+        ],
+        [
+          "w12-release-final-pre-r2",
+          111,
+          "caaf14257389e08094c414d71e055e59213394ab2828bb0c25523e21789722de",
+          "27207374225f869fa3fe7ce10c5348a500b3e49dfba4f0bf2ba979ee94441c88"
+        ]
+      ],
+      "trackedJsTs": 706
+    }
+  ]
+}

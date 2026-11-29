@@ -1,0 +1,155 @@
+{
+  "kind": "Partial migration progress on published main",
+  "signedFinalMatrix": false,
+  "gates": {
+    "scope": "frozen",
+    "product": "open",
+    "development": "open",
+    "acceptance": "open",
+    "closure": "open"
+  },
+  "frozen": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "start": "924eed525ae40b3a3940dcfb7afc16a08fdb4f2a",
+  "acceptedSource": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+  "artifactRoot": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-191620",
+  "sourceCounts": {
+    "commit": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+    "tree": "856f929986e0ee8c486f3e69168d4ef1483ca7f2",
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "ordinary": 101,
+    "registryEntries": 149,
+    "nativeRegistrations": 24,
+    "firstTokenBun": 76,
+    "rowsInvokingBun": 77,
+    "nativeWithBunSubject": [
+      "workflow-prepared",
+      "vm-workflow"
+    ],
+    "knownBunDependent": 79,
+    "trackedJsTs": 699,
+    "extensions": {
+      ".ts": 696,
+      ".js": 3
+    },
+    "directories": {
+      "design": 1,
+      "e2e": 642,
+      "eval": 22,
+      "scripts": 28,
+      "src": 6
+    }
+  },
+  "reproduction": "integration/reproduction/INDEX.md",
+  "postResultColumns": [
+    "hook",
+    "passedChecks",
+    "driverSha256",
+    "exportManifestSha256"
+  ],
+  "pinFiles": [
+    [
+      "receipt-pins-2026-11-29-191620-01.json",
+      "73a7e64a4a8db8f3635a071f92c2d81791bbde9a5c57221f8e9526609e90005b"
+    ],
+    [
+      "receipt-pins-2026-11-29-191620-02.json",
+      "b396b1a6556b6812465c67c99b657aeb6d8083e763b8657b19038be5780c6c81"
+    ],
+    [
+      "receipt-pins-2026-11-29-191620-03.json",
+      "d42ce7a152f25a842f7dd0de495f43103784df635a6d7460c2519bc6c6eba06c"
+    ]
+  ],
+  "runReadback": {
+    "source": "f727dc0b72146e0c69053aefcc6f28c55c771d90",
+    "started": "2026-11-29T19:16:20+02:00",
+    "codingFreeze": "2026-11-29T23:06:20+02:00",
+    "hardStop": "2026-11-29T23:16:20+02:00",
+    "attempts": {
+      "passed": 99,
+      "failed": 26,
+      "interrupted": 1
+    },
+    "workerMap": "workers/W14/owners.json",
+    "modelProvenance": "workers/model-provenance-final.json",
+    "externalFiles": [
+      [
+        "workers/model-provenance-final.json",
+        "7631232217b89e99ac102b60e0f40cc5e23c4bf7547de63580b440146b31b3c1"
+      ],
+      [
+        "workers/W14/owners.stable.json",
+        "2c3184688f034916bf6c69c4ae4b00a17bbec48dd3e45ddfd3a9918be358056b"
+      ],
+      [
+        "checkpoints/canonical-source.json",
+        "c18bc3755e8b2c1b76aca900d7abb794d057c2075dbefbe79e5cf3fbc90651a7"
+      ],
+      [
+        "parent/signing-count.txt",
+        "0ad30eb1563c325d77f4dc564c5d96851d5a39205307f5cdd7d762b59688f87a"
+      ],
+      [
+        "integration/native-subject-proof.json",
+        "150cf18bce453f791a01467c8a05ed91afb33b7df97638724c3cb67c1e185da5"
+      ],
+      [
+        "integration/handoff/replay-missing-control.json",
+        "5a8a9e5d4572f26c1097bde0d924aac1854a7a0ce896776cbd739519e9e59e79"
+      ],
+      [
+        "integration/handoff/final-source-state.json",
+        "77045b0595dee0a63fadf5790b8bf8b9aa224b261878a6fbac5105893eb23701"
+      ],
+      [
+        "workers/W01/final-readback-230531.json",
+        "b4e64572dfc934c8565c39a48549ec97e45f920d6de81c883bf60950b4cce1a4"
+      ],
+      [
+        "queue/final-not-run.json",
+        "90422080c470fb5817cd847497f590a151752e8f68aaa064c5191501f54f2bb4"
+      ],
+      [
+        "integration/host-evidence/prepare-v3/verified-files.json",
+        "7257e3e138c8355be513a6582d1fbde60b854288fe83d21eadbb5722cf631ca9"
+      ],
+      [
+        "integration/host-evidence/retirement-51-signing/package.sha256",
+        "d993e86956d9ffb75a50d146212fa7645b98e90b249cc6143a8f8e221219ec81"
+      ],
+      [
+        "integration/sessions/20261129T224619/stopped-readback.json",
+        "8ec3986657047c790feb9b4454fd59314a86a6e464282375c87de3bb80df1d62"
+      ],
+      [
+        "integration/reproduction/generate.py",
+        "08449e728651ae6a903bb5ad36bf9fca8b8d492751a26b418d01542d24c65269"
+      ],
+      [
+        "integration/reproduction/reproduce.sh",
+        "3286f3eb4781e41ba70a8e7450b8e2ba4cee78d69ff77d3efd66c40f80da73d6"
+      ],
+      [
+        "queue/withdrawals.jsonl",
+        "25aeccebc6ac12e0fb1c5176360c8b3da0a0cc9b758fccffe0dd8aa46dcf8e66"
+      ]
+    ],
+    "operationalSummary": "The guest stopped at 23:04:34 EET. Host readback at 23:04:35 showed no running VM, guest process or workflow lease. The queue listener exited, the compiler guard had no holder and both working copies were clean at the reviewed source. The final guest session returned 1 because it retained an earlier failed attempt. Of 126 guest attempts, 99 passed, 26 failed and 1 was interrupted. Five admitted kits did not run and eight withdrawals never started. The incident register retains the interrupted export and the receipt-hash repair.",
+    "modelSummary": "Fourteen Fable 5.2 xhigh owners started the run. At the model change, two were running, nine were waiting on existing assignments and three had completed. Subsequent coding dispatches used Claude Opus 5.5 on five owner threads, including review remediation. T3 recorded the executed model and the selected xhigh effort separately. See workers/model-provenance-final.json under the artifact root.",
+    "otherLimitations": "- **Review corrections.** On the exact source, 12 planner checks verified the changed-file and explicit crate selections, 14 preparation checks verified real lifecycle hooks and version-specific Bun probing, 88 rescue checks verified marker accounting and 93 package checks verified physical path containment, immutable candidates and two disjoint DMG/npm outputs. The 26-check default maintenance obligation was requalified on the same driver. The 81-check package/catalog surfaces ran on `d29320d4` and interim `ecba8b98`. The final `f727dc0b` has its own guarded build and the focused package and maintenance receipts.\n- **Retained limits.** In `acknowledge-reply-lost` and `current-guest-acknowledge-reply-lost`, the historical failed report says `markerRetained: true` without a post-ack observation, and the independent guest readback shows the marker is clear. Read the current marker before another rescue. The command never retries the acknowledgement. After a confirmed clear marker and a later stop failure, the corrected report omits the retained claim. A custom preparation command that exits zero on SIGTERM after timeout can still report the direct child's zero exit; a descendant surviving its leader can miss escalation. Reproduce separately with a disposable custom step that traps SIGTERM and a child that outlives it. Ordinary cancellation tests do not cover that timeout case.\n- **Held sources.** The empty-argument VM launcher and public ledger wrapper have failed kit verdicts. The tested ledger command and six-check catalog are supplemental, and the four-format reader still lacks branch coverage. Exact canonical source archives, Git blobs, classifications and hashes are recorded in `checkpoints/canonical-source.json` under the artifact root. W08's foreground waits subset is compiled on main but has no driver or registry entry. Its seven behaviors were observed on the same source blobs in the earlier guest comparison.\n- **Replay controls.** Missing one requested attestation or providing a malformed one makes comparison fail. Two valid receipts pass the comparison. The fresh private replay path was checked on the host, including re-admission; no full guest replay through that private copy was performed."
+  },
+  "batchFiles": [
+    [
+      "tested-batches-2026-11-29-191620-01.json",
+      "41dfe3a6d614834c15b33d7365691e1462c0b3b0028a36ff92bdb1d1a58019c0"
+    ],
+    [
+      "tested-batches-2026-11-29-191620-02.json",
+      "d4b12a584f7eac4fdbd5b87d1d373c677f204488918250a7c0c606ff9a7b867a"
+    ],
+    [
+      "tested-batches-2026-11-29-191620-03.json",
+      "4ebf33c023e62dd31cdcfd693e4e5e400f23d152674fa84a228f2c6828960b58"
+    ]
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "run": "run-20261129-191620",
+  "columns": [
+    "pathRelativeToArtifactRoot",
+    "sha256"
+  ],
+  "pins": [
+    [
+      "receipts/w14-vm-scripts-post/attestation.json",
+      "879fab9ec365b32ee4e7d8ae2a146b8006046601498c6260b6e446db776ef2e1"
+    ],
+    [
+      "receipts/w14-vm-scripts-pre-r2/attestation.json",
+      "cde704a7fe1327bb41c2cdb6aa794ed5f22ede1e1daf321f96a340916e53331e"
+    ],
+    [
+      "receipts/workflow-maintenance-certified/attestation.json",
+      "a3d84c38437a4f46b94fb6242cee9db88182eefc0559e83b314421944f4526b5"
+    ],
+    [
+      "receipts/workflow-maintenance-final/attestation.json",
+      "8401c2393316ad4b097bf28cdfad53ebb078a1d9aea2f19e158da0af201d43e4"
+    ],
+    [
+      "receipts/workflow-maintenance-native-pre/attestation.json",
+      "f706902c6e42fb0df5001dbd2cfeb2f32e7d86595b73835a6e30b492e6d3d4a3"
+    ],
+    [
+      "receipts/workflow-prepared-lanes-post-r2/attestation.json",
+      "b2269d5cf0a08f7d50ee201c78e23cb954bb9e90ad635cd03ca3ac5d83597adc"
+    ],
+    [
+      "workers/W03/qa/native-v3-clean/run/summary.json",
+      "26158885036635b48f18e8a54929d4424cfaca71732daa7674e5db519aa4263f"
+    ],
+    [
+      "workers/W04/assertion-ledger.md",
+      "b089e10459cac3245843cf5fa27323918fdecce81a130ddff0b855dc80afd18b"
+    ],
+    [
+      "workers/W10/cohort-51-compare.json",
+      "f935e0db0ff9cacd2f377e373bae2a36ce17ed28e430de094f232cbd55a54b12"
+    ],
+    [
+      "workers/W14/builds/pre-post-comparison.txt",
+      "6f5a366df891de6ae92eaaaca3a1cf0f93906458d655fef54dffe8ab3551ee37"
+    ],
+    [
+      "workers/W14/final-12c4235d.md",
+      "793126268a45d17bf483aaa4c4b783dd205f91b538ba35592d8ae510df55a5a4"
+    ]
+  ]
+}
