@@ -18,9 +18,9 @@ use std::{
 
 const PREVIOUS: &str = "dist/rust-previous.app";
 const INCOMPLETE: &str = "dist/rust-signed-incomplete.app";
-const HELPER: &str = "Contents/Helpers/macOS Computer Use Scripts.app";
 const REMOVED: &str = "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md";
-pub(super) const MANIFEST: &str = "Contents/Resources/rust-build-manifest.json";
+use crate::inventory::MANIFEST;
+use crate::macho::{ad_hoc, cdhash, identity, verify_signature};
 
 fn text(output: Output) -> Result<String> {
     ensure!(
@@ -80,47 +80,6 @@ pub(super) fn select(root: &Path, reference: Option<&str>) -> Result<Value> {
     ))
 }
 
-fn sign_info(app: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("/usr/bin/timeout")
-        .args(["-k", "2", "30", "/usr/bin/codesign"])
-        .args(args)
-        .arg(app)
-        .output()?;
-    ensure!(
-        out.status.success(),
-        "codesign {}: {}",
-        app.display(),
-        String::from_utf8_lossy(&out.stderr).trim()
-    );
-    Ok(format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    ))
-}
-
-pub(super) fn verify_signature(app: &Path) -> Result<()> {
-    sign_info(app, &["--verify", "--deep", "--strict"]).map(|_| ())
-}
-
-fn identity(app: &Path) -> Result<Value> {
-    let requirement = |p: &Path| -> Result<String> {
-        sign_info(p, &["-d", "-r-"])?
-            .lines()
-            .find(|x| x.starts_with("designated =>"))
-            .map(str::to_owned)
-            .context("missing designated requirement")
-    };
-    Ok(json!({"worker":requirement(app)?,"helper":requirement(&app.join(HELPER))?}))
-}
-fn cdhash(app: &Path) -> Result<String> {
-    sign_info(app, &["-dvvv"])?
-        .lines()
-        .find_map(|x| x.strip_prefix("CDHash="))
-        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(str::to_owned)
-        .context("missing CDHash")
-}
 fn manifest(app: &Path) -> Result<Value> {
     let m: Value = serde_json::from_slice(&fs::read(app.join(MANIFEST))?)?;
     ensure!(
@@ -131,14 +90,6 @@ fn manifest(app: &Path) -> Result<Value> {
     );
     Ok(m)
 }
-fn guard_differs(root: &Path, commit: &str) -> Result<bool> {
-    let old = Command::new("git")
-        .current_dir(root)
-        .args(["show", &format!("{commit}:scripts/cargo.py")])
-        .output()?;
-    Ok(!old.status.success() || old.stdout != fs::read(root.join("scripts/cargo.py"))?)
-}
-
 pub(super) fn remove(path: &Path) -> Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(path)?,
@@ -154,19 +105,31 @@ fn stale(
     incomplete: &Path,
     commit: &str,
     guard: bool,
+    expected_diff: &str,
     signer: &Value,
+    archive: Option<&Value>,
 ) -> Vec<String> {
     if !previous.exists() || !incomplete.exists() {
         return vec!["absent".into()];
     }
     let mut out = Vec::new();
     let check = (|| -> Result<()> {
+        ensure!(
+            fs::symlink_metadata(previous)?.is_dir() && fs::symlink_metadata(incomplete)?.is_dir(),
+            "predecessor app roots must be physical directories"
+        );
         let pm = manifest(previous)?;
         if pm["source"]["commit"] != commit {
             out.push(format!("built from {}", pm["source"]["commit"]));
         }
-        if pm["source"]["dirty"] != guard {
+        if pm["source"]["dirty"] != guard || pm["source"]["diff"] != expected_diff {
             out.push("built from a modified checkout".into());
+        }
+        if let Some(proof) = archive
+            && (proof["manifestSha256"] != sha256(&fs::read(previous.join(MANIFEST))?)
+                || proof["cdhash"] != cdhash(previous)?)
+        {
+            out.push("previous package differs from the pinned archive".into());
         }
         for (name, app) in [("previous", previous), ("incomplete", incomplete)] {
             if verify_signature(app).is_err() {
@@ -194,13 +157,7 @@ fn stale(
     out
 }
 
-fn rebuild(
-    root: &Path,
-    commit: &str,
-    guard: bool,
-    previous: &Path,
-    incomplete: &Path,
-) -> Result<()> {
+fn build_previous(root: &Path, commit: &str, guard: bool, previous: &Path) -> Result<()> {
     let tmp = tempfile::Builder::new()
         .prefix("previous-source-")
         .tempdir_in(root.join("build"))?;
@@ -217,7 +174,7 @@ fn rebuild(
         let builder = checkout.join("scripts/mcu-dev");
         ensure!(
             builder.is_file(),
-            "Predecessor {commit} has no native packager; supply verified immutable historical inputs"
+            "Predecessor {commit} has no native packager; set MCU_PREDECESSOR_ARCHIVE_RECEIPT to its original signed build receipt and MCU_PREDECESSOR_ARCHIVE_APP to the archived app"
         );
         if guard {
             fs::copy(
@@ -251,8 +208,15 @@ fn rebuild(
     );
     cleanup.context("removing owned predecessor worktree")?;
     run?;
-    let code = build_process::run(Command::new("/usr/bin/ditto").arg(previous).arg(incomplete))?;
-    ensure!(code == 0, "copy previous package: ditto exited {code}");
+    Ok(())
+}
+fn copy_app(source: &Path, destination: &Path) -> Result<()> {
+    let code = build_process::run(Command::new("/usr/bin/ditto").arg(source).arg(destination))?;
+    ensure!(code == 0, "copy app: ditto exited {code}");
+    Ok(())
+}
+fn make_incomplete(previous: &Path, incomplete: &Path) -> Result<()> {
+    copy_app(previous, incomplete)?;
     fs::remove_file(incomplete.join(REMOVED))?;
     Signer::discover()?.sign_incomplete_fixture(incomplete)?;
     Ok(())
@@ -277,10 +241,7 @@ pub(super) fn prepare(root: &Path, selection: Value, candidate: &Value) -> Resul
     if candidate["source"]["commit"] == commit && candidate["source"]["diff"] == sha256(b"") {
         return clear("candidate-is-predecessor");
     }
-    if sign_info(&app, &["-dv", "--verbose=3"])?
-        .lines()
-        .any(|l| l == "Signature=adhoc")
-    {
+    if ad_hoc(&app)? {
         return clear("adhoc-candidate");
     }
     let expected = identity(&app)?;
@@ -290,25 +251,48 @@ pub(super) fn prepare(root: &Path, selection: Value, candidate: &Value) -> Resul
     {
         return clear("adhoc-candidate");
     }
-    let guard = guard_differs(root, commit)?;
-    let reasons = stale(&previous, &incomplete, commit, guard, &expected);
+    let archive = crate::predecessor_archive::selected(commit, &expected)?;
+    let (guard, expected_diff) = if archive.is_some() {
+        (false, sha256(b""))
+    } else {
+        crate::predecessor_source::guard_patch(root, commit)?
+    };
+    let proof = archive.as_ref().map(|a| &a.proof);
+    let reasons = stale(
+        &previous,
+        &incomplete,
+        commit,
+        guard,
+        &expected_diff,
+        &expected,
+        proof,
+    );
     if !reasons.is_empty() {
-        remove(&previous)?;
-        remove(&incomplete)?;
         let stage = tempfile::Builder::new()
             .prefix(".upgrade-")
             .tempdir_in(root.join("dist"))?;
         let prev = stage.path().join("previous.app");
         let inc = stage.path().join("incomplete.app");
-        rebuild(root, commit, guard, &prev, &inc)?;
+        if let Some(a) = &archive {
+            copy_app(&a.app, &prev)?;
+        } else {
+            build_previous(root, commit, guard, &prev)?;
+        }
         if manifest(&prev)?["buildId"] == candidate["buildId"] {
             return clear("same-build-id");
         }
-        let problems = stale(&prev, &inc, commit, guard, &expected);
+        make_incomplete(&prev, &inc)?;
+        let problems = stale(&prev, &inc, commit, guard, &expected_diff, &expected, proof);
         ensure!(
             problems.is_empty(),
             "Upgrade inputs are not usable: {problems:?}"
         );
+        ensure!(
+            build_process::cancellation().is_none(),
+            "predecessor preparation cancelled"
+        );
+        remove(&previous)?;
+        remove(&incomplete)?;
         fs::rename(prev, &previous)?;
         if let Err(e) = fs::rename(inc, &incomplete) {
             remove(&previous)?;
@@ -323,6 +307,9 @@ pub(super) fn prepare(root: &Path, selection: Value, candidate: &Value) -> Resul
         bail!("predecessor preparation cancelled ({code})");
     }
     let mut v = selection;
+    if let Some(archive) = archive {
+        v["archive"] = archive.proof;
+    }
     for (k,value) in json!({"prepared":true,"guardCopied":guard,"reused":reasons.is_empty(),"stale":reasons,"buildMs":started.elapsed().as_millis() as u64,"candidateBuildId":candidate["buildId"],
         "previous":{"path":PREVIOUS,"buildId":prior["buildId"],"cdhash":cdhash(&previous)?,"manifestSha256":sha256(&fs::read(previous.join(MANIFEST))?),"designatedRequirement":identity(&previous)?},
         "incomplete":{"path":INCOMPLETE,"removed":REMOVED,"cdhash":cdhash(&incomplete)?,"packageProblems":[format!("missing skill {REMOVED}")]}}).as_object().unwrap(){v[k]=value.clone();}

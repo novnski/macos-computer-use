@@ -58,6 +58,55 @@ pub fn check_installed_worker(app: &Path) -> Result<()> {
     Ok(())
 }
 
+fn sign_info(app: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("/usr/bin/timeout")
+        .args(["-k", "2", "30", "/usr/bin/codesign"])
+        .args(args)
+        .arg(app)
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "codesign {}: {}",
+        app.display(),
+        String::from_utf8_lossy(&out.stderr).trim()
+    );
+    Ok(format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    ))
+}
+
+pub(super) fn verify_signature(app: &Path) -> Result<()> {
+    sign_info(app, &["--verify", "--deep", "--strict"]).map(|_| ())
+}
+
+pub(super) fn identity(app: &Path) -> Result<Value> {
+    let requirement = |p: &Path| -> Result<String> {
+        sign_info(p, &["-d", "-r-"])?
+            .lines()
+            .find(|x| x.starts_with("designated =>"))
+            .map(str::to_owned)
+            .context("missing designated requirement")
+    };
+    Ok(
+        json!({"worker":requirement(app)?,"helper":requirement(&app.join("Contents/Helpers/macOS Computer Use Scripts.app"))?}),
+    )
+}
+pub(super) fn cdhash(app: &Path) -> Result<String> {
+    sign_info(app, &["-dvvv"])?
+        .lines()
+        .find_map(|x| x.strip_prefix("CDHash="))
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .map(str::to_owned)
+        .context("missing CDHash")
+}
+pub(super) fn ad_hoc(app: &Path) -> Result<bool> {
+    Ok(sign_info(app, &["-dv", "--verbose=3"])?
+        .lines()
+        .any(|l| l == "Signature=adhoc"))
+}
+
 pub struct Signer {
     identity: String,
     timestamp: bool,
@@ -119,9 +168,30 @@ impl Signer {
         Ok(())
     }
 
-    pub(super) fn sign_incomplete_fixture(mut self, path: &Path) -> Result<()> {
-        self.timestamp = false;
-        self.sign(path, Some("dev.novnski.macos-computer-use.worker"), None)
+    pub(super) fn sign_incomplete_fixture(self, path: &Path) -> Result<()> {
+        let code = crate::build_process::run(
+            Command::new("/usr/bin/timeout")
+                .args([
+                    "-k",
+                    "3",
+                    "60",
+                    "/usr/bin/codesign",
+                    "--force",
+                    "--options",
+                    "runtime",
+                    "--timestamp=none",
+                    "--identifier",
+                    "dev.novnski.macos-computer-use.worker",
+                    "--sign",
+                    &self.identity,
+                ])
+                .arg(path),
+        )?;
+        ensure!(
+            code == 0,
+            "signing the incomplete predecessor exited {code}"
+        );
+        Ok(())
     }
 
     pub fn sign(&self, path: &Path, id: Option<&str>, entitlements: Option<&Path>) -> Result<()> {
@@ -214,7 +284,14 @@ pub(super) fn stage_fixtures(
             .parent()
             .context("missing fixture destination directory")?;
         fs::create_dir_all(parent)?;
-        let binary = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+        // Apple strip derives the ad-hoc signature identifier from this basename.
+        // Keep it stable while staging privately on the destination filesystem.
+        let staging = tempfile::tempdir_in(parent)?;
+        let binary = staging.path().join(
+            destination
+                .file_name()
+                .context("missing fixture filename")?,
+        );
         fs::copy(examples.join(fixture.example), &binary)
             .with_context(|| format!("staging fixture {}", fixture.example))?;
         output(
@@ -225,14 +302,14 @@ pub(super) fn stage_fixtures(
         strip_local_symbols(&binary)?;
         fs::set_permissions(&binary, fs::Permissions::from_mode(0o755))?;
         let bytes = fs::read(&binary)?;
-        staged.push((binary, destination));
+        staged.push((staging, binary, destination));
         products.push(json!({
             "path": fixture.destination, "sha256": sha256(&bytes), "bytes": bytes.len(),
             "source": format!("guarded-rust-build:examples/{}", fixture.example)
         }));
     }
-    for (binary, destination) in staged {
-        binary.persist(destination)?;
+    for (_staging, binary, destination) in staged {
+        fs::rename(binary, destination)?;
     }
     println!("{}", serde_json::to_string(&products)?);
     Ok(())

@@ -95,7 +95,7 @@ Failure inventory, written before implementation (W7, 2026-11-08):
 - Building the predecessor changes this checkout's source or leaves its worktree registered.
 - Nothing binds a VM session to the predecessor bytes it actually ran.
 
-`bun run build` runs `scripts/build-upgrade-inputs.ts` after the candidate and the support aliases.
+`./scripts/mcu-dev build` prepares upgrade inputs after the candidate and support aliases.
 It prepares two development-only bundles in `dist/`, which the ordinary source sync copies into the
 guest:
 
@@ -122,8 +122,9 @@ does. The receipt records the rule, ref and commit. A moved predecessor is rebui
 8.4 minutes the first time on 2026-11-08, mostly waiting in the shared build queue. On `main` the
 predecessor is `HEAD`'s first parent, so the first build after every merge rebuilds
 `rust-previous.app` (accepted by the coordinator on 2026-11-08).
-`bun scripts/build-e2e-support.ts --prepare-previous REF` selects a commit explicitly until the next
-build.
+`./scripts/mcu-dev build-support --prepare-previous REF` selects a commit explicitly until the next build.
+
+For a release that predates the Rust packager, use its original certificate-signed app and its `rust-build-*.json` package receipt. Run `./scripts/mcu-dev verify-predecessor-archive REF APP RECEIPT` to check the clean Git commit, build ID, signatures, declared resources and all recorded file hashes. Set `MCU_PREDECESSOR_ARCHIVE_RECEIPT` to that receipt and `MCU_PREDECESSOR_ARCHIVE_APP` to the archived app when preparing that revision. The builder requires the candidate's worker and helper signing requirements to match, copies the archive into private staging, and records the archive hashes. A different revision requires its own matching archive.
 
 **Reuse.** The existing inputs are reused only when all of these hold; otherwise both are rebuilt:
 

@@ -41,8 +41,20 @@ pub(super) fn check(
         .filter_map(|key| data.pointer(key)?.as_str().map(str::to_owned))
         .collect();
     for key in ["/action/default_icon", "/icons"] {
-        if let Some(icons) = data.pointer(key).and_then(Value::as_object) {
-            named.extend(icons.values().filter_map(Value::as_str).map(str::to_owned));
+        if let Some(icons) = data.pointer(key) {
+            let names: Vec<&Value> = match icons {
+                Value::String(_) => vec![icons],
+                Value::Object(map) => map.values().collect(),
+                Value::Array(items) => items.iter().collect(),
+                _ => anyhow::bail!("invalid archived icon declaration {key}"),
+            };
+            for name in names {
+                named.push(
+                    name.as_str()
+                        .ok_or_else(|| anyhow::anyhow!("invalid archived icon path {key}"))?
+                        .to_owned(),
+                );
+            }
         }
     }
     let html = dir.join("setup.html");

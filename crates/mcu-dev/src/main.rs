@@ -12,6 +12,8 @@ mod inventory;
 mod macho;
 mod module_graph;
 mod package;
+mod predecessor_archive;
+mod predecessor_source;
 mod product_build;
 mod provenance;
 mod resources;
@@ -26,6 +28,7 @@ use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
 mcu-dev build-support [--prepare-previous REF]\n\
+mcu-dev verify-predecessor-archive REF APP RECEIPT\n\
 mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
 mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
@@ -80,6 +83,18 @@ fn run() -> Result<()> {
             if code != 0 {
                 std::process::exit(code);
             }
+            Ok(())
+        }
+        "verify-predecessor-archive" if rest.len() == 3 => {
+            let commit = provenance::comparison_commit(&root, &rest[0])?;
+            println!(
+                "{}",
+                predecessor_archive::verify(
+                    &commit,
+                    std::path::Path::new(&rest[1]),
+                    std::path::Path::new(&rest[2])
+                )?
+            );
             Ok(())
         }
         "build-support" => {

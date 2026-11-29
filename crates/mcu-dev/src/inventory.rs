@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fs, os::unix::fs::PermissionsExt, path::Path};
 
-const MANIFEST: &str = "Contents/Resources/rust-build-manifest.json";
+pub(super) const MANIFEST: &str = "Contents/Resources/rust-build-manifest.json";
 const SEAL: &str = "Contents/_CodeSignature/CodeResources";
 const STAPLER_TICKET: &str = "Contents/CodeResources";
 const REQUIRED: &[&str] = &[
@@ -282,6 +282,16 @@ fn problems(app: &Path, expected: &Value, sealed: bool, historical: bool) -> Res
 }
 
 pub fn files(app: &Path) -> Result<Value> {
+    Ok(Value::Array(file_rows(app, false)?))
+}
+pub(super) fn predecessor_files(app: &Path, resources: &Value) -> Result<Vec<Value>> {
+    let historical = resources.as_array().is_some_and(|rows| {
+        rows.iter()
+            .any(|r| r["path"] == crate::historical_inventory::HOST)
+    });
+    file_rows(app, historical)
+}
+fn file_rows(app: &Path, historical: bool) -> Result<Vec<Value>> {
     let mut receipts = Vec::new();
     for path in paths(app)? {
         receipts.push(file_receipt(
@@ -290,9 +300,14 @@ pub fn files(app: &Path) -> Result<Value> {
             if path == STAPLER_TICKET {
                 "stapler-ticket"
             } else {
-                role(&path).with_context(|| format!("unexpected package file {path}"))?
+                (if historical {
+                    crate::historical_inventory::role(&path).or_else(|| role(&path))
+                } else {
+                    role(&path)
+                })
+                .with_context(|| format!("unexpected package file {path}"))?
             },
         )?);
     }
-    Ok(Value::Array(receipts))
+    Ok(receipts)
 }

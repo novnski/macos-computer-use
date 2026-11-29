@@ -60,11 +60,29 @@ fn alias(root: &Path, source: &Path, dest: &str, origin: &str) -> Result<Value> 
     Ok(json!({"path":dest,"sha256":sha256(&data),"bytes":data.len(),"source":origin}))
 }
 
+fn target(m: &Value) -> Option<&'static str> {
+    (m["universal"] == true).then_some(if cfg!(target_arch = "aarch64") {
+        "aarch64-apple-darwin"
+    } else {
+        "x86_64-apple-darwin"
+    })
+}
+
 fn check_products(root: &Path, receipt: &Value, candidate: &Value) -> Result<()> {
     let products = receipt["products"]
         .as_array()
         .context("missing support products")?;
     let aliases = ["mcu-server", "mcu-gateway", "mcu-substitution-guard"];
+    let origins = [
+        "guarded-rust-build:mcu-dev",
+        "signed-bundle:mcu-server",
+        "signed-bundle:mcu-gateway",
+        "signed-bundle:mcu-substitution-guard",
+        "guarded-rust-build:examples/telemetry-probe",
+        "guarded-rust-build:examples/rm044_transport_fixture",
+        "guarded-rust-build:examples/owner_protocol_fixture",
+        "swift:native/Clipboard.swift",
+    ];
     let expected = [
         "dist/mcu-dev",
         "dist/mcu-server",
@@ -77,12 +95,18 @@ fn check_products(root: &Path, receipt: &Value, candidate: &Value) -> Result<()>
     ];
     ensure!(
         products.len() == expected.len()
+            && receipt["version"] == 1
+            && receipt["target"] == target(candidate).unwrap_or("native")
             && receipt["bundleBuildId"] == candidate["buildId"]
             && receipt["runtime"] == "rust"
             && receipt["developmentOnly"] == true,
         "support manifest does not describe this candidate"
     );
-    for (row, path) in products.iter().zip(expected) {
+    for ((row, path), origin) in products.iter().zip(expected).zip(origins) {
+        ensure!(
+            row["source"] == origin,
+            "incorrect support origin for {path}"
+        );
         ensure!(row["path"] == path, "unexpected support product for {path}");
         let file = root.join(path);
         let metadata = fs::symlink_metadata(&file)?;
@@ -94,6 +118,12 @@ fn check_products(root: &Path, receipt: &Value, candidate: &Value) -> Result<()>
         );
         let digest = sha256(&fs::read(file)?);
         ensure!(row["sha256"] == digest, "changed support product {path}");
+        if path == "dist/mcu-dev" {
+            ensure!(
+                sha256(&fs::read(root.join("target/debug/mcu-dev"))?) == digest,
+                "staged developer binary differs from its build"
+            );
+        }
         if let Some(name) = path.strip_prefix("dist/").filter(|n| aliases.contains(n)) {
             let relative = format!("Contents/MacOS/{name}");
             let declared = candidate["products"]
@@ -113,7 +143,7 @@ fn check_products(root: &Path, receipt: &Value, candidate: &Value) -> Result<()>
 fn staged(root: &Path, args: &[&str], log: Option<&Path>) -> Result<(i32, Value)> {
     let mut stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
-    let mut command = Command::new(root.join("scripts/mcu-dev"));
+    let mut command = Command::new(std::env::current_exe()?);
     command
         .current_dir(root)
         .args(args)
@@ -181,11 +211,15 @@ pub fn run(root: &Path, previous: Option<&str>) -> Result<i32> {
         .try_lock_shared()
         .context("product bundle is being promoted")?;
     let app = build.join(APP_NAME);
-    let manifest_path = app.join(upgrade_inputs::MANIFEST);
+    ensure!(
+        fs::symlink_metadata(&app)?.is_dir(),
+        "redirected product bundle"
+    );
+    let manifest_path = app.join(inventory::MANIFEST);
     let raw = fs::read(&manifest_path)?;
     let m: Value = serde_json::from_slice(&raw)?;
     inventory::verify_manifest_products(&m)?;
-    upgrade_inputs::verify_signature(&app)?;
+    crate::macho::verify_signature(&app)?;
     inventory::verify(&app, &m["resources"], true)?;
     let selection = upgrade_inputs::select(root, previous)?;
     let log = build.join("e2e-support-build.log");
@@ -198,15 +232,7 @@ pub fn run(root: &Path, previous: Option<&str>) -> Result<i32> {
         a
     } else {
         invalidate(root)?;
-        let target = if m["universal"] == true {
-            Some(if cfg!(target_arch = "aarch64") {
-                "aarch64-apple-darwin"
-            } else {
-                "x86_64-apple-darwin"
-            })
-        } else {
-            None
-        };
+        let target = target(&m);
         let mut args = vec!["build-fixtures", "--stage"];
         if let Some(t) = target {
             args.extend(["--target", t]);
@@ -262,6 +288,9 @@ pub fn run(root: &Path, previous: Option<&str>) -> Result<i32> {
         "Signed candidate changed during support preparation"
     );
     check_products(root, &receipt, &m)?;
+    if let Some(code) = build_process::cancellation() {
+        return Ok(code);
+    }
     publish(root, &receipt)?;
     let upgrade = &receipt["upgradeInputs"];
     if previous.is_some() {
