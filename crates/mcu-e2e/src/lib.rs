@@ -22,6 +22,7 @@ mod operator_host;
 pub mod operator_state;
 pub mod retained;
 pub mod scroll_routing;
+pub mod telemetry;
 pub mod vm_workflow_artifacts;
 pub mod workflow_coordinator;
 pub mod workflow_maintenance;
