@@ -53,21 +53,48 @@ enum Export {
     Map(IndexMap<String, Export>),
     Absent(()),
 }
-impl Export {
-    fn target(&self) -> Option<&str> {
+// A matched null blocks the export. An inapplicable condition allows the
+// resolver to examine the next declared condition.
+enum Choice<'a> {
+    File(&'a str),
+    Blocked,
+    Unmatched,
+}
+impl Choice<'_> {
+    fn path(self) -> Option<String> {
         match self {
-            Self::Path(p) => Some(p),
-            Self::Absent(()) => None,
-            Self::Sequence(list) => list.iter().find_map(Self::target),
-            Self::Map(map) => map
-                .iter()
-                .filter(|(k, _)| {
-                    matches!(
+            Self::File(p) => Some(p.to_owned()),
+            _ => None,
+        }
+    }
+}
+impl Export {
+    fn target(&self) -> Choice<'_> {
+        match self {
+            Self::Path(p) => Choice::File(p),
+            Self::Absent(()) => Choice::Blocked,
+            Self::Sequence(list) => {
+                for v in list {
+                    if let result @ Choice::File(_) = v.target() {
+                        return result;
+                    }
+                }
+                Choice::Blocked
+            }
+            Self::Map(map) => {
+                for (k, v) in map {
+                    if matches!(
                         k.as_str(),
                         "node-addons" | "node" | "require" | "module-sync" | "default"
-                    )
-                })
-                .find_map(|(_, v)| v.target()),
+                    ) {
+                        let result = v.target();
+                        if !matches!(result, Choice::Unmatched) {
+                            return result;
+                        }
+                    }
+                }
+                Choice::Unmatched
+            }
         }
     }
     fn resolve(&self, key: &str) -> Option<String> {
@@ -75,7 +102,7 @@ impl Export {
             && map.keys().any(|k| k.starts_with('.'))
         {
             if let Some(v) = map.get(key) {
-                return v.target().map(str::to_owned);
+                return v.target().path();
             }
             let (v, star) = map
                 .iter()
@@ -86,12 +113,9 @@ impl Export {
                 })
                 .max_by_key(|(size, _)| *size)?
                 .1;
-            return v.target().map(|s| s.replace('*', star));
+            return v.target().path().map(|s| s.replace('*', star));
         }
-        (key == ".")
-            .then(|| self.target())
-            .flatten()
-            .map(str::to_owned)
+        (key == ".").then(|| self.target().path()).flatten()
     }
 }
 #[derive(Deserialize, Default)]
@@ -99,34 +123,40 @@ struct Entry {
     main: Option<String>,
     exports: Option<Export>,
 }
-fn file_or_directory(path: &Path, depth: u8) -> Result<PathBuf> {
+fn file_or_directory(path: &Path, depth: u8) -> Result<Option<PathBuf>> {
     ensure!(depth < 8, "cyclic tool package entry point");
     if path.is_file() {
-        return executable(path);
+        return Ok(Some(path.to_owned()));
     }
     for ext in [".js", ".json", ".node"] {
         let mut p = path.as_os_str().to_owned();
         p.push(ext);
         let p = PathBuf::from(p);
         if p.is_file() {
-            return executable(&p);
+            return Ok(Some(p));
         }
     }
-    if path.is_dir() {
-        let manifest = path.join("package.json");
-        if manifest.is_file() {
-            let entry: Entry = serde_json::from_slice(&fs::read(manifest)?)?;
-            if let Some(main) = entry
-                .main
-                .filter(|s| !s.is_empty() && s != "." && s != "./")
-                && let Ok(p) = file_or_directory(&path.join(main), depth + 1)
-            {
-                return Ok(p);
-            }
-        }
-        return file_or_directory(&path.join("index"), depth + 1);
+    if !path.is_dir() {
+        return Ok(None);
     }
-    bail!("Missing BIOME_BINARY executable {}", path.display())
+    let manifest = path.join("package.json");
+    if manifest.is_file() {
+        let entry: Entry = serde_json::from_slice(&fs::read(manifest)?)?;
+        if let Some(main) = entry
+            .main
+            .filter(|s| !s.is_empty() && s != "." && s != "./")
+            && let Some(p) = file_or_directory(&path.join(main), depth + 1)?
+        {
+            return Ok(Some(p));
+        }
+    }
+    file_or_directory(&path.join("index"), depth + 1)
+}
+
+fn executable_at(path: &Path) -> Result<PathBuf> {
+    let p = file_or_directory(path, 0)?
+        .with_context(|| format!("Missing BIOME_BINARY executable {}", path.display()))?;
+    executable(&p)
 }
 fn override_path(from: &Path, spec: &str) -> Result<PathBuf> {
     let path = Path::new(spec);
@@ -136,7 +166,7 @@ fn override_path(from: &Path, spec: &str) -> Result<PathBuf> {
         || spec.starts_with("./")
         || spec.starts_with("../")
     {
-        return file_or_directory(&from.join(path), 0);
+        return executable_at(&from.join(path));
     }
     let count = if spec.starts_with('@') { 2 } else { 1 };
     let name = spec.split('/').take(count).collect::<Vec<_>>().join("/");
@@ -160,7 +190,7 @@ fn override_path(from: &Path, spec: &str) -> Result<PathBuf> {
         );
         return executable(&package.join(target));
     }
-    file_or_directory(&package.join(rest.trim_start_matches('/')), 0)
+    executable_at(&package.join(rest.trim_start_matches('/')))
 }
 pub(super) enum Tool {
     Typescript,
@@ -188,7 +218,17 @@ impl Tool {
         let entry = modules.join(".bin").join(bin_name);
         let dir = modules.join(wrapper);
         let shipped = dir.join(stock);
-        if entry.is_file() {
+        let present = match fs::symlink_metadata(&entry) {
+            Ok(_) => true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
+        if present {
+            ensure!(
+                entry.is_file(),
+                "Invalid installed executable {}",
+                entry.display()
+            );
             let same = shipped.is_file()
                 && (entry.canonicalize()? == shipped.canonicalize()?
                     || (fs::metadata(&entry)?.len() == fs::metadata(&shipped)?.len()
