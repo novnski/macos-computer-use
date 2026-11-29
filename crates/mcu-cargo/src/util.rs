@@ -8,7 +8,7 @@ use std::{
         fs::{OpenOptionsExt, PermissionsExt},
     },
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     sync::atomic::{AtomicU64, Ordering},
 };
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -45,28 +45,6 @@ pub(crate) fn which(name: &str) -> Option<PathBuf> {
             p.metadata()
                 .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         })
-}
-// Reuse the system's native JSON decoder for backend-specific metadata.
-pub(crate) fn field(json: &[u8], key: &str, ty: &str) -> Result<String> {
-    let mut child = Command::new("/usr/bin/plutil")
-        .args(["-extract", key, "raw", "-expect", ty, "-o", "-", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut input = child.stdin.take().ok_or("missing plutil stdin")?;
-    let write = input.write_all(json);
-    drop(input);
-    let out = child.wait_with_output()?;
-    require(
-        out.status.success(),
-        format!(
-            "invalid backend JSON field {key}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ),
-    )?;
-    write?;
-    line(out.stdout)
 }
 // CommonCrypto is provided by libSystem on macOS. All inputs here are paths or fixed source files.
 pub(crate) fn sha(data: &[u8]) -> Result<String> {

@@ -11,6 +11,18 @@ use std::{
     time::Duration,
 };
 
+// Decode only the typed fields used by the guard. Supervise the platform decoder
+// like Cargo and mbx; a stalled process must not hold the queue indefinitely.
+fn field(bytes: &[u8], key: &str, ty: &str) -> Result<String> {
+    let tmp = util::Scratch::new(&env::temp_dir())?;
+    let input = tmp.0.join("metadata.json");
+    std::fs::write(&input, bytes)?;
+    util::line(crate::process::helper(
+        Command::new("/usr/bin/plutil")
+            .args(["-extract", key, "raw", "-expect", ty, "-o", "-"])
+            .arg(input),
+    )?)
+}
 pub struct Policy {
     pub stores: Stores,
     pub wait: Duration,
@@ -216,8 +228,7 @@ impl Policy {
                 "1",
                 "--locked",
             ])))?;
-            let project =
-                util::resolved(Path::new(&util::field(&data, "build_directory", "string")?))?;
+            let project = util::resolved(Path::new(&field(&data, "build_directory", "string")?))?;
             util::require(
                 project.starts_with(&p.stores.shared),
                 format!(
@@ -238,12 +249,12 @@ impl Policy {
         let data = crate::process::helper(
             self.configure(Command::new(mbx).args(["cache", "stats", "--json"])),
         )?;
-        let store = util::field(&data, "store", "string")?;
+        let store = field(&data, "store", "string")?;
         util::require(
             util::resolved(Path::new(&store))? == self.stores.cache.join("actions"),
             "Unexpected mbx store or size accounting",
         )?;
-        Ok(util::field(&data, "total_bytes", "integer")?.parse()?)
+        Ok(field(&data, "total_bytes", "integer")?.parse()?)
     }
     pub fn collect(&self, force: bool) -> Result<()> {
         let Some(mbx) = &self.mbx else {

@@ -47,11 +47,14 @@ const _: () = assert!(
         && std::mem::offset_of!(Dirent, name) == 21
 );
 unsafe extern "C" {
+    #[cfg_attr(target_arch = "x86_64", link_name = "fdopendir$INODE64")]
     fn fdopendir(fd: c_int) -> *mut c_void;
+    #[cfg_attr(target_arch = "x86_64", link_name = "readdir$INODE64")]
     fn readdir(dir: *mut c_void) -> *const Dirent;
     fn closedir(dir: *mut c_void) -> c_int;
     fn __error() -> *mut c_int;
     fn openat(fd: c_int, name: *const c_char, flags: c_int, ...) -> c_int;
+    #[cfg_attr(target_arch = "x86_64", link_name = "fstatat$INODE64")]
     fn fstatat(fd: c_int, name: *const c_char, stat: *mut Stat, flags: c_int) -> c_int;
 }
 const OPEN_DIR: i32 = 0x100000 | 0x100 | 0x1000000; // O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
