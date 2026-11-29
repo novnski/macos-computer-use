@@ -182,7 +182,13 @@ fn run() -> Result<()> {
                 Ok(())
             }
         }
-        "preparation" if rest.len() == 1 => preparation::run(&root, &rest[0]),
+        "preparation" if rest.len() == 1 => {
+            let result = preparation::run(&root, &rest[0]);
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            result
+        }
         "plan" => {
             let plan = selection::select(&root, &rest)?;
             println!("{}", serde_json::to_string_pretty(&plan)?);

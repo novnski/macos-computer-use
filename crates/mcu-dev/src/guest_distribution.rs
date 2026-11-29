@@ -31,7 +31,7 @@ fn guest(seconds: &str) -> Command {
     command
 }
 
-fn managed_session(session: &Path) -> Result<()> {
+pub(super) fn leased_session(session: &Path) -> Result<()> {
     let state = env::home_dir()
         .context("missing home directory")?
         .join("Library/Caches/mcu-vm");
@@ -59,6 +59,10 @@ fn managed_session(session: &Path) -> Result<()> {
                 == Some(state.join("sessions").canonicalize()?.as_path()),
         "expected a managed session directory"
     );
+    Ok(())
+}
+fn managed_session(session: &Path) -> Result<()> {
+    leased_session(session)?;
     ensure!(
         !session.join("native-distribution.json").try_exists()?
             && !session

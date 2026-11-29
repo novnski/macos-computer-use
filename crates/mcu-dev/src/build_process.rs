@@ -57,6 +57,13 @@ pub fn install_signals() -> Result<()> {
 }
 
 pub fn run(command: &mut Command) -> Result<i32> {
+    run_bounded(command, None)
+}
+
+pub(super) fn run_bounded(
+    command: &mut Command,
+    limit: Option<(Duration, [&std::fs::File; 2])>,
+) -> Result<i32> {
     let signal = INTERRUPTED.load(SeqCst);
     if signal != 0 {
         return Ok(128 + signal);
@@ -71,7 +78,36 @@ pub fn run(command: &mut Command) -> Result<i32> {
     if signal != 0 {
         interrupt(signal);
     } // Cancellation raced with spawn.
-    let status = child.wait();
+    let mut refused = None;
+    let status = if let Some((limit, outputs)) = limit {
+        let end = Instant::now() + limit;
+        loop {
+            match child.try_wait() {
+                Ok(Some(s)) => break Ok(s),
+                Err(e) => break Err(e),
+                Ok(None) => {}
+            }
+            refused = if Instant::now() >= end {
+                Some("timed out")
+            } else if outputs
+                .iter()
+                .any(|f| f.metadata().map_or(true, |m| m.len() > 1024 * 1024))
+            {
+                Some("exceeded its output limit")
+            } else {
+                None
+            };
+            if refused.is_some() {
+                unsafe {
+                    libc::kill(-group, libc::SIGKILL);
+                }
+                break child.wait();
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    } else {
+        child.wait()
+    };
     let signal = INTERRUPTED.load(SeqCst);
     if signal != 0 {
         // The leader may exit before its compiler finishes handling TERM.
@@ -87,6 +123,12 @@ pub fn run(command: &mut Command) -> Result<i32> {
     GROUP.store(0, SeqCst);
     unsafe {
         libc::alarm(0);
+    }
+    if let Some(reason) = refused {
+        anyhow::bail!(
+            "{} version probe {reason}",
+            command.get_program().to_string_lossy()
+        );
     }
     let status = status?;
     Ok(if signal != 0 {

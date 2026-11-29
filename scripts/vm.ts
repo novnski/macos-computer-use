@@ -196,6 +196,7 @@ if (action === "help" || action === "--help") {
             directory,
             sourceDigest: source.digest,
             bun: Bun.version,
+            architecture: process.arch,
             ...extra,
           }),
         ]),

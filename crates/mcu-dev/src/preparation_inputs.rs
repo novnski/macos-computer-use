@@ -5,14 +5,10 @@ use sha2::{Digest, Sha256};
 use std::{
     env, fs,
     io::{self, Read},
-    os::unix::{
-        fs::{MetadataExt, OpenOptionsExt},
-        process::CommandExt,
-    },
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Component, Path, PathBuf},
     process::{Command, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -89,30 +85,39 @@ pub(super) fn file_hash(path: &Path, follow: bool) -> Result<(String, u32)> {
 pub(super) fn version(root: &Path, command: &str, args: &[&str]) -> Result<String> {
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
-    let mut child = Command::new(command)
-        .current_dir(root)
+    let mut cmd = Command::new(command);
+    cmd.current_dir(root)
         .args(args)
-        .process_group(0)
         .stdin(Stdio::null())
         .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?)
-        .spawn()
-        .with_context(|| format!("start {command} {args:?}"))?;
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            // This probe has a private process group, including wrappers that spawn a compiler.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
+        .stderr(stderr.try_clone()?);
+    // Bound writes between polls as well as after exit, including the unused stream.
+    use std::os::unix::process::CommandExt;
+    unsafe {
+        cmd.pre_exec(|| {
+            let mut limit = libc::rlimit {
+                rlim_cur: 0,
+                rlim_max: 0,
+            };
+            if libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit) != 0 {
+                return Err(io::Error::last_os_error());
             }
-            child.wait()?;
-            bail!("{command} version probe timed out");
-        }
-        thread::sleep(Duration::from_millis(5));
-    };
+            limit.rlim_cur = limit.rlim_cur.min(1024 * 1024 + 1);
+            limit.rlim_max = limit.rlim_cur;
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let status = crate::build_process::run_bounded(
+        &mut cmd,
+        Some((Duration::from_secs(30), [&stdout, &stderr])),
+    )?;
+    ensure!(
+        stdout.metadata()?.len() <= 1024 * 1024 && stderr.metadata()?.len() <= 1024 * 1024,
+        "oversized version result"
+    );
     use std::io::Seek;
     let read = |mut f: fs::File| -> Result<String> {
         f.rewind()?;
@@ -125,7 +130,7 @@ pub(super) fn version(root: &Path, command: &str, args: &[&str]) -> Result<Strin
         Ok(s.trim().to_owned())
     };
     ensure!(
-        status.success(),
+        status == 0,
         "{command} {args:?} failed ({status}): {}",
         read(stderr)?
     );
@@ -215,12 +220,12 @@ pub(super) fn dependencies(root: &Path) -> Result<String> {
     }
     Ok(hex::encode(hash.finalize()))
 }
-pub(super) fn tools(root: &Path, bun: &str) -> Result<String> {
+pub(super) fn tools(root: &Path, bun: &str, architecture: &str) -> Result<String> {
     #[derive(Serialize)]
     struct Toolchain<'a> {
         bun: &'a str,
         platform: &'static str,
-        architecture: &'static str,
+        architecture: &'a str,
         node: String,
         rust: String,
         cargo: String,
@@ -241,11 +246,10 @@ pub(super) fn tools(root: &Path, bun: &str) -> Result<String> {
     .into_iter()
     .map(|name| (name, env::var(name).ok()))
     .collect();
-    let architecture = match env::consts::ARCH {
-        "aarch64" => "arm64",
-        "x86_64" => "x64",
-        a => a,
-    };
+    ensure!(
+        matches!(architecture, "arm64" | "x64"),
+        "invalid coordinator architecture"
+    );
     digest(&Toolchain {
         bun,
         platform: "darwin",
@@ -256,9 +260,9 @@ pub(super) fn tools(root: &Path, bun: &str) -> Result<String> {
         environment,
     })
 }
-pub(super) fn collect(root: &Path, bun: &str) -> Result<Inputs> {
+pub(super) fn collect(root: &Path, bun: &str, architecture: &str) -> Result<Inputs> {
     Ok(Inputs {
         dependencies_digest: dependencies(root)?,
-        tools_digest: tools(root, bun)?,
+        tools_digest: tools(root, bun, architecture)?,
     })
 }

@@ -256,6 +256,7 @@ fn publish(dir: &Path, c: &Capture, receipt: Option<&Prepared>) -> Result<()> {
     }
     let mut created = Vec::new();
     for (dest, tmp) in ready {
+        let meta = tmp.as_file().metadata()?;
         if let Err(e) = tmp.persist_noclobber(&dest) {
             for (p, dev, ino) in created {
                 if fs::symlink_metadata(&p).is_ok_and(|m| m.dev() == dev && m.ino() == ino) {
@@ -264,7 +265,6 @@ fn publish(dir: &Path, c: &Capture, receipt: Option<&Prepared>) -> Result<()> {
             }
             return Err(e.into());
         }
-        let meta = fs::symlink_metadata(&dest)?;
         created.push((dest, meta.dev(), meta.ino()));
     }
     Ok(())
@@ -284,7 +284,13 @@ fn seal(root: &Path, dir: &Path, source: &str, bun: &str, data: &Value) -> Resul
     }
     let before: Inputs = serde_json::from_value(data["inputs"].clone())?;
     let c = capture(root, source, bun)?;
-    let current = inputs::collect(root, bun)?;
+    let current = inputs::collect(
+        root,
+        bun,
+        data["architecture"]
+            .as_str()
+            .context("missing coordinator architecture")?,
+    )?;
     ensure!(
         current == before,
         "Dependencies/toolchain changed during preparation"
@@ -303,7 +309,14 @@ fn seal(root: &Path, dir: &Path, source: &str, bun: &str, data: &Value) -> Resul
         path: dir.join(RECEIPT),
     })
 }
-fn reuse(root: &Path, dir: &Path, source: &str, bun: &str, path: &Path) -> Result<Success> {
+fn reuse(
+    root: &Path,
+    dir: &Path,
+    source: &str,
+    bun: &str,
+    path: &Path,
+    architecture: &str,
+) -> Result<Success> {
     let bytes = regular_bytes(path, Some(64 * 1024))?;
     let r: Prepared = serde_json::from_slice(&bytes)
         .context("Prepared receipt is invalid or belongs to another checkout")?;
@@ -324,7 +337,7 @@ fn reuse(root: &Path, dir: &Path, source: &str, bun: &str, path: &Path) -> Resul
         );
     }
     ensure!(
-        inputs::tools(root, bun)? == r.inputs.tools_digest,
+        inputs::tools(root, bun, architecture)? == r.inputs.tools_digest,
         "Toolchain/configuration changed since preparation"
     );
     ensure!(
@@ -344,9 +357,23 @@ fn reuse(root: &Path, dir: &Path, source: &str, bun: &str, path: &Path) -> Resul
     })
 }
 fn last(dir: &Path) -> Result<Value> {
+    crate::guest_distribution::leased_session(dir)?;
     let path = dir.join("result.json");
     let raw = regular_bytes(&path, None)?;
     let result: Value = serde_json::from_slice(&raw)?;
+    ensure!(
+        result["vm"] == "mcu-macos-27"
+            && result["action"].as_str().is_some_and(|s| !s.is_empty())
+            && matches!(result["outcome"].as_str(), Some("failed" | "passed"))
+            && result
+                .pointer("/source/digest")
+                .and_then(Value::as_str)
+                .is_some_and(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
+            && result["suites"]
+                .as_array()
+                .is_some_and(|s| s.iter().all(Value::is_string)),
+        "Invalid VM session result"
+    );
     let summary = json!({"vm":result["vm"],"action":result["action"],"outcome":result["outcome"],"sourceDigest":result["source"]["digest"],"suites":result["suites"]});
     let state = env::home_dir()
         .context("missing home directory")?
@@ -362,6 +389,7 @@ fn last(dir: &Path) -> Result<Value> {
     Ok(Value::Null)
 }
 pub(super) fn run(root: &Path, operation: &str) -> Result<()> {
+    crate::build_process::install_signals()?;
     let data: Value = serde_json::from_reader(io::stdin().lock())?;
     let string = |k: &str| {
         data[k]
@@ -369,7 +397,11 @@ pub(super) fn run(root: &Path, operation: &str) -> Result<()> {
             .with_context(|| format!("missing preparation {k}"))
     };
     let value = match operation {
-        "inputs" => serde_json::to_string(&inputs::collect(root, string("bun")?)?)?,
+        "inputs" => serde_json::to_string(&inputs::collect(
+            root,
+            string("bun")?,
+            string("architecture")?,
+        )?)?,
         "capture" | "seal" | "reuse" | "last-result" => {
             let dir = Path::new(string("directory")?);
             physical_directory(dir)?;
@@ -387,6 +419,7 @@ pub(super) fn run(root: &Path, operation: &str) -> Result<()> {
                         source,
                         bun,
                         Path::new(string("path")?),
+                        string("architecture")?,
                     )?)?,
                     _ => {
                         let c = capture(root, source, bun)?;
