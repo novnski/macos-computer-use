@@ -1,7 +1,7 @@
 // Benchmark runner: all families use ONE canonical macOS 27 VM, sequentially.
 // Use bun run vm bench 27 --suite <family> --max-usd <cap> --approved.
 // See docs/features/reusable-vm.md. UTM base/episode cloning is retired.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -40,12 +40,8 @@ import {
   setupOsworld,
   unsupportedTasks,
 } from "./lib/osworld.js";
+import { offlineNative } from "./lib/offline-native.js";
 import { benchmarkBuild } from "./lib/product.js";
-import {
-  benchmarkFamily,
-  spendCommand,
-  tasksCommand,
-} from "./lib/runner-commands.js";
 import { benchmarkLedgerPath, readLedger } from "./lib/spend.js";
 import {
   excludedTasks,
@@ -237,7 +233,10 @@ if (command === "keygen") {
   const { selected, skipped } = selectTasks(
     await loadMacArena(resolve(root, "eval/vendor/MacArena")),
     {
-      family: benchmarkFamily(suite),
+      family: offlineNative<string>("eval-family", {
+        operation: "family",
+        suite,
+      }),
       excluded: await excludedTasks(root),
       // OSWorld-port tasks the harness runs but that cannot pass on this image (eval/osworld/unsupported.json).
       unsupported: await unsupportedTasks(root),
@@ -348,10 +347,16 @@ if (command === "keygen") {
     allowTool: (name) =>
       !(flag("exclude-tools")?.split(",") ?? []).includes(name),
   });
-} else if (command === "tasks") {
-  await tasksCommand(root, flag);
-} else if (command === "spend") {
-  await spendCommand(argv, flag);
+} else if (command === "tasks" || command === "spend") {
+  // Read-only: the developer driver reads the arguments and prints the result itself.
+  process.exitCode =
+    spawnSync(
+      resolve(root, "scripts/mcu-dev"),
+      ["eval-runner", root, ...argv],
+      {
+        stdio: "inherit",
+      },
+    ).status ?? 1;
 } else if (command === "lab") {
   // Family names alias the same disk; deduplicate them for up/down/sync/reset/status.
   const labArguments = argv.slice(1);
