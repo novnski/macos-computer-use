@@ -1,0 +1,264 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "4b24b21e5aa608419256fd4432686393bd6541dd",
+  "nativeOwner": "mcu-e2e::ax_text via mcu-dev e2e SUITE",
+  "retainedOrdinarySuites": [
+    "rust-values",
+    "rust-insert-text"
+  ],
+  "parkedExplicitCommand": "rust-select-text",
+  "controlInputHashes": {
+    "e2e/BatchFixture.swift": "27b3763178b69f044986580fe8a1311c43f1ddaff19cb934100dc14cae046e9f",
+    "e2e/NativeActionsFixture.swift": "f698c990d0ad6b051ec70018b48e1c21e79e8461c3e5b9b707a610d6f20b06c6",
+    "e2e/RustReadBudgetFixture.swift": "2b858f2924c590aa699a6379bde43570180a81575d5dc68695adad014c974dd7",
+    "e2e/focus-guard.ts": "34ffdaa38b85b9bcbb422123c2b2345509a1b4640a18fbf7f9aec90f6ce15348",
+    "e2e/rust-environment.ts": "202052ec5360038c402dd878fc7b2b379877c4f8c661452479ecbb9b588303d4",
+    "e2e/rust-insert-text.ts": "dea3402dac80334b41d5abacccdffa540066b5f0f853cbc9da1e0bb24aadcafe",
+    "e2e/rust-observation-result.ts": "b87a69d48dc81278b5b2516345286f547241109582c2862cac1c8ca54161f655",
+    "e2e/rust-select-text.ts": "50cdb460413ad525ff3e00002e05b810fe4d940d552c5f79ff7636a11c9ddc86",
+    "e2e/rust-values.ts": "7cb3a3607ddc3422175ebaa07fddec89f05d50336c1a3e6a3fea17d03de185b9",
+    "e2e/sign.ts": "fd891c787e579803f7d5a07d968be3b5b040314a8d45890405ddaf8f9f6da45b",
+    "scripts/product-entrypoints.ts": "f2ca6a57f4fc943930f6a1de286dc8213d244de74cccd9648681d64d149bf81f"
+  },
+  "fixture": {
+    "source": "e2e/NativeActionsFixture.swift",
+    "caller": "mcu-e2e/src/ax_fixture.rs::Lab::launch",
+    "role": "Independent compiled AppKit/WebKit observer. All three runners read its persisted JSON, keep the fixture in the background and check user focus. The positive fixture bytes are identical to the fixed baseline."
+  },
+  "guest": {
+    "name": "mcu-macos-27",
+    "sourceDigest": "e42ae6b1b366e4a4617859f867504864c9a62fde00628b688592c11f5cb0ee98",
+    "commit": "4b24b21e5aa608419256fd4432686393bd6541dd",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "developerBinarySha256": "66cce71735166017663901f1c06d24d9b014c327a233591888aff49eddffa540",
+    "controlArchiveSha256": "b1505cbf198ec9a38734182c596c78de0266cb3360750d7d990ee1bc6c0e4d2a",
+    "harnessSha256": "6af6f7ce270602d7df3d53074b7f9ed59099fe98f68ebf13e28b38512b49ae84",
+    "exchange": "compact-ax-text-1ZIEfWxp",
+    "exportManifestSha256": "ca37ee43da598f59ad6f911d2ffe24054efbb2c70e17daed29311a410092144c"
+  },
+  "hostPreparation": {
+    "steps": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "resultSha256": "a6ceacd5b303951482dfef8753ca77d698b82306b9e427f942faf7d276eea252",
+    "preparedSha256": "047f1a987327689bcb806a7f7f81bb1842df012eaaaeec6160aaf3acd7297721"
+  },
+  "pairedResults": {
+    "rust-values": {
+      "category": "ordinary",
+      "readback": {
+        "receiptFields": [
+          "fixture",
+          "fixturePid",
+          "observation",
+          "outcome",
+          "traceEvents"
+        ],
+        "finalValue": "Keep this text",
+        "selectionRanges": {},
+        "refusals": {},
+        "foreground": false,
+        "secureUnchanged": true,
+        "traceSpans": {
+          "engine.observation_published/success": 1,
+          "engine.observe/success": 1,
+          "engine.session_connected/success": 1,
+          "engine.session_disconnected/success": 1
+        }
+      },
+      "receipts": {
+        "control": {
+          "report": "2fda158c34cc45bbd00ec6da9955cc22d8c468bf3cc1825e8ac4a5bd0fa1ac6f",
+          "independentState": "7f6acd46e3c77c5f9f0c883fd45abe66405f7c697c185241af88acb8c8648250",
+          "trace": "67e7092bac004f46fe88ed0a237ddae87fe7de76c99ab75b6c8f82ec77de67ac",
+          "negativeFixtureState": "7062d6db27aeaf4eabb4645b3f276c373707c91dcfdc092fda4691ea1a76ea42",
+          "negativeExit": 1
+        },
+        "native": {
+          "report": "e718921a01d3c92afe611d267454f322b7711adb0715f56d2e278df3cbfa6c8a",
+          "independentState": "ddd3a36addbd61d34aa669ba4d40d0c21f0f000b764cb7c109da5c85555e6c2f",
+          "trace": "06c87544a3f6d990fc87296704f30935ab51119c42b01a1fc123244b6acd935d",
+          "negativeFixtureState": "45888634bea34f685c6fe92586614a3db50144670cb6f97c09d848356c126d8c",
+          "negativeExit": 1
+        }
+      }
+    },
+    "rust-select-text": {
+      "category": "parked, explicit developer command",
+      "readback": {
+        "receiptFields": [
+          "ambiguousRefusal",
+          "fixture",
+          "fixturePid",
+          "observation",
+          "outcome",
+          "replayText",
+          "secureRefusal",
+          "selectedB",
+          "selectedEmoji",
+          "setResult",
+          "traceEvents"
+        ],
+        "finalValue": "A\ud83d\ude42B\ud83d\ude42C",
+        "selectionRanges": {
+          "selectedB": [
+            "A\ud83d\ude42B\ud83d\ude42C",
+            3,
+            1
+          ],
+          "selectedEmoji": [
+            "A\ud83d\ude42B\ud83d\ude42C",
+            1,
+            2
+          ]
+        },
+        "refusals": {
+          "secureRefusal": "secure_field",
+          "ambiguousRefusal": "ambiguous_text",
+          "replayText": "stale_observation"
+        },
+        "foreground": false,
+        "secureUnchanged": true,
+        "traceSpans": {
+          "engine.observation_published/success": 1,
+          "engine.observe/success": 1,
+          "engine.select_text/refused": 3,
+          "engine.select_text/success": 2,
+          "engine.session_connected/success": 1,
+          "engine.session_disconnected/success": 1,
+          "engine.set_value/success": 1
+        }
+      },
+      "receipts": {
+        "control": {
+          "report": "6e83225ceccb7956ff2aaa4c6358715092eb8083b1d414471073e0cdc1211dcb",
+          "independentState": "afc8dd16568b3334462b0ce25802ff74189b6a401ed12fe0210234c0a480cc38",
+          "trace": "10272da165968e1051a2584fffe482b801087ee5ff478ba33247f4b0a156317b",
+          "negativeFixtureState": "4ce7af7f41e65417ae450e1e97e1bc318a28b85bdd821df8ba19aca91e153920",
+          "negativeExit": 1
+        },
+        "native": {
+          "report": "aa2789d7af1bb7dc29b2e7fec8f0c06a8fcc55c2db9b9fee36d372b25a4f9bd3",
+          "independentState": "517854a91ee094142218b4580fe595abc648731ba5e146171bbd7a39acb0aa78",
+          "trace": "f7348bfc18b513bd16fbd0c78c561c743bb1360707a96a3bf22b0207b704168f",
+          "negativeFixtureState": "a8f28457586a3f46145e5fe290d84536f5aebb0bdb66ed0cf0ebcbeb679e85d4",
+          "negativeExit": 1
+        }
+      }
+    },
+    "rust-insert-text": {
+      "category": "ordinary",
+      "readback": {
+        "receiptFields": [
+          "firstInsert",
+          "fixture",
+          "fixturePid",
+          "observation",
+          "outcome",
+          "replayText",
+          "secondInsert",
+          "secureRefusal",
+          "selectionResult",
+          "traceEvents"
+        ],
+        "finalValue": "Keep \u03a9\ud83d\ude42! this text",
+        "selectionRanges": {
+          "selectionResult": [
+            "Keep this text",
+            4,
+            0
+          ],
+          "firstInsert": [
+            "Keep \u03a9\ud83d\ude42 this text",
+            8,
+            0
+          ],
+          "secondInsert": [
+            "Keep \u03a9\ud83d\ude42! this text",
+            9,
+            0
+          ]
+        },
+        "refusals": {
+          "secureRefusal": "secure_field",
+          "replayText": "stale_observation"
+        },
+        "foreground": false,
+        "secureUnchanged": true,
+        "traceSpans": {
+          "engine.insert_text/refused": 2,
+          "engine.insert_text/success": 2,
+          "engine.observation_published/success": 1,
+          "engine.observe/success": 1,
+          "engine.select_text/success": 1,
+          "engine.session_connected/success": 1,
+          "engine.session_disconnected/success": 1
+        }
+      },
+      "receipts": {
+        "control": {
+          "report": "8b752d63b69c8e6f0af7b2949ef64499524f29d3ef83f1c61f351736541a62d3",
+          "independentState": "9657dc507e31e2dc92e2a0c7f7611b4bbcacda7e51d37b6d9549a85dc1e69131",
+          "trace": "9ef22735e80ea64ae335b04f7f3ea06fb64495157759bbd7051075b55fc6831c",
+          "negativeFixtureState": "31acf2a1cd81551495d11ea08ff9b4be544588df96ad1a100c777facc8add458",
+          "negativeExit": 1
+        },
+        "native": {
+          "report": "7694aa3f5cedc95580398c188f488e8be9b7baea2e115484c400308d9a0a376e",
+          "independentState": "53a03d2648c092e39f21381dd0d369d727cce39d3f8a65a86b745ff961c269ea",
+          "trace": "33527ec1761c963fe4f7d6a97f1cf1e3f1b8aced0d68af85de6ee723036fc34d",
+          "negativeFixtureState": "93ae60ba85eb7b01dba912643966b2203db511c8083469b7b650a2f09a90db0e",
+          "negativeExit": 1
+        }
+      }
+    }
+  },
+  "sharedConsumerResults": {
+    "rust-press": {
+      "receiptSha256": "d5270b6a3194e6b51d52005db28e41e34116b8f4c971ad37e6fe084e8b852626"
+    },
+    "rust-actions": {
+      "receiptSha256": "b5968fe6170a98823facb1bd40729557965e81603fd3b10efc82819c17f747ba"
+    },
+    "rust-read-budget": {
+      "receiptSha256": "d0add9183d5618808ad9d1d41254cbff0b4c026522a4d7b6b5a5d8e5bb636589"
+    },
+    "verify-plan": {
+      "receiptSha256": "63344232325dd7574ce267a771d9ca3c9998e888fd8903ad8abc54be8767710c",
+      "checks": 37
+    }
+  },
+  "negativeControl": "Each frozen and native runner repeated its full operation sequence against the same fixture with its independent secureUnchanged report forced false. All six failed after reaching the expected final plain field value.",
+  "nativeEnvironment": "The native phase removed the original E2E sources and dependency directory from the staged search locations. Node, npm, Bun and tsc were absent from the executable search path. The outer guest transport used Bun.",
+  "reproduce": [
+    "./scripts/mcu-dev e2e SUITE inside the configured macOS 27 verification guest",
+    "bun run vm prepare",
+    "bun run vm verify --prepared RECEIPT --suite rust-values --suite rust-insert-text",
+    "bun run vm verify --prepared RECEIPT --suite rust-select-text for the parked named command",
+    "From the implementation checkout, build control.tar.gz with workspace/artifacts/mcu-compact-rust-migration/ax-text/inputs.py. Use cases-7db508e5.sh with its exact commit and cases.sh with the corrected commit, through runner/run.sh with the respective built apps. The two guest exchanges each retain their exact replay script, cases.sh, input hashes and export manifest."
+  ],
+  "fixtureCommandHandoff": {
+    "result": {
+      "outcome": "passed",
+      "incompleteVisibleCommandConsumed": true,
+      "modeAfterLateWrite": "normal",
+      "modeAfterAtomicPublication": "slow",
+      "background": true
+    },
+    "receiptSha256": "b82599c2dfbf96136dca16ffb5b93b4dd3753bef41b4df25cf53317e7c5ea9ad",
+    "scope": "The fixture consumes the command immediately on appearance. Rust publishes the completed bytes by rename in the same directory, retaining the original wait limits."
+  },
+  "frozenGuest": {
+    "commit": "7db508e5c53f2e2ee794ded13d5c39fcc838965c",
+    "sourceDigest": "50eaf725690c760f30c74b4bf7ab8c2aba2f5ecffef0db17411e3770c7aa6efb",
+    "exchange": "compact-ax-text-ZHv3MDCd",
+    "exportManifestSha256": "c44afe963fceb5cc52d52ce1fc63b44f9481e4ba6955776d39e211a1ae7a7ca8",
+    "harnessSha256": "6e28a002073867953e833c769b86c1c00998f70a9148756d1b674dbfa7b79825",
+    "samePackagedServer": true,
+    "runOutcome": "The six text pairs had the expected exits and the shared read-budget check timed out waiting for the slow mode. Its failed receipt is preserved. The corrected candidate reran all native cases, shared consumers, and the independent publication control."
+  }
+}
