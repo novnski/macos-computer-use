@@ -3,6 +3,7 @@ members = [
   "crates/mcu-app",
   "crates/mcu-cli",
   "crates/mcu-dev",
+  "crates/mcu-e2e",
   "crates/mcu-engine",
   "crates/mcu-gateway",
   "crates/mcu-image",

@@ -72,6 +72,8 @@ fn check(graph: &Graph) -> Result<()> {
                 if dep == root
                     || (dep == "mcu-engine" && ENGINE_INDEPENDENT.contains(&root.as_str()))
                     || (dep == "mcu-dev" && root != "mcu-dev")
+                    || (dep == "mcu-e2e" && root != "mcu-dev")
+                    || (root == "mcu-e2e" && dep == "mcu-engine")
                 {
                     bail!("forbidden workspace dependency: {}", next.join(" -> "));
                 }

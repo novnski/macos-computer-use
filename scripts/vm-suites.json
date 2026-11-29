@@ -56,7 +56,7 @@
     ["rust-operator-ui", "bun e2e/rust-operator-ui.ts"],
     ["rust-distribution-installers", "bun e2e/rust-distribution-installers.ts"],
     ["rust-distribution-package", "bun e2e/rust-distribution-package.ts"],
-    ["rust-foundation", "bun e2e/rust-foundation.ts"],
+    ["rust-foundation", "./dist/mcu-dev e2e rust-foundation"],
     [
       "native-interaction-loop",
       "bun e2e/rust-production.ts --measure-interaction",
@@ -217,6 +217,7 @@
     ]
   ],
   "crateSuites": {
+    "mcu-e2e": ["rust-foundation", "native-distribution"],
     "mcu-gateway": ["gateway"],
     "mcu-image": ["native-distribution", "rust-display-capture"],
     "mcu-protocol": ["rust-engine-ipc", "gateway"],

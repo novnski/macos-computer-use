@@ -1,0 +1,12 @@
+[package]
+name = "mcu-e2e"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+regex = "1"
+serde_json.workspace = true
+tempfile = "3"

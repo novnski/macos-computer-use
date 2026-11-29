@@ -8,7 +8,6 @@ mod guest_distribution;
 mod interaction;
 mod inventory;
 mod macho;
-mod mcp;
 mod module_graph;
 mod package;
 mod provenance;
@@ -30,6 +29,7 @@ mcu-dev check-installed-worker --app PATH\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
+mcu-dev e2e rust-foundation\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
@@ -150,6 +150,7 @@ fn run() -> Result<()> {
                 std::path::Path::new(&rest[3]),
             )
         }
+        "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {
             verify_native::run(&root, std::path::Path::new(&rest[1]))
         }

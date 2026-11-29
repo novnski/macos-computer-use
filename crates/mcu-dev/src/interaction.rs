@@ -1,6 +1,6 @@
 //! One fixture, one public click per trial. A failed or uncertain action is never retried.
-use crate::mcp::{Mcp, tool_payload};
 use anyhow::{Context, Result, ensure};
+use mcu_e2e::mcp::{Mcp, tool_payload};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{

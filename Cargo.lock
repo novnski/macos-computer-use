@@ -2834,12 +2834,23 @@ dependencies = [
  "anyhow",
  "chrono",
  "hex",
+ "mcu-e2e",
  "proc-macro2",
  "regex",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "syn 2.0.119",
+ "tempfile",
+]
+
+[[package]]
+name = "mcu-e2e"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "regex",
+ "serde_json",
  "tempfile",
 ]
 

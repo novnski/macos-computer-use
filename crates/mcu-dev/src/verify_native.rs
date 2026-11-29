@@ -1,6 +1,6 @@
 //! Verify the signed candidate through its CLI, scripting helper, public catalog, and MCP wire.
 //! Fail on missing package evidence, incomplete native catalogs, or an executable JavaScript route.
-use crate::mcp::{Mcp, tool_payload};
+use mcu_e2e::mcp::{Mcp, tool_payload};
 use std::{
     collections::BTreeSet,
     env, fs,

@@ -10,7 +10,8 @@ stamp="$project/target/debug/.mcu-dev-inputs"
 inputs() (
     cd "$project"
     /usr/bin/shasum -a 256 Cargo.toml Cargo.lock rust-toolchain.toml package.json scripts/vm-suites.json \
-        crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs
+        crates/mcu-dev/Cargo.toml crates/mcu-dev/src/*.rs \
+        crates/mcu-e2e/Cargo.toml crates/mcu-e2e/src/*.rs
 )
 current=$(inputs)
 if [ ! -x "$tool" ] || [ ! -f "$stamp" ] || [ "$current" != "$(cat "$stamp")" ]; then

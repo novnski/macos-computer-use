@@ -9,13 +9,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) struct Mcp {
+pub struct Mcp {
     child: Child,
     io: BufReader<UnixStream>,
     id: u32,
 }
 impl Mcp {
-    pub(crate) fn spawn(command: &mut Command) -> Result<Self> {
+    pub fn spawn(command: &mut Command) -> Result<Self> {
         let (client, endpoint) = UnixStream::pair()?;
         client.set_write_timeout(Some(Duration::from_secs(5)))?;
         let input = OwnedFd::from(endpoint.try_clone()?);
@@ -30,13 +30,13 @@ impl Mcp {
             id: 0,
         })
     }
-    pub(crate) fn send(&mut self, message: Value) -> Result<()> {
+    pub fn send(&mut self, message: Value) -> Result<()> {
         let stream = self.io.get_mut();
         serde_json::to_writer(&mut *stream, &message)?;
         stream.write_all(b"\n")?;
         Ok(())
     }
-    pub(crate) fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.id += 1;
         self.send(json!({"jsonrpc":"2.0","id":self.id,"method":method,"params":params}))?;
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -63,10 +63,10 @@ impl Mcp {
             );
         }
     }
-    pub(crate) fn tool(&mut self, name: &str, args: Value) -> Result<Value> {
+    pub fn tool(&mut self, name: &str, args: Value) -> Result<Value> {
         self.request("tools/call", json!({"name":name,"arguments":args}))
     }
-    pub(crate) fn close(&mut self) -> Result<()> {
+    pub fn close(&mut self) -> Result<()> {
         self.io.get_mut().shutdown(Shutdown::Write)?;
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
@@ -86,7 +86,7 @@ impl Drop for Mcp {
     }
 }
 
-pub(crate) fn tool_payload(reply: &Value) -> Result<Value> {
+pub fn tool_payload(reply: &Value) -> Result<Value> {
     if let Some(payload) = reply.pointer("/result/structuredContent") {
         return Ok(payload.clone());
     }
