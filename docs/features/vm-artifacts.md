@@ -57,7 +57,7 @@ and escaping links deliberately left by negative fixtures. Such snapshots can be
 and safely acknowledged; full restore refuses them until their link policy is explicitly reviewed.
 Manifest version 2 additionally records named-pipe (FIFO) and Unix socket nodes as path/mode/mtime metadata.
 Export never opens or drains their live streams. Guest restore recreates an empty FIFO with
-`mkfifo`, or an inactive socket inode with Python 3 (already used by the build guard). No listener,
+`mkfifo`, or an inactive socket inode with the native socket API. No listener,
 process state or in-flight stream bytes are restored. Choose a short restore destination for
 Unix sockets; macOS limits their absolute path to 103 bytes. Version 1
 manifests remain readable; file-only exports continue to use version 1. Other special nodes
@@ -65,7 +65,7 @@ still fail closed, preserving the pending evidence rather than silently skipping
 
 These are evidence snapshots, not application backups: extended attributes, ACLs, ownership
 and resource forks are not transported. Never restore fixtures on the host. To rescue an
-unexported invocation, use `export "$HOME/macos-computer-use/artifacts" <new-shared-run>`
+unexported invocation, use `./dist/mcu-dev artifacts export "$HOME/macos-computer-use/artifacts" <new-shared-run>`
 with the same guest-only environment. Then, on the host, run
 `./scripts/mcu-dev artifacts verify <host-run-directory>`. Finally, in the guest, run
 `./dist/mcu-dev artifacts acknowledge "$HOME/macos-computer-use/artifacts" <shared-run>/artifacts.json` with the

@@ -1,0 +1,138 @@
+{
+  "nativeOwner": "mcu-artifacts via mcu-dev artifacts export SOURCE RUN",
+  "inputs": {
+    "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+    "nativeDriverCommit": "0042b2ef1e4a1a064c7c434305de235fd662575e",
+    "candidateAdapterSha256": "c7073ca459fa92d90e1f451f1b7bcc238931f08bdee66d419be63483de5a8b8c",
+    "predecessor": "4184c47ac5509ef577b4303e40f039e6f77b2d09",
+    "frozenArtifactSourceSha256": "78efb3ef45429a8e0e5e8d58c885a942965ecb9a1694bb10cc17e6115c5dcef7",
+    "frozenWorkflowSuiteSha256": "c6fbe4c446c35dbf09177bfe167bd8534507fa61d4cec079550dc38c501f6cf5",
+    "candidateWorkflowSuiteSha256": "a505bb97fbf811e3632274b294e94de2d77a9296c9fcb7239322931d6b38461f",
+    "archiveSha256": "29eebbd7c73d61ce9b679089190c8e3f97ee0dae04027c1f52cdd6bff52ef351"
+  },
+  "fixtureScope": "Frozen exporter and node helper are from the baseline. Workflow callers and fixtures are from the named predecessor. The staged candidate uses the exact replacement adapter identified by SHA-256.",
+  "hostPreparation": {
+    "sourceDigest": "a6a6dee012d4dd5c312c33b863c3e36046ae6160e7129428a230409bcbca2f0d",
+    "resultSha256": "8646dff89675960024543d9d2e087a6697f383f31d4536b389aeefe7f242537e",
+    "preparedSha256": "a43026e449fa82abab350fa8d210e482e76008e52830ab9ed3ab23fec6ecef43",
+    "checks": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ]
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "exchange": "compact-artifact-export-dFNYpMvD",
+    "driverSha256": "f2c19a50ac01981845e28940cff4c76f2297f3c6c0161c4d3a96b2a5a4075ebf",
+    "packageServerSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "bundleManifestSha256": "883d5fd0fe4784b19ae0d4b2c77e25e49e8485ca9d0ded1701894cea567f5e92",
+    "caseScriptSha256": "385924e9b97f5f955440e721a34a4a7869d5b64fb17c045fff197bcaa4f1d2a9",
+    "controlReceiptSha256": "52402c208294b7c918f5b958e9001e535f0ff613c264f46f0f2a257447b64c51",
+    "verifiedManifestSha256": "01267a52aedf9f54a3412f192728b9a521e8c5d8020f41342221e2710fb36dbd",
+    "guestAcknowledgementSha256": "878c3ee252e03ba797ba27b0dfc9689b210855bf44ffc13c4f3a65fa68a02d99",
+    "packageSigning": "ad hoc"
+  },
+  "pairedWorkflows": {
+    "vm-workflow": {
+      "checksPerImplementation": 45,
+      "frozenReceiptSha256": "f9286f5810bf66706bba4318f2cb81f008a2457dab683f23d0125a7622870d2d",
+      "nativeReceiptSha256": "6094fd7960ae2e9c0fc34ecad84be6fd5265981035cf6fbf9b23c528787200df"
+    },
+    "workflow-maintenance": {
+      "checksPerImplementation": 26,
+      "frozenReceiptSha256": "c8c2b17dddbe55cfd24f94890c1c9c3824717ccaeb8df2afc4e0f7ffa068efbc",
+      "nativeReceiptSha256": "ba64a819c5742f9f7da4c4e41d40dde45a17ed064127ac1bfd77ea74e22491fd"
+    }
+  },
+  "independentControls": {
+    "passed": [
+      "paired-v1",
+      "paired-v2",
+      "inert-link-metadata",
+      "existing-manifest",
+      "occupied-lock",
+      "source-alias",
+      "nested-output",
+      "logical-cutoff",
+      "store-rounding",
+      "invalid-unused-override",
+      "corrupt-store",
+      "post-scan-quota-rollback",
+      "one-writer",
+      "case-insensitive-source-identity",
+      "cancel-publication",
+      "cancel-empty-publication",
+      "late-corruption-manifest",
+      "late-corruption-blob",
+      "hardlink-read-budget"
+    ],
+    "errors": {},
+    "manifests": {
+      "paired-v1": {
+        "manifestSha256": "5848a1447c3031a3c2b0dc9a5c5999a6baa1c378d2c7ca74298d1abdc3417c51",
+        "repeatManifestSha256": "2a475ff65fd189de76fd493862a91cfc2f4e4a3906a0071f024cedb1aa214334",
+        "objects": 6
+      },
+      "paired-v2": {
+        "manifestSha256": "cb6d1fb2636c647c3b62b76b828f5b7c28613128b041ff505eaee6e802d3e405",
+        "repeatManifestSha256": "0af6fb5c7440ecf28301aa22c09a025b7beac62d1e30b42799770d291a29ef3d",
+        "objects": 6
+      }
+    },
+    "benchmark": {
+      "hardLinks": 32,
+      "oneObjectBytes": 4194304,
+      "timesMs": {
+        "frozen": [
+          542.155,
+          197.828,
+          162.135,
+          191.471
+        ],
+        "native": [
+          336.325,
+          74.722,
+          99.119,
+          70.973
+        ]
+      },
+      "warmMedianMs": {
+        "frozen": 191.471,
+        "native": 74.722
+      }
+    },
+    "benchmarkScope": "Alternating exporters on 32 hard links to one 4 MiB file inside the guest. Three warm samples per implementation."
+  },
+  "sharedFilesystemRegression": {
+    "failedCommit": "22ff6d703abf606a018d2f6d6c5af46e879271cc",
+    "initialExchange": "compact-artifact-export-BRoSgvmj",
+    "diagnosticExchange": "compact-export-diagnostics-4kcN0Eci",
+    "diagnosticSha256": "00d643c76f76fe7e41758210d5fe8bef0031a11ba0b824112e6de251dbc10e27",
+    "delayedCtimeExchange": "compact-export-validation-1nlamYFP",
+    "delayedCtimeProbeSha256": "ebeabba592de12374775c0196e8de1bafd06679cd7f6479c9986ffbeca525768",
+    "samplesWithOnlyCtimeChanged": 14,
+    "preservedRunExport": "compact-export-confirmation-vJybD5N3",
+    "preservedRunManifestSha256": "695dc5690c9c24e3ea05c199df2c539f303afdf085a88a99af55e4fbf2518dac",
+    "observed": "After removing the staging name on VirtioFS, fstat on the original descriptor returned ENOENT. The descriptor opened on the final name still matched the named file. A separate readback found a delayed link-count change timestamp with all other identity fields stable. The exporter rehashes the bytes if only ctime changes. Both the retained run and the new run passed export, host verification and guest acknowledgement."
+  },
+  "reproduction": {
+    "harnessDirectory": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/artifact-export",
+    "harnessSha256": {
+      "runner/run.sh": "822d962b1dbc7f544f5f8ddf88abb45982a27f75b21b7f25cbd9681a27f382f6",
+      "runner/terminal.sh": "62a1624f552df6f314e717c28a28c3ac9476fbd2e4bbe35e2f26513a29e374e1",
+      "cases.sh": "385924e9b97f5f955440e721a34a4a7869d5b64fb17c045fff197bcaa4f1d2a9",
+      "probe.py": "f4324b940451c9bf236a02eb29c4af11d7fe5fc673301b324946f776937ddb07",
+      "pack.py": "b55b40bf9525b8ce34d4aeebe6ff821f837e50e3ffbd1b4024cb08bc049f69fc"
+    },
+    "fromNativeDriverCommit": [
+      "bun run vm prepare",
+      "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/artifact-export/runner/run.sh \"$PWD/build/macOS Computer Use Worker.app\""
+    ],
+    "inputs": "Use the pinned guest-inputs.tgz and cases.sh in the harness directory. Guest verification requires the configured private VM and shared output. For the standard suites use the existing prepared guest workflow.",
+    "standardFocusedSuites": "bun run vm verify --suite vm-workflow --suite workflow-maintenance"
+  },
+  "remaining": "The outer coordinator, rescue launcher and the two baseline suite drivers still use Bun. This is a focused migration receipt."
+}
