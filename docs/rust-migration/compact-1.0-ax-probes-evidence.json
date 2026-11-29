@@ -200,5 +200,25 @@
   "finalCandidateAcceptance": "Pending certificate-signed full ordinary matrix.",
   "retiredTypeScriptBytes": 35123,
   "fixturePrecision": "Compared the emitted fixture object to the actual final AppKit fixture JSON, including every floating-point event timestamp.",
-  "nativeRunInputs": "Original TypeScript runners and Node modules were moved out of the working suite directory before the native run. Both implementations used the same compiled server and the same independent fixture sources."
+  "nativeRunInputs": "Original TypeScript runners and Node modules were moved out of the working suite directory before the native run. Both implementations used the same compiled server and the same independent fixture sources.",
+  "postRetirementRegression": {
+    "implementationCommit": "1e552e3dda64ccebdd9c32596d8a43caba158eb1",
+    "guest": "mcu-macos-27",
+    "suite": "native-interaction-loop",
+    "outcome": "passed",
+    "publicMcpTrials": 21,
+    "warmTrials": 20,
+    "maxUsd": 0,
+    "reportSha256": "b6afec681c98939449cbda5618f9530235c57f5439bd5a1c35721899ba45fd12",
+    "interactionSha256": "39641e667e9123e59217dfbafc6b0cca167c80460473f75e14f1cd08d617b724",
+    "inputManifestSha256": "c2e3f835f3b8ba1b02a7a44b32f67ba365ad90c2d7de707a31393e45bc3d7cc9",
+    "serverSha256": "63d17d35608e29bd95edc86cacc06c3d913306814424b20d09be1440217f0bcd",
+    "retiredTsRunnersPresent": false,
+    "stopped": true
+  },
+  "earlierComparison": {
+    "implementationCommit": "32af38f349c112eac053de902d417ac8694b9d9c",
+    "outcome": "suite assertions passed; independent receipt comparison detected changed floating-point values in fixture event timestamps",
+    "change": "Enabled serde_json round-trip float parsing in the verifier. Subsequent stored fixture snapshots exactly matched the independent fixture state."
+  }
 }

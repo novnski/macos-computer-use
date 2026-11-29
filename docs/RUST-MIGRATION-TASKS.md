@@ -46,7 +46,7 @@ Each suite row inherits the native verification owner and the acceptance rule in
 | rust-actions | `./dist/mcu-dev e2e rust-actions` | [Action evidence](rust-migration/compact-1.0-ax-probes-evidence.json). The fixture recorded exactly one increment and one decrement. Stale input had no effect. |
 | rust-read-budget | `./dist/mcu-dev e2e rust-read-budget` | [Traversal evidence](rust-migration/compact-1.0-ax-probes-evidence.json). The frozen cyclic, slow, partially unresponsive and stopped-app cases passed with their original time bounds and focus checks. |
 
-The original TypeScript and Python suite implementations remain available at the frozen Git revision for retirement acceptance. For a change to the shared MCP transport, include the explicit native-interaction-loop consumer as well as the mcu-e2e crate checks.
+The original TypeScript and Python suite implementations remain available at the frozen Git revision for retirement acceptance. For a change to the shared MCP transport, include the explicit native-interaction-loop consumer as well as the mcu-e2e crate checks. After removing the three AX runners, that consumer passed all 21 public MCP trials on the retired-source commit. Its receipts are in the AX evidence file.
 
 ## Reconciliation of older work
 
