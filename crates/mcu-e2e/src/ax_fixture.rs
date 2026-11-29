@@ -193,7 +193,7 @@ impl Lab {
             "fixture PID does not own the launched binary"
         );
         if fixture == Fixture::NativeActions {
-            fs::write(lab.state.with_extension("json.cmd"), "focus prefilled")?;
+            lab.command("focus prefilled")?;
             lab.wait(
                 5000,
                 |s| s["focus"] == "prefilled",
@@ -236,8 +236,18 @@ impl Lab {
             thread::sleep(Duration::from_millis(25));
         }
     }
+    fn command(&self, value: &str) -> Result<()> {
+        use std::io::Write;
+        let path = self.state.with_extension("json.cmd");
+        // The fixture consumes the command as soon as the path appears.
+        let mut file =
+            tempfile::NamedTempFile::new_in(path.parent().context("missing fixture directory")?)?;
+        file.write_all(value.as_bytes())?;
+        file.persist(path)?;
+        Ok(())
+    }
     pub fn mode(&self, value: &str) -> Result<()> {
-        fs::write(self.state.with_extension("json.cmd"), format!("{value}\n"))?;
+        self.command(&format!("{value}\n"))?;
         self.wait(3000, |v| v["mode"] == value, value)?;
         Ok(())
     }
