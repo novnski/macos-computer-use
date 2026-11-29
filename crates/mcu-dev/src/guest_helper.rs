@@ -212,7 +212,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         .filter(|v| v["key"] == key)
         .and_then(|v| {
             let digest = binary_hash(&binary).ok()?;
-            (v["sha256"] == digest && fs::metadata(&binary).ok()?.mode() & 0o777 == 0o755)
+            (v["sha256"] == digest && fs::metadata(&binary).ok()?.mode() & 0o7777 == 0o755)
                 .then_some(digest)
         });
     let hit = cached.is_some();

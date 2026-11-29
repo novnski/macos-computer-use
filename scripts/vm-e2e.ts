@@ -405,13 +405,13 @@ async function run(selected: string[]) {
 }
 
 /** Triggers Terminal's capture alert and approves it, then reports what was pressed. */
-async function approveConsent(driver = "./dist/mcu-dev") {
+async function approveConsent(driver = `${guestRepo}/dist/mcu-dev`) {
   const stamp = `approve-${new Date().toISOString().replace(/[:.]/g, "-")}`;
   const logs = `"${shared}/out/${stamp}"`;
   const dir = await terminal(
     stamp,
     [
-      `{ cd ${guestRepo} && approve=$('${driver}' guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) && "$approve" provoke; } > ${logs}/approvals.log 2>&1`,
+      `{ approve=$(${driver} guest-helper approve ${logs}/approve.swift ${logs}/helper-cache.jsonl) && "$approve" provoke; } > ${logs}/approvals.log 2>&1`,
       `print -r -- "$?" > ${logs}/capture-readiness.exit`,
     ],
     300_000,
