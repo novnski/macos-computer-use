@@ -165,8 +165,35 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         "Unexpected paired suites"
     );
 
+    let fixture_source = "crates/mcu-e2e/src/ax_fixture.rs";
+    write(fixture_source)?;
+    let shared = plan(
+        "shared AX fixture covers its three native consumers",
+        &[],
+        None,
+    )?;
+    let mut expected: Vec<String> = serde_json::from_value(baseline["suites"].clone())?;
+    expected.extend(["rust-actions", "rust-press", "rust-read-budget"].map(str::to_owned));
+    expected.sort();
+    let mut selected: Vec<String> = serde_json::from_value(shared["suites"].clone())?;
+    selected.sort();
+    ensure!(
+        shared["coverage"] == "selected" && selected == expected,
+        "shared AX changes lost focused coverage"
+    );
+    fs::remove_file(repo.join(fixture_source))?;
+    let focused = plan(
+        "one native AX suite without unrelated work",
+        &["--suite", "rust-press"],
+        None,
+    )?;
+    ensure!(
+        focused["suites"] == json!(["rust-press"]),
+        "explicit AX suite added unrelated checks"
+    );
+
     for path in [
-        "e2e/rust-press.ts",
+        "crates/mcu-e2e/src/ax_press.rs",
         "e2e/protocol.ts",
         "scripts/workflow-prepared.ts",
         "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs",
@@ -208,7 +235,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             "comparison baseline",
         ],
     )?;
-    git(repo, &["add", "e2e/rust-press.ts"])?;
+    git(repo, &["add", "crates/mcu-e2e/src/ax_press.rs"])?;
     git(repo, &["commit", "-m", "Committed press fixture"])?;
     let working = plan("working tree excludes the committed edit", &[], None)?;
     ensure!(
@@ -216,7 +243,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             && !working["changed"]
                 .as_array()
                 .context("changed paths")?
-                .contains(&json!("e2e/rust-press.ts")),
+                .contains(&json!("crates/mcu-e2e/src/ax_press.rs")),
         "Default planner included an already committed edit"
     );
     let anchored = plan(
@@ -244,7 +271,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     )?;
     plan(
         "comparison base must be a commit",
-        &["--base", "HEAD:e2e/rust-press.ts"],
+        &["--base", "HEAD:crates/mcu-e2e/src/ax_press.rs"],
         Some("comparison base"),
     )?;
     plan(
@@ -289,7 +316,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
         .context("changed paths")?;
     ensure!(
         anchored_move["suites"] == full["suites"]
-            && [original, renamed, "e2e/rust-press.ts"]
+            && [original, renamed, "crates/mcu-e2e/src/ax_press.rs"]
                 .iter()
                 .all(|path| changed.contains(&json!(path))),
         "Mixed committed and staged paths lost full coverage"

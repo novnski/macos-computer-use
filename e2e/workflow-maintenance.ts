@@ -138,8 +138,11 @@ try {
     ]),
   );
   assert(paired.suites.includes("rust-action-perf-main"));
-  await mkdir(resolve(root, "e2e"));
-  await writeFile(resolve(root, "e2e/rust-press.ts"), "// changed fixture\n");
+  await mkdir(resolve(root, "crates/mcu-e2e/src"), { recursive: true });
+  await writeFile(
+    resolve(root, "crates/mcu-e2e/src/ax_press.rs"),
+    "// changed fixture\n",
+  );
   const feature = JSON.parse(await cli(["verify", "--plan"]));
   assert(feature.suites.includes("rust-press"));
   assert.notEqual(feature.source.digest, initial.source.digest);
@@ -151,7 +154,7 @@ try {
   const broad = JSON.parse(await cli(["verify", "--plan"]));
   assert.equal(broad.coverage, "full-ordinary");
   await rm(resolve(root, "native"), { recursive: true });
-  await rm(resolve(root, "e2e"), { recursive: true });
+  await rm(resolve(root, "crates"), { recursive: true });
   const primary = JSON.parse(
     await cli(["maintain", "--plan", "--worktree", root]),
   );
