@@ -134,6 +134,58 @@ fn safe_path(path: &str) -> bool {
         && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
 }
 
+/// Resolve the canonical app executable selected by guest probe suites.
+pub(super) fn suite_worker(root: &Path) -> Result<std::path::PathBuf> {
+    use std::{env, process::Command, time::Duration};
+    let app =
+        if let Some(path) = env::var_os("MACOS_COMPUTER_USE_RUST_APP").filter(|p| !p.is_empty()) {
+            let path = env::current_dir()?.join(path);
+            let bundle = path
+                .ancestors()
+                .nth(3)
+                .filter(|p| p.extension().is_some_and(|e| e == "app") && p.join(MAIN) == path)
+                .context(
+                    "RUST_APP must select the canonical main inside a verified signed app bundle",
+                )?;
+            bundle.to_owned()
+        } else {
+            root.join("build/macOS Computer Use Worker.app")
+        };
+    let binary = app.join(MAIN);
+    let manifest: Value = serde_json::from_slice(&fs::read(app.join(MANIFEST))?)?;
+    ensure!(
+        manifest["runtime"] == "rust"
+            && manifest["buildId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty()),
+        "invalid Rust product manifest"
+    );
+    let product = manifest["products"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|r| r["path"] == MAIN))
+        .context("missing worker in Rust product manifest")?;
+    ensure!(binary.is_file(), "missing worker executable");
+    if product["sealedByBundle"] == true && product.get("sha256").is_none() {
+        let checked = super::build_process::capture(
+            Command::new("/usr/bin/codesign")
+                .args(["--verify", "--deep", "--strict"])
+                .arg(&app),
+            Some(Duration::from_secs(30)),
+        )?;
+        ensure!(
+            checked.code == 0 && !checked.exceeded,
+            "worker bundle signature verification failed: {}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+    } else {
+        ensure!(
+            product["sha256"].as_str() == Some(sha256(&fs::read(&binary)?).as_str()),
+            "worker differs from its build receipt"
+        );
+    }
+    Ok(binary)
+}
+
 pub(super) fn verify_manifest_products(m: &Value) -> Result<&[Value]> {
     ensure!(
         m["runtime"] == "rust" && m["buildId"].as_str().is_some_and(|s| !s.is_empty()),

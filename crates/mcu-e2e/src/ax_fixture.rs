@@ -16,7 +16,7 @@ use std::{
     process::Command,
     time::Duration,
 };
-fn front() -> Result<(String, u32)> {
+pub(super) fn front() -> Result<(String, u32)> {
     let asn = checked(Command::new("/usr/bin/lsappinfo").arg("front"))?;
     let normalized = Regex::new(r"(?i)^ASN:0x([0-9a-f]+)-([0-9a-f]+):$")?
         .replace(asn.trim(), "ASN:0x${1}-0x${2}:");
@@ -35,6 +35,23 @@ fn front() -> Result<(String, u32)> {
         .parse()?;
     Ok((bundle, pid))
 }
+pub(super) fn verify_focus(before: &(String, u32)) -> Result<()> {
+    let after = front()?;
+    if after.1 != before.1 {
+        ensure!(
+            ![
+                "dev.novnski.macos-computer-use",
+                "com.google.chrome.for.testing",
+                "org.chromium"
+            ]
+            .iter()
+            .any(|p| after.0.starts_with(p)),
+            "test app took foreground: {after:?}"
+        );
+    }
+    Ok(())
+}
+
 pub(super) struct Lab {
     pub dir: PathBuf,
     pub app: App,
@@ -126,20 +143,7 @@ impl Lab {
             .context("suite requires a second fixture")
     }
     pub fn focus_kept(&self) -> Result<()> {
-        let after = front()?;
-        if after.1 != self.front.1 {
-            ensure!(
-                ![
-                    "dev.novnski.macos-computer-use",
-                    "com.google.chrome.for.testing",
-                    "org.chromium"
-                ]
-                .iter()
-                .any(|p| after.0.starts_with(p)),
-                "test app took foreground: {after:?}"
-            );
-        }
-        Ok(())
+        verify_focus(&self.front)
     }
     pub fn peer(&mut self) -> Result<&mut Mcp> {
         self.peer.as_mut().context("probe server is closed")

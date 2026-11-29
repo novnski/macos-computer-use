@@ -55,7 +55,7 @@ mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
+mcu-dev e2e rust-foreground-policy | vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
 mcu-dev vm-report DIRECTORY\n\
@@ -305,6 +305,9 @@ fn run() -> Result<()> {
                 std::process::exit(code);
             }
             result
+        }
+        "e2e" if rest == ["rust-foreground-policy"] => {
+            mcu_e2e::foreground_policy::run(&root, inventory::suite_worker)
         }
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),
