@@ -1,36 +1,103 @@
 //! Exercise the real storage accountant while ordinary compiler-like files disappear.
 use crate::guest;
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::{
-    fs, io,
+    env, fs,
+    io::{self, Read, Seek, Write},
+    os::fd::OwnedFd,
+    os::unix::{net::UnixStream, process::ExitStatusExt},
     path::Path,
-    process::Command,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-fn churn(directory: &Path, stop: Receiver<()>, ready: mpsc::Sender<()>) -> Result<u64> {
-    let mut files_written = 0;
-    while matches!(stop.try_recv(), Err(TryRecvError::Empty)) {
-        for n in 0..256 {
-            let dir = directory.join(format!("rmeta-{n}"));
-            fs::create_dir_all(&dir)?;
-            fs::write(dir.join("object"), [b'x'; 1024])?;
-            files_written += 1;
-            if files_written == 1 {
-                ready.send(()).context("accounting observer exited")?;
-            }
+/// The parent supplies a nonblocking socket on stdin and closes it on exit.
+pub fn writer() -> Result<()> {
+    guest::require_vm("build-accounting writer")?;
+    let directory = tempfile::Builder::new().prefix("churn-").tempdir_in(".")?;
+    let mut parent = io::stdin().lock();
+    loop {
+        match parent.read(&mut [0]) {
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Ok(0) => return Ok(()),
+            Ok(_) => bail!("unexpected writer input"),
+            Err(e) => return Err(e.into()),
         }
         for n in 0..256 {
-            fs::remove_dir_all(directory.join(format!("rmeta-{n}")))?;
+            let dir = directory.path().join(format!("rmeta-{n}"));
+            fs::create_dir(&dir)?;
+            fs::write(dir.join("object"), [b'x'; 1024])?;
+        }
+        // One byte counts a full batch of 256 real writes.
+        io::stdout().write_all(b".")?;
+        io::stdout().flush()?;
+        for n in 0..256 {
+            fs::remove_dir_all(directory.path().join(format!("rmeta-{n}")))?;
         }
     }
-    Ok(files_written)
 }
 
-fn collect(project: &Path, samples: &mut Vec<Value>, writer_error: &mut String) -> Result<u64> {
+fn wait(child: &mut Child, seconds: u64) -> Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn stop(child: &mut Child) -> Result<()> {
+    if child.try_wait()?.is_none() {
+        child.kill()?;
+        wait(child, 10)?.context("child did not stop within 10 seconds")?;
+    }
+    Ok(())
+}
+
+fn output(mut file: fs::File) -> Result<String> {
+    file.rewind()?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn sample(root: &Path, records: &mut Vec<Value>) -> Result<()> {
+    let index = records.len();
+    let stdout = tempfile::tempfile()?;
+    let stderr = tempfile::tempfile()?;
+    let mut child = Command::new("python3")
+        .current_dir(root)
+        .args(["scripts/cargo.py", "--status"])
+        .env("MCU_BUILD_CACHE", "0")
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?)
+        .spawn()?;
+    let result = wait(&mut child, 30);
+    stop(&mut child)?;
+    let status = result?.with_context(|| format!("storage status timed out at sample {index}"))?;
+    let stdout = output(stdout)?;
+    let stderr = output(stderr)?;
+    let exit = status.code().or_else(|| status.signal().map(|s| -s));
+    records.push(json!({"sample":index,"exit":exit,"stdout":stdout,"stderr":stderr}));
+    ensure!(
+        status.success(),
+        "storage status failed at sample {index}: {stderr}"
+    );
+    let value: Value = serde_json::from_str(&stdout)?;
+    ensure!(
+        value["totalBytes"].as_f64().is_some_and(|n| n >= 0.0),
+        "invalid storage total at sample {index}"
+    );
+    Ok(())
+}
+
+fn collect(project: &Path, records: &mut Vec<Value>, writer_error: &mut String) -> Result<u64> {
     let workspace = tempfile::Builder::new()
         .prefix("mcu-accounting-")
         .tempdir()?;
@@ -49,56 +116,48 @@ fn collect(project: &Path, samples: &mut Vec<Value>, writer_error: &mut String) 
         "git init: {}",
         String::from_utf8_lossy(&init.stderr)
     );
-    let directory = root.join("target/churn");
-    fs::create_dir_all(&directory)?;
-
-    let count = thread::scope(|scope| -> Result<u64> {
-        let (finish, stop) = mpsc::channel();
-        let (ready, started) = mpsc::channel();
-        let owner = scope.spawn(|| churn(&directory, stop, ready));
-        let run = (|| -> Result<()> {
-            started
-                .recv_timeout(Duration::from_secs(10))
-                .context("filesystem writer did not start")?;
-            for sample in 0..20 {
-                let status = Command::new("/usr/bin/timeout")
-                    .current_dir(root)
-                    .args(["-k", "2", "30", "python3", "scripts/cargo.py", "--status"])
-                    .env("MCU_BUILD_CACHE", "0")
-                    .output()?;
-                let stdout = String::from_utf8_lossy(&status.stdout);
-                let stderr = String::from_utf8_lossy(&status.stderr);
-                samples.push(json!({"sample":sample,"exit":status.status.code(),"stdout":stdout,"stderr":stderr}));
-                ensure!(
-                    status.status.success(),
-                    "storage status failed at sample {sample}: {stderr}"
-                );
-                let value: Value = serde_json::from_slice(&status.stdout)?;
-                ensure!(
-                    value["totalBytes"].as_f64().is_some_and(|n| n >= 0.0),
-                    "invalid storage total at sample {sample}"
-                );
-                ensure!(
-                    !owner.is_finished(),
-                    "filesystem writer exited during sample {sample}"
-                );
-            }
-            Ok(())
-        })();
-        drop(finish);
-        let writer_result = owner
-            .join()
-            .unwrap_or_else(|_| Err(io::Error::other("filesystem writer panicked").into()));
-        if let Err(error) = &writer_result {
-            *writer_error = format!("{error:#}");
+    fs::create_dir(root.join("target"))?;
+    let progress = tempfile::tempfile()?;
+    let errors = tempfile::tempfile()?;
+    let (parent, stdin) = UnixStream::pair()?;
+    stdin.set_nonblocking(true)?;
+    let mut writer = Command::new(env::current_exe()?)
+        .arg("__build-accounting-writer")
+        .current_dir(root.join("target"))
+        .stdin(Stdio::from(OwnedFd::from(stdin)))
+        .stdout(progress.try_clone()?)
+        .stderr(errors.try_clone()?)
+        .spawn()?;
+    let run = (|| -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while progress.metadata()?.len() == 0 {
+            ensure!(
+                writer.try_wait()?.is_none(),
+                "filesystem writer failed to start"
+            );
+            ensure!(
+                Instant::now() < deadline,
+                "filesystem writer did not start in time"
+            );
+            thread::sleep(Duration::from_millis(10));
         }
-        run?;
-        writer_result
-    });
+        for _ in 0..20 {
+            sample(root, records)?;
+            ensure!(
+                writer.try_wait()?.is_none(),
+                "filesystem writer exited during sampling"
+            );
+        }
+        Ok(())
+    })();
+    drop(parent);
+    stop(&mut writer)?;
+    *writer_error = output(errors)?;
     workspace
         .close()
         .context("cleaning up accounting workspace")?;
-    count
+    run?;
+    Ok(progress.metadata()?.len() * 256)
 }
 
 pub fn run(root: &Path) -> Result<()> {
@@ -112,7 +171,7 @@ pub fn run(root: &Path) -> Result<()> {
     let count = samples.len();
     let mut receipt = json!({"outcome":outcome,"samples":samples,"churnStderr":writer_error});
     match &result {
-        Ok(n) => receipt["churnFilesWritten"] = json!(n),
+        Ok(n) => receipt["confirmedChurnWrites"] = json!(n),
         Err(e) => receipt["error"] = json!(format!("{e:#}")),
     }
     guest::publish(&artifact, &receipt)?;

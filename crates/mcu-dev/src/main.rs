@@ -161,6 +161,7 @@ fn run() -> Result<()> {
             }
             Ok(())
         }
+        "__build-accounting-writer" if rest.is_empty() => mcu_e2e::build_accounting::writer(),
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),
         "e2e" if rest == ["rust-foundation"] => mcu_e2e::foundation::run(&root),
         "verify-native" if rest.len() == 2 && rest[0] == "--evidence" => {
