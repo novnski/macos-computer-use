@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    process::Command,
 };
 
 #[derive(Deserialize)]
@@ -85,16 +84,8 @@ fn check(graph: &Graph) -> Result<()> {
 }
 
 pub fn report(root: &Path, modules: bool, check_modules: bool) -> Result<Value> {
-    let output = Command::new("python3")
-        .current_dir(root)
-        .args([
-            "scripts/cargo.py",
-            "metadata",
-            "--locked",
-            "--no-deps",
-            "--format-version",
-            "1",
-        ])
+    let output = crate::build_targets::guarded_cargo(root)?
+        .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
         .output()
         .context("running guarded Cargo metadata")?;
     ensure!(

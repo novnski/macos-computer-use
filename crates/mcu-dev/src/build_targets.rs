@@ -77,11 +77,22 @@ const FIXTURES: &[Fixture] = &[
     },
 ];
 
-fn release_command(root: &Path, target: Option<&str>) -> Command {
-    let mut cargo = Command::new("python3");
+pub(super) fn guarded_cargo(root: &Path) -> Result<Command> {
+    let launcher = root.join("scripts/mcu-cargo");
+    let mut cmd = if launcher.is_file() {
+        Command::new(launcher)
+    } else {
+        let mut c = Command::new(std::env::current_exe()?);
+        c.args(["cargo", "--source-checkout"]).arg(root).arg("--");
+        c
+    };
+    cmd.current_dir(root);
+    Ok(cmd)
+}
+
+fn release_command(root: &Path, target: Option<&str>) -> Result<Command> {
+    let mut cargo = guarded_cargo(root)?;
     cargo
-        .current_dir(root)
-        .arg("scripts/cargo.py")
         .args(["build", "--release", "--locked"])
         .env("MACOSX_DEPLOYMENT_TARGET", "14.2")
         .stdout(std::io::stderr());
@@ -93,11 +104,11 @@ fn release_command(root: &Path, target: Option<&str>) -> Command {
     for product in PRODUCTS {
         cargo.args(["-p", product.package]);
     }
-    cargo
+    Ok(cargo)
 }
 
 pub(super) fn build_products(root: &Path, target: Option<&str>) -> Result<()> {
-    let mut cargo = release_command(root, target);
+    let mut cargo = release_command(root, target)?;
     for product in PRODUCTS {
         cargo.args(["--bin", product.binary]);
     }
@@ -107,7 +118,7 @@ pub(super) fn build_products(root: &Path, target: Option<&str>) -> Result<()> {
 }
 
 pub(super) fn build_fixtures(root: &Path, target: Option<&str>) -> Result<&'static [Fixture]> {
-    let mut cargo = release_command(root, target);
+    let mut cargo = release_command(root, target)?;
     for fixture in FIXTURES {
         cargo.args(["-p", fixture.package, "--example", fixture.example]);
     }

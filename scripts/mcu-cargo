@@ -1,0 +1,67 @@
+#!/bin/sh
+# Compile only the fixed std-only guard on a cold checkout. Cargo itself always
+# runs inside that guard. Its binary lives alongside this worktree's Git state.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+if [ "${MACOS_COMPUTER_USE_E2E_VM:-}" = 1 ] && [ "$(/usr/sbin/sysctl -n kern.hv_vmm_present)" = 1 ] && [ -x "$root/dist/mcu-dev" ]; then
+    exec "$root/dist/mcu-dev" cargo --source-checkout "$root" -- "$@"
+fi
+gitdir=$(git -C "$root" rev-parse --absolute-git-dir)
+common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+[ "$(git -C "$root" rev-parse --show-toplevel)" = "$root" ] || { echo 'Expected the Git checkout root' >&2; exit 2; }
+cache="$gitdir/mcu-cargo-tools"
+[ ! -L "$cache" ] && [ ! -L "$common/mcu-guard-bootstrap.lock" ] || { echo 'Refusing redirected guard state' >&2; exit 2; }
+(umask 077; mkdir -p "$cache")
+binary="$cache/mcu-cargo"
+inputs() (
+    cd "$1"
+    /usr/bin/openssl dgst -sha256 -r rust-toolchain.toml scripts/mcu-cargo crates/mcu-cargo/src/*.rs
+)
+expected=$(inputs "$root")
+ready() { [ ! -L "$binary" ] && [ -x "$binary" ] && [ "$("$binary" --identity)" = "$expected" ]; }
+if ! ready; then
+    # A cold status query must remain available while another worktree holds the
+    # Cargo lock. Only compilation of this fixed policy tool uses the bootstrap lock.
+    job=; interrupted=0
+    stop_bootstrap() {
+        interrupted=$1
+        if [ -n "$job" ]; then kill -TERM -- "-$job" 2>/dev/null || :; fi
+    }
+    trap 'stop_bootstrap 1' HUP
+    trap 'stop_bootstrap 2' INT
+    trap 'stop_bootstrap 15' TERM
+    set -m
+    (umask 077; exec /usr/bin/lockf -k -s -t 120 "$common/mcu-guard-bootstrap.lock" /bin/sh -eu -s -- "$root" "$cache" "$binary" "$expected" <<'BOOTSTRAP'
+    root=$1; cache=$2; binary=$3; expected=$4
+    if [ ! -L "$binary" ] && [ -x "$binary" ] && [ "$("$binary" --identity)" = "$expected" ]; then exit 0; fi
+    scratch=$(mktemp -d "$cache/.compile-XXXXXXXX")
+    trap "rm -rf -- \"\$scratch\"" EXIT
+    trap "exit 129" HUP
+    trap "exit 130" INT
+    trap "exit 143" TERM
+    mkdir -p "$scratch/crates/mcu-cargo/src" "$scratch/scripts"
+    cp "$root"/crates/mcu-cargo/src/*.rs "$scratch/crates/mcu-cargo/src/"
+    cp "$root/scripts/mcu-cargo" "$scratch/scripts/"
+    cp "$root/rust-toolchain.toml" "$scratch/"
+    actual=$(cd "$scratch" && /usr/bin/openssl dgst -sha256 -r rust-toolchain.toml scripts/mcu-cargo crates/mcu-cargo/src/*.rs)
+    [ "$actual" = "$expected" ] || { echo "Cargo guard inputs changed before bootstrap" >&2; exit 2; }
+    # One compiler, no dependencies or build scripts, a private output, and a
+    # bounded file size. Leave the volume's normal free-space floor intact.
+    capacity=$(/bin/df -Pk "$cache") || exit 2
+    printf "%s\n" "$capacity" | /usr/bin/awk 'NR==2 {floor=$2/10; if(floor>52428800)floor=52428800; if($4<floor+65536)exit 75} END{if(NR<2)exit 2}'
+    (cd "$scratch"; ulimit -f 65536; MCU_CARGO_INPUTS="$actual" /usr/bin/timeout -f -k 5 120 rustc --edition=2024 -C opt-level=1 -C strip=symbols crates/mcu-cargo/src/main.rs -o "$scratch/guard")
+    live=$(cd "$root" && /usr/bin/openssl dgst -sha256 -r rust-toolchain.toml scripts/mcu-cargo crates/mcu-cargo/src/*.rs)
+    [ "$("$scratch/guard" --identity)" = "$live" ] || { echo "Cargo guard inputs changed during bootstrap" >&2; exit 2; }
+    mv -f "$scratch/guard" "$binary"
+BOOTSTRAP
+    ) &
+    job=$!
+    if [ "$interrupted" -ne 0 ]; then stop_bootstrap "$interrupted"; fi
+    code=0; wait "$job" || code=$?
+    if [ "$interrupted" -ne 0 ]; then wait "$job" 2>/dev/null || :; exit $((128+interrupted)); fi
+    [ "$code" -eq 0 ] || exit "$code"
+    set +m
+    trap - HUP INT TERM
+    expected=$(inputs "$root")
+fi
+exec "$binary" --for-inputs "$expected" "$root" "$@"

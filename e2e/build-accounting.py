@@ -15,7 +15,7 @@ try:
  churn_root=root/'target/churn';churn_root.mkdir(parents=True)
  child=subprocess.Popen(['python3','-c',"import pathlib,shutil,sys\nr=pathlib.Path(sys.argv[1])\nwhile True:\n for n in range(256):\n  p=r/('rmeta-'+str(n));p.mkdir(exist_ok=True);(p/'object').write_bytes(b'x'*1024)\n for p in r.iterdir(): shutil.rmtree(p)",str(churn_root)],stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
  for i in range(20):
-  p=subprocess.run(['python3','scripts/cargo.py','--status'],cwd=root,env=dict(os.environ,MCU_BUILD_CACHE='0'),capture_output=True,text=True,timeout=30)
+  p=subprocess.run([str(project/'dist/mcu-dev'),'cargo','--source-checkout',str(root),'--','--status'],cwd=root,env=dict(os.environ,MCU_BUILD_CACHE='0'),capture_output=True,text=True,timeout=30)
   records.append({'sample':i,'exit':p.returncode,'stdout':p.stdout,'stderr':p.stderr})
   assert p.returncode==0,p.stderr
   status=json.loads(p.stdout);assert status['totalBytes']>=0

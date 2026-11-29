@@ -1,8 +1,10 @@
 # Rust builds across worktrees
 
+The native entry point is `./scripts/mcu-cargo`. The standalone Rust policy is in `crates/mcu-cargo`. A cold host compiles this fixed, dependency-free tool with the pinned compiler into the worktree’s Git metadata directory. A separate bootstrap lock limits concurrent policy compilation while status queries can still inspect an active Cargo build. User-selected Cargo commands always use the permanent repository admission lock. The guest developer executable embeds the same policy. Older `python3 scripts/cargo.py` invocations forward to it.
+
 ## Current default: shared Cargo fork (6 November 2026)
 
-`python3 scripts/cargo.py` now prefers installed
+`./scripts/mcu-cargo` now prefers installed
 [huacnlee/cargo](https://github.com/huacnlee/cargo), validated at **0.102.0-9**,
 without mbx underneath it. Rust is pinned to **1.99.1** (also the workspace minimum), which passes the shared release graph.
 Atomic update calls use the compiler’s `try_update` name; ordering and closure logic are unchanged. Existing Bun build,
@@ -100,8 +102,8 @@ global 20 GiB action store. Upstream speed claims are not MCU measurements.
 
 ```sh
 # First feedback while editing: only the affected Rust graph, no app/VM startup.
-python3 scripts/cargo.py check --locked -p mcu-protocol
-python3 scripts/cargo.py check --locked -p mcu-engine
+./scripts/mcu-cargo check --locked -p mcu-protocol
+./scripts/mcu-cargo check --locked -p mcu-engine
 
 # Build the development workspace only when executable outputs are needed.
 bun run build:rust
@@ -114,7 +116,7 @@ bun run build:status
 bun run build:gc
 
 # Full local-variable debug information (creates a separate target/debugging profile).
-python3 scripts/cargo.py build --locked -p mcu-server --profile debugging
+./scripts/mcu-cargo build --locked -p mcu-server --profile debugging
 ```
 
 Normal `bun run build`, `build:rust` and `check:rust` use the guard automatically.

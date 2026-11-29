@@ -28,6 +28,7 @@ use std::{env, path::PathBuf};
 
 const USAGE: &str = "mcu-dev build\n\
 mcu-dev build-support [--prepare-previous REF]\n\
+mcu-dev cargo --source-checkout ROOT -- [Cargo command]\n\
 mcu-dev verify-predecessor-archive REF APP RECEIPT\n\
 mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
@@ -46,6 +47,17 @@ mcu-dev snapshot\n\
 All commands accept --source-checkout PATH.";
 
 fn run() -> Result<()> {
+    if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("cargo")) {
+        let args: Vec<_> = env::args_os().skip(2).collect();
+        ensure!(
+            args.len() >= 3 && args[0] == "--source-checkout" && args[2] == "--",
+            "usage: mcu-dev cargo --source-checkout ROOT -- [Cargo command]"
+        );
+        std::process::exit(mcu_cargo::dispatch(
+            std::path::Path::new(&args[1]),
+            &args[3..],
+        ));
+    }
     let mut args = env::args().skip(1);
     let Some(command) = args.next() else {
         println!("{USAGE}");

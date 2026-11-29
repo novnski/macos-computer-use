@@ -71,9 +71,11 @@ fn sample(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     let index = records.len();
     let stdout = tempfile::tempfile()?;
     let stderr = tempfile::tempfile()?;
-    let mut child = Command::new("python3")
+    let mut child = Command::new(env::current_exe()?)
         .current_dir(root)
-        .args(["scripts/cargo.py", "--status"])
+        .args(["cargo", "--source-checkout"])
+        .arg(root)
+        .args(["--", "--status"])
         .env("MCU_BUILD_CACHE", "0")
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?)
@@ -97,16 +99,11 @@ fn sample(root: &Path, records: &mut Vec<Value>) -> Result<()> {
     Ok(())
 }
 
-fn collect(project: &Path, records: &mut Vec<Value>, writer_error: &mut String) -> Result<u64> {
+fn collect(records: &mut Vec<Value>, writer_error: &mut String) -> Result<u64> {
     let workspace = tempfile::Builder::new()
         .prefix("mcu-accounting-")
         .tempdir()?;
     let root = workspace.path();
-    fs::create_dir(root.join("scripts"))?;
-    fs::copy(
-        project.join("scripts/cargo.py"),
-        root.join("scripts/cargo.py"),
-    )?;
     let init = Command::new("git")
         .args(["init", "-q"])
         .arg(root)
@@ -166,7 +163,7 @@ pub fn run(root: &Path) -> Result<()> {
     fs::create_dir_all(&artifact)?;
     let mut samples = Vec::new();
     let mut writer_error = String::new();
-    let result = collect(root, &mut samples, &mut writer_error);
+    let result = collect(&mut samples, &mut writer_error);
     let outcome = if result.is_ok() { "passed" } else { "failed" };
     let count = samples.len();
     let mut receipt = json!({"outcome":outcome,"samples":samples,"churnStderr":writer_error});

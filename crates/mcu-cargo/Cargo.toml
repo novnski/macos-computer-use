@@ -1,0 +1,7 @@
+[package]
+name = "mcu-cargo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+autobins = false

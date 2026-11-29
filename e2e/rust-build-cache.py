@@ -49,7 +49,7 @@ def run(args, cwd, expected=0, extra=None):
 
 
 def cargo(root, *args, expected=0, extra=None):
-    return run(["python3", "scripts/cargo.py", *args], root, expected, extra)
+    return run([str(PROJECT / "dist/mcu-dev"), "cargo", "--source-checkout", str(root), "--", *args], root, expected, extra)
 
 
 def record(name, **details):
@@ -68,7 +68,7 @@ def wait_for(predicate, timeout=30):
 def background(root, name, extra=None):
     output = ARTIFACT / f"{name}.log"
     with output.open("w") as handle:
-        child = subprocess.Popen(["python3", "scripts/cargo.py", "build", "--locked", "--offline"],
+        child = subprocess.Popen([str(PROJECT / "dist/mcu-dev"), "cargo", "--source-checkout", str(root), "--", "build", "--locked", "--offline"],
                                  cwd=root, env=env | (extra or {}), stdout=handle, stderr=handle)
     children.append(child)
     return child

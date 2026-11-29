@@ -7,8 +7,8 @@ For a feature change, start with the [architecture and ownership map](docs/archi
 `./scripts/mcu-dev architecture` prints the live Cargo graph and the crates with focused verification.
 
 ```sh
-python3 scripts/cargo.py check --locked -p mcu-image       # image decoding and validation
-python3 scripts/cargo.py check --locked -p mcu-tool-schema # tool inputs and profiles
+./scripts/mcu-cargo check --locked -p mcu-image       # image decoding and validation
+./scripts/mcu-cargo check --locked -p mcu-tool-schema # tool inputs and profiles
 ./scripts/mcu-dev app                                     # signed app only
 ./scripts/mcu-dev plan --crate mcu-image                   # inspect the feature's E2Es
 bun run vm verify --crate mcu-image                        # build and test in the guest
@@ -44,7 +44,7 @@ browser windows as they do with other macOS applications.
 ## Install
 
 The installed product requires macOS 14.2 or later. Development and testing currently
-cover macOS 27 on Apple Silicon. The native app build uses the pinned Rust toolchain, the project's Python Cargo guard, Xcode tools, and a
+cover macOS 27 on Apple Silicon. The native app build uses the pinned Rust toolchain, the project's native Cargo guard, Xcode tools, and a
 local Apple Development or Developer ID signing identity. Existing VM suites and
 benchmarks also use Bun and Node 22–25 as development tools.
 

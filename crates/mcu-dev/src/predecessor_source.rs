@@ -45,17 +45,40 @@ pub(super) fn with_checkout<T>(
             before["commit"] == commit && before["dirty"] == false,
             "new predecessor checkout is not pristine"
         );
-        let guard = "scripts/cargo.py";
+        let native = checkout.join("scripts/mcu-cargo").is_file();
+        let guard = if native {
+            "scripts/mcu-cargo"
+        } else {
+            "scripts/cargo.py"
+        };
         let copied = if copy_guard {
-            let bytes = fs::read(root.join(guard))?;
+            // Select the current guard without adding a tracked tool to the predecessor.
+            let mut bytes = if native {
+                b"#!/bin/sh\nset -eu\nroot=$(CDPATH= cd -- \"$(dirname -- \"$0\")/..\" && pwd -P)\nexec \"$root/target/debug/mcu-predecessor-guard\" cargo --source-checkout \"$root\" -- \"$@\"\n".to_vec()
+            } else {
+                fs::read(root.join(guard))?
+            };
+            bytes.extend_from_slice(
+                format!(
+                    "\n# Native Cargo policy {}\n",
+                    mcu_cargo::fingerprint().map_err(|e| anyhow::anyhow!("{e}"))?
+                )
+                .as_bytes(),
+            );
             let changed = match fs::read(checkout.join(guard)) {
                 Ok(pinned) => pinned != bytes,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
                 Err(e) => return Err(e.into()),
             };
             if changed {
-                fs::copy(root.join(guard), checkout.join(guard))?;
+                fs::write(checkout.join(guard), bytes)?;
             }
+            let target = checkout.join("target/debug");
+            fs::create_dir_all(&target)?;
+            fs::copy(
+                std::env::current_exe()?,
+                target.join("mcu-predecessor-guard"),
+            )?;
             changed
         } else {
             false

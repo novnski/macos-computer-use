@@ -217,6 +217,7 @@
     ]
   ],
   "crateSuites": {
+    "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
       "rust-foundation",
       "retained-contracts",

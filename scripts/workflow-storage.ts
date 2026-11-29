@@ -91,7 +91,14 @@ export function ownership(root = workflowRoot()) {
 export async function storageOverview(root = workflowRoot()) {
   const local = ownership(root);
   const compiler = Bun.spawnSync(
-    ["python3", resolve(root, "scripts/cargo.py"), "--status"],
+    [
+      resolve(import.meta.dir, "mcu-dev"),
+      "cargo",
+      "--source-checkout",
+      root,
+      "--",
+      "--status",
+    ],
     { cwd: root, stdout: "pipe", stderr: "pipe", timeout: 60000 },
   );
   const artifacts = [];
