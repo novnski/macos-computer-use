@@ -1,5 +1,6 @@
 //! Read an immutable manifest and validate its content-addressed objects.
-use crate::{DIRECTORY, absolute, open_branch, output_capacity, policy, root, run_metadata};
+use crate::directories::{physical, same_dir};
+use crate::{absolute, open_branch, output_capacity, policy, root, run_metadata};
 use anyhow::{Context, Result, bail, ensure};
 use rustix::{
     fd::OwnedFd,
@@ -17,7 +18,7 @@ use std::{
     fs::File,
     io::{self, Read, Write},
     os::unix::fs::MetadataExt,
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -26,37 +27,6 @@ pub(super) const MANIFEST: &str = "artifacts.json";
 const RECEIPT: &str = "artifacts-verified.json";
 const PENDING: &str = ".vm-export-pending";
 
-pub(super) fn physical(path: &Path, create: bool) -> Result<OwnedFd> {
-    let mut dir = fs::open("/", DIRECTORY, Mode::empty())?;
-    for part in path.components() {
-        if let Component::Normal(name) = part {
-            dir = match fs::openat(&dir, name, DIRECTORY, Mode::empty()) {
-                Ok(fd) => fd,
-                Err(rustix::io::Errno::NOENT) if create => {
-                    match fs::mkdirat(&dir, name, Mode::from_raw_mode(0o777)) {
-                        Ok(()) | Err(rustix::io::Errno::EXIST) => {}
-                        Err(e) => return Err(e.into()),
-                    }
-                    fs::openat(&dir, name, DIRECTORY, Mode::empty())?
-                }
-                Err(e) => {
-                    return Err(e).with_context(|| {
-                        format!(
-                            "redirected or missing artifact directory: {}",
-                            path.display()
-                        )
-                    });
-                }
-            };
-        }
-    }
-    Ok(dir)
-}
-pub(super) fn same_dir(a: &OwnedFd, b: &OwnedFd) -> Result<bool> {
-    let a = fs::fstat(a)?;
-    let b = fs::fstat(b)?;
-    Ok((a.st_dev, a.st_ino) == (b.st_dev, b.st_ino))
-}
 fn regular(dir: &OwnedFd, name: &str) -> Result<File> {
     let fd = fs::openat(
         dir,

@@ -1,7 +1,9 @@
 //! Validate before materialization and publish a restored tree without replacing an existing one.
 use crate::{
-    DIRECTORY, absolute, open_branch,
-    snapshot::{Entry, Node, Snapshot, physical},
+    DIRECTORY, absolute,
+    directories::{physical, same_dir},
+    open_branch,
+    snapshot::{Entry, Node, Snapshot},
 };
 use anyhow::{Context, Result, bail, ensure};
 use rustix::{
@@ -225,8 +227,8 @@ impl<'a> Stage<'a> {
     }
     fn publish(mut self, parent_path: &Path, destination: &OsStr) -> Result<()> {
         ensure!(
-            super::snapshot::same_dir(self.parent, &physical(parent_path, false)?)?
-                && super::snapshot::same_dir(
+            same_dir(self.parent, &physical(parent_path, false)?)?
+                && same_dir(
                     &self.dir,
                     &fs::openat(self.parent, self.name.as_str(), DIRECTORY, Mode::empty())?
                 )?,
@@ -245,7 +247,7 @@ impl<'a> Stage<'a> {
         let staged = fs::fstat(&self.dir)?;
         ensure!(
             (actual.st_dev, actual.st_ino) == (staged.st_dev, staged.st_ino)
-                && super::snapshot::same_dir(self.parent, &physical(parent_path, false)?)?,
+                && same_dir(self.parent, &physical(parent_path, false)?)?,
             "published restore directory changed"
         );
         Ok(())

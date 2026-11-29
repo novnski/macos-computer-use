@@ -1,8 +1,10 @@
 //! Native storage accounting and marking for guest artifact snapshots.
+mod directories;
 mod export;
 pub use export::{Exported, export};
 mod links;
 pub mod policy;
+mod publication;
 mod restore;
 mod snapshot;
 use anyhow::{Context, Result, bail, ensure};

@@ -1,8 +1,10 @@
 //! Guest-side producer of immutable, deduplicated v1/v2 snapshots.
-use crate::snapshot::{MANIFEST, flush_guest, physical, same_dir};
+use crate::directories::{output_parent, physical, same_dir};
+use crate::publication::{Lock, publish};
+use crate::snapshot::{MANIFEST, flush_guest};
 use crate::{
     DIRECTORY, MARKER, MARKER_BYTES, absolute, atomic_file, exists_at, kind, names, open_branch,
-    output_capacity, policy, require_guest, temporary,
+    output_capacity, policy, require_guest,
 };
 use anyhow::{Context, Result, bail, ensure};
 use rustix::{
@@ -20,7 +22,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const LOCK: &str = "_artifact-export.lock";
 const STORE: &str = "_artifact-objects";
 const LIMIT: usize = 100_000;
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,46 +70,6 @@ fn existing_dir(parent: &OwnedFd, name: &str) -> Result<OwnedFd> {
     }
     fs::openat(parent, name, DIRECTORY, Mode::empty()).context("redirected artifact directory")
 }
-struct Lock<'a> {
-    root: &'a OwnedFd,
-    dir: OwnedFd,
-    released: bool,
-}
-impl<'a> Lock<'a> {
-    fn acquire(root: &'a OwnedFd) -> Result<Self> {
-        fs::mkdirat(root, LOCK, Mode::from_raw_mode(0o777))
-            .context("artifact export lock unavailable")?;
-        Ok(Self {
-            root,
-            dir: fs::openat(root, LOCK, DIRECTORY, Mode::empty())?,
-            released: false,
-        })
-    }
-    fn check(&self) -> Result<()> {
-        ensure!(
-            same_dir(
-                &self.dir,
-                &fs::openat(self.root, LOCK, DIRECTORY, Mode::empty())?
-            )?,
-            "artifact export lock changed"
-        );
-        Ok(())
-    }
-    fn release(&mut self) -> Result<()> {
-        self.check()?;
-        fs::unlinkat(self.root, LOCK, AtFlags::REMOVEDIR)?;
-        self.released = true;
-        Ok(())
-    }
-}
-impl Drop for Lock<'_> {
-    fn drop(&mut self) {
-        if !self.released {
-            let _ = self.release();
-        }
-    }
-}
-
 #[derive(Serialize)]
 struct Entry {
     path: String,
@@ -330,35 +291,6 @@ impl Scan {
         Ok(())
     }
 }
-// Publish a fully populated temporary without overwriting any existing name.
-fn publish(
-    dir: &OwnedFd,
-    name: &str,
-    mode: Mode,
-    fill: impl FnOnce(&mut File) -> Result<()>,
-) -> Result<File> {
-    let (temp, mut f) = temporary(dir, mode)?;
-    let id = fs::fstat(&f)?;
-    let owned = |path: &str| -> Result<bool> {
-        let named = fs::statat(dir, path, AtFlags::SYMLINK_NOFOLLOW)?;
-        Ok((id.st_dev, id.st_ino) == (named.st_dev, named.st_ino))
-    };
-    let result = (|| -> Result<()> {
-        fill(&mut f)?;
-        ensure!(owned(&temp)?, "artifact staging changed during export");
-        fs::linkat(dir, temp.as_str(), dir, name, AtFlags::empty())?;
-        ensure!(owned(name)?, "artifact publication changed during export");
-        Ok(())
-    })();
-    let removed = (|| -> Result<()> {
-        ensure!(owned(&temp)?, "artifact staging changed during export");
-        fs::unlinkat(dir, temp.as_str(), AtFlags::empty())?;
-        Ok(())
-    })();
-    result?;
-    removed?;
-    Ok(f)
-}
 fn retain(
     root: &OwnedFd,
     store: &OwnedFd,
@@ -471,16 +403,28 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
         destination != source && !output.starts_with(&source),
         "artifact output must be outside source"
     );
-    let out = physical(output, true)?;
+    let name = destination
+        .file_name()
+        .and_then(OsStr::to_str)
+        .context("invalid run name")?;
+    let out = output_parent(output, &root)?;
+    for child in [name, STORE] {
+        match fs::openat(&out, child, DIRECTORY, Mode::empty()) {
+            Ok(dir) => ensure!(
+                !same_dir(&root, &dir)?,
+                "artifact output must be outside source"
+            ),
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
     let mut lock = Lock::acquire(&out)?;
     let result = (|| -> Result<Exported> {
-        let run = existing_dir(
-            &out,
-            destination
-                .file_name()
-                .and_then(OsStr::to_str)
-                .context("invalid run name")?,
-        )?;
+        let run = existing_dir(&out, name)?;
+        ensure!(
+            !same_dir(&root, &run)?,
+            "artifact output must be outside source"
+        );
         atomic_file(&run, MARKER, MARKER_BYTES, false, None)?;
         ensure!(
             !exists_at(&run, Path::new(MANIFEST))?,
@@ -493,6 +437,7 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
         let mut scan = Scan::read(&root, logical, &cancel)?;
         let retained = retain(&root, &store, &mut scan, used, budget, &cancel)?;
         let check = |lock: &Lock| -> Result<()> {
+            checked(&cancel)?;
             lock.check()?;
             ensure!(
                 same_dir(&root, &physical(&source, false)?)?
@@ -518,8 +463,9 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
             t.write_all(&bytes)?;
             checked(&cancel)
         })?;
-        let manifest_id = current(&f)?;
         let finalize = (|| -> Result<()> {
+            let manifest_id = current(&f)?;
+            checked(&cancel)?;
             output_capacity(output)?;
             flush_guest()?;
             check(&lock)?;
@@ -527,6 +473,7 @@ pub fn export(source: &Path, destination: &Path, cancel: impl Fn() -> bool) -> R
                 located(&run, OsStr::new(MANIFEST))? == manifest_id && current(&f)? == manifest_id,
                 "artifact manifest changed during export"
             );
+            checked(&cancel)?;
             lock.release()
         })();
         if let Err(e) = finalize {
