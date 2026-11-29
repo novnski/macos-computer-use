@@ -38,7 +38,13 @@ fn wait_count(app: &App, count: u32) -> Result<()> {
     app.wait(5000, |s| s["count"] == count, "fixture increment")?;
     Ok(())
 }
-fn scenario(host: &mut Host<'_>, app: &App, dir: &Path, records: &mut Vec<Value>) -> Result<()> {
+fn scenario(
+    host: &mut Host<'_>,
+    app: &App,
+    dir: &Path,
+    records: &mut Vec<Value>,
+    before: &(String, u32),
+) -> Result<()> {
     let target = app.bundle;
     let mut a = host.connect("session-a", "operator-a", "server-a.stderr")?;
     let mut b = host.connect("session-b", "operator-b", "server-b.stderr")?;
@@ -144,6 +150,7 @@ fn scenario(host: &mut Host<'_>, app: &App, dir: &Path, records: &mut Vec<Value>
         "sessions or foreground fixture remained"
     );
     records.push(json!({"step":"stop all and cleanup","status":ended_c}));
+    verify_focus(before)?;
     a.close()?;
     b.close()?;
     c.close()?;
@@ -159,8 +166,7 @@ pub fn run(root: &Path, select_worker: fn(&Path) -> Result<PathBuf>) -> Result<(
         let before = front()?;
         app.open()?;
         let mut host = Host::start(root, &private, &select_worker(root)?, suite, "")?;
-        scenario(&mut host, &app, &private, &mut records)?;
-        verify_focus(&before)?;
+        scenario(&mut host, &app, &private, &mut records, &before)?;
         host.stop()?;
         app.stop()?;
         let events = trace(&private)?;
