@@ -1,8 +1,8 @@
 //! Run the workflow-maintenance obligation against the staged developer commands.
 //! Every check spawns the entry point a developer uses and reads its effect back
-//! through Git, the filesystem or a separate tool. The coordinator entry and rescue
-//! launcher are still Bun scripts, so Bun is required and reported in the result
-//! until those move.
+//! through Git, the filesystem or a separate tool. The coordinator entry, rescue
+//! launcher and guest command rendering are still Bun scripts, so Bun is required
+//! and reported in the result until those move.
 mod helper_cache;
 mod plans;
 mod process;
@@ -25,10 +25,11 @@ use std::{
     process::Command,
 };
 
-const BUN_ENTRY_POINTS: [&str; 3] = [
+const BUN_ENTRY_POINTS: [&str; 4] = [
     "scripts/vm.ts verify --plan | maintain | rescue-artifacts (coordinator entry)",
     "scripts/vm-artifact-rescue.ts (rescue launcher behind vm.ts)",
     "scripts/vm-artifacts.ts export | acknowledge (guest forwarder to dist/mcu-dev artifacts)",
+    "scripts/vm-e2e-suites.ts boundedSuiteCommand (guest command rendering)",
 ];
 
 // The frozen suite records 26 checks: 15 coordinator calls, the failed helper
@@ -77,8 +78,8 @@ fn bun() -> Result<PathBuf> {
         .map(|directory| directory.join("bun"))
         .find(|candidate| executable(candidate))
         .context(
-            "workflow-maintenance needs Bun on PATH: scripts/vm.ts and the rescue launcher \
-             are not native yet",
+            "workflow-maintenance needs Bun on PATH: scripts/vm.ts, the rescue launcher and \
+             guest command rendering are not native yet",
         )?;
     Ok(found.canonicalize()?)
 }

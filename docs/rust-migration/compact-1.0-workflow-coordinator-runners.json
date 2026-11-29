@@ -1,0 +1,41 @@
+{
+  "frozenCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "comparisonCommit": "1a6b2c3271fcb6b12dfb66238d256b5adead20b3",
+  "driverSha256": "8c4ccde0b7f161749b288d9e5d53cc1650328692345b350138aea0d6ae8217fb",
+  "preRetirement": {
+    "W02": {
+      "guest": "mcu-macos-27",
+      "verdict": "passed",
+      "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-W02-retry-TbgAkVqx",
+      "manifestSha256": "f0171454d9b970953ecd6784d28ffc8584872e824eda1d5e84b165ca60e4a5db",
+      "comparisonEntry": "paired/comparison.json",
+      "comparisonSha256": "13590c0aea56a27f5cf8b11a3043eadfc2b1f27475d2b42ca084e1bfccf1fe3f",
+      "casesSha256": "02ba8bc445d20119d358b10843d0a94e4f38b1a50fdd6f48c94cb3e0dda4e22a",
+      "inputsSha256": "7a2d7626efe4486a07f1c8038a0995db6a070a5ce603eab98832bc3099f00497"
+    },
+    "W04": {
+      "guest": "mcu-macos-27",
+      "verdict": "passed",
+      "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-W04-retry-yYuaCk1K",
+      "manifestSha256": "e47d405df15468bd6176e6199328a782c6e55b82ef68d3d93e3ef064f70f5d8b",
+      "comparisonEntry": "paired/comparison.json",
+      "comparisonSha256": "d8c4395254f4cb32ce80e86f5f2c070391a380fa838812600c461ba5f2ec1f0b",
+      "casesSha256": "6f689a465661cc02ea66766805c4a5b66d57a28d0b4fc7acc23c739e4fdced30",
+      "inputsSha256": "1dd31211aa0a907c89d723a7af8cebe49d025408969bead810b8e219227e2b45"
+    }
+  },
+  "postRetirement": {
+    "W02": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/W02-final/attestation.json",
+    "W04": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/W04-final/attestation.json"
+  },
+  "reproduction": "Pack workers/W02/post and workers/W04/post from the exact cutover checkout. Run their cases separately in short private workspaces on the existing macOS 27 guest and verify each artifact export.",
+  "sourceChoice": "The active workflow-maintenance consumer matches 8eb9af88. Its subsequent suite-command consumer is preserved in the preceding source checkpoint and awaits adoption of the native renderer.",
+  "matrix": {
+    "ordinary": 101,
+    "nativeRegistryCommands": 22,
+    "directBunCommands": 79,
+    "obligationsRequiringBun": 82,
+    "trackedTypeScript": 806,
+    "trackedJavaScript": 3
+  }
+}

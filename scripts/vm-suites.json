@@ -31,11 +31,11 @@
     ["eval-spend", "bun e2e/eval-spend.ts", "parked"],
     ["build-accounting", "./dist/mcu-dev e2e build-accounting"],
     ["marks-electron", "bun e2e/marks-electron.ts", "parked"],
-    ["workflow-maintenance", "bun e2e/workflow-maintenance.ts"],
+    ["workflow-maintenance", "./dist/mcu-dev e2e workflow-maintenance"],
     ["workflow-prepared", "./dist/mcu-dev e2e workflow-prepared"],
     ["workflow-benchmark", "bun e2e/workflow-benchmark.ts", "parked"],
     ["rust-build-cache", "python3 e2e/rust-build-cache.py", "explicit"],
-    ["vm-workflow", "bun e2e/vm-workflow.ts"],
+    ["vm-workflow", "./dist/mcu-dev e2e vm-workflow"],
     ["benchmark-iteration", "bun e2e/benchmark-iteration.ts", "parked"],
     [
       "bench",
@@ -250,6 +250,7 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "workflow-maintenance",
       "rust-engine-lifecycle",
       "rust-drag-slider",
       "rust-observe",

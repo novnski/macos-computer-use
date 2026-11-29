@@ -21,4 +21,6 @@ mod operator_host;
 pub mod operator_state;
 pub mod retained;
 pub mod vm_workflow_artifacts;
+pub mod workflow_coordinator;
+pub mod workflow_maintenance;
 pub mod workflow_prepared;

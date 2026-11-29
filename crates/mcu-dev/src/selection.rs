@@ -266,6 +266,14 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
         path if path.starts_with("crates/mcu-e2e/src/workflow_prepared/") => {
             Some("workflow-prepared")
         }
+        "crates/mcu-e2e/src/workflow_coordinator.rs" | "e2e/vm-workflow.ts" => Some("vm-workflow"),
+        path if path.starts_with("crates/mcu-e2e/src/workflow_coordinator/") => Some("vm-workflow"),
+        "crates/mcu-e2e/src/workflow_maintenance.rs"
+        | "e2e/workflow-maintenance.ts"
+        | "e2e/workflow-maintenance-rescue.ts" => Some("workflow-maintenance"),
+        path if path.starts_with("crates/mcu-e2e/src/workflow_maintenance/") => {
+            Some("workflow-maintenance")
+        }
         "crates/mcu-e2e/src/vm_workflow_artifacts.rs" => Some("vm-workflow"),
         "crates/mcu-e2e/src/build_accounting.rs" => Some("build-accounting"),
         "crates/mcu-e2e/src/ax_preferences.rs" => Some("rust-blocklist"),

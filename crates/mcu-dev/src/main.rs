@@ -61,7 +61,7 @@ mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
-mcu-dev e2e rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-operator-state | rust-foreground-policy | vm-workflow --artifacts-only | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | workflow-prepared | rust-foundation | retained-contracts [--only SUITE]\n\
+mcu-dev e2e rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-operator-state | rust-foreground-policy | workflow-maintenance | vm-workflow [--artifacts-only] | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | workflow-prepared | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
 mcu-dev artifacts policy | limit NAME | mark PATH | metadata PATH | preflight ROOT | session-preflight ROOT | verify RUN | export SOURCE RUN | restore MANIFEST NEW_DIR | acknowledge SOURCE MANIFEST\n\
 mcu-dev vm maintain [--plan | --worktree PATH | --retire PATH --approved-sha256 DIGEST]\n\
@@ -330,6 +330,27 @@ fn run() -> Result<()> {
                     String::from_utf8([output.stdout, output.stderr].concat())?,
                 ))
             });
+            if let Some(code) = build_process::cancellation() {
+                std::process::exit(code);
+            }
+            result
+        }
+        "e2e" if rest == ["workflow-maintenance"] => mcu_e2e::workflow_maintenance::run(&root),
+        "e2e" if rest == ["vm-workflow"] => {
+            build_process::install_signals()?;
+            let result = mcu_e2e::workflow_coordinator::run(
+                &root,
+                |cmd, limit| {
+                    let output = build_process::capture(cmd, Some(limit))?;
+                    ensure!(!output.exceeded, "workflow CLI output exceeded its bound");
+                    Ok((
+                        output.code,
+                        String::from_utf8_lossy(&[output.stdout, output.stderr].concat())
+                            .into_owned(),
+                    ))
+                },
+                None,
+            );
             if let Some(code) = build_process::cancellation() {
                 std::process::exit(code);
             }
