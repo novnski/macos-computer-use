@@ -16,12 +16,17 @@ fn time_left(deadline: Instant) -> Result<Duration> {
         .context("MCP request timeout")
 }
 
+const DEFAULT_REPLY_LIMIT: usize = 2 * 1024 * 1024;
+/// The stdio frame bound of the JavaScript SDK client (2.3.1) that the frozen suites used.
+pub const SDK_REPLY_LIMIT: usize = 10 * 1024 * 1024;
+
 pub struct Mcp {
     child: Child,
     io: BufReader<UnixStream>,
     id: u32,
     timeout: Duration,
     write_timeout: Duration,
+    reply_limit: usize,
 }
 impl Mcp {
     pub fn spawn(command: &mut Command) -> Result<Self> {
@@ -39,7 +44,17 @@ impl Mcp {
             id: 0,
             timeout: Duration::from_secs(20),
             write_timeout: Duration::from_secs(5),
+            reply_limit: DEFAULT_REPLY_LIMIT,
         })
+    }
+    /// A suite whose valid replies carry images may accept frames up to the frozen client's bound.
+    pub fn set_reply_limit(&mut self, bytes: usize) -> Result<()> {
+        ensure!(
+            (1..=SDK_REPLY_LIMIT).contains(&bytes),
+            "MCP reply limit must be between 1 and {SDK_REPLY_LIMIT} bytes"
+        );
+        self.reply_limit = bytes;
+        Ok(())
     }
     pub fn set_request_timeout(&mut self, timeout: Duration) -> Result<()> {
         ensure!(!timeout.is_zero(), "MCP request timeout must be positive");
@@ -84,7 +99,7 @@ impl Mcp {
             let newline = chunk.iter().position(|b| *b == b'\n');
             let count = newline.map_or(chunk.len(), |i| i + 1);
             ensure!(
-                line.len() + count <= 2 * 1024 * 1024,
+                line.len() + count <= self.reply_limit,
                 "{method}: oversized MCP reply"
             );
             line.extend_from_slice(&chunk[..count]);

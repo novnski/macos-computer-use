@@ -4,6 +4,9 @@ Run `./dist/mcu-dev e2e <obligation>` in the prepared guest. The distribution ve
 
 | Obligation | Acceptance |
 | --- | --- |
+| rust-engine-lifecycle | [Lifecycle evidence](compact-1.0-gui-runner-evidence.json). The guest verified the 14-request lifecycle sequence, seven cleanup phases, process exit and socket removal. |
+| rust-drag-slider | [Slider evidence](compact-1.0-gui-runner-evidence.json). The independent slider state, cancellation, retained focus and trace checks passed against both implementations. |
+| rust-observe | [Observation evidence](compact-1.0-gui-runner-evidence.json). Both runners read the fixture tree, captured and OCR-checked its window pixels, and preserved focus. |
 | workflow-prepared | [Paired preparation evidence](compact-1.0-workflow-prepared-runner.json). The frozen, maintained and native suites exercised the same 16 calls, including 12 refusals. The native runner also verified compiler output, receipt permissions and hashes under two umasks. Its preparation commands still require Bun. |
 | native-distribution | `./dist/mcu-dev verify-native --evidence artifacts/native-distribution/result.json`. Native at the fixed baseline. The final candidate must still pass. |
 | rust-foundation | [Paired evidence](compact-1.0-foundation-evidence.json). The original and native runners matched all 26 private probe tool names and the complete tool result on the same binary. The native runner also passed on the new binary with Node, Bun, npm and tsc unavailable. Guest controls covered paging, a trailing tool, a missing tools capability and an invalid error envelope. |

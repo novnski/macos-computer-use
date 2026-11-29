@@ -1,0 +1,58 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "preRetirement": {
+    "commit": "8943855a52d73cae0507b434c27d7f1079e0c5e1",
+    "sourceDigest": "6b8fc768899c06516276d1736997a76b2ea0bcbcd8bed6cd7d4204c32be7cb76",
+    "driverSha256": "51aa7b4c70cdbb4698c9c72fb755499f2b715d6616d66eaaedd1a4416a19f11f",
+    "packageZipSha256": "8b57b62b6a6db51b6f0df306e12cd15a58aafb6a62422757390f1d30800d1c9c",
+    "guest": "mcu-macos-27",
+    "exchange": "/Users/iulian/Library/Caches/mcu-vm/mcu-macos-27/out/compact-gui-pre-WOE2D4v8",
+    "manifestSha256": "511b7ca87f392e3ddb8988dfe1f1d07ad0cb6a6a72c344d1dd88ff7b4fc80b77",
+    "summarySha256": "a6d1e6a6b926554645a4b97fdbbec75a205c43b35b62b0c24ff97c4ea86ed89f",
+    "suites": {
+      "rust-engine-lifecycle": {
+        "lane": "W08",
+        "entry": "W08/paired/comparison.json",
+        "sha256": "62fd737469cfdb04b8b52da0ceb533be91229b383ef2b2d66ee152d624d8e12b",
+        "frozenSourceSha256": "dd99fc90f6dee5173d452c2a6cd09a1a6cb1de526bc9239a7ba9f2874d24c4c0",
+        "sourceModule": "crates/mcu-e2e/src/engine_lifecycle.rs"
+      },
+      "rust-drag-slider": {
+        "lane": "W09",
+        "entry": "W09/rust-drag-slider-verified.json",
+        "sha256": "79fc45102b8137ffe0ecb871353388ab3ae7b055a52e16155eac0da86219d0a3",
+        "frozenSourceSha256": "f31e349234b2699e65cebb9eabfffb514c3f70dc423fb566e68d2df1515a7f62",
+        "sourceModule": "crates/mcu-e2e/src/drag_slider.rs"
+      },
+      "rust-observe": {
+        "lane": "W10",
+        "entry": "W10/rust-observe-verified.json",
+        "sha256": "ec1aec90bf7f2ca938393ac500a1ce51b7c504ce8a8e8b702530991db27c76b4",
+        "frozenSourceSha256": "d75c956b9feff57590d94fc5160953e6ce59c8081e77fdbf1316a9161c856286",
+        "sourceModule": "crates/mcu-e2e/src/observe.rs"
+      }
+    }
+  },
+  "postRetirement": {
+    "attestation": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/receipts/gui-final/attestation.json",
+    "scope": "Three ordinary runner ports and the planner's shared AX and host module mappings."
+  },
+  "reproduction": {
+    "kit": "/Volumes/iulianT7/workspace/artifacts/mcu-compact-rust-migration/run-20261129-164633/integration/gui-proof",
+    "casesSha256": "97073742ae9cf402b95580316140037d853ab5033a152e91cae86f032504d53d",
+    "packSha256": "1fea5018e31469b3321e941d4c4c75c585a432af854a5d621c331369b5de9340",
+    "instructions": [
+      "Build the native app and support executables on a clean candidate with the repository build driver. Pack the three independent frozen controls and the candidate inputs using the GUI proof kit.",
+      "Run cases.sh PRIVATE EXCHANGE in an authorized Terminal session on mcu-macos-27. Verify the selected app and server hashes, recorded grants, all three suite results and their individual comparator verdicts, then export, verify and acknowledge the artifact store."
+    ]
+  },
+  "matrix": {
+    "ordinary": 101,
+    "nativeRegistrations": 20,
+    "directBunCommands": 81,
+    "obligationsStillRequiringBun": 82,
+    "trackedJavaScript": 3,
+    "trackedTypeScript": 811
+  },
+  "finalSignedAcceptance": "open"
+}

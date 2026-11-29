@@ -250,6 +250,16 @@ pub(super) fn mapped_crates(root: &Path) -> Result<Vec<String>> {
 // build and runner inputs fall through to the full ordinary matrix.
 fn implementation_suite(path: &str) -> Option<&'static str> {
     match path {
+        "crates/mcu-e2e/src/engine_lifecycle.rs" | "e2e/rust-engine-lifecycle.ts" => {
+            Some("rust-engine-lifecycle")
+        }
+        path if path.starts_with("crates/mcu-e2e/src/engine_lifecycle/") => {
+            Some("rust-engine-lifecycle")
+        }
+        "crates/mcu-e2e/src/drag_slider.rs" | "e2e/rust-drag-slider.ts" => Some("rust-drag-slider"),
+        path if path.starts_with("crates/mcu-e2e/src/drag_slider/") => Some("rust-drag-slider"),
+        "crates/mcu-e2e/src/observe.rs" | "e2e/rust-observe.ts" => Some("rust-observe"),
+        path if path.starts_with("crates/mcu-e2e/src/observe/") => Some("rust-observe"),
         "crates/mcu-e2e/src/workflow_prepared.rs" | "e2e/workflow-prepared.ts" => {
             Some("workflow-prepared")
         }
@@ -394,7 +404,11 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 _ => None,
             };
             if path == "crates/mcu-e2e/src/operator_host.rs" {
-                for name in ["rust-operator-state", "rust-foreground-policy"] {
+                for name in [
+                    "rust-operator-state",
+                    "rust-foreground-policy",
+                    "rust-drag-slider",
+                ] {
                     add_suite(&mut suites, name);
                 }
                 continue;
@@ -405,6 +419,8 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
             ) {
                 add_suite(&mut suites, "rust-foreground-policy");
                 add_suite(&mut suites, "rust-operator-state");
+                add_suite(&mut suites, "rust-observe");
+                add_suite(&mut suites, "rust-drag-slider");
             }
             if let Some(affected) = ax {
                 for suite in affected

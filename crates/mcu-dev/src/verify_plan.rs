@@ -167,11 +167,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
 
     let fixture_source = "crates/mcu-e2e/src/ax_fixture.rs";
     write(fixture_source)?;
-    let shared = plan(
-        "shared AX fixture covers its three native consumers",
-        &[],
-        None,
-    )?;
+    let shared = plan("shared AX fixture covers its native consumers", &[], None)?;
     let mut expected: Vec<String> = serde_json::from_value(baseline["suites"].clone())?;
     expected.extend(
         [
@@ -180,6 +176,8 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
             "rust-read-budget",
             "rust-foreground-policy",
             "rust-operator-state",
+            "rust-observe",
+            "rust-drag-slider",
             "rust-protected-target",
             "rust-blocklist",
             "rust-distractions",

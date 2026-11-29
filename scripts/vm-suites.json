@@ -91,7 +91,7 @@
     ["rust-production", "bun e2e/rust-production.ts"],
     ["rust-presentation", "bun e2e/rust-production.ts --headed", "parked"],
     ["rust-telemetry", "bun e2e/rust-telemetry.ts"],
-    ["rust-observe", "bun e2e/rust-observe.ts"],
+    ["rust-observe", "./dist/mcu-dev e2e rust-observe"],
     ["rust-capture", "bun e2e/rust-capture.ts"],
     ["restricted-prefix", "bun e2e/restricted-prefix.ts"],
     [
@@ -143,7 +143,7 @@
       "MACOS_COMPUTER_USE_E2E_FOREGROUND=1 bun e2e/rust-desktop-surfaces.ts",
       "explicit"
     ],
-    ["rust-engine-lifecycle", "bun e2e/rust-engine-lifecycle.ts"],
+    ["rust-engine-lifecycle", "./dist/mcu-dev e2e rust-engine-lifecycle"],
     [
       "rust-startup-install-admission",
       "bun e2e/rust-startup-install-admission.ts"
@@ -207,7 +207,7 @@
     ["rust-pointer-routing", "bun e2e/rust-pointer-routing.ts"],
     ["rust-drag-routing", "bun e2e/rust-drag-routing.ts"],
     ["rust-drag-foreground", "bun e2e/rust-drag-foreground.ts"],
-    ["rust-drag-slider", "bun e2e/rust-drag-slider.ts"],
+    ["rust-drag-slider", "./dist/mcu-dev e2e rust-drag-slider"],
     ["rust-chromium-pointer", "bun e2e/rust-chromium-pointer.ts"],
     ["rust-scroll-routing", "bun e2e/rust-scroll-routing.ts"],
     ["rust-pointer-cleanup", "bun e2e/rust-pointer-cleanup.ts"],
@@ -250,6 +250,9 @@
     ],
     "mcu-cargo": ["build-accounting"],
     "mcu-e2e": [
+      "rust-engine-lifecycle",
+      "rust-drag-slider",
+      "rust-observe",
       "workflow-prepared",
       "rust-operator-state",
       "rust-foreground-policy",
