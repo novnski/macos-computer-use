@@ -160,7 +160,7 @@ impl<'a> Stage<'a> {
             }
         }
     }
-    fn populate(&self, s: &Snapshot) -> Result<()> {
+    fn populate(&self, s: &Snapshot, dest: &Path) -> Result<()> {
         for e in self.entries {
             let (parent, name) = location(&self.dir, e)?;
             match &e.node {
@@ -198,6 +198,7 @@ impl<'a> Stage<'a> {
                 Node::Socket => socket_at(&parent, name)?,
             }
         }
+        crate::links::validate_staged(self.entries, dest, &self.dir)?;
         for e in self.entries.iter().rev() {
             if matches!(e.node, Node::Link(_)) {
                 continue;
@@ -307,7 +308,7 @@ pub fn restore(manifest: &Path, destination: &Path) -> Result<()> {
         "existing restore destination"
     );
     let stage = Stage::new(&parent, &snapshot.entries)?;
-    stage.populate(&snapshot)?;
+    stage.populate(&snapshot, &destination)?;
     snapshot.check_identity()?;
     stage.publish(
         destination.parent().context("missing restore parent")?,

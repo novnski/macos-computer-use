@@ -28,7 +28,16 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             println!("artifact restore complete");
         }
         [a, s, p] if a == "acknowledge" => {
-            mcu_artifacts::acknowledge(Path::new(s), Path::new(p))?;
+            crate::build_process::install_signals()?;
+            let result = mcu_artifacts::acknowledge(Path::new(s), Path::new(p), || {
+                crate::build_process::cancellation().is_some()
+            });
+            if result.is_err()
+                && let Some(code) = crate::build_process::cancellation()
+            {
+                std::process::exit(code);
+            }
+            result?;
             println!("artifact acknowledgement complete; pending marker cleared and synced");
         }
         [a, p] if a == "preflight" => {

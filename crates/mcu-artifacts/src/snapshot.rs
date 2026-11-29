@@ -409,7 +409,7 @@ fn flush_guest() -> Result<()> {
         }
     }
 }
-pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
+pub fn acknowledge(source: &Path, path: &Path, cancelled: impl Fn() -> bool) -> Result<()> {
     super::require_guest()?;
     let path = absolute(path)?;
     let run = path.parent().context("missing manifest parent")?;
@@ -463,6 +463,7 @@ pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
         same_dir(&source, &physical(&source_path, false)?)?,
         "redirected artifact source"
     );
+    ensure!(!cancelled(), "artifact acknowledgement cancelled");
     if before.is_some() {
         match fs::unlinkat(&source, PENDING, AtFlags::empty()) {
             Ok(()) | Err(rustix::io::Errno::NOENT) => {}
@@ -470,6 +471,7 @@ pub fn acknowledge(source: &Path, path: &Path) -> Result<()> {
         }
     }
     let persisted = flush_guest().and_then(|()| {
+        ensure!(!cancelled(), "artifact acknowledgement cancelled");
         ensure!(
             same_dir(&source, &physical(&source_path, false)?)?,
             "redirected artifact source"
