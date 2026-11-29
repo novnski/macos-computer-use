@@ -1,4 +1,5 @@
-// Shared by the package suite: the literal oracle, and real product subprocesses and transports.
+// Shared by the package suite: the walk over a shipped app, and real product subprocesses and
+// transports.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -8,25 +9,6 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 export const helper = "Contents/Helpers/macOS Computer Use Scripts.app";
-export const requiredFiles = [
-  "Contents/Info.plist",
-  "Contents/MacOS/macos-computer-use-worker",
-  "Contents/MacOS/mcu",
-  "Contents/MacOS/mcu-gateway",
-  "Contents/MacOS/mcu-server",
-  "Contents/MacOS/mcu-substitution-guard",
-  `${helper}/Contents/Info.plist`,
-  `${helper}/Contents/MacOS/macos-computer-use-scripts`,
-  `${helper}/Contents/_CodeSignature/CodeResources`,
-  "Contents/Resources/AppIcon.icns",
-  "Contents/Resources/Assets.car",
-  "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md",
-  "Contents/Resources/rust-build-manifest.json",
-  "Contents/_CodeSignature/CodeResources",
-];
-export const executables = requiredFiles.filter((path) =>
-  /\/MacOS\/[^/]+$/.test(path),
-);
 export const sha256 = (bytes: Uint8Array) =>
   createHash("sha256").update(bytes).digest("hex");
 export async function walk(

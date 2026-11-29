@@ -10,6 +10,7 @@ mod ax_read_budget;
 pub mod ax_suites;
 mod ax_text;
 pub mod build_accounting;
+pub mod distribution_package;
 pub mod drag_slider;
 pub mod engine_lifecycle;
 pub mod foreground_policy;

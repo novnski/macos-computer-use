@@ -26,6 +26,7 @@ mod preparation;
 mod preparation_inputs;
 mod product_build;
 mod provenance;
+mod release;
 mod resources;
 mod selection;
 mod suite_command;
@@ -73,6 +74,8 @@ mcu-dev stage-guest-helper | guest-helper ROLE SOURCE EVENTS\n\
 mcu-dev setup-preview --check\n\
 mcu-dev check-sources\n\
 mcu-dev check-catalog [--report | --expected]\n\
+mcu-dev release --skip-build --test-package --candidate APP [--out DIR]\n\
+mcu-dev package-identity APP [--dmg-payload APP] [--npm-payload APP]\n\
 mcu-dev measure-interaction --fixture-state PATH --evidence PATH\n\
 mcu-dev e2e rust-telemetry-offline [--artifact DIR] | rust-distribution-installers | rust-scroll-routing | rust-observe | rust-engine-lifecycle | rust-drag-slider | rust-operator-state | rust-foreground-policy | workflow-maintenance | vm-workflow [--artifacts-only] | rust-actions | rust-press | rust-read-budget | rust-values | rust-select-text | rust-insert-text | rust-protected-target | rust-blocklist | rust-distractions | rust-lookalikes | rust-web-lookalikes | build-accounting | workflow-prepared | rust-foundation | retained-contracts [--only SUITE]\n\
 mcu-dev verify-native --evidence PATH\n\
@@ -326,6 +329,14 @@ fn run() -> Result<()> {
         }
         "check-installed-worker" if rest.len() == 2 && rest[0] == "--app" => {
             macho::check_installed_worker(&PathBuf::from(&rest[1]))
+        }
+        "package-identity" => mcu_e2e::distribution_package::command(&rest),
+        "release" => {
+            let code = release::run(&root, &rest)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
         }
         "check-catalog" if rest == ["--expected"] => {
             println!(

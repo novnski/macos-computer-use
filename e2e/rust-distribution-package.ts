@@ -1,8 +1,9 @@
 // Failure inventory: a shipped file has no identity; a channel changes bytes or modes; a checkout or
 // Node masks a missing dependency; a moved app resolves its old root; a signed incomplete bundle
 // installs; a damaged candidate replaces a valid install; a refused install changes fixture state;
-// extraction leaves a dangling dependency. VM only. The literal lists below are the oracle and are
-// deliberately not imported from the production inventory, so a shared omission cannot pass both.
+// extraction leaves a dangling dependency. VM only. The literal lists of the native verifier
+// (crates/mcu-e2e/src/distribution_package.rs) are the oracle and are deliberately not taken from
+// the production inventory, so a shared omission cannot pass both.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -24,12 +25,7 @@ import { resolve } from "node:path";
 import { type BackgroundApp, launchInBackground } from "./focus-guard.js";
 import { startPromptWatch } from "./prompt-watch.js";
 import { checkRefusals } from "./rust-distribution-package-refusals.js";
-import {
-  executables,
-  packageHarness,
-  requiredFiles,
-  walk,
-} from "./rust-distribution-package-support.js";
+import { packageHarness, walk } from "./rust-distribution-package-support.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(
@@ -71,71 +67,29 @@ let failure: string | undefined;
 let installedCli: string | undefined;
 let installedApp: string | undefined;
 try {
-  // The exact native executables and all their resources have signed identities.
-  const files = await walk(candidate);
-  for (const path of requiredFiles)
-    assert.ok(files.has(path), `Candidate lacks ${path}`);
-  for (const path of executables)
-    assert.equal(files.get(path)?.mode, 0o755, `Mode of ${path}`);
-  const manifest = JSON.parse(
-    await readFile(
-      resolve(candidate, "Contents/Resources/rust-build-manifest.json"),
-      "utf8",
-    ),
+  // The exact native executables and all their resources have signed identities. The native
+  // verifier holds the literal lists, and they are still not the production inventory.
+  const driver = resolve(root, "scripts/mcu-dev");
+  const identity = JSON.parse(
+    execFileSync(driver, ["package-identity", candidate], {
+      encoding: "utf8",
+      stdio: "pipe",
+    }),
   ) as {
     buildId: string;
-    resources: {
-      path: string;
-      mode: number;
-      sha256?: string;
-      sealedByBundle?: boolean;
-    }[];
+    checks: string[];
+    shipped: Record<string, { sha256: string; mode: number }>;
   };
-  const declared = new Map(
-    manifest.resources.map((entry) => [entry.path, entry]),
-  );
-  assert.equal(
-    declared.size,
-    manifest.resources.length,
-    "Duplicate manifest path",
-  );
-  for (const [path, file] of files) {
-    const entry = declared.get(path);
-    assert.ok(entry, `Shipped file has no identity: ${path}`);
-    assert.equal(entry.mode, file.mode, `Declared mode of ${path}`);
-    if (entry.sealedByBundle)
-      assert.ok(
-        [
-          "Contents/MacOS/macos-computer-use-worker",
-          "Contents/_CodeSignature/CodeResources",
-          "Contents/Resources/rust-build-manifest.json",
-        ].includes(path),
-        `Only outer-signing outputs may go unhashed: ${path}`,
-      );
-    else assert.equal(entry.sha256, file.sha256, `Declared hash of ${path}`);
-  }
-  for (const path of declared.keys())
-    assert.ok(files.has(path), `Declared file not shipped: ${path}`);
-  assert.deepEqual(
-    [...files.keys()].filter((path) => /\/MacOS\/[^/]+$/.test(path)).sort(),
-    [...executables].sort(),
-  );
-  for (const path of files.keys()) {
-    assert.doesNotMatch(path, /\.(?:[cm]?[jt]s|[jt]sx)(?:\.map)?$/i);
-    assert.ok(
-      !path.startsWith("Contents/Resources/mcp/extension/"),
-      `Retired browser extension: ${path}`,
-    );
-  }
-  execFileSync("codesign", ["--verify", "--deep", "--strict", candidate]);
-  checks.push(`every one of ${files.size} shipped files has an identity`);
+  const files = new Map(Object.entries(identity.shipped));
+  const manifest = { buildId: identity.buildId };
+  checks.push(...identity.checks);
 
   // The real packager builds both channels; each extracted copy equals the candidate.
   const out = resolve(work, "release");
   execFileSync(
-    process.execPath,
+    driver,
     [
-      "scripts/release-rust.ts",
+      "release",
       "--skip-build",
       "--test-package",
       "--candidate",
@@ -182,10 +136,15 @@ try {
     inventory.dmg.path,
   ]);
   try {
-    assert.deepEqual(
-      Object.fromEntries(await walk(resolve(mountpoint, appName))),
-      Object.fromEntries(files),
-      "DMG payload equals the candidate",
+    execFileSync(
+      driver,
+      [
+        "package-identity",
+        candidate,
+        "--dmg-payload",
+        resolve(mountpoint, appName),
+      ],
+      { stdio: "pipe" },
     );
   } finally {
     execFileSync("hdiutil", ["detach", mountpoint]);
@@ -194,10 +153,10 @@ try {
   await mkdir(extracted);
   execFileSync("/usr/bin/tar", ["-xzf", inventory.npm.path, "-C", extracted]);
   const npmApp = resolve(extracted, "package/app", appName);
-  assert.deepEqual(
-    Object.fromEntries(await walk(npmApp)),
-    Object.fromEntries(files),
-    "npm payload equals the candidate",
+  execFileSync(
+    driver,
+    ["package-identity", candidate, "--npm-payload", npmApp],
+    { stdio: "pipe" },
   );
   const npmPackage = JSON.parse(
     await readFile(resolve(extracted, "package/package.json"), "utf8"),
