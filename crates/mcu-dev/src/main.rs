@@ -266,7 +266,7 @@ fn run() -> Result<()> {
             Ok(())
         }
         "__build-accounting-writer" if rest.is_empty() => mcu_e2e::build_accounting::writer(),
-        "e2e" if rest.len() == 1 && mcu_e2e::ax_suites::suites().any(|name| rest[0] == name) => {
+        "e2e" if rest.len() == 1 && mcu_e2e::ax_suites::SUITES.contains(&rest[0].as_str()) => {
             mcu_e2e::ax_suites::run(&root, &rest[0])
         }
         "e2e" if rest == ["build-accounting"] => mcu_e2e::build_accounting::run(&root),

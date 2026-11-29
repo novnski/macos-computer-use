@@ -3,10 +3,14 @@ use anyhow::{Result, bail, ensure};
 use serde_json::Value;
 use std::path::Path;
 pub const TEXT_SUITES: &[&str] = &["rust-values", "rust-select-text", "rust-insert-text"];
-const OTHER_SUITES: &[&str] = &["rust-press", "rust-actions", "rust-read-budget"];
-pub fn suites() -> impl Iterator<Item = &'static str> {
-    OTHER_SUITES.iter().chain(TEXT_SUITES).copied()
-}
+pub const SUITES: &[&str] = &[
+    "rust-press",
+    "rust-actions",
+    "rust-read-budget",
+    "rust-values",
+    "rust-select-text",
+    "rust-insert-text",
+];
 fn spans(trace: &[Value], name: &str, success: usize, refused: usize, exact: bool) -> Result<()> {
     let count = |outcome: &str| {
         trace

@@ -340,17 +340,18 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
                 }
                 continue;
             }
-            if path == "crates/mcu-e2e/src/ax_text.rs" {
-                for suite in mcu_e2e::ax_suites::TEXT_SUITES {
-                    add_suite(&mut suites, suite);
+            let ax = match path.as_str() {
+                "crates/mcu-e2e/src/ax_text.rs" => Some(mcu_e2e::ax_suites::TEXT_SUITES),
+                "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_suites.rs" => {
+                    Some(mcu_e2e::ax_suites::SUITES)
                 }
-                continue;
-            }
-            if matches!(
-                path.as_str(),
-                "crates/mcu-e2e/src/ax_fixture.rs" | "crates/mcu-e2e/src/ax_suites.rs"
-            ) {
-                for suite in mcu_e2e::ax_suites::suites() {
+                _ => None,
+            };
+            if let Some(affected) = ax {
+                for suite in affected
+                    .iter()
+                    .filter(|suite| ordinary.iter().any(|s| s == **suite))
+                {
                     add_suite(&mut suites, suite);
                 }
                 continue;
