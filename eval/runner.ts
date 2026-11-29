@@ -349,6 +349,7 @@ if (command === "keygen") {
   });
 } else if (command === "tasks" || command === "spend") {
   // The driver prints the result; it gets the bridge's environment.
+  if (command === "spend") benchmarkLedgerPath();
   process.exitCode =
     spawnSync(
       resolve(root, "scripts/mcu-dev"),
