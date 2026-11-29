@@ -14,6 +14,8 @@ mod module_graph;
 mod package;
 mod predecessor_archive;
 mod predecessor_source;
+mod preparation;
+mod preparation_inputs;
 mod product_build;
 mod provenance;
 mod resources;
@@ -33,6 +35,7 @@ mcu-dev verify-predecessor-archive REF APP RECEIPT\n\
 mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
 mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
+mcu-dev preparation inputs|capture|seal|reuse|last-result (JSON request on stdin)\n\
 mcu-dev plan [--base COMMIT] [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
 mcu-dev contract --check | --write\n\
 mcu-dev architecture [--check | --modules]\n\
@@ -179,6 +182,7 @@ fn run() -> Result<()> {
                 Ok(())
             }
         }
+        "preparation" if rest.len() == 1 => preparation::run(&root, &rest[0]),
         "plan" => {
             let plan = selection::select(&root, &rest)?;
             println!("{}", serde_json::to_string_pretty(&plan)?);

@@ -16,8 +16,8 @@ use std::{
     time::Instant,
 };
 
-const PREVIOUS: &str = "dist/rust-previous.app";
-const INCOMPLETE: &str = "dist/rust-signed-incomplete.app";
+pub(super) const PREVIOUS: &str = "dist/rust-previous.app";
+pub(super) const INCOMPLETE: &str = "dist/rust-signed-incomplete.app";
 const REMOVED: &str = "Contents/Resources/mcp/skills/macos-computer-use/SKILL.md";
 use crate::inventory::MANIFEST;
 use crate::macho::{ad_hoc, cdhash, identity, verify_signature};

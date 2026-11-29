@@ -195,7 +195,7 @@ fn scenarios(root: &Path, evidence: &mut Vec<Value>) -> Result<()> {
     for path in [
         "crates/mcu-e2e/src/ax_press.rs",
         "e2e/protocol.ts",
-        "scripts/workflow-prepared.ts",
+        "crates/mcu-dev/src/preparation_inputs.rs",
         "crates/mcu-engine/src/native_capture_confirmation_probe.inc.rs",
         "crates/mcu-substitution-guard/src/preferences.inc.rs",
     ] {

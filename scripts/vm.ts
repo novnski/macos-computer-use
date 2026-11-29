@@ -6,13 +6,6 @@ import {
   verificationPlan,
   workflowRoot,
 } from "./workflow-plan.js";
-import {
-  preparationInputs,
-  reusePreparation,
-  savePreparation,
-  type WorkflowStep,
-} from "./workflow-prepared.js";
-import { captureBuildProvenance, lastResult } from "./workflow-provenance.js";
 import { assertOwnedStorage, storageOverview } from "./workflow-storage.js";
 // Session gate: all host compilation finishes before a single headless guest starts.
 
@@ -169,10 +162,8 @@ if (action === "help" || action === "--help") {
     resolve(directory, "source-snapshot.json"),
     JSON.stringify(source, null, 2),
   );
-  let provenance:
-    | Awaited<ReturnType<typeof captureBuildProvenance>>
-    | undefined;
-  const steps: WorkflowStep[] = [];
+  let provenance: Record<string, unknown> | undefined;
+  const steps: { name: string; exit: number; ms: number; log: string }[] = [];
   let preparation: string | undefined;
   let preparationValidationMs: number | undefined;
   let benchmarkResult:
@@ -186,6 +177,50 @@ if (action === "help" || action === "--help") {
   };
   process.on("SIGINT", signal);
   process.on("SIGTERM", signal);
+  async function receipt<T>(
+    operation: string,
+    extra: Record<string, unknown> = {},
+  ): Promise<T> {
+    const child = Bun.spawn(
+      [
+        resolve(import.meta.dir, "mcu-dev"),
+        "preparation",
+        operation,
+        "--source-checkout",
+        root,
+      ],
+      {
+        cwd: root,
+        stdin: new Blob([
+          JSON.stringify({
+            directory,
+            sourceDigest: source.digest,
+            bun: Bun.version,
+            ...extra,
+          }),
+        ]),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    if (operation !== "last-result")
+      interruptChild = () => child.kill("SIGTERM");
+    try {
+      const [out, err, exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      if (exit !== 0)
+        throw new Error(
+          err.trim() || `preparation ${operation} exited ${exit}`,
+        );
+      return JSON.parse(out) as T;
+    } finally {
+      interruptChild = undefined;
+    }
+  }
+  type Reusable = { provenance: Record<string, unknown>; path: string };
   async function step(
     name: string,
     args: string[],
@@ -241,12 +276,9 @@ if (action === "help" || action === "--help") {
   try {
     if (preparedReceipt) {
       const started = Date.now();
-      const reused = await reusePreparation(
-        root,
-        directory,
-        source,
-        preparedReceipt,
-      );
+      const reused = await receipt<Reusable>("reuse", {
+        path: preparedReceipt,
+      });
       provenance = reused.provenance;
       preparation = reused.path;
       preparationValidationMs = Date.now() - started;
@@ -256,27 +288,20 @@ if (action === "help" || action === "--help") {
     } else if (
       ["run", "check", "prepare", "bench", "baseline"].includes(action)
     ) {
-      const inputs = await preparationInputs(root);
+      const inputs = await receipt("inputs");
       await step("check", ["bun", "run", "check:source"]);
       await step("rust-check", ["bun", "run", "check:rust"]);
       await step("eval-check", ["bun", "x", "tsc", "-p", "eval", "--noEmit"]);
       await step("build", ["bun", "run", "build"]);
       await step("catalog-check", ["bun", "run", "check:catalog"]);
-      provenance = await captureBuildProvenance(root, directory, source);
-      preparation = await savePreparation(
-        root,
-        directory,
-        source,
-        provenance,
-        steps,
-        inputs,
-      );
+      const saved = await receipt<Reusable>("seal", { inputs, steps });
+      provenance = saved.provenance;
+      preparation = saved.path;
       console.log(
         `Host checks/build prepared; VM verification pending: ${preparation}`,
       );
     }
-    if (action === "refresh")
-      provenance = await captureBuildProvenance(root, directory, source);
+    if (action === "refresh") provenance = await receipt("capture");
     if (action === "run" && !focusedDistribution)
       await step("installed-worker-identity", [
         resolve(import.meta.dir, "mcu-dev"),
@@ -406,13 +431,7 @@ if (action === "help" || action === "--help") {
         2,
       ),
     );
-    await lastResult(resolve(directory, "result.json"), {
-      vm,
-      action,
-      outcome: failure ? "failed" : "passed",
-      sourceDigest: source.digest,
-      suites,
-    });
+    await receipt("last-result");
     console.log(resolve(directory, "result.json"));
     process.exitCode = failure ? 1 : 0;
   }

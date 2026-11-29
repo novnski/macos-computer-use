@@ -234,7 +234,7 @@ fn implementation_suite(path: &str) -> Option<&'static str> {
             Some("rust-capture-confirmation")
         }
         "crates/mcu-substitution-guard/src/preferences.inc.rs" => Some("rust-type-text-d3"),
-        "scripts/workflow-prepared.ts" => Some("workflow-prepared"),
+        "crates/mcu-dev/src/preparation_inputs.rs" => Some("workflow-prepared"),
         "scripts/workflow-maintain.ts" => Some("workflow-maintenance"),
         _ => None,
     }
@@ -332,6 +332,12 @@ pub fn select(root: &Path, args: &[String]) -> Result<Value> {
         let entrypoints = registry.entrypoints(&ordinary, &package_scripts(root)?);
         for path in &changed {
             if path == "README.md" || path.starts_with("docs/") {
+                continue;
+            }
+            if path == "crates/mcu-dev/src/preparation.rs" {
+                for suite in ["workflow-prepared", "native-distribution"] {
+                    add_suite(&mut suites, suite);
+                }
                 continue;
             }
             if matches!(
