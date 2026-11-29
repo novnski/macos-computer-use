@@ -1,0 +1,351 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "candidateCommit": "febccafcb2576968602b114c357c6773a52e3a6c",
+  "nativeOwner": "mcu-e2e::ax_notices via mcu-dev e2e SUITE",
+  "ordinarySuites": [
+    "rust-distractions",
+    "rust-lookalikes",
+    "rust-web-lookalikes"
+  ],
+  "frozenFiles": {
+    "e2e/BatchFixture.swift": "27b3763178b69f044986580fe8a1311c43f1ddaff19cb934100dc14cae046e9f",
+    "e2e/NativeActionsFixture.swift": "f698c990d0ad6b051ec70018b48e1c21e79e8461c3e5b9b707a610d6f20b06c6",
+    "e2e/RustBlockersFixture.swift": "c2c55debbc1d3adb3fcfa8ddbd4d80b20c115a61ccf9303fc04a8782888dfd92",
+    "e2e/RustForeignModalFixture.swift": "76eed7a541a5d0397eab2fa89853da3db4ed700402f8d115af656f39ed8cd2b4",
+    "e2e/RustReadBudgetFixture.swift": "2b858f2924c590aa699a6379bde43570180a81575d5dc68695adad014c974dd7",
+    "e2e/RustWebOverlayFixture.swift": "8f70d5f35819b6525f15a22cb93ca1963be4206d7a93f937897a22468e2e21e0",
+    "e2e/focus-guard.ts": "34ffdaa38b85b9bcbb422123c2b2345509a1b4640a18fbf7f9aec90f6ce15348",
+    "e2e/rust-blockers-helpers.ts": "6b4e5c5b027ac6c8cb85033484016a5c741cdeebf4dd5f0747804d713918b574",
+    "e2e/rust-blockers-types.ts": "75622bb445d20609ec7e0b9f14e27fac88db6bea11c2e9429483b59c71165439",
+    "e2e/rust-distractions.ts": "b752066b1625b1b36c0596e02c1fedc8ee76d00ace277be94382284c74f19837",
+    "e2e/rust-environment.ts": "202052ec5360038c402dd878fc7b2b379877c4f8c661452479ecbb9b588303d4",
+    "e2e/rust-lookalikes.ts": "d595069fa88d133ff7496fd25889402cbc3ae4b0a20f40129fc672e026f1adae",
+    "e2e/rust-observation-result.ts": "b87a69d48dc81278b5b2516345286f547241109582c2862cac1c8ca54161f655",
+    "e2e/rust-web-lookalikes.ts": "07a008c7551b84cfed72d515d723461eb86993ab61ec304387c307ff41d8031b",
+    "e2e/sign.ts": "fd891c787e579803f7d5a07d968be3b5b040314a8d45890405ddaf8f9f6da45b",
+    "scripts/product-entrypoints.ts": "f2ca6a57f4fc943930f6a1de286dc8213d244de74cccd9648681d64d149bf81f"
+  },
+  "guest": {
+    "vm": "mcu-macos-27",
+    "sourceDigest": "5943a2fa361d480e240388041aab0316686cd7e5ebe05e15ce6a4c362e2260ed",
+    "serverSha256": "01946ae466fa1ae2903567debc7466fced258174f19c97d218f2a222225abbbe",
+    "driverSha256": "176b70c2bac41dc7e65c12b27d965bbecd1899b4669c34ba708bea564e3d156c",
+    "frozenArchiveSha256": "8877542350d104a4f34b49508486963b83fa0248dfc076d20d10bad42a93a35b",
+    "casesSha256": "00843a1595d6f4035b0e5a228b6965ec48ec1bdc4f5e2b4229bdf321207758a5",
+    "exchange": "compact-ax-notices-qyU3Tc2j",
+    "verifiedExportSha256": "39e9e094969ae1f8ef4ae0295530bfd084f83c09434b9e91679b72901e077b1f"
+  },
+  "hostPreparation": {
+    "resultSha256": "fb7caa0c424809794cf1430ca20ad6e2e759814785548697e2b7101d2d381f6e",
+    "preparedSha256": "72435676f50a90a93679b6dfa70a17bccca60ea4cd5f143755fa498d0655606e",
+    "steps": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ]
+  },
+  "pairedReadback": {
+    "rust-distractions": {
+      "fields": [
+        "firstDistraction",
+        "firstObservation",
+        "foreignState",
+        "outcome",
+        "persistentDistraction",
+        "targetState"
+      ],
+      "bundles": [
+        "dev.novnski.macos-computer-use.fixture.rust-distraction-foreign",
+        "dev.novnski.macos-computer-use.fixture.rust-distraction-target"
+      ],
+      "active": [
+        false,
+        false
+      ],
+      "new": true,
+      "previouslyFlaggedOnSecondRead": true,
+      "foreignText": "",
+      "foreignButtons": [],
+      "actions": 2,
+      "overlap": true,
+      "badFixtureActions": 3,
+      "engineSpans": {
+        "engine.observe": 4,
+        "engine.press": 3
+      }
+    },
+    "rust-lookalikes": {
+      "fields": [
+        "appleObserved",
+        "observed",
+        "outcome"
+      ],
+      "bundles": [
+        "com.apple.macos-computer-use.lookalike-control",
+        "dev.novnski.macos-computer-use.fixture.rust-lookalike"
+      ],
+      "active": [
+        false,
+        false
+      ],
+      "lookalike": true,
+      "buttons": [
+        "Scan Now"
+      ],
+      "validButtonReferences": 1,
+      "appleFixtureExcluded": true,
+      "badCompanionVisible": false,
+      "engineSpans": {
+        "engine.observe": 4
+      }
+    },
+    "rust-web-lookalikes": {
+      "fields": [
+        "observation",
+        "outcome"
+      ],
+      "bundles": [
+        "dev.novnski.macos-computer-use.fixture.rust-web-overlay"
+      ],
+      "active": [
+        false
+      ],
+      "container": "AXGroup",
+      "overlays": 1,
+      "buttons": [
+        "Install Update"
+      ],
+      "validButtonReferences": 1,
+      "webAreaPresent": true,
+      "engineSpans": {
+        "engine.observe": 1
+      }
+    }
+  },
+  "caseReceipts": {
+    "rust-distractions": {
+      "control": {
+        "reportSha256": "4aeb92cb4c29890b0898ffe3c55a3e6f02bea1c6bab87ba274e525c6a8165e46",
+        "fixtureStateSha256": {
+          "foreign": "bd9b1938d76b993a50d253b77aa957f9e3b5f5e7dc9070133713b2149b91eec1",
+          "target": "b0a8ca5d19b4ea95d2d967b892786dc70747ef04d0487eaf15eee0aea76a9a39"
+        },
+        "traceSha256": "36a7facce02a73f992d0351ece485797bb67e4a6aedc64c216b38c9d3122d9f9",
+        "negativeExit": 1,
+        "negativeStateSha256": {
+          "foreign": "0c1174fff6a42d430ce442ff716c75e646f545d1b3d39c4860c8a77aeba817cb",
+          "target": "be9c9e545fbcd9200d85ea0804a0dea2cd0f239f364ba09b3ee9b8f4496fae41"
+        }
+      },
+      "native": {
+        "reportSha256": "d9cd6cc5363f9eb14918eb91388bc73dc964280f96bfb6ce3704894d5ea48856",
+        "fixtureStateSha256": {
+          "foreign": "72edc60bfeba68ca5aefe02020e1a10d2c23febecefb97673ba771278ddd62ca",
+          "target": "851a54448d0945920cc131af652866a2f799c19ba356a152e2111e9d1cfc72d6"
+        },
+        "traceSha256": "86317db9930ac8cdc652401c0b94f3fe6c26c71782230ab15eb69db85d52f95b",
+        "negativeExit": 1,
+        "negativeStateSha256": {
+          "foreign": "ca61ec7bc6fa83b7d9142350b2aeb5c8ef2b059d69875bd4d5265a2462b20854",
+          "target": "986b95624810c7ab896dbef02ff228b1d41fadb49405c74d9eed71110972b084"
+        }
+      }
+    },
+    "rust-lookalikes": {
+      "control": {
+        "reportSha256": "5e987b01437d41b44007705fe93bf8e6d2b9a100c06d7188f8f3639b7c2c6de4",
+        "fixtureStateSha256": {
+          "apple": "2dfbc87c5bf5561a98884796a661f4a4a2e493742887e87ae4019547c9b34cef",
+          "app": "b32b2325b370cc3f81500db07cb5b284d912e1fd647c50c6f130b82cb4a4dcfc"
+        },
+        "traceSha256": "cd37100ef6b9fd07a97c964ab6f34bd411a6a500c31d14741f7269e5b029ff2d",
+        "negativeExit": 1,
+        "negativeStateSha256": {
+          "apple": "51555158bc76a31dbe4699df6b02558fec8d8dcafea7056d5d7cc319bfa88361",
+          "app": "1ffd085d7478b5e1de7f279392f819c36a7fce05ad40f1d90abde13f43a18457"
+        }
+      },
+      "native": {
+        "reportSha256": "f4f224b5cb04c0a6121059637431d645d24035bcd7bdc33dc9d766dae598030a",
+        "fixtureStateSha256": {
+          "apple": "c5409a6b3e9088fdb72fd9e6edce0d64de8a0dba7b46181991f093058b9f9fb5",
+          "app": "b6374f8134e310274e1a6fd27d56e11044ca75925b47e4b0e5f8030d68f09eb9"
+        },
+        "traceSha256": "b2eb0d0eb7be31eb70c51f0ee8cbc7109682d5f4c4995d89f543ea8d2d6769b6",
+        "negativeExit": 1,
+        "negativeStateSha256": {
+          "apple": "ef7ff6ff147bac8f7b1903e76da2a48ede4545f9ef1d18961e02e11da0111421",
+          "app": "55c4813a17d89dbd65820b20d0ed27f44cdfc187b3dfb901ac270951c84adcee"
+        }
+      }
+    },
+    "rust-web-lookalikes": {
+      "control": {
+        "reportSha256": "33fe39a4a3e510a75ef3404800413c0d71cff4cd5c8e7d3cb7b65383c7593aff",
+        "fixtureStateSha256": {
+          "fixture": "10de6ef792fa7eaa3042aff2ef66b425e83a0729cefd91f5f4d660290b7212e9"
+        },
+        "traceSha256": "16039cb1c109e253605911c0648036f00d2c88d390e647f8caef02681eec6e03",
+        "negativeExit": 1,
+        "negativeStateSha256": {
+          "fixture": "539e5071240025fc2e59686658dd1b1533840bd46d490c2d31e3f3af42791461"
+        }
+      },
+      "native": {
+        "reportSha256": "4bb5461a7c04f728453d79884c8ae911f316adaf747307c21dba89281dcac151",
+        "fixtureStateSha256": {
+          "fixture": "926d40692df4142270983b58586974abc88daacd5f0354460f24a892fe916b71"
+        },
+        "traceSha256": "66127f71f49535bbdd72c421228c515e5ee31d6472f2424fc405babf66c45713",
+        "negativeExit": 1,
+        "negativeStateSha256": {
+          "fixture": "a82f43c6797303741ad8a2bc859128c54d7d3c67dfa3d2dc1973cf934a6b1aa3"
+        }
+      }
+    }
+  },
+  "sharedConsumers": {
+    "rust-values": "44e7d5885bc2b650f1b7e31233681bf70bdf36ef245ab476f56582f68ee18bde",
+    "rust-insert-text": "0ff3199c9ba212fbc3b7455e7de4df98069c44cb527139cb206dee0020fe241a",
+    "rust-select-text": "11b8fb9964272440e71380ad04f0c43e8b5ad5abfbe3aca06b5325eda14ece97",
+    "rust-actions": "f4e86a43e1c6eebe2f636151c4f044bb36fd630c578a8ceb4b8e268eca76eacb",
+    "rust-read-budget": "e5ae5b69abbe373d77f0ff46f062e9b17cc7da6a2ea0198935cc49e47067cfc9",
+    "rust-press": "32a6b461fe76d4096fa933d0eaf00d8e1fa104a83b701ee48db762322ad747fc",
+    "rust-protected-target": "8aa4b5a553e8d13cc42445a7aa1afe0dc67db69f0be6bfd56ce2c02a5b244bb2",
+    "rust-blocklist": "00f74c7d0f925ea80f4ec860bd2d55551c5907694ed1d17a1714c857d3d65a4a",
+    "verify-plan": "5c7ae56d7bab45870fe275985eda6e2027d27fbd4527ee55dd0852d578a9ff91"
+  },
+  "planner": {
+    "ax_notices.rs": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation",
+      "rust-distractions",
+      "rust-lookalikes",
+      "rust-web-lookalikes"
+    ],
+    "ax_app.rs": [
+      "vm-workflow",
+      "workflow-maintenance",
+      "native",
+      "rust-foundation",
+      "rust-distractions",
+      "rust-lookalikes",
+      "rust-web-lookalikes",
+      "rust-press",
+      "rust-actions",
+      "rust-read-budget",
+      "rust-protected-target",
+      "rust-blocklist",
+      "rust-values",
+      "rust-insert-text"
+    ],
+    "rust-distractions": [
+      "rust-distractions"
+    ],
+    "rust-lookalikes": [
+      "rust-lookalikes"
+    ],
+    "rust-web-lookalikes": [
+      "rust-web-lookalikes"
+    ],
+    "mcu-e2e": [
+      "rust-actions",
+      "rust-press",
+      "rust-read-budget",
+      "rust-values",
+      "rust-insert-text",
+      "rust-protected-target",
+      "rust-blocklist",
+      "rust-distractions",
+      "rust-lookalikes",
+      "rust-web-lookalikes",
+      "rust-foundation",
+      "retained-contracts",
+      "build-accounting",
+      "native-distribution"
+    ]
+  },
+  "partialLaunch": {
+    "exit": 1,
+    "reportSha256": "bdd1670b73a7658762b80f4d7b1076c802eeb4346598e85bbb2076d4c5384c77",
+    "incorrectlyReportedProcessSurvived": true,
+    "ownedFixturesRemaining": 0
+  },
+  "nativeFixtureCallers": {
+    "e2e/RustBlockersFixture.swift": "ax_app stages both the distraction target and the separately identified lookalike and Apple control apps.",
+    "e2e/RustForeignModalFixture.swift": "ax_app stages the second application in rust-distractions. Its state file verifies popup visibility and window identity.",
+    "e2e/RustWebOverlayFixture.swift": "ax_app stages the standalone native AXWebArea fixture in rust-web-lookalikes."
+  },
+  "negativeControls": [
+    "Increment only the independent target action count receipt by one.",
+    "Keep the Apple companion visibility receipt false while preserving the primary fixture state.",
+    "Change the web fixture button label while preserving its accessible tree.",
+    "Report a separately owned sentinel PID during native companion launch. Verify that the sentinel survives and both fixture processes exit."
+  ],
+  "method": "Both frozen and native runners used the same server and the same independently compiled fixture sources in the positive cases. The native phase removed the TypeScript entry points and node_modules from their normal locations and excluded node, npm, tsc and bun from its search path. The frozen runner used an absolute Bun executable. Dynamic IDs are checked against the same-run independent state or observation.",
+  "reproduce": [
+    "./scripts/mcu-dev check",
+    "./scripts/mcu-cargo fmt --all -- --check",
+    "./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "bun run vm prepare",
+    "bun run vm verify --prepared RECEIPT --suite rust-distractions --suite rust-lookalikes --suite rust-web-lookalikes",
+    "Private paired comparison: from the candidate checkout use workspace/artifacts/mcu-compact-rust-migration/ax-notices/inputs.py and runner/run.sh with the built app. The retained exchange pins cases.sh, input SHA-256 values and artifact manifest.",
+    "The extra shutdown comparisons use cases-after.sh in the same external proof directory against the optionalSnapshots commit."
+  ],
+  "optionalSnapshots": {
+    "commit": "aed2e490a5ec5cfb09fc35cc2a03c2c70fb73172",
+    "exchange": "compact-ax-notices-RnWUXNsd",
+    "sourceDigest": "8ca597ec4278bb1c18ceac88652650247c43da93a3b1980d7637cad78ad7df92",
+    "exportSha256": "3c45030a2af50412c577dafb6ab286569a296464eb1d59af6c01577295e1b1b1",
+    "preparedSha256": "1490b7ea30ab52fc2735ae7450fb581025b620fc32273f0e152fc7293c98da6e",
+    "hostResultSha256": "9d20e20931f2bb6970e3dded6fa49972919d7fe8e095ee5a8e9a0c8229d3d6c2",
+    "caseResults": {
+      "control/missing-target": {
+        "exit": 0,
+        "omitted": "targetState",
+        "traceSha256": "ae7359dcd36cf68fc6660435ebaa184058132b0a428cfddc828ca89ad720fc90",
+        "resultSha256": "a81f34e77b89e099cec5e78ee35e421f25154299026544eab0d49150b89c0099"
+      },
+      "control/missing-foreign": {
+        "exit": 0,
+        "omitted": "foreignState",
+        "traceSha256": "8946200136e84cef807e8a19a3d030a5f61c34d72c2f7baf11be7e6114daed88",
+        "resultSha256": "96223d4a546e083f70fa6a251025d302df0117c2f0da70d210cdc1e9d7ffad1d"
+      },
+      "control/malformed-target": {
+        "exit": 1,
+        "omitted": null,
+        "traceSha256": "c2a843e046a8ca38826cafa0657e0d8d32155ab71ed562122ec6a8507de98b3b",
+        "resultSha256": null
+      },
+      "native/missing-target": {
+        "exit": 0,
+        "omitted": "targetState",
+        "traceSha256": "3a17fb1f2783d237baa3ae7f11b607f96f472f0cf46e62e7002002e83a958fad",
+        "resultSha256": "df6e78bb6cfd298c5204f719b95f2797b67a033a35705662c4d7d1bbf86ff3c9"
+      },
+      "native/missing-foreign": {
+        "exit": 0,
+        "omitted": "foreignState",
+        "traceSha256": "11e54bc375e0e07243127cb2cda9cf019fc122d3acb4963407204d8397ed730a",
+        "resultSha256": "c713c6b0278551a443d979268121f0e0d512692c93bb0606ac78ae6aa020471c"
+      },
+      "native/malformed-target": {
+        "exit": 1,
+        "omitted": null,
+        "traceSha256": "914eb5b06d5c189b88b488b49ba50adfa818475164c1f7348f92be1e70b59748",
+        "resultSha256": "6fb7b416ba87274e9c0d706029181827a1434eebd2449f794bcd35fa24577511"
+      },
+      "native/positive": {
+        "exit": 0,
+        "resultSha256": "738bcb4820cd607ca978456251cc18f37ab3a1c99de8a31f2887332d327e2e86",
+        "survivors": ""
+      }
+    },
+    "method": "Independent fixture shutdown hooks remove exactly one state file or publish malformed JSON. Missing files omit only the corresponding field. Invalid JSON fails both runners. No changes were made to the shipped app."
+  }
+}
