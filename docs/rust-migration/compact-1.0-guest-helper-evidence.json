@@ -1,0 +1,235 @@
+{
+  "baseline": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "candidateCommit": "be29e795804cca6c135c2790d6978bf8732e7e38",
+  "nativeOwner": "mcu-dev guest-helper ROLE SOURCE EVENTS",
+  "applicableTarget": "mcu-macos-27 arm64",
+  "obligation": "Guest helper compilation and cache reuse in ordinary VM sessions, standalone helper staging and the maintenance suite.",
+  "producerTransition": "Versioned by the compiler-cache producer source bytes, as in the frozen implementation. A different producer has a different key. Existing paths remain valid. Each producer rebuilds once when taking over a cache populated by the other.",
+  "frozenScriptSha256": "36b8a9d580eca278171bd9c744a4b82479a606725e49166a98190804f8922d7e",
+  "actualCompiledSwiftInputs": {
+    "approve": "45880b27766e4a75220308527bf8bbb3a784fd8660bae97c44aae33b5c110417",
+    "display": "817d5231b57697420d43f5091ddab33a33fd2745dde6eeb32049a7a5af9e64fd",
+    "grants": "7fec5fe4dd4c192245e423a97c794d64a78e14a4f6eccc4c0cab546d5d7ceb2b"
+  },
+  "roles": {
+    "approve": "Unmodified guest-only native fixture in scripts/vm-e2e-swift.ts, selected by scripts/vm-e2e.ts. Compiled and verified as arm64; its permission interaction was not exercised.",
+    "display": "Unmodified CoreGraphics helper in scripts/vm-e2e-swift.ts selected by the VM coordinator. Compiled and inspected without changing display configuration.",
+    "grants": "Read-only grant inventory input in scripts/vm-e2e.ts. Compiled and inspected without changing grants.",
+    "probe": "Independent executable readback in e2e/workflow-maintenance.ts and fault controls."
+  },
+  "host": {
+    "preparedSource": "be29e795804cca6c135c2790d6978bf8732e7e38",
+    "steps": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "resultSha256": "c4ce8eacfff9ce19dc34dc09eed5d4c5ec83301dd2db0fc69b68ef314661768f",
+    "preparedSha256": "8df2a9212ab74207d9213fe96d8fd10bdd197e362d7a55b4b007313f72a3bde6"
+  },
+  "guest": {
+    "commit": "be29e795804cca6c135c2790d6978bf8732e7e38",
+    "sourceDigest": "28225fdca4dce35bdfb22641f4a7102b0a62183782ea010df3ef95a2dd96e10b",
+    "driverSha256": "c0291a0b2cde27011077d69e5f957e2cb169559aa8c182602061e5ea1ffba04e",
+    "inputsSha256": "d60cda672e4dc26e7daaf1556c13fdd8360fe4ee983ea9c45230469815cee70f",
+    "caseScriptSha256": "6bb6c355464cd5e2cbedbf177ac21347b19dbc698c3458310ca31d1a4a3d7c87",
+    "receipt": "compact-guest-helper-b5rSCs5k",
+    "verifiedExportSha256": "e1a37ba51716043de7fe454229db583dace4e69394962de0b0235bc53a437c49",
+    "comparisonSha256": "c3542751818de213983cdcb2f6c24d2cf512c62e4d59844709100d6fd31d2bc3"
+  },
+  "existingWorkflow": {
+    "control": {
+      "checks": 26,
+      "fullResultSha256": "5483cf5308fac60b3ac50426f2b9e53de44c81b879d29aa9682b13bddf305f2b",
+      "helperEvents": [
+        {
+          "role": "probe",
+          "key": "e8149b3c9d272de881d71f64c856a4a28bf8cf2a20512c48f71d40fe8dbc7c43",
+          "sha256": "1383518993e258664004bb8491173c501012ca200b78f75fd5a516fa49a670a9",
+          "cacheHit": false,
+          "wallMs": 474
+        },
+        {
+          "role": "probe",
+          "key": "e8149b3c9d272de881d71f64c856a4a28bf8cf2a20512c48f71d40fe8dbc7c43",
+          "sha256": "1383518993e258664004bb8491173c501012ca200b78f75fd5a516fa49a670a9",
+          "cacheHit": true,
+          "wallMs": 142
+        },
+        {
+          "role": "probe",
+          "key": "7fb7826da9ab33b40b77e2c606b9e8fd83cd3a90070501007c69214088e03f46",
+          "sha256": "2cda475618fc084a07c014995b8072f3c7b280ff7ace4213bbd9e8d29df9b6f8",
+          "cacheHit": false,
+          "wallMs": 360
+        },
+        {
+          "role": "probe",
+          "key": "7fb7826da9ab33b40b77e2c606b9e8fd83cd3a90070501007c69214088e03f46",
+          "sha256": "73b2a85a716b1b2a914c9d7370f2090ac1c1bf25ee199ddf78310c8684f175d1",
+          "cacheHit": false,
+          "wallMs": 352
+        }
+      ]
+    },
+    "native": {
+      "checks": 26,
+      "fullResultSha256": "d0a0192c4bc4ca64830c102d963548793756bc738deaf121e4d6c8067420f3af",
+      "helperEvents": [
+        {
+          "role": "probe",
+          "key": "71e280539cb4f34f00c4c1a348b2de65f7fec3665134a5d8e41dfd58a84a8309",
+          "sha256": "158973dcd11e08425d23050f20e1013f083a504359236c01c7f833484b9fee12",
+          "cacheHit": false,
+          "wallMs": 352
+        },
+        {
+          "role": "probe",
+          "key": "71e280539cb4f34f00c4c1a348b2de65f7fec3665134a5d8e41dfd58a84a8309",
+          "sha256": "158973dcd11e08425d23050f20e1013f083a504359236c01c7f833484b9fee12",
+          "cacheHit": true,
+          "wallMs": 227
+        },
+        {
+          "role": "probe",
+          "key": "e74aa03b2ce3e0283f45f2f2b570de89aa45d3eb86d63000e0c8247c7e045aa4",
+          "sha256": "193c4669f5ce14af0c5bdb93bc14f7ac0dc1d36fddcb979fed8acf2e8f8926dd",
+          "cacheHit": false,
+          "wallMs": 361
+        },
+        {
+          "role": "probe",
+          "key": "e74aa03b2ce3e0283f45f2f2b570de89aa45d3eb86d63000e0c8247c7e045aa4",
+          "sha256": "95c819cf0b0461bab6b1248bb2fcf477be96d4a943b7f1c6c02fd590f82574d1",
+          "cacheHit": false,
+          "wallMs": 348
+        }
+      ]
+    }
+  },
+  "controls": {
+    "control": {
+      "realRoleCompiles": {
+        "approve": "e4161e3872ecf335b904bf4b4e17b3e6c32e50173ac9c0e65f4ea7cc213f4703",
+        "display": "dd87ecf6ab4df68c48c5a38671006407a8b606dbebe67bbd7f529cf00f263c99",
+        "grants": "ac41c247d17afc4af79409a50d94c1bf273fd66b8f6444eccf0994e54723c85a"
+      },
+      "positiveChecks": 12,
+      "failureExits": {
+        "compile": 1,
+        "active-lock": 1,
+        "invalid-lock": 1,
+        "bad-role": 1,
+        "missing": 1,
+        "extra": 1,
+        "outside-guest": 1,
+        "redirected": 1,
+        "missing-output": 1
+      },
+      "timeoutExit": 1,
+      "warmEvents": [
+        "approve",
+        "display",
+        "grants",
+        "probe",
+        "probe"
+      ]
+    },
+    "native": {
+      "realRoleCompiles": {
+        "approve": "57ab064ef628bfb16b923d214546f124423f787a6dbc98268e3ad6528a9ba773",
+        "display": "b2256f65afef4e9e9f5faf112ba59a57e584f82dd98102f6d3fba30d49cde05d",
+        "grants": "a503fc7db665d199dfd7dfa50ea9f93c22ce8d0565ce171fbb51698e5e6cbfd2"
+      },
+      "positiveChecks": 16,
+      "failureExits": {
+        "compile": 1,
+        "active-lock": 1,
+        "invalid-lock": 1,
+        "bad-role": 1,
+        "missing": 1,
+        "extra": 1,
+        "outside-guest": 1,
+        "redirected": 1,
+        "fifo-owner": 1,
+        "missing-output": 1
+      },
+      "timeoutExit": 1,
+      "warmEvents": [
+        "approve",
+        "display",
+        "grants",
+        "probe",
+        "probe"
+      ]
+    }
+  },
+  "crossVersionReuse": [
+    {
+      "key": "c2f9a37f95b1aaf8c47a46f57275d61796aa459d32dfec30ee91a00623acd5cf",
+      "hit": false
+    },
+    {
+      "key": "cd0cb014155b676cf8697e98916c1b8b4371eb247ddddd5515aa0a52c1174c5a",
+      "hit": false
+    },
+    {
+      "key": "cd0cb014155b676cf8697e98916c1b8b4371eb247ddddd5515aa0a52c1174c5a",
+      "hit": true
+    },
+    {
+      "key": "c2f9a37f95b1aaf8c47a46f57275d61796aa459d32dfec30ee91a00623acd5cf",
+      "hit": false
+    }
+  ],
+  "nativeCancellation": {
+    "exit": 143,
+    "survivingCompilerGroupMembers": 0,
+    "failedBuildEvents": 0
+  },
+  "standalone": {
+    "success": {
+      "cliExit": 0,
+      "terminalExit": 0,
+      "fixtureSwiftSha256": "256b3b50e6b89222e33d20e2be4875beaec2a1773aa6ec8040609238099122f8",
+      "exchange": "approve-2026-11-29T06-28-45-374Z",
+      "logSha256": "604e25fec7992c351ad229c180fead5281dc98b16c7c819a84906847023aec19"
+    },
+    "failure": {
+      "cliExit": 1,
+      "terminalExit": 1,
+      "fixtureSwiftSha256": "0a4c23f653aec347f9929a325cbde4879037417275539558099edf2096e6d097",
+      "exchange": "approve-2026-11-29T06-28-57-217Z",
+      "logSha256": "5043d4ea8eaf029123a22d759656df4e8c8861063cd1ed7e7c928bed684649b7"
+    },
+    "restoredCompilerCache": {
+      "stagedDriverSha256": "c0291a0b2cde27011077d69e5f957e2cb169559aa8c182602061e5ea1ffba04e",
+      "restoredActualHelperSha256": "3ddc0d14887f78ca3d284eb42a25f20b9e88bd1ff428be3028e6e19d8169525c",
+      "compileOnly": true
+    }
+  },
+  "standaloneMethod": "An isolated host checkout substituted an inert Swift program and then a compile error for the helper body. Both runs used the normal standalone command in the leased macOS 27 guest. The host and Terminal exit codes agree. No permission or display settings were changed.",
+  "reproduce": [
+    "./scripts/mcu-cargo fmt --all -- --check",
+    "./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings",
+    "./scripts/mcu-dev check",
+    "bun run vm prepare",
+    "bun run vm verify --prepared RECEIPT --suite workflow-maintenance",
+    "In the guest, invoke ./dist/mcu-dev guest-helper probe SOURCE EVENTS and run the returned executable. The full external reproducer is in workspace/artifacts/mcu-compact-rust-migration/guest-helper. Its guest exchange binds the precise scripts and input hashes."
+  ],
+  "existingWorkflowCapture": {
+    "exchange": "compact-guest-helper-j9hHwL4a",
+    "receiptSha256": "14be11242c1de1361f6027a2d6e7eb3538fec0e38af30712412c8bb4b2435aa5",
+    "standaloneSha256": "30690016618fff5dcf6c49856d023dbb0a249d92d56197893d6fc908ddfee5f6",
+    "inputSha256": "7ec034473a33e44b640fe34572e7e9a8ce90637cb63cf1af0d91499710f7d49a",
+    "aggregateOutcome": "failed",
+    "reason": "The independent comparator initially expected source.swift to match the last successful compile after a cache hit. The frozen helper leaves the last attempted source on disk after a compile error. The corrected comparison checks that exact behavior and binds the executable to its own entry."
+  },
+  "hostRefusals": {
+    "physicalHost": 1,
+    "missingLease": 1,
+    "filesCreated": 0
+  }
+}

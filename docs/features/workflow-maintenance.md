@@ -60,8 +60,8 @@ Paid benchmark families use the existing capped `vm bench 27` entrypoint.
 
 Host check, Rust lint, eval typecheck and build finish before boot. Signed worker, runtime
 inputs and test helpers sync with content checksums. Host research, Git history, Cargo
-outputs and old evidence do not travel. Guest grant/approve/display helper executables have one
-bounded cache entry per role, keyed by source, producer, Swift compiler, SDK and architecture;
+outputs and old evidence do not travel. The Rust developer driver compiles the guest helpers with `guest-helper ROLE SOURCE EVENTS`. Each role has one
+bounded cache entry, keyed by source, producer, Swift compiler, SDK and architecture;
 binary hashes are verified on every reuse. Corruption rebuilds, a compile failure fails.
 DONE polling runs every second; storage sampling stays bounded at five-second intervals.
 Logs expose boot, tool/source/product sync, readiness, export verification and acknowledgement
