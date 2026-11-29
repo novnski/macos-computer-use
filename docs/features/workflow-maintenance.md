@@ -14,6 +14,8 @@ behavior. Continue later with:
 bun run vm verify --prepared /absolute/session/prepared.json --suite native-distribution
 ```
 
+The Rust developer driver owns the v2 preparation receipt. `mcu-dev preparation inputs` hashes the dependency trees and tool versions. `seal` binds the five successful check logs to the source and build outputs. `reuse` recomputes those bindings before handing off to the guest. The VM coordinator supplies its actual Bun version and process architecture. Existing v2 receipts work with either implementation.
+
 All selected suites share one refreshed VM session. `--all` selects the complete ordinary
 matrix. Use `--plan` to inspect the selection without executing it; the actual run validates
 the preparation before any guest work. `bun run vm prepare --prepared <path>` validates an

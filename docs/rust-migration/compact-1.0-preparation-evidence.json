@@ -1,0 +1,145 @@
+{
+  "baselineCommit": "c65e63eed0bfa68a1fee27ec283e65c6a197c31e",
+  "implementationCommit": "28390cf0f26878a8f1043a29f38bf3500c810558",
+  "obligation": "capture, seal and reuse VM preparation v2; maintain the latest verified session pointer",
+  "nativeOwner": "mcu-dev",
+  "entryPoint": "./scripts/mcu-dev preparation inputs|capture|seal|reuse|last-result --source-checkout ROOT (JSON on stdin)",
+  "hostParity": {
+    "implementationCommit": "28390cf0f26878a8f1043a29f38bf3500c810558",
+    "sourceDigest": "e1e67deb3486f4723840f3c5a7889385fdfa0da42a5c845dbcfb8c8459173b1e",
+    "dependenciesDigest": "8905a6af1b5cd12cecd6aaba12d96f4d3139a7c842881238575cbd5d772050c8",
+    "toolsDigest": "5d2c26439236b9941486fdc268404fdce614f98a6c088fd5fff38ffb59989d04",
+    "buildDigest": "71a80d728baf1870a52cc6d30b4d61f22ca08591deaef96b55935d0963b0d071",
+    "checkNames": [
+      "check",
+      "rust-check",
+      "eval-check",
+      "build",
+      "catalog-check"
+    ],
+    "files": 22,
+    "preparedReceiptSha256": "355e84048134479bd00a4a47de82ff41c98ca8d6ee01e547e735f8b05a21354f",
+    "preparedMode": "600",
+    "allFourFilesByteAndModeEqual": true,
+    "bothReuseDirections": true,
+    "frozenControlSha256": {
+      "workflow-prepared.ts": "ed0e303e03956160fad4c79f916d3ba019b7f9504516316f1663525c9fb1eb6b",
+      "workflow-provenance.ts": "cef0e003ed3604ab46590ac988fc19460f9915c8ffa5240f1a589ee88bfb3bbc"
+    },
+    "inputWallMs": {
+      "native": [
+        405,
+        399,
+        380
+      ],
+      "frozen": [
+        843,
+        849,
+        822
+      ]
+    }
+  },
+  "negativeHostReadback": {
+    "cases": {
+      "oversized-receipt": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "linked-receipt": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "wrong-checkout": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "wrong-version": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "missing-check": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "changed-log-hash": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "reordered-checks": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "changed-dependency-digest": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "changed-product-digest": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "different-coordinator-architecture": {
+        "exit": 1,
+        "sessionFilesPublished": 0
+      },
+      "no-clobber": {
+        "exit": 1,
+        "preservedOriginal": true
+      }
+    },
+    "reuseReranChecks": 0,
+    "reuseResultSha256": "32d6489ab4d922e52e87b721711d6d343b717bfa1a18b916c9ed5a1df627577f",
+    "latestPointerMatchedResult": true,
+    "preparationValidationMs": 9078
+  },
+  "guestCases": {
+    "frozen": {
+      "receiptSha256": "3a17025b339f621b1f6c8d724f3accf558e9800732a4668c2b05771f4a3d3b93",
+      "umask": "022",
+      "cliCalls": 16,
+      "successfulCalls": 4,
+      "refusedCalls": 12
+    },
+    "native": {
+      "receiptSha256": "1b417ad2d382c449a9b825e7276ebc52fb90adf7e37edf42670a47f6491f4073",
+      "umask": "022",
+      "cliCalls": 16,
+      "successfulCalls": 4,
+      "refusedCalls": 12
+    },
+    "private-mode": {
+      "receiptSha256": "8589287dd0d800395576ccceceb7ec32753e4764c25777acb3ee4208efe41cac",
+      "umask": "077",
+      "cliCalls": 16,
+      "successfulCalls": 4,
+      "refusedCalls": 12
+    }
+  },
+  "guestControls": {
+    "cancelledProbe": 143,
+    "survivingGroupMembers": 0,
+    "oversized-stdout": 1,
+    "oversized-stderr": 1,
+    "pointer-unowned": 1,
+    "pointer-outside": 1,
+    "pointer-incomplete": 1,
+    "internalDanglingLink": 0,
+    "externalDanglingLink": 1,
+    "mismatchedSupportManifests": 1,
+    "plannerChecks": 35
+  },
+  "guest": "mcu-macos-27",
+  "stopped": true,
+  "guestInputManifestSha256": "267e4576c1ec5d5f7c0e7232838bd0c4b5b1b1e9983f5dd28854e59d925819d7",
+  "guestArtifactManifestSha256": "ac06baa3525ab331ed9644c2f9f5d6872c2d354b3dd4c03469799ebf3f23f59b",
+  "initialRun": {
+    "outcome": "The restrictive harness umask made both original and candidate refuse the last reuse: the fixture set mode 0644 after creating its product with mode 0600.",
+    "artifactManifestSha256": "511d0c8865e8aba1684b8f4d5c8a9578481aed70bd10b3360ed717ef65168d0d",
+    "correction": "Run the frozen suite under its original 022 assumption. Restore the observed mode in the maintained fixture and verify both 022 and 077."
+  },
+  "reproduction": [
+    "Run bun run vm prepare, save the printed receipt, then run bun run vm prepare --prepared RECEIPT. Inspect result.json for zero newly executed host steps.",
+    "Compare the four evidence files with captureBuildProvenance/savePreparation at baselineCommit. The v2 digest uses the original JSON field order, UTF-16 name ordering and complete Unix modes.",
+    "In mcu-macos-27 run bun e2e/workflow-prepared.ts with the normal staged toolchain. It exercises the real VM coordinator against a temporary Git checkout without starting a nested VM."
+  ],
+  "remaining": "The outer VM coordinator, this ordinary E2E harness, and the source/evaluation checks still use Bun. V2 receipts therefore still include the actual Bun/Node and installed dependency identities. This batch is not final signed release acceptance."
+}
