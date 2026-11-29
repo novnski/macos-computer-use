@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { acquireVmLease, vmInventory, storageOverview } from "./vm-policy.js";
+import { acquireVmLease, storageOverview, vmInventory } from "./vm-policy.js";
 import { git } from "./workflow-plan.js";
+
 function worktrees(root: string) {
   return git(root, ["worktree", "list", "--porcelain", "-z"])
     .split("\0")

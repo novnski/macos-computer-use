@@ -22,9 +22,9 @@ import {
 import {
   acquireVmLease,
   assertOwnedStorage,
-  storageOverview,
   managedVm,
   recoverVmLease,
+  storageOverview,
   vmInventory,
   vmState,
 } from "./vm-policy.js";
