@@ -18,7 +18,7 @@ use super::{
     resources,
 };
 
-const APP_NAME: &str = "macOS Computer Use Worker.app";
+pub(super) const APP_NAME: &str = "macOS Computer Use Worker.app";
 const HELPER: &str = "Contents/Helpers/macOS Computer Use Scripts.app";
 
 fn json_file(path: &Path, value: &Value) -> Result<()> {
@@ -55,7 +55,7 @@ fn recover(destination: &Path) -> Result<()> {
     Ok(())
 }
 
-fn lock_parent(destination: &Path) -> Result<File> {
+pub(super) fn lock_parent(destination: &Path) -> Result<File> {
     let directory = File::open(destination.parent().context("missing app directory")?)?;
     // Serialize the two promotion renames even when different checkouts share --out.
     directory

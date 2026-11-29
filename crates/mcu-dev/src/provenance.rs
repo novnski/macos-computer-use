@@ -99,12 +99,21 @@ pub fn snapshot(root: &Path) -> Result<Value> {
     let digest = source_digest(root, |path, mode, hash| {
         files.push(json!({"path": path, "mode": mode, "sha256": hash}));
     })?;
+    let mut observation = observation(root, digest)?;
+    observation["files"] = Value::Array(files);
+    Ok(observation)
+}
+
+pub(super) fn summary(root: &Path) -> Result<Value> {
+    observation(root, source_digest(root, |_, _, _| {})?)
+}
+
+fn observation(root: &Path, digest: String) -> Result<Value> {
     Ok(json!({
         "commit": git(root, &["rev-parse", "HEAD"])?.trim(),
         "branch": git(root, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim(),
         "dirty": !git(root, &["status", "--porcelain"])?.trim().is_empty(),
         "digest": digest,
-        "files": files,
     }))
 }
 

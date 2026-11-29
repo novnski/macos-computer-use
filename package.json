@@ -9,7 +9,7 @@
   },
   "scripts": {
     "vm": "bun scripts/vm.ts",
-    "build": "bun scripts/build.ts",
+    "build": "./scripts/mcu-dev build",
     "build:app": "./scripts/mcu-dev app",
     "build:rust": "python3 scripts/cargo.py build --workspace --locked",
     "build:status": "python3 scripts/cargo.py --status",

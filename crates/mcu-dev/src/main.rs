@@ -1,4 +1,5 @@
 mod architecture;
+mod build_process;
 mod build_targets;
 mod check_catalog;
 mod check_sources;
@@ -10,6 +11,7 @@ mod inventory;
 mod macho;
 mod module_graph;
 mod package;
+mod product_build;
 mod provenance;
 mod resources;
 mod selection;
@@ -19,7 +21,8 @@ mod verify_plan;
 use anyhow::{Context, Result, bail, ensure};
 use std::{env, path::PathBuf};
 
-const USAGE: &str = "mcu-dev app [--out APP] [--skip-build]\n\
+const USAGE: &str = "mcu-dev build\n\
+mcu-dev app [--out APP] [--skip-build]\n\
 mcu-dev stage-clipboard-fixture --arch arm64|x86_64\n\
 mcu-dev build-fixtures [--stage] [--target TRIPLE]\n\
 mcu-dev plan [--base COMMIT] [--crate CRATE | --suite NAME | --all] [--prepared RECEIPT]\n\
@@ -59,6 +62,13 @@ fn run() -> Result<()> {
     match command.as_str() {
         "check-staged-size" if rest.is_empty() => {
             let code = mcu_staged_size::run(&root);
+            if code != 0 {
+                std::process::exit(code);
+            }
+            Ok(())
+        }
+        "build" if rest.is_empty() => {
+            let code = product_build::run(&root)?;
             if code != 0 {
                 std::process::exit(code);
             }
