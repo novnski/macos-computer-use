@@ -20,9 +20,9 @@ import {
 } from "./rust-action-settle-helpers.js";
 import {
   harnessFileDigest,
+  migrationProbeEnvironment,
   verifiedHarnessBuild,
-} from "./rust-build-identity.js";
-import { migrationProbeEnvironment } from "./rust-environment.js";
+} from "./rust-environment.js";
 import { rustObservation } from "./rust-observation-result.js";
 import { signForTests } from "./sign.js";
 

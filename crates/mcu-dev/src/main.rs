@@ -18,6 +18,7 @@ mod eval_spend;
 mod eval_task_list;
 mod guest_distribution;
 mod guest_helper;
+mod harness_identity;
 mod historical_inventory;
 mod host_checks;
 mod host_tools;

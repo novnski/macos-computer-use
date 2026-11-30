@@ -15,9 +15,9 @@ import {
 import { startPromptWatch } from "./prompt-watch.js";
 import {
   harnessFileDigest,
+  privateEngineEnvironment,
   verifiedHarnessBuild,
-} from "./rust-build-identity.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+} from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 import { socketPath } from "./socket-dir.js";
 

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { chmodSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
+import { offlineNative } from "../eval/lib/offline-native.js";
 import { productExecutable } from "../scripts/product-entrypoints.js";
 
 type Environment = Record<string, string | undefined>;
@@ -67,5 +68,36 @@ export function appBinary(root: string) {
     MACOS_COMPUTER_USE_E2E_RUNTIME: "rust",
     MACOS_COMPUTER_USE_APP_PATH:
       bundle ?? resolve(root, "build/macOS Computer Use Worker.app"),
+  });
+}
+
+/** The signed candidate and development alias identity a VM-only Rust harness records. */
+export type HarnessBuild = {
+  worker: string;
+  serverAlias: string;
+  buildId: string;
+  source: { commit: string; diff: string; dirty: boolean };
+  sourceScope: string;
+  bundleManifestSha256: string;
+  supportManifestSha256: string;
+  workerSha256: string;
+  serverSha256: string;
+};
+/** Verified by `mcu-dev harness-identity`: manifests, Info.plist, alias receipt and signature. */
+export function verifiedHarnessBuild(root: string): HarnessBuild {
+  // The driver returns JSON text so the receipt keeps its key order.
+  return JSON.parse(
+    offlineNative<string>("harness-identity", {
+      operation: "build",
+      root,
+      worker: appBinary(root),
+    }),
+  ) as HarnessBuild;
+}
+/** SHA-256 of a regular file that is not a link. */
+export function harnessFileDigest(path: string): string {
+  return offlineNative<string>("harness-identity", {
+    operation: "digest",
+    path,
   });
 }

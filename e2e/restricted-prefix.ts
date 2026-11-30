@@ -27,8 +27,10 @@ import {
   rawOwnerCall,
   sameOwnerRelay,
 } from "./restricted-prefix-wire.js";
-import { verifiedHarnessBuild } from "./rust-build-identity.js";
-import { privateEngineEnvironment } from "./rust-environment.js";
+import {
+  privateEngineEnvironment,
+  verifiedHarnessBuild,
+} from "./rust-environment.js";
 import { signForTests } from "./sign.js";
 
 assert.equal(process.env.MACOS_COMPUTER_USE_E2E_VM, "1", "VM-only driver");
