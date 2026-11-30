@@ -39,7 +39,7 @@ printf '%s\n' "$1" >> checks.jsonl
 );
 // The native lane: the standard entries name these two scripts, so the checkout carries
 // stand-ins that record the check each command stands for.
-const NATIVE_PACKAGE: &str = r#"{"name":"prepared-workflow-fixture","scripts":{"check:source":"./scripts/mcu-dev check-source","check:rust":"./scripts/mcu-cargo fmt --all -- --check && ./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings","build":"./scripts/mcu-dev build","check:catalog":"./scripts/mcu-dev check-catalog"}}"#;
+pub(super) const NATIVE_PACKAGE: &str = r#"{"name":"prepared-workflow-fixture","scripts":{"check:source":"./scripts/mcu-dev check-source","check:rust":"./scripts/mcu-cargo fmt --all -- --check && ./scripts/mcu-cargo clippy --workspace --all-targets --locked -- -D warnings","build":"./scripts/mcu-dev build","check:catalog":"./scripts/mcu-dev check-catalog"}}"#;
 const DRIVER: &str = concat!(
     r#"#!/bin/sh
 set -eu
@@ -63,7 +63,7 @@ case "$*" in
 esac
 printf 'rust-check:%s\n' "$name" >> checks.jsonl
 "#;
-const PACKAGE: &str = r#"{"name":"prepared-workflow-fixture","scripts":{"check":"/bin/sh fixture.sh check","check:source":"/bin/sh fixture.sh check","check:catalog":"/bin/sh fixture.sh catalog-check","check:rust":"/bin/sh fixture.sh rust-check","build":"/bin/sh fixture.sh build"}}"#;
+pub(super) const PACKAGE: &str = r#"{"name":"prepared-workflow-fixture","scripts":{"check":"/bin/sh fixture.sh check","check:source":"/bin/sh fixture.sh check","check:catalog":"/bin/sh fixture.sh catalog-check","check:rust":"/bin/sh fixture.sh rust-check","build":"/bin/sh fixture.sh build"}}"#;
 fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {

@@ -8,7 +8,12 @@
 //! - native: the standard package entries behind `scripts/mcu-dev vm`, version 3 receipts,
 //!   with neither Bun nor Node reachable.
 //!
+//! After the sixteen, the native lane exercises the compatibility path's Bun-absent boundary on
+//! the same public entry: a custom package map and a version 2 receipt are each refused with the
+//! coordinator's own sentence, before anything runs or is published.
+//!
 //! `MCU_WORKFLOW_PREPARED_LANES` selects `legacy`, `native` or both (the default).
+mod compatibility;
 mod fixture;
 mod readback;
 
@@ -44,6 +49,8 @@ const RECORDS: [&str; 3] = [
     "build-provenance.json",
 ];
 const TSCONFIG: &str = r#"{"compilerOptions":{"noEmit":true,"types":[]},"files":["probe.ts"]}"#;
+/// The frozen suite's calls, made by both lanes in the same order.
+const FROZEN_CALLS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Lane {
@@ -325,10 +332,23 @@ impl Suite {
             self.counters()? == before,
             "a refusal rebuilt or reran checks"
         );
+        self.tally(FROZEN_CALLS)?;
+        if self.lane == Lane::Native {
+            self.compatibility(path)?;
+            ensure!(
+                self.counters()? == before,
+                "a compatibility refusal rebuilt or reran checks"
+            );
+            self.tally(FROZEN_CALLS + compatibility::CALLS)?;
+        }
+        Ok(())
+    }
+    /// Exactly `calls` coordinator calls so far, of which only the frozen four were accepted.
+    fn tally(&self, calls: usize) -> Result<()> {
         let accepted = self.evidence.iter().filter(|c| c["exit"] == 0).count();
         ensure!(
-            self.evidence.len() == 16 && accepted == 4,
-            "expected 16 coordinator calls with 4 accepted, saw {} with {accepted}",
+            self.evidence.len() == calls && accepted == 4,
+            "expected {calls} coordinator calls with 4 accepted, saw {} with {accepted}",
             self.evidence.len()
         );
         Ok(())
@@ -373,6 +393,7 @@ fn lane(project: &Path, lane: Lane) -> Result<(Value, Result<()>)> {
             section["coordinator"] = json!("scripts/mcu-dev vm");
             section["receiptVersion"] = json!(3);
             section["javascriptOnPath"] = json!(suite.javascript());
+            section["compatibilityWithoutBun"] = compatibility::report(&suite.controls);
         }
     }
     section["evidence"] = json!(suite.evidence);
