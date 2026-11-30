@@ -1,5 +1,6 @@
 pub(super) const USAGE: &str = "mcu-dev build\n\
 mcu-dev action-report | capture-report | eval-catalog | eval-selection | eval-spend | eval-task-list (JSON request on stdin)\n\
+mcu-dev eval-runner ROOT tasks|spend [arguments...]\n\
 mcu-dev eval-iteration plan | analyze | events | status | commands [options]\n\
 mcu-dev eval-report --round NAME --out DIR [--previous REPORT] RUN_DIR...\n\
 mcu-dev build-support [--prepare-previous REF]\n\
