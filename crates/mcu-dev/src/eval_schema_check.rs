@@ -73,6 +73,11 @@ pub(super) fn run(input: Value) -> Result<Value> {
     let text = input.get("checksJson").and_then(Value::as_str).context(
         "eval-schema-check needs {\"checksJson\": JSON text of [{\"schema\", \"value\"}, ...]}",
     )?;
+    json::set_encoded(match input.get("encoding") {
+        None => false,
+        Some(Value::String(name)) if name == "lone-halves-v1" => true,
+        Some(other) => bail!("unknown encoding {other}"),
+    });
     let checks: Vec<J> = serde_json::from_str(text).context("checksJson is not a JSON array")?;
     let mut ctx = Ctx {
         patterns: HashMap::new(),
@@ -341,8 +346,9 @@ fn required(list: Option<&J>, path: &str) -> Result<Vec<String>> {
             .into_iter()
             .map(|unit| match unit {
                 Ok(c)
-                    if c == json::ESCAPE
-                        || (json::LONE..json::LONE + 0x800).contains(&(c as u32)) =>
+                    if json::encoded()
+                        && (c == json::ESCAPE
+                            || (json::LONE..json::LONE + 0x800).contains(&(c as u32))) =>
                 {
                     format!("{}{c}", json::ESCAPE)
                 }

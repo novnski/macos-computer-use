@@ -152,13 +152,26 @@ pub(super) fn stringify(v: &J) -> String {
     }
 }
 
-/// The caller's lossless form of JavaScript strings: a lone UTF-16 half `u` arrives as
-/// U+F0000 + (u - 0xD800), and a real character in U+F0000..=U+F0800 arrives after U+F0800.
+/// The caller's lossless form of JavaScript strings, used only when a request names it
+/// (`"encoding": "lone-halves-v1"`): a lone UTF-16 half `u` arrives as U+F0000 + (u - 0xD800),
+/// and a real character in U+F0000..=U+F0800 arrives after U+F0800. Otherwise text is plain.
 pub(super) const LONE: u32 = 0xF0000;
 pub(super) const ESCAPE: char = '\u{F0800}';
+thread_local! {
+    static ENCODED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(super) fn set_encoded(on: bool) {
+    ENCODED.with(|flag| flag.set(on));
+}
+pub(super) fn encoded() -> bool {
+    ENCODED.with(std::cell::Cell::get)
+}
 
 /// The JavaScript string's characters: Ok(char) or Err(lone UTF-16 half).
 pub(super) fn units(s: &str) -> Vec<Result<char, u16>> {
+    if !encoded() {
+        return s.chars().map(Ok).collect();
+    }
     let mut out = Vec::new();
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
@@ -188,7 +201,7 @@ fn quote(s: &str) -> String {
                 out.push_str(&format!("\\u{half:04x}"));
                 continue;
             }
-            Ok(c) if c == ESCAPE || (LONE..LONE + 0x800).contains(&(c as u32)) => {
+            Ok(c) if encoded() && (c == ESCAPE || (LONE..LONE + 0x800).contains(&(c as u32))) => {
                 out.push(ESCAPE);
                 out.push(c);
                 continue;

@@ -49,6 +49,7 @@ export function checkSchemas(
   const asked = new Set<string>();
   for (;;) {
     const reply = offlineNative<Reply>("eval-schema-check", {
+      encoding: "lone-halves-v1",
       checksJson,
       answersJson: JSON.stringify(answers),
     });
