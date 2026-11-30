@@ -12,6 +12,7 @@ mod eval_catalog;
 mod eval_iteration;
 mod eval_report;
 mod eval_runner;
+mod eval_schema_check;
 mod eval_selection;
 mod eval_spend;
 mod eval_task_list;

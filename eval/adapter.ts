@@ -16,6 +16,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { productExecutable } from "../scripts/product-entrypoints.js";
+import { checkSchemas } from "./lib/schema-check.js";
 import { excludedTasks, loadMacArena, loadMacOSWorld } from "./lib/tasks.js";
 
 const root = resolve(import.meta.dir, "..");
@@ -34,8 +35,6 @@ import {
   samples,
   translate,
 } from "./lib/adapter-mapping.js";
-// ---------------------------------------------------------------- JSON Schema subset validator
-import { type Schema, validate } from "./lib/adapter-schema.js";
 
 async function upstreamActionNames() {
   const names = {
@@ -322,7 +321,7 @@ if (command === "plan") {
 // Action mapping: translate every sample and validate each produced call against tools/list.
 const display = defaultDisplay;
 const cursor: Cursor = { x: 0, y: 0 };
-const mappings = samples.map(({ family, action }) => {
+const translated = samples.map(({ family, action }) => {
   let mapping: Mapping;
   try {
     mapping = translate(family, action, display, cursor);
@@ -333,17 +332,26 @@ const mappings = samples.map(({ family, action }) => {
       note: `refused: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
-  const validation = mapping.calls.map((call) => {
-    const tool = toolMap.get(call.tool);
-    if (!tool)
-      return { tool: call.tool, errors: ["tool missing from tools/list"] };
-    return {
-      tool: call.tool,
-      errors: validate(tool.inputSchema as Schema, call.args),
-    };
-  });
-  return { family, action, ...mapping, validation };
+  return { family, action, ...mapping };
 });
+const checks = translated.flatMap(({ calls }) =>
+  calls.flatMap((call) => {
+    const tool = toolMap.get(call.tool);
+    return tool ? [{ schema: tool.inputSchema, value: call.args }] : [];
+  }),
+);
+const results = checkSchemas(checks);
+if (results.length !== checks.length)
+  throw new Error("eval-schema-check gave a wrong result count");
+let next = 0;
+const mappings = translated.map((item) => ({
+  ...item,
+  validation: item.calls.map((call) =>
+    toolMap.get(call.tool)
+      ? { tool: call.tool, errors: results[next++] as string[] }
+      : { tool: call.tool, errors: ["tool missing from tools/list"] },
+  ),
+}));
 const invalidCalls = mappings.flatMap((item) =>
   item.validation
     .filter((check) => check.errors.length)

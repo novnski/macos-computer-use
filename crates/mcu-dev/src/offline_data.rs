@@ -11,6 +11,7 @@ pub(super) fn command(name: &str) -> Option<Operation> {
         "capture-report" => super::capture_report::run,
         "eval-catalog" => super::eval_catalog::run,
         "eval-family" => super::eval_runner::run,
+        "eval-schema-check" => super::eval_schema_check::run,
         "eval-selection" => super::eval_selection::run,
         "eval-spend" => super::eval_spend::run,
         "eval-task-list" => super::eval_task_list::run,
