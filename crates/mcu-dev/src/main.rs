@@ -29,6 +29,7 @@ mod macho;
 mod module_graph;
 mod offline_data;
 mod package;
+mod perf_gate;
 mod performance_staging;
 mod predecessor_archive;
 mod predecessor_source;

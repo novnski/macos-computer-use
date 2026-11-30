@@ -15,6 +15,7 @@ pub(super) fn command(name: &str) -> Option<Operation> {
         "eval-selection" => super::eval_selection::run,
         "eval-spend" => super::eval_spend::run,
         "eval-task-list" => super::eval_task_list::run,
+        "perf-gate" => super::perf_gate::run,
         _ => return None,
     })
 }
